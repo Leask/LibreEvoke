@@ -1,0 +1,156 @@
+{
+  "config": {
+    "datasets": [
+      "fiqa",
+      "arguana",
+      "scidocs",
+      "cqadupstack"
+    ],
+    "delta_scale": 0.005,
+    "input_rows": "runs/m736b_positive_enriched_atom_replay_v1/m735a_rows.jsonl",
+    "max_bundle_atoms": 2,
+    "policies": [
+      "oracle_productive_bundle",
+      "oracle_productive_plus_safe_bundle",
+      "model_productive_bundle"
+    ],
+    "selector_json": "runs/m736b_causal_signal_separability_v1/m735b_summary.json"
+  },
+  "created_at_unix": 1783485470.48115,
+  "elapsed_seconds": 35.98189454100793,
+  "interpretation": "M736A model-selected bundles found productive rows but failed the strict holdout gate. Improve selector constraints before expansion.",
+  "outputs": {
+    "json": "runs/m736c_expanded_bundle_replay_v1/m736a_summary.json",
+    "markdown": "runs/m736c_expanded_bundle_replay_v1/m736a_report.md",
+    "root_json": "ii42-m736c-expanded-bundle-replay.json",
+    "root_markdown": "ii42-m736c-expanded-bundle-replay-report.md",
+    "root_rows": "ii42-m736c-expanded-bundle-replay-rows.jsonl",
+    "rows": "runs/m736c_expanded_bundle_replay_v1/m736a_rows.jsonl"
+  },
+  "schema": "m736a_positive_enriched_bundle_replay_v1",
+  "surfaces": {
+    "model_productive_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 0.9447236180904522,
+        "bundle_safe_rows": 188,
+        "d_candidate_upper_bound": -0.001005025125628141,
+        "d_dense_overlap_at_100": 0.00010050251256281415,
+        "d_dense_overlap_at_256": 0.000157035175879397,
+        "d_map_at_100": -2.4075047496519655e-06,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0,
+        "d_recall_at_100": 0.0,
+        "failure_classes": {
+          "accepted": 183,
+          "cub_regression": 1,
+          "o100_regression": 3,
+          "o256_regression": 7,
+          "retrieval_metric_negative": 5
+        },
+        "holdout_rows": 29,
+        "productive_bundle_rate": 0.020100502512562814,
+        "productive_bundle_rows": 4,
+        "rows": 199
+      },
+      "holdout": {
+        "bundle_safe_rate": 0.9310344827586207,
+        "bundle_safe_rows": 27,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": -0.00034482758620689685,
+        "d_dense_overlap_at_256": 0.00013469827586206896,
+        "d_map_at_100": 2.775272323595546e-06,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0,
+        "d_recall_at_100": 0.0,
+        "failure_classes": {
+          "accepted": 27,
+          "o100_regression": 1,
+          "o256_regression": 1
+        },
+        "holdout_rows": 29,
+        "productive_bundle_rate": 0.034482758620689655,
+        "productive_bundle_rows": 1,
+        "rows": 29
+      }
+    },
+    "oracle_productive_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 0.9761904761904762,
+        "bundle_safe_rows": 41,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0019047619047619026,
+        "d_dense_overlap_at_256": 0.002697172619047619,
+        "d_map_at_100": 0.005818867248817304,
+        "d_mrr_at_20": 0.0067460317460317455,
+        "d_ndcg_at_10": 0.006248632260590824,
+        "d_recall_at_100": 0.004761904761904761,
+        "failure_classes": {
+          "accepted": 41,
+          "o100_regression": 1
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 0.9761904761904762,
+        "productive_bundle_rows": 41,
+        "rows": 42
+      },
+      "holdout": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 5,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0020000000000000018,
+        "d_dense_overlap_at_256": 0.00234375,
+        "d_map_at_100": 0.007242045162828746,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0026071516701887676,
+        "d_recall_at_100": 0.039999999999999994,
+        "failure_classes": {
+          "accepted": 5
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 5,
+        "rows": 5
+      }
+    },
+    "oracle_productive_plus_safe_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 0.9523809523809523,
+        "bundle_safe_rows": 40,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.002142857142857141,
+        "d_dense_overlap_at_256": 0.002418154761904762,
+        "d_map_at_100": 0.0057093642492917485,
+        "d_mrr_at_20": 0.005952380952380952,
+        "d_ndcg_at_10": 0.006001161431713501,
+        "d_recall_at_100": 0.004761904761904761,
+        "failure_classes": {
+          "accepted": 40,
+          "o100_regression": 1,
+          "o256_regression": 1
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 0.8095238095238095,
+        "productive_bundle_rows": 34,
+        "rows": 42
+      },
+      "holdout": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 5,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0020000000000000018,
+        "d_dense_overlap_at_256": 0.00234375,
+        "d_map_at_100": 0.007166233743733751,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0026071516701887676,
+        "d_recall_at_100": 0.039999999999999994,
+        "failure_classes": {
+          "accepted": 5
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 5,
+        "rows": 5
+      }
+    }
+  }
+}

@@ -1,0 +1,466 @@
+{
+  "config": {
+    "hidden_dims": 32,
+    "overlap_floor": -0.001,
+    "protected_count": 128,
+    "residual_scale": 0.01,
+    "score_preservation_weight": 0.1,
+    "support_masked": true,
+    "target_mode": "support_masked"
+  },
+  "decision": "M792 learns some utility but still spends dense overlap. Keep the target construction, but strengthen preservation before scaling.",
+  "dev": {
+    "baseline": {
+      "candidate_upper_bound": 0.9442415996797747,
+      "dense_overlap_at_100": 1.0,
+      "map_at_100": 0.4532775429232941,
+      "mrr_at_20": 0.7291771323914181,
+      "ndcg_at_10": 0.6324375661102462,
+      "recall_at_100": 0.7798687348314809
+    },
+    "delta": {
+      "candidate_upper_bound": 3.6282814875998604e-05,
+      "dense_overlap_at_100": -0.0008571428571428896,
+      "map_at_100": -3.484277133869451e-06,
+      "mrr_at_20": 0.0,
+      "ndcg_at_10": 0.0,
+      "recall_at_100": 0.0
+    },
+    "gate": true,
+    "negative_tasks": [],
+    "predicted": {
+      "candidate_upper_bound": 0.9442778824946507,
+      "dense_overlap_at_100": 0.9991428571428571,
+      "map_at_100": 0.4532740586461602,
+      "mrr_at_20": 0.7291771323914181,
+      "ndcg_at_10": 0.6324375661102462,
+      "recall_at_100": 0.7798687348314809
+    },
+    "utility": 1.465713030412985e-05
+  },
+  "history": [
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": 3.6282814875998604e-05,
+          "dense_overlap_at_100": -0.0008571428571428896,
+          "map_at_100": -3.484277133869451e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "negative_tasks": [],
+        "predicted": {
+          "candidate_upper_bound": 0.9442778824946507,
+          "dense_overlap_at_100": 0.9991428571428571,
+          "map_at_100": 0.4532740586461602,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "utility": 1.465713030412985e-05
+      },
+      "epoch": 1,
+      "train": {
+        "loss": 0.06938749365508556,
+        "target_share": 0.1532118059694767
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -5.8389324646745955e-05,
+          "dense_overlap_at_100": -0.0017142857142857792,
+          "map_at_100": 2.9077227524654248e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.944183210355128,
+          "dense_overlap_at_100": 0.9982857142857142,
+          "map_at_100": 0.45328045064604655,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "utility": -2.6286939570907553e-05
+      },
+      "epoch": 2,
+      "train": {
+        "loss": 0.0692832637578249,
+        "target_share": 0.13324652798473835
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -8.870494986346067e-05,
+          "dense_overlap_at_100": -0.0018571428571430015,
+          "map_at_100": 0.0011996385377288088,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0007301766249240282,
+          "recall_at_100": 0.0
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9441528947299113,
+          "dense_overlap_at_100": 0.998142857142857,
+          "map_at_100": 0.4544771814610229,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6331677427351702,
+          "recall_at_100": 0.7798687348314809
+        },
+        "utility": 0.0018854626877211067
+      },
+      "epoch": 3,
+      "train": {
+        "loss": 0.06924726441502571,
+        "target_share": 0.13324652798473835
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -1.853547459484961e-05,
+          "dense_overlap_at_100": -0.0024285714285714466,
+          "map_at_100": 0.0011417434513448232,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0006819991344744203,
+          "recall_at_100": -0.00010427528675704956
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9442230642051799,
+          "dense_overlap_at_100": 0.9975714285714286,
+          "map_at_100": 0.4544192863746389,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6331195652447206,
+          "recall_at_100": 0.7797644595447238
+        },
+        "utility": 0.0018144748485218187
+      },
+      "epoch": 4,
+      "train": {
+        "loss": 0.06937192566692829,
+        "target_share": 0.1432291679084301
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.0001911208296617728,
+          "dense_overlap_at_100": -0.002714285714285669,
+          "map_at_100": 0.001259150951419763,
+          "mrr_at_20": 9.157509157509125e-05,
+          "ndcg_at_10": 0.0006819991344744203,
+          "recall_at_100": -0.00011504470262568844
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.944050478850113,
+          "dense_overlap_at_100": 0.9972857142857143,
+          "map_at_100": 0.45453669387471385,
+          "mrr_at_20": 0.7292687074829932,
+          "ndcg_at_10": 0.6331195652447206,
+          "recall_at_100": 0.7797536901288552
+        },
+        "utility": 0.0018639046893783153
+      },
+      "epoch": 5,
+      "train": {
+        "loss": 0.06909041292965412,
+        "target_share": 0.12326388899236917
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.0001911208296617728,
+          "dense_overlap_at_100": -0.003714285714285781,
+          "map_at_100": 0.001285836077521807,
+          "mrr_at_20": 9.157509157509125e-05,
+          "ndcg_at_10": 0.0006819991344744203,
+          "recall_at_100": -7.457525705711898e-05
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.944050478850113,
+          "dense_overlap_at_100": 0.9962857142857142,
+          "map_at_100": 0.4545633790008159,
+          "mrr_at_20": 0.7292687074829932,
+          "ndcg_at_10": 0.6331195652447206,
+          "recall_at_100": 0.7797941595744238
+        },
+        "utility": 0.0018905898154803593
+      },
+      "epoch": 6,
+      "train": {
+        "loss": 0.06919991597533226,
+        "target_share": 0.13324652798473835
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.0001566974217444006,
+          "dense_overlap_at_100": -0.003714285714285781,
+          "map_at_100": 0.0012708111209113193,
+          "mrr_at_20": 9.157509157509125e-05,
+          "ndcg_at_10": 0.0006819991344744203,
+          "recall_at_100": -0.00010427528675704956
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9440849022580303,
+          "dense_overlap_at_100": 0.9962857142857142,
+          "map_at_100": 0.4545483540442054,
+          "mrr_at_20": 0.7292687074829932,
+          "ndcg_at_10": 0.6331195652447206,
+          "recall_at_100": 0.7797644595447238
+        },
+        "utility": 0.0018927765628285577
+      },
+      "epoch": 7,
+      "train": {
+        "loss": 0.0691741332411766,
+        "target_share": 0.1432291679084301
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.00019530746035445468,
+          "dense_overlap_at_100": -0.0038571428571427813,
+          "map_at_100": 0.0009581225745621258,
+          "mrr_at_20": -0.00024856096284675555,
+          "ndcg_at_10": 0.0003552297948360428,
+          "recall_at_100": -7.457525705711898e-05
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9440462922194203,
+          "dense_overlap_at_100": 0.9961428571428572,
+          "map_at_100": 0.4542356654978562,
+          "mrr_at_20": 0.7289285714285714,
+          "ndcg_at_10": 0.6327927959050822,
+          "recall_at_100": 0.7797941595744238
+        },
+        "utility": 0.0011659864466515902
+      },
+      "epoch": 8,
+      "train": {
+        "loss": 0.06905027106404305,
+        "target_share": 0.12326388899236917
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.00022973086827182687,
+          "dense_overlap_at_100": -0.004142857142857226,
+          "map_at_100": 0.0009540222055844927,
+          "mrr_at_20": -0.00024856096284675555,
+          "ndcg_at_10": 0.0003552297948360428,
+          "recall_at_100": -7.457525705711898e-05
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9440118688115029,
+          "dense_overlap_at_100": 0.9958571428571428,
+          "map_at_100": 0.4542315651288786,
+          "mrr_at_20": 0.7289285714285714,
+          "ndcg_at_10": 0.6327927959050822,
+          "recall_at_100": 0.7797941595744238
+        },
+        "utility": 0.001144674373715271
+      },
+      "epoch": 9,
+      "train": {
+        "loss": 0.06907103024423122,
+        "target_share": 0.1432291679084301
+      }
+    },
+    {
+      "dev": {
+        "baseline": {
+          "candidate_upper_bound": 0.9442415996797747,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.4532775429232941,
+          "mrr_at_20": 0.7291771323914181,
+          "ndcg_at_10": 0.6324375661102462,
+          "recall_at_100": 0.7798687348314809
+        },
+        "delta": {
+          "candidate_upper_bound": -0.00022973086827182687,
+          "dense_overlap_at_100": -0.004285714285714226,
+          "map_at_100": 0.0009375308031482343,
+          "mrr_at_20": -0.00024856096284675555,
+          "ndcg_at_10": 0.0003552297948360428,
+          "recall_at_100": -7.457525705711898e-05
+        },
+        "gate": false,
+        "negative_tasks": [
+          "fiqa",
+          "trec-covid"
+        ],
+        "predicted": {
+          "candidate_upper_bound": 0.9440118688115029,
+          "dense_overlap_at_100": 0.9957142857142858,
+          "map_at_100": 0.4542150737264423,
+          "mrr_at_20": 0.7289285714285714,
+          "ndcg_at_10": 0.6327927959050822,
+          "recall_at_100": 0.7797941595744238
+        },
+        "utility": 0.0011281829712790127
+      },
+      "epoch": 10,
+      "train": {
+        "loss": 0.06912977062165737,
+        "target_share": 0.1631944477558136
+      }
+    }
+  ],
+  "schema": "m792_dense_constrained_utility_compiler_v1",
+  "target_counts": {
+    "dev_examples": 70,
+    "dev_targets": 11,
+    "train_examples": 210,
+    "train_targets": 29
+  },
+  "test": {
+    "baseline": {
+      "candidate_upper_bound": 0.9463339467941316,
+      "dense_overlap_at_100": 1.0,
+      "map_at_100": 0.48542829392942954,
+      "mrr_at_20": 0.7096668667466987,
+      "ndcg_at_10": 0.6427708230973181,
+      "recall_at_100": 0.7864720644267524
+    },
+    "delta": {
+      "candidate_upper_bound": -2.1636714491179987e-06,
+      "dense_overlap_at_100": -0.0007142857142858894,
+      "map_at_100": 1.0400231277740701e-05,
+      "mrr_at_20": 0.0,
+      "ndcg_at_10": 0.0,
+      "recall_at_100": 0.0
+    },
+    "gate": false,
+    "negative_tasks": [],
+    "predicted": {
+      "candidate_upper_bound": 0.9463317831226825,
+      "dense_overlap_at_100": 0.9992857142857141,
+      "map_at_100": 0.4854386941607073,
+      "mrr_at_20": 0.7096668667466987,
+      "ndcg_at_10": 0.6427708230973181,
+      "recall_at_100": 0.7864720644267524
+    },
+    "utility": 9.318395553181702e-06
+  }
+}

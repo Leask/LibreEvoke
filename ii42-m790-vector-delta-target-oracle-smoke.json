@@ -1,0 +1,133 @@
+{
+  "config": {
+    "hard_negative_count": 32,
+    "renormalize": true,
+    "scales": [
+      0.002,
+      0.005,
+      0.01,
+      0.02,
+      0.04,
+      0.08
+    ],
+    "split": "test"
+  },
+  "decision": "M790 found clean vector-level ranking targets but no clean boundary targets. Treat this as ranking-side supervision only; do not claim first-stage boundary recovery.",
+  "results": [
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8286133666478772,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.20071264464251626,
+        "mrr_at_20": 0.7390873015873015,
+        "ndcg_at_10": 0.5273828788204317,
+        "recall_at_100": 0.4157232514975999
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 8,
+        "eligible": 24,
+        "unsafe_boundary": 9
+      },
+      "delta": {
+        "candidate_upper_bound": 0.009405923003512284,
+        "dense_overlap_at_100": -0.03583333333333327,
+        "map_at_100": 0.013644488486997591,
+        "mrr_at_20": 0.005291005291005346,
+        "ndcg_at_10": 0.01435692090871199,
+        "recall_at_100": 0.0840124611269491
+      },
+      "mode": "support_masked",
+      "selected": {
+        "candidate_upper_bound": 0.8380192896513895,
+        "dense_overlap_at_100": 0.9641666666666667,
+        "map_at_100": 0.21435713312951385,
+        "mrr_at_20": 0.7443783068783069,
+        "ndcg_at_10": 0.5417397997291437,
+        "recall_at_100": 0.499735712624549
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 0,
+          "eligible": 1,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 7,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 13,
+          "unsafe_boundary": 5
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.033762571955666794
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8286133666478772,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.20071264464251626,
+        "mrr_at_20": 0.7390873015873015,
+        "ndcg_at_10": 0.5273828788204317,
+        "recall_at_100": 0.4157232514975999
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 8,
+        "eligible": 24,
+        "unsafe_boundary": 9
+      },
+      "delta": {
+        "candidate_upper_bound": 0.009405923003512284,
+        "dense_overlap_at_100": -0.03583333333333327,
+        "map_at_100": 0.013644488486997591,
+        "mrr_at_20": 0.005291005291005346,
+        "ndcg_at_10": 0.01435692090871199,
+        "recall_at_100": 0.0840124611269491
+      },
+      "mode": "full_vector",
+      "selected": {
+        "candidate_upper_bound": 0.8380192896513895,
+        "dense_overlap_at_100": 0.9641666666666667,
+        "map_at_100": 0.21435713312951385,
+        "mrr_at_20": 0.7443783068783069,
+        "ndcg_at_10": 0.5417397997291437,
+        "recall_at_100": 0.499735712624549
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 0,
+          "eligible": 1,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 7,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 13,
+          "unsafe_boundary": 5
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.033762571955666794
+    }
+  ],
+  "schema": "m790_vector_delta_target_oracle_v1"
+}

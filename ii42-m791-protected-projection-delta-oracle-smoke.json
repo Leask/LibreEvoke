@@ -1,0 +1,490 @@
+{
+  "config": {
+    "hard_negative_count": 32,
+    "protected_counts": [
+      8,
+      16,
+      32,
+      64
+    ],
+    "protected_source": "union",
+    "renormalize": true,
+    "scales": [
+      0.002,
+      0.005,
+      0.01,
+      0.02,
+      0.04,
+      0.08
+    ],
+    "split": "test"
+  },
+  "decision": "M791 still only finds clean ranking targets. Protected projection reduces damage but does not solve first-stage boundary recovery.",
+  "results": [
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 13
+      },
+      "delta": {
+        "candidate_upper_bound": 0.017990724148623904,
+        "dense_overlap_at_100": -0.04555555555555546,
+        "map_at_100": 0.009540375442568444,
+        "mrr_at_20": 0.004080417092113042,
+        "ndcg_at_10": 0.0026820211204244826,
+        "recall_at_100": 0.10031512654200819
+      },
+      "mode": "support_masked",
+      "protected_count": 8,
+      "selected": {
+        "candidate_upper_bound": 0.8787193321075656,
+        "dense_overlap_at_100": 0.9544444444444445,
+        "map_at_100": 0.23591673457981197,
+        "mrr_at_20": 0.8323432036882329,
+        "ndcg_at_10": 0.5863559551262407,
+        "recall_at_100": 0.5111337948873244
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 4,
+          "clean_boundary": 0,
+          "clean_utility": 2,
+          "eligible": 14,
+          "unsafe_boundary": 8
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 6,
+          "eligible": 10,
+          "unsafe_boundary": 4
+        }
+      },
+      "utility": 0.022033842055727487
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 11,
+        "eligible": 27,
+        "unsafe_boundary": 11
+      },
+      "delta": {
+        "candidate_upper_bound": 0.0172705908261529,
+        "dense_overlap_at_100": -0.03481481481481474,
+        "map_at_100": 0.0071482170055925665,
+        "mrr_at_20": 0.0018518518518518823,
+        "ndcg_at_10": -0.001504246711565349,
+        "recall_at_100": 0.09219749958534312
+      },
+      "mode": "support_masked",
+      "protected_count": 16,
+      "selected": {
+        "candidate_upper_bound": 0.8779991987850946,
+        "dense_overlap_at_100": 0.9651851851851853,
+        "map_at_100": 0.2335245761428361,
+        "mrr_at_20": 0.8301146384479717,
+        "ndcg_at_10": 0.5821696872942509,
+        "recall_at_100": 0.5030161679306593
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 4,
+          "clean_boundary": 0,
+          "clean_utility": 3,
+          "eligible": 14,
+          "unsafe_boundary": 7
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.014649636077474043
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 12
+      },
+      "delta": {
+        "candidate_upper_bound": 0.016207081929696887,
+        "dense_overlap_at_100": -0.031481481481481444,
+        "map_at_100": 0.006070963963476866,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.09924628329869306
+      },
+      "mode": "support_masked",
+      "protected_count": 32,
+      "selected": {
+        "candidate_upper_bound": 0.8769356898886386,
+        "dense_overlap_at_100": 0.9685185185185186,
+        "map_at_100": 0.2324473231007204,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.5100649516440092
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 5,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 14,
+          "unsafe_boundary": 8
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.01417450492832531
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 9
+      },
+      "delta": {
+        "candidate_upper_bound": 0.01533153266630738,
+        "dense_overlap_at_100": -0.01777777777777778,
+        "map_at_100": 0.004667567522034677,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.0824559410108408
+      },
+      "mode": "support_masked",
+      "protected_count": 64,
+      "selected": {
+        "candidate_upper_bound": 0.8760601406252491,
+        "dense_overlap_at_100": 0.9822222222222222,
+        "map_at_100": 0.2310439266592782,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.49327460935615697
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 0,
+          "eligible": 3,
+          "unsafe_boundary": 2
+        },
+        "scidocs": {
+          "best_utility": 8,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 14,
+          "unsafe_boundary": 5
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 8,
+          "eligible": 10,
+          "unsafe_boundary": 2
+        }
+      },
+      "utility": 0.012333333855188366
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 13
+      },
+      "delta": {
+        "candidate_upper_bound": 0.017990724148623904,
+        "dense_overlap_at_100": -0.04555555555555546,
+        "map_at_100": 0.009540375442568444,
+        "mrr_at_20": 0.004080417092113042,
+        "ndcg_at_10": 0.0026820211204244826,
+        "recall_at_100": 0.10031512654200819
+      },
+      "mode": "full_vector",
+      "protected_count": 8,
+      "selected": {
+        "candidate_upper_bound": 0.8787193321075656,
+        "dense_overlap_at_100": 0.9544444444444445,
+        "map_at_100": 0.23591673457981197,
+        "mrr_at_20": 0.8323432036882329,
+        "ndcg_at_10": 0.5863559551262407,
+        "recall_at_100": 0.5111337948873244
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 4,
+          "clean_boundary": 0,
+          "clean_utility": 2,
+          "eligible": 14,
+          "unsafe_boundary": 8
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 6,
+          "eligible": 10,
+          "unsafe_boundary": 4
+        }
+      },
+      "utility": 0.022033842055727487
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 11,
+        "eligible": 27,
+        "unsafe_boundary": 11
+      },
+      "delta": {
+        "candidate_upper_bound": 0.0172705908261529,
+        "dense_overlap_at_100": -0.03481481481481474,
+        "map_at_100": 0.0071482170055925665,
+        "mrr_at_20": 0.0018518518518518823,
+        "ndcg_at_10": -0.001504246711565349,
+        "recall_at_100": 0.09219749958534312
+      },
+      "mode": "full_vector",
+      "protected_count": 16,
+      "selected": {
+        "candidate_upper_bound": 0.8779991987850946,
+        "dense_overlap_at_100": 0.9651851851851853,
+        "map_at_100": 0.2335245761428361,
+        "mrr_at_20": 0.8301146384479717,
+        "ndcg_at_10": 0.5821696872942509,
+        "recall_at_100": 0.5030161679306593
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 4,
+          "clean_boundary": 0,
+          "clean_utility": 3,
+          "eligible": 14,
+          "unsafe_boundary": 7
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.014649636077474043
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 12
+      },
+      "delta": {
+        "candidate_upper_bound": 0.016207081929696887,
+        "dense_overlap_at_100": -0.031481481481481444,
+        "map_at_100": 0.006070963963476866,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.09924628329869306
+      },
+      "mode": "full_vector",
+      "protected_count": 32,
+      "selected": {
+        "candidate_upper_bound": 0.8769356898886386,
+        "dense_overlap_at_100": 0.9685185185185186,
+        "map_at_100": 0.2324473231007204,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.5100649516440092
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 3,
+          "unsafe_boundary": 1
+        },
+        "scidocs": {
+          "best_utility": 5,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 14,
+          "unsafe_boundary": 8
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 7,
+          "eligible": 10,
+          "unsafe_boundary": 3
+        }
+      },
+      "utility": 0.01417450492832531
+    },
+    {
+      "baseline": {
+        "candidate_upper_bound": 0.8607286079589417,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.22637635913724352,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.41081866834531616
+      },
+      "counts": {
+        "clean_boundary": 0,
+        "clean_utility": 9,
+        "eligible": 27,
+        "unsafe_boundary": 9
+      },
+      "delta": {
+        "candidate_upper_bound": 0.01533153266630738,
+        "dense_overlap_at_100": -0.01777777777777778,
+        "map_at_100": 0.004667567522034677,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.0824559410108408
+      },
+      "mode": "full_vector",
+      "protected_count": 64,
+      "selected": {
+        "candidate_upper_bound": 0.8760601406252491,
+        "dense_overlap_at_100": 0.9822222222222222,
+        "map_at_100": 0.2310439266592782,
+        "mrr_at_20": 0.8282627865961198,
+        "ndcg_at_10": 0.5836739340058162,
+        "recall_at_100": 0.49327460935615697
+      },
+      "task_summary": {
+        "fiqa": {
+          "best_utility": 1,
+          "clean_boundary": 0,
+          "clean_utility": 0,
+          "eligible": 3,
+          "unsafe_boundary": 2
+        },
+        "scidocs": {
+          "best_utility": 8,
+          "clean_boundary": 0,
+          "clean_utility": 1,
+          "eligible": 14,
+          "unsafe_boundary": 5
+        },
+        "trec-covid": {
+          "best_utility": 0,
+          "clean_boundary": 0,
+          "clean_utility": 8,
+          "eligible": 10,
+          "unsafe_boundary": 2
+        }
+      },
+      "utility": 0.012333333855188366
+    }
+  ],
+  "schema": "m791_protected_projection_delta_oracle_v1"
+}

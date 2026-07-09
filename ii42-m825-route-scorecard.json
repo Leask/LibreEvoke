@@ -1,0 +1,1052 @@
+{
+  "atom_posting": {
+    "m1050_broad": {
+      "dataset_deltas": {
+        "fiqa": {
+          "atom_df": {
+            "active_atoms": 4074.0,
+            "avg_df": 261.43740795287187,
+            "head_1pct_df_ratio": 0.09000879331809383,
+            "max_df_ratio": 0.32900170026718484
+          },
+          "atom_only_minus_lexical": {
+            "map_at_100": -0.16641420757820988,
+            "mrr_at_20": -0.2568615156728766,
+            "ndcg_at_10": -0.20024650408722294,
+            "recall_at_100": -0.32843642611683843
+          },
+          "unified_0.5_minus_lexical": {
+            "map_at_100": 0.0017274241888201314,
+            "mrr_at_20": 0.005270100073768991,
+            "ndcg_at_10": 0.005129444983867498,
+            "recall_at_100": 0.01357388316151209
+          }
+        },
+        "nfcorpus": {
+          "atom_df": {
+            "active_atoms": 3296.0,
+            "avg_df": 15.757888349514563,
+            "head_1pct_df_ratio": 0.06964775750902918,
+            "max_df_ratio": 0.15194054500412882
+          },
+          "atom_only_minus_lexical": {
+            "map_at_100": -0.10261541547744353,
+            "mrr_at_20": -0.3635382059399007,
+            "ndcg_at_10": -0.2267851217926267,
+            "recall_at_100": -0.17060528410516748
+          },
+          "unified_0.5_minus_lexical": {
+            "map_at_100": -0.00019974290486043933,
+            "mrr_at_20": -0.005162821142202567,
+            "ndcg_at_10": -0.0029804598828387374,
+            "recall_at_100": 0.02000835297136394
+          }
+        },
+        "scifact": {
+          "atom_df": {
+            "active_atoms": 3538.0,
+            "avg_df": 26.48897682306388,
+            "head_1pct_df_ratio": 0.0776845241923382,
+            "max_df_ratio": 0.21261817480223807
+          },
+          "atom_only_minus_lexical": {
+            "map_at_100": -0.271150729860015,
+            "mrr_at_20": -0.2802604185937519,
+            "ndcg_at_10": -0.2956478475863371,
+            "recall_at_100": -0.35518518518518527
+          },
+          "unified_0.5_minus_lexical": {
+            "map_at_100": 0.04783449156370345,
+            "mrr_at_20": 0.04845719095719103,
+            "ndcg_at_10": 0.04462582588213171,
+            "recall_at_100": 0.03111111111111098
+          }
+        }
+      },
+      "dataset_results": {
+        "fiqa": {
+          "atom_df": {
+            "active_atoms": 4074.0,
+            "avg_df": 261.43740795287187,
+            "head_1pct_df_ratio": 0.09000879331809383,
+            "max_df_ratio": 0.32900170026718484
+          },
+          "docs": 57638,
+          "heldout_queries": 194,
+          "queries": 648,
+          "rows": {
+            "lexical_bm25": {
+              "all": {
+                "map_at_100": 0.17040982132737065,
+                "mrr_at_20": 0.2686044889673344,
+                "ndcg_at_10": 0.20972948842569158,
+                "recall_at_100": 0.46534017679851014
+              },
+              "cost": {
+                "avg_postings_touched": 139647.32098765433,
+                "avg_touched_docs": 49292.095679012345
+              },
+              "heldout": {
+                "map_at_100": 0.18842287115306167,
+                "mrr_at_20": 0.2841644246768165,
+                "ndcg_at_10": 0.22510006294870077,
+                "recall_at_100": 0.4487113402061855
+              },
+              "train": {
+                "map_at_100": 0.16271261501418988,
+                "mrr_at_20": 0.261955529655353,
+                "ndcg_at_10": 0.20316144556784185,
+                "recall_at_100": 0.472445891113292
+              }
+            },
+            "posting_utility_atom_bm25": {
+              "all": {
+                "map_at_100": 0.2734221357256058,
+                "mrr_at_20": 0.3267476635464108,
+                "ndcg_at_10": 0.3013222902852698,
+                "recall_at_100": 0.4466017264628376
+              },
+              "cost": {
+                "avg_postings_touched": 3573.5293209876545,
+                "avg_touched_docs": 3255.614197530864
+              },
+              "heldout": {
+                "map_at_100": 0.022008663574851782,
+                "mrr_at_20": 0.027302909003939932,
+                "ndcg_at_10": 0.02485355886147782,
+                "recall_at_100": 0.12027491408934707
+              },
+              "train": {
+                "map_at_100": 0.3808543242657959,
+                "mrr_at_20": 0.4547042326680834,
+                "ndcg_at_10": 0.4194609112020443,
+                "recall_at_100": 0.5860453423228753
+              }
+            },
+            "unified_scale_0.5": {
+              "all": {
+                "map_at_100": 0.29353306457566,
+                "mrr_at_20": 0.4146892805101081,
+                "ndcg_at_10": 0.34204410420869186,
+                "recall_at_100": 0.6058030446919336
+              },
+              "cost": {
+                "avg_touched_docs": 49643.40740740741
+              },
+              "heldout": {
+                "map_at_100": 0.1901502953418818,
+                "mrr_at_20": 0.2894345247505855,
+                "ndcg_at_10": 0.23022950793256827,
+                "recall_at_100": 0.4622852233676976
+              },
+              "train": {
+                "map_at_100": 0.3377098426182876,
+                "mrr_at_20": 0.46821223781704063,
+                "ndcg_at_10": 0.38982390966589003,
+                "recall_at_100": 0.6671300432313648
+              }
+            },
+            "unified_scale_1": {
+              "all": {
+                "map_at_100": 0.3348629032860407,
+                "mrr_at_20": 0.4452527003965342,
+                "ndcg_at_10": 0.3812216408179958,
+                "recall_at_100": 0.6354719611664056
+              },
+              "cost": {
+                "avg_touched_docs": 49643.40740740741
+              },
+              "heldout": {
+                "map_at_100": 0.15328984037202842,
+                "mrr_at_20": 0.23630855511381188,
+                "ndcg_at_10": 0.18952774089454041,
+                "recall_at_100": 0.45128865979381444
+              },
+              "train": {
+                "map_at_100": 0.4124513927250679,
+                "mrr_at_20": 0.5345372030063319,
+                "ndcg_at_10": 0.46313489320819484,
+                "recall_at_100": 0.7141758388454423
+              }
+            },
+            "unified_scale_2": {
+              "all": {
+                "map_at_100": 0.3422737446950814,
+                "mrr_at_20": 0.4354616121749693,
+                "ndcg_at_10": 0.383140069986523,
+                "recall_at_100": 0.6117564148814149
+              },
+              "cost": {
+                "avg_touched_docs": 49643.40740740741
+              },
+              "heldout": {
+                "map_at_100": 0.12337232521743804,
+                "mrr_at_20": 0.1904448705031594,
+                "ndcg_at_10": 0.14455873910731826,
+                "recall_at_100": 0.39871134020618554
+              },
+              "train": {
+                "map_at_100": 0.43581311777583653,
+                "mrr_at_20": 0.5401603960611612,
+                "ndcg_at_10": 0.4850889206265356,
+                "recall_at_100": 0.7027932970113586
+              }
+            }
+          },
+          "train_queries": 454,
+          "training_pairs": 2000
+        },
+        "nfcorpus": {
+          "atom_df": {
+            "active_atoms": 3296.0,
+            "avg_df": 15.757888349514563,
+            "head_1pct_df_ratio": 0.06964775750902918,
+            "max_df_ratio": 0.15194054500412882
+          },
+          "docs": 3633,
+          "heldout_queries": 97,
+          "queries": 323,
+          "rows": {
+            "lexical_bm25": {
+              "all": {
+                "map_at_100": 0.12118806812254927,
+                "mrr_at_20": 0.4869619372715348,
+                "ndcg_at_10": 0.28142531456205294,
+                "recall_at_100": 0.21792084467856956
+              },
+              "cost": {
+                "avg_postings_touched": 1938.5448916408668,
+                "avg_touched_docs": 1296.405572755418
+              },
+              "heldout": {
+                "map_at_100": 0.13030653447727625,
+                "mrr_at_20": 0.4624549991818033,
+                "ndcg_at_10": 0.29013149898684554,
+                "recall_at_100": 0.24106501257680912
+              },
+              "train": {
+                "map_at_100": 0.11727439008534345,
+                "mrr_at_20": 0.49748040184987086,
+                "ndcg_at_10": 0.27768858938857993,
+                "recall_at_100": 0.2079872858903871
+              }
+            },
+            "posting_utility_atom_bm25": {
+              "all": {
+                "map_at_100": 0.1706259578156456,
+                "mrr_at_20": 0.4364430512248952,
+                "ndcg_at_10": 0.27975336825507396,
+                "recall_at_100": 0.2640452117246206
+              },
+              "cost": {
+                "avg_postings_touched": 164.54798761609908,
+                "avg_touched_docs": 160.88854489164086
+              },
+              "heldout": {
+                "map_at_100": 0.02769111899983272,
+                "mrr_at_20": 0.09891679324190257,
+                "ndcg_at_10": 0.06334637719421884,
+                "recall_at_100": 0.07045972847164164
+              },
+              "train": {
+                "map_at_100": 0.2319740965994237,
+                "mrr_at_20": 0.5813105159344097,
+                "ndcg_at_10": 0.37263601486083925,
+                "recall_at_100": 0.34713278639514694
+              }
+            },
+            "unified_scale_0.5": {
+              "all": {
+                "map_at_100": 0.183281599076808,
+                "mrr_at_20": 0.5590904478716112,
+                "ndcg_at_10": 0.3583337645886661,
+                "recall_at_100": 0.34921005726152576
+              },
+              "cost": {
+                "avg_touched_docs": 1410.1424148606811
+              },
+              "heldout": {
+                "map_at_100": 0.1301067915724158,
+                "mrr_at_20": 0.4572921780396007,
+                "ndcg_at_10": 0.2871510391040068,
+                "recall_at_100": 0.26107336554817306
+              },
+              "train": {
+                "map_at_100": 0.20610441468710022,
+                "mrr_at_20": 0.6027826256313681,
+                "ndcg_at_10": 0.38888564234093137,
+                "recall_at_100": 0.38703863733318594
+              }
+            },
+            "unified_scale_1": {
+              "all": {
+                "map_at_100": 0.2101597700329712,
+                "mrr_at_20": 0.6078709642855278,
+                "ndcg_at_10": 0.3889306288954705,
+                "recall_at_100": 0.36210311083024715
+              },
+              "cost": {
+                "avg_touched_docs": 1410.1424148606811
+              },
+              "heldout": {
+                "map_at_100": 0.10536673658303038,
+                "mrr_at_20": 0.40518219315217496,
+                "ndcg_at_10": 0.23983764145127417,
+                "recall_at_100": 0.25936957139343114
+              },
+              "train": {
+                "map_at_100": 0.2551373109384768,
+                "mrr_at_20": 0.6948657023383387,
+                "ndcg_at_10": 0.452921866869307,
+                "recall_at_100": 0.40619670961507526
+              }
+            },
+            "unified_scale_2": {
+              "all": {
+                "map_at_100": 0.21355969760656388,
+                "mrr_at_20": 0.588333322435897,
+                "ndcg_at_10": 0.3781653992947703,
+                "recall_at_100": 0.35981183162959374
+              },
+              "cost": {
+                "avg_touched_docs": 1410.1424148606811
+              },
+              "heldout": {
+                "map_at_100": 0.08605896173251852,
+                "mrr_at_20": 0.3199543101740606,
+                "ndcg_at_10": 0.19473088710351436,
+                "recall_at_100": 0.2499742375476921
+              },
+              "train": {
+                "map_at_100": 0.26828346477374265,
+                "mrr_at_20": 0.7035225445128799,
+                "ndcg_at_10": 0.4568961412529642,
+                "recall_at_100": 0.40695451581518866
+              }
+            }
+          },
+          "train_queries": 226,
+          "training_pairs": 1740
+        },
+        "scifact": {
+          "atom_df": {
+            "active_atoms": 3538.0,
+            "avg_df": 26.48897682306388,
+            "head_1pct_df_ratio": 0.0776845241923382,
+            "max_df_ratio": 0.21261817480223807
+          },
+          "docs": 5183,
+          "heldout_queries": 90,
+          "queries": 300,
+          "rows": {
+            "lexical_bm25": {
+              "all": {
+                "map_at_100": 0.6056463862448992,
+                "mrr_at_20": 0.6136267787223669,
+                "ndcg_at_10": 0.6424798621234356,
+                "recall_at_100": 0.8665555555555554
+              },
+              "cost": {
+                "avg_postings_touched": 14469.033333333333,
+                "avg_touched_docs": 4762.6866666666665
+              },
+              "heldout": {
+                "map_at_100": 0.5460000839531014,
+                "mrr_at_20": 0.55260582010582,
+                "ndcg_at_10": 0.5793242342060785,
+                "recall_at_100": 0.8240740740740742
+              },
+              "train": {
+                "map_at_100": 0.6312090872270983,
+                "mrr_at_20": 0.6397786181294585,
+                "ndcg_at_10": 0.6695465598023028,
+                "recall_at_100": 0.8847619047619049
+              }
+            },
+            "posting_utility_atom_bm25": {
+              "all": {
+                "map_at_100": 0.7201208115189313,
+                "mrr_at_20": 0.7209813982313982,
+                "ndcg_at_10": 0.7311754223892122,
+                "recall_at_100": 0.8095555555555556
+              },
+              "cost": {
+                "avg_postings_touched": 270.28,
+                "avg_touched_docs": 246.78666666666666
+              },
+              "heldout": {
+                "map_at_100": 0.2748493540930864,
+                "mrr_at_20": 0.27234540151206815,
+                "ndcg_at_10": 0.28367638661974137,
+                "recall_at_100": 0.4688888888888889
+              },
+              "train": {
+                "map_at_100": 0.9109514361300075,
+                "mrr_at_20": 0.9132539682539682,
+                "ndcg_at_10": 0.9229607234332712,
+                "recall_at_100": 0.9555555555555555
+              }
+            },
+            "unified_scale_0.5": {
+              "all": {
+                "map_at_100": 0.7573236278372774,
+                "mrr_at_20": 0.7665758653111594,
+                "ndcg_at_10": 0.7794518659973226,
+                "recall_at_100": 0.9358888888888889
+              },
+              "cost": {
+                "avg_touched_docs": 4774.22
+              },
+              "heldout": {
+                "map_at_100": 0.5938345755168049,
+                "mrr_at_20": 0.6010630110630111,
+                "ndcg_at_10": 0.6239500600882102,
+                "recall_at_100": 0.8551851851851852
+              },
+              "train": {
+                "map_at_100": 0.8273903645460512,
+                "mrr_at_20": 0.8375099457032231,
+                "ndcg_at_10": 0.8460954971012281,
+                "recall_at_100": 0.9704761904761905
+              }
+            },
+            "unified_scale_1": {
+              "all": {
+                "map_at_100": 0.8113219125961115,
+                "mrr_at_20": 0.8166970171641224,
+                "ndcg_at_10": 0.831888026566451,
+                "recall_at_100": 0.9465555555555555
+              },
+              "cost": {
+                "avg_touched_docs": 4774.22
+              },
+              "heldout": {
+                "map_at_100": 0.5940476598834489,
+                "mrr_at_20": 0.6007068491936913,
+                "ndcg_at_10": 0.6202459818530679,
+                "recall_at_100": 0.8551851851851852
+              },
+              "train": {
+                "map_at_100": 0.904439449472967,
+                "mrr_at_20": 0.9092642320085929,
+                "ndcg_at_10": 0.9225917600150438,
+                "recall_at_100": 0.9857142857142858
+              }
+            },
+            "unified_scale_2": {
+              "all": {
+                "map_at_100": 0.8145766361730357,
+                "mrr_at_20": 0.8184914391164391,
+                "ndcg_at_10": 0.8297704806894579,
+                "recall_at_100": 0.9485555555555556
+              },
+              "cost": {
+                "avg_touched_docs": 4774.22
+              },
+              "heldout": {
+                "map_at_100": 0.49242829341629196,
+                "mrr_at_20": 0.49691590816590814,
+                "ndcg_at_10": 0.5230788788305177,
+                "recall_at_100": 0.8618518518518518
+              },
+              "train": {
+                "map_at_100": 0.9526402116402116,
+                "mrr_at_20": 0.9563095238095237,
+                "ndcg_at_10": 0.9612097386290038,
+                "recall_at_100": 0.9857142857142858
+              }
+            }
+          },
+          "train_queries": 210,
+          "training_pairs": 904
+        }
+      },
+      "datasets": [
+        "nfcorpus",
+        "scifact",
+        "fiqa"
+      ],
+      "deltas": {
+        "atom_only_minus_lexical": {
+          "map_at_100": -0.174922426961368,
+          "mrr_at_20": -0.2894942787196991,
+          "ndcg_at_10": -0.22950879879106217,
+          "recall_at_100": -0.2946403355194618
+        },
+        "unified_0.5_minus_lexical": {
+          "map_at_100": 0.012120536101649537,
+          "mrr_at_20": 0.012812424001595712,
+          "ndcg_at_10": 0.01239098314085657,
+          "recall_at_100": 0.019348471779499388
+        }
+      },
+      "eval_datasets": [
+        "nfcorpus",
+        "scifact",
+        "fiqa"
+      ],
+      "path": "/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1050_broad_atom_posting_terms.json",
+      "rows": {
+        "atom_only": {
+          "map_at_100": 0.08313190531972924,
+          "mrr_at_20": 0.10334070000417628,
+          "ndcg_at_10": 0.09572690949008082,
+          "recall_at_100": 0.1899003173036222
+        },
+        "lexical_bm25": {
+          "map_at_100": 0.25805433228109725,
+          "mrr_at_20": 0.3928349787238754,
+          "ndcg_at_10": 0.325235708281143,
+          "recall_at_100": 0.484540652823084
+        },
+        "unified_scale_0.5": {
+          "map_at_100": 0.2701748683827468,
+          "mrr_at_20": 0.4056474027254711,
+          "ndcg_at_10": 0.3376266914219996,
+          "recall_at_100": 0.5038891246025834
+        }
+      },
+      "status": "available"
+    },
+    "m1060_minus_m1050_common_unified_0.5": {
+      "datasets": [
+        "nfcorpus",
+        "scifact"
+      ],
+      "deltas": {
+        "nfcorpus": {
+          "map_at_100": 0.008024226891610559,
+          "mrr_at_20": 0.01044632629684178,
+          "ndcg_at_10": 0.012435299296902735,
+          "recall_at_100": 0.0027269680666805463
+        },
+        "scifact": {
+          "map_at_100": -0.01784194312993359,
+          "mrr_at_20": -0.012544492544492525,
+          "ndcg_at_10": -0.014820965818983955,
+          "recall_at_100": -0.019999999999999907
+        }
+      },
+      "row_name": "unified_scale_0.5"
+    },
+    "m1060_reuse_band": {
+      "dataset_deltas": {
+        "nfcorpus": {
+          "atom_df": {
+            "active_atoms": 3117.0,
+            "avg_df": 12.121912094963106,
+            "head_1pct_df_ratio": 0.07926472612166253,
+            "max_df_ratio": 0.48224607762180016
+          },
+          "atom_only_minus_lexical": {
+            "map_at_100": -0.11116550882033804,
+            "mrr_at_20": -0.33391183558709325,
+            "ndcg_at_10": -0.21700203912684063,
+            "recall_at_100": -0.15102093756918056
+          },
+          "unified_0.5_minus_lexical": {
+            "map_at_100": 0.00782448398675012,
+            "mrr_at_20": 0.005283505154639212,
+            "ndcg_at_10": 0.009454839414063998,
+            "recall_at_100": 0.022735321038044487
+          }
+        },
+        "scifact": {
+          "atom_df": {
+            "active_atoms": 3451.0,
+            "avg_df": 20.65256447406549,
+            "head_1pct_df_ratio": 0.06680080482897384,
+            "max_df_ratio": 0.2402083735288443
+          },
+          "atom_only_minus_lexical": {
+            "map_at_100": -0.2891276688430053,
+            "mrr_at_20": -0.2961387897352809,
+            "ndcg_at_10": -0.30032180563833094,
+            "recall_at_100": -0.36296296296296304
+          },
+          "unified_0.5_minus_lexical": {
+            "map_at_100": 0.02999254843376986,
+            "mrr_at_20": 0.03591269841269851,
+            "ndcg_at_10": 0.029804860063147753,
+            "recall_at_100": 0.011111111111111072
+          }
+        }
+      },
+      "dataset_results": {
+        "nfcorpus": {
+          "atom_df": {
+            "active_atoms": 3117.0,
+            "avg_df": 12.121912094963106,
+            "head_1pct_df_ratio": 0.07926472612166253,
+            "max_df_ratio": 0.48224607762180016
+          },
+          "docs": 3633,
+          "heldout_queries": 97,
+          "queries": 323,
+          "rows": {
+            "lexical_bm25": {
+              "all": {
+                "map_at_100": 0.12118806812254927,
+                "mrr_at_20": 0.4869619372715348,
+                "ndcg_at_10": 0.28142531456205294,
+                "recall_at_100": 0.21792084467856956
+              },
+              "cost": {
+                "avg_postings_touched": 1938.5448916408668,
+                "avg_touched_docs": 1296.405572755418
+              },
+              "heldout": {
+                "map_at_100": 0.13030653447727625,
+                "mrr_at_20": 0.4624549991818033,
+                "ndcg_at_10": 0.29013149898684554,
+                "recall_at_100": 0.24106501257680912
+              },
+              "train": {
+                "map_at_100": 0.11727439008534345,
+                "mrr_at_20": 0.49748040184987086,
+                "ndcg_at_10": 0.27768858938857993,
+                "recall_at_100": 0.2079872858903871
+              }
+            },
+            "posting_utility_atom_bm25": {
+              "all": {
+                "map_at_100": 0.13827332234092088,
+                "mrr_at_20": 0.30950787081956266,
+                "ndcg_at_10": 0.2193280117263665,
+                "recall_at_100": 0.27080918188566827
+              },
+              "cost": {
+                "avg_postings_touched": 697.0340557275542,
+                "avg_touched_docs": 650.2786377708978
+              },
+              "heldout": {
+                "map_at_100": 0.019141025656938208,
+                "mrr_at_20": 0.12854316359471,
+                "ndcg_at_10": 0.07312945986000491,
+                "recall_at_100": 0.09004407500762857
+              },
+              "train": {
+                "map_at_100": 0.18940532578493116,
+                "mrr_at_20": 0.3871785637435039,
+                "ndcg_at_10": 0.2820769477044066,
+                "recall_at_100": 0.3483942056342074
+              }
+            },
+            "unified_scale_0.5": {
+              "all": {
+                "map_at_100": 0.17769649116202801,
+                "mrr_at_20": 0.5574854711851616,
+                "ndcg_at_10": 0.3477024420850273,
+                "recall_at_100": 0.34432655052819555
+              },
+              "cost": {
+                "avg_touched_docs": 1719.7739938080495
+              },
+              "heldout": {
+                "map_at_100": 0.13813101846402637,
+                "mrr_at_20": 0.4677385043364425,
+                "ndcg_at_10": 0.29958633840090954,
+                "recall_at_100": 0.2638003336148536
+              },
+              "train": {
+                "map_at_100": 0.19467813209878096,
+                "mrr_at_20": 0.59600518704501,
+                "ndcg_at_10": 0.3683540441087416,
+                "recall_at_100": 0.37888868787595736
+              }
+            },
+            "unified_scale_1": {
+              "all": {
+                "map_at_100": 0.1924312973167192,
+                "mrr_at_20": 0.5719082927619145,
+                "ndcg_at_10": 0.3620520513223041,
+                "recall_at_100": 0.3552512695647055
+              },
+              "cost": {
+                "avg_touched_docs": 1719.7739938080495
+              },
+              "heldout": {
+                "map_at_100": 0.12342565952745181,
+                "mrr_at_20": 0.4474568180570223,
+                "ndcg_at_10": 0.27473419662859927,
+                "recall_at_100": 0.26391974791386474
+              },
+              "train": {
+                "map_at_100": 0.22204876132361714,
+                "mrr_at_20": 0.6253233062414478,
+                "ndcg_at_10": 0.39952918364659334,
+                "recall_at_100": 0.39445108195466805
+              }
+            },
+            "unified_scale_2": {
+              "all": {
+                "map_at_100": 0.1939841356736434,
+                "mrr_at_20": 0.5393881555204151,
+                "ndcg_at_10": 0.3523506760141532,
+                "recall_at_100": 0.3493006076243838
+              },
+              "cost": {
+                "avg_touched_docs": 1719.7739938080495
+              },
+              "heldout": {
+                "map_at_100": 0.10771628458617567,
+                "mrr_at_20": 0.4017003419200923,
+                "ndcg_at_10": 0.24470983748763545,
+                "recall_at_100": 0.24072915667929387
+              },
+              "train": {
+                "map_at_100": 0.23101060273330876,
+                "mrr_at_20": 0.5984842525081642,
+                "ndcg_at_10": 0.3985505049392515,
+                "recall_at_100": 0.39589985869373656
+              }
+            }
+          },
+          "train_queries": 226,
+          "training_pairs": 2400
+        },
+        "scifact": {
+          "atom_df": {
+            "active_atoms": 3451.0,
+            "avg_df": 20.65256447406549,
+            "head_1pct_df_ratio": 0.06680080482897384,
+            "max_df_ratio": 0.2402083735288443
+          },
+          "docs": 5183,
+          "heldout_queries": 90,
+          "queries": 300,
+          "rows": {
+            "lexical_bm25": {
+              "all": {
+                "map_at_100": 0.6056463862448992,
+                "mrr_at_20": 0.6136267787223669,
+                "ndcg_at_10": 0.6424798621234356,
+                "recall_at_100": 0.8665555555555554
+              },
+              "cost": {
+                "avg_postings_touched": 14469.033333333333,
+                "avg_touched_docs": 4762.6866666666665
+              },
+              "heldout": {
+                "map_at_100": 0.5460000839531014,
+                "mrr_at_20": 0.55260582010582,
+                "ndcg_at_10": 0.5793242342060785,
+                "recall_at_100": 0.8240740740740742
+              },
+              "train": {
+                "map_at_100": 0.6312090872270983,
+                "mrr_at_20": 0.6397786181294585,
+                "ndcg_at_10": 0.6695465598023028,
+                "recall_at_100": 0.8847619047619049
+              }
+            },
+            "posting_utility_atom_bm25": {
+              "all": {
+                "map_at_100": 0.6735514537580523,
+                "mrr_at_20": 0.674818727225074,
+                "ndcg_at_10": 0.6930034515969072,
+                "recall_at_100": 0.7916666666666666
+              },
+              "cost": {
+                "avg_postings_touched": 166.46666666666667,
+                "avg_touched_docs": 157.11333333333334
+              },
+              "heldout": {
+                "map_at_100": 0.2568724151100961,
+                "mrr_at_20": 0.25646703037053914,
+                "ndcg_at_10": 0.27900242856774754,
+                "recall_at_100": 0.46111111111111114
+              },
+              "train": {
+                "map_at_100": 0.8521281846071762,
+                "mrr_at_20": 0.8541123115913032,
+                "ndcg_at_10": 0.8704324614665471,
+                "recall_at_100": 0.9333333333333333
+              }
+            },
+            "unified_scale_0.5": {
+              "all": {
+                "map_at_100": 0.7407236893613692,
+                "mrr_at_20": 0.7477601611351612,
+                "ndcg_at_10": 0.7655400433813063,
+                "recall_at_100": 0.928888888888889
+              },
+              "cost": {
+                "avg_touched_docs": 4770.8133333333335
+              },
+              "heldout": {
+                "map_at_100": 0.5759926323868713,
+                "mrr_at_20": 0.5885185185185186,
+                "ndcg_at_10": 0.6091290942692262,
+                "recall_at_100": 0.8351851851851853
+              },
+              "train": {
+                "map_at_100": 0.8113227137790111,
+                "mrr_at_20": 0.8160065793994365,
+                "ndcg_at_10": 0.8325733072864836,
+                "recall_at_100": 0.969047619047619
+              }
+            },
+            "unified_scale_1": {
+              "all": {
+                "map_at_100": 0.7839549117000667,
+                "mrr_at_20": 0.7891920764420765,
+                "ndcg_at_10": 0.8078790348622096,
+                "recall_at_100": 0.938888888888889
+              },
+              "cost": {
+                "avg_touched_docs": 4770.8133333333335
+              },
+              "heldout": {
+                "map_at_100": 0.5462199557871392,
+                "mrr_at_20": 0.5605644972311639,
+                "ndcg_at_10": 0.5819006296287281,
+                "recall_at_100": 0.8351851851851853
+              },
+              "train": {
+                "map_at_100": 0.8858413213770358,
+                "mrr_at_20": 0.8871753246753247,
+                "ndcg_at_10": 0.9047269228194159,
+                "recall_at_100": 0.9833333333333333
+              }
+            },
+            "unified_scale_2": {
+              "all": {
+                "map_at_100": 0.7864987817729223,
+                "mrr_at_20": 0.7894145021645023,
+                "ndcg_at_10": 0.8054542807610143,
+                "recall_at_100": 0.9372222222222223
+              },
+              "cost": {
+                "avg_touched_docs": 4770.8133333333335
+              },
+              "heldout": {
+                "map_at_100": 0.4731350686322037,
+                "mrr_at_20": 0.48185305435305437,
+                "ndcg_at_10": 0.5047646363848326,
+                "recall_at_100": 0.8296296296296297
+              },
+              "train": {
+                "map_at_100": 0.9207975159760874,
+                "mrr_at_20": 0.9212265512265513,
+                "ndcg_at_10": 0.9343212712079494,
+                "recall_at_100": 0.9833333333333333
+              }
+            }
+          },
+          "train_queries": 210,
+          "training_pairs": 948
+        }
+      },
+      "datasets": [
+        "nfcorpus",
+        "scifact",
+        "fiqa"
+      ],
+      "deltas": {
+        "atom_only_minus_lexical": {
+          "map_at_100": -0.19686157303671067,
+          "mrr_at_20": -0.31572256792169406,
+          "ndcg_at_10": -0.25712391706174775,
+          "recall_at_100": -0.2530796977909056
+        },
+        "unified_0.5_minus_lexical": {
+          "map_at_100": 0.01849931437857344,
+          "mrr_at_20": 0.020032715391264944,
+          "ndcg_at_10": 0.019254207302868365,
+          "recall_at_100": 0.0171377881679321
+        }
+      },
+      "eval_datasets": [
+        "nfcorpus",
+        "scifact"
+      ],
+      "path": "/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1060-s1050-asa/m1060_reusable_atom_posting_s1050.json",
+      "rows": {
+        "atom_only": {
+          "map_at_100": 0.13361842025717477,
+          "mrr_at_20": 0.19014374149639338,
+          "ndcg_at_10": 0.17226572087496925,
+          "recall_at_100": 0.26872804102856723
+        },
+        "lexical_bm25": {
+          "map_at_100": 0.33047999329388544,
+          "mrr_at_20": 0.5058663094180874,
+          "ndcg_at_10": 0.429389637936717,
+          "recall_at_100": 0.5218077388194728
+        },
+        "unified_scale_0.5": {
+          "map_at_100": 0.3489793076724589,
+          "mrr_at_20": 0.5258990248093524,
+          "ndcg_at_10": 0.44864384523958534,
+          "recall_at_100": 0.5389455269874049
+        }
+      },
+      "status": "available"
+    }
+  },
+  "decision": {
+    "keep_as_baselines": [
+      {
+        "reason": "Clean continuity rows already beat dense on recall/MAP tradeoffs and should remain control profiles.",
+        "route": "B12 named BM25+SAE scoring profiles"
+      },
+      {
+        "evidence": {
+          "m1050_unified_0.5_delta": {
+            "map_at_100": 0.012120536101649537,
+            "mrr_at_20": 0.012812424001595712,
+            "ndcg_at_10": 0.01239098314085657,
+            "recall_at_100": 0.019348471779499388
+          }
+        },
+        "reason": "Unified scale 0.5 improves heldout lexical BM25 on the three-dataset aggregate, but atom-only is still weak.",
+        "route": "M1050 broad low-fanout atom posting"
+      }
+    ],
+    "next_route": {
+      "first_gate": "Three-dataset M1050 replay with semantic-neighborhood teacher positives and hard lexical negatives; pass only if heldout unified 0.5 beats lexical on recall and MAP without lowering NDCG/MRR macro.",
+      "id": "M825/M1100 semantic-neighborhood posting utility",
+      "objective": "Start from M1050-style low-fanout posting atoms, add a dense/B12 semantic teacher neighborhood and final admission constraints, and require heldout unified gains without atom-only collapse or fanout regression.",
+      "why": "M1030-M1050 show direct posting supervision is necessary and can control fanout; M1060 shows reuse statistics alone are insufficient; B12/M150 show the missing signal is admission/scoring utility, not generic atom mimicry."
+    },
+    "stop_routes": [
+      {
+        "evidence": {
+          "m821_clean_oracle_surfaces": 3,
+          "m824_failed_surfaces": [
+            "seed7642",
+            "seed7643"
+          ]
+        },
+        "reason": "Proposal oracle exists, but pointwise/pairwise/rich selectors fail leave-surface cleanliness.",
+        "route": "M821-M824 generated-bundle selector"
+      },
+      {
+        "evidence": {
+          "m1060_unified_0.5_delta_vs_lexical": {
+            "map_at_100": 0.01849931437857344,
+            "mrr_at_20": 0.020032715391264944,
+            "ndcg_at_10": 0.019254207302868365,
+            "recall_at_100": 0.0171377881679321
+          },
+          "m1060_vs_m1050_common": {
+            "datasets": [
+              "nfcorpus",
+              "scifact"
+            ],
+            "deltas": {
+              "nfcorpus": {
+                "map_at_100": 0.008024226891610559,
+                "mrr_at_20": 0.01044632629684178,
+                "ndcg_at_10": 0.012435299296902735,
+                "recall_at_100": 0.0027269680666805463
+              },
+              "scifact": {
+                "map_at_100": -0.01784194312993359,
+                "mrr_at_20": -0.012544492544492525,
+                "ndcg_at_10": -0.014820965818983955,
+                "recall_at_100": -0.019999999999999907
+              }
+            },
+            "row_name": "unified_scale_0.5"
+          }
+        },
+        "reason": "M1060 reuse band is not robust; it broadens atoms without teaching retrieval-useful semantic postings.",
+        "route": "blind df/reuse-band atom tuning"
+      }
+    ]
+  },
+  "frontier_rows": {
+    "b12_checkpoint_bm25_sae": {
+      "map_at_100": 0.1526,
+      "mrr_at_20": 0.3017,
+      "ndcg_at_10": 0.2225,
+      "recall_at_100": 0.3344,
+      "source": "ii42-m160-b12-named-scoring-profile-report.md"
+    },
+    "b12_residual": {
+      "map_at_100": 0.1586,
+      "mrr_at_20": 0.2945,
+      "ndcg_at_10": 0.2278,
+      "recall_at_100": 0.3322,
+      "source": "ii42-m160-b12-named-scoring-profile-report.md"
+    },
+    "dense_continuity": {
+      "map_at_100": 0.1504,
+      "mrr_at_20": 0.2992,
+      "ndcg_at_10": 0.2251,
+      "recall_at_100": 0.3132,
+      "source": "ii42-m1000-runtime-milestone-and-recall-mainline-status.md"
+    },
+    "m150_a1_c6_historical_frontier": {
+      "map_at_100": 0.2008,
+      "mrr_at_20": 0.4271,
+      "ndcg_at_10": 0.301,
+      "recall_at_100": 0.3841,
+      "source": "ii42-m130-m170-recall-comparison-report.md"
+    }
+  },
+  "generated_bundle": {
+    "m821_proposal_oracle": {
+      "decision": "M821 found a clean useful expanded oracle ceiling in mixed_direction_old_plus_expanded. The proposal pool can be widened before training a new selector.",
+      "mode": "mixed_direction_old_plus_expanded",
+      "oracle_clean_surfaces": 3,
+      "status": "available",
+      "surface_count": 3,
+      "surfaces": {
+        "original": {
+          "baseline_gate": true,
+          "baseline_utility": 7.55401168155978e-05,
+          "oracle_gate": true,
+          "oracle_minus_baseline": 1.544864602853746e-06,
+          "oracle_utility": 7.708498141845155e-05
+        },
+        "seed7642": {
+          "baseline_gate": true,
+          "baseline_utility": 1.1589215968332844e-05,
+          "oracle_gate": true,
+          "oracle_minus_baseline": 0.00026809244018766165,
+          "oracle_utility": 0.0002796816561559945
+        },
+        "seed7643": {
+          "baseline_gate": false,
+          "baseline_utility": 6.91815659698003e-06,
+          "oracle_gate": true,
+          "oracle_minus_baseline": 5.196132409707177e-05,
+          "oracle_utility": 5.88794806940518e-05
+        }
+      }
+    },
+    "m824_logistic_rich_pairwise_selector": {
+      "clean_surface_count": 2,
+      "decision": "M824 still leaves a clean oracle gap. Rich M798-style features were not enough for this small leave-surface selector.",
+      "failed_surfaces": [
+        "seed7642"
+      ],
+      "oracle_minus_policy_utility": {
+        "original": 1.544864602853746e-06,
+        "seed7642": 0.0002829279258442785,
+        "seed7643": 4.7615480238683006e-06
+      },
+      "status": "available",
+      "surface_count": 3
+    },
+    "m824_rich_pairwise_selector": {
+      "clean_surface_count": 1,
+      "decision": "M824 still leaves a clean oracle gap. Rich M798-style features were not enough for this small leave-surface selector.",
+      "failed_surfaces": [
+        "seed7642",
+        "seed7643"
+      ],
+      "oracle_minus_policy_utility": {
+        "original": 1.544864602853746e-06,
+        "seed7642": 0.0002906613969750893,
+        "seed7643": 1.0890829469034635e-05
+      },
+      "status": "available",
+      "surface_count": 3
+    }
+  },
+  "schema": "m825_route_scorecard_v1"
+}

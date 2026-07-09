@@ -1,0 +1,2597 @@
+{
+  "config": {
+    "score_names": [
+      "score_mean_margin",
+      "margin_bundle",
+      "conservative_margin"
+    ],
+    "surfaces": [
+      {
+        "name": "original",
+        "raw": "original,runs/m754_global_proposal_context_top16_v1/scale_rows.jsonl,runs/m754_global_proposal_context_top16_v1/m754_global_proposal_context_top16/m754_global_proposal_context_top16_query_rows.jsonl"
+      },
+      {
+        "name": "seed7642",
+        "raw": "seed7642,runs/m766_global_proposal_context_top16_seed7642_v1/scale_rows.jsonl,runs/m766_global_proposal_context_top16_seed7642_v1/m766_global_proposal_context_top16_seed7642/m766_global_proposal_context_top16_seed7642_query_rows.jsonl"
+      },
+      {
+        "name": "seed7643",
+        "raw": "seed7643,runs/m767_global_proposal_context_top16_seed7643_v1/scale_rows.jsonl,runs/m767_global_proposal_context_top16_seed7643_v1/m767_global_proposal_context_top16_seed7643/m767_global_proposal_context_top16_seed7643_query_rows.jsonl"
+      }
+    ]
+  },
+  "decision": "M795 found a clean strict-positive oracle in the generated bundle pool. This route deserves a selector redesign.",
+  "schema": "m795_context_bundle_failure_audit_v1",
+  "scores": [
+    {
+      "score_name": "score_mean_margin",
+      "surfaces": [
+        {
+          "bundle_count": 1089,
+          "name": "original",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 168,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.484273488338577e-05,
+                    "dense_overlap_at_100": -0.0009737827715355918,
+                    "map_at_100": 0.0003088986225114887,
+                    "mrr_at_20": 0.00012484394506862007,
+                    "ndcg_at_10": 0.00015774400873425076,
+                    "recall_at_100": 0.0016931797830674888
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700733272583357,
+                    "dense_overlap_at_100": 0.9990262172284644,
+                    "map_at_100": 0.6755741506702033,
+                    "mrr_at_20": 0.8301114575177956,
+                    "ndcg_at_10": 0.7500178486064367,
+                    "query_count": 267,
+                    "recall_at_100": 0.8602456416080378
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0005240327877011564
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 185,
+                  "applied_queries": 197,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.484273488338577e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002296544135190759,
+                    "mrr_at_20": 0.00012484394506862007,
+                    "ndcg_at_10": 6.123526162693516e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700733272583357,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6754949064612109,
+                    "mrr_at_20": 0.8301114575177956,
+                    "ndcg_at_10": 0.7499213398593294,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [
+                    "msmarco",
+                    "scidocs"
+                  ],
+                  "utility": 0.00034827983160142797
+                },
+                "strict_positive": {
+                  "accepted_hits": 36,
+                  "applied_queries": 36,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 4.98421058247045e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002452889536610492,
+                    "mrr_at_20": 0.00012484394506862007,
+                    "ndcg_at_10": 0.00015774400873425076,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.970058326629277,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6755105410013529,
+                    "mrr_at_20": 0.8301114575177956,
+                    "ndcg_at_10": 0.7500178486064367,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.00045292280432137624
+                },
+                "utility_positive": {
+                  "accepted_hits": 31,
+                  "applied_queries": 38,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.919775622293844e-05,
+                    "dense_overlap_at_100": -0.00022471910112364935,
+                    "map_at_100": 0.00032440130964106473,
+                    "mrr_at_20": 0.00012484394506862007,
+                    "ndcg_at_10": 0.00015774400873425076,
+                    "recall_at_100": 0.0016931797830674888
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700776822796753,
+                    "dense_overlap_at_100": 0.9997752808988764,
+                    "map_at_100": 0.6755896533573329,
+                    "mrr_at_20": 0.8301114575177956,
+                    "ndcg_at_10": 0.7500178486064367,
+                    "query_count": 267,
+                    "recall_at_100": 0.8602456416080378
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0005417129855005087
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 574,
+                "dense_spend_rows": 74,
+                "query_count": 205,
+                "strict_positive_rows": 52,
+                "utility_positive_rows": 64,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 8.295027689679902e-05,
+                  "p99": 0.005113708930467664
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 152,
+                  "applied_queries": 199,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": -0.0007124721055621341,
+                    "dense_overlap_at_100": -0.0010701107011068522,
+                    "map_at_100": 0.00020353588934529654,
+                    "mrr_at_20": -0.00020060914894859394,
+                    "ndcg_at_10": 0.000999295419938706,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9687434375446414,
+                    "dense_overlap_at_100": 0.9989298892988931,
+                    "map_at_100": 0.719704710450953,
+                    "mrr_at_20": 0.8807034498916418,
+                    "ndcg_at_10": 0.8052719359429249,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "cqadupstack",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0008064734267132167
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 168,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 1.855977942599729e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00018319983089654102,
+                    "mrr_at_20": -0.00020060914894859394,
+                    "ndcg_at_10": 0.000999295419938706,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694744694296296,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7196843743925042,
+                    "mrr_at_20": 0.8807034498916418,
+                    "ndcg_at_10": 0.8052719359429249,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [
+                    "hotpotqa",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0011516533107585269
+                },
+                "strict_positive": {
+                  "accepted_hits": 36,
+                  "applied_queries": 36,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.2952112812734136e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003508693810317931,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013758679557365205,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694888617630163,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7198520439426395,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056485084787227,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0017645921783911223
+                },
+                "utility_positive": {
+                  "accepted_hits": 35,
+                  "applied_queries": 41,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 4.072061155036e-05,
+                    "dense_overlap_at_100": -0.00018450184501828115,
+                    "map_at_100": 0.0003701440729799721,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013758679557365205,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694966302617539,
+                    "dense_overlap_at_100": 0.9998154981549817,
+                    "map_at_100": 0.7198713186345876,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056485084787227,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "msmarco",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0017877511197081143
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 515,
+                "dense_spend_rows": 73,
+                "query_count": 199,
+                "strict_positive_rows": 64,
+                "utility_positive_rows": 75,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.0004930814728163932,
+                  "p99": 0.03774080951342611
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1109,
+          "name": "seed7642",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 157,
+                  "applied_queries": 201,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.0001140585016570217,
+                    "dense_overlap_at_100": -0.0011235955056180247,
+                    "map_at_100": 0.00020256447971955804,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00010533412817959054,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660333137268617,
+                    "dense_overlap_at_100": 0.998876404494382,
+                    "map_at_100": 0.7083134847777214,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872672880271518,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0003887076577883786
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 173,
+                  "applied_queries": 191,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.0001140585016570217,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.000183646055620712,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 9.590651230073632e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660333137268617,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7082945663536225,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.787257860411273,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [
+                    "trec-covid"
+                  ],
+                  "utility": 0.00036036161781067834
+                },
+                "strict_positive": {
+                  "accepted_hits": 32,
+                  "applied_queries": 32,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00011731120986180343,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00020082806826327015,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00011026565487526341,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660365664350665,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7083117483662651,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872722195538475,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.00039352912713015443
+                },
+                "utility_positive": {
+                  "accepted_hits": 31,
+                  "applied_queries": 36,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00012947133438145908,
+                    "dense_overlap_at_100": -0.00014981273408221085,
+                    "map_at_100": 0.00021643113606228948,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00010533412817959054,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660487265595862,
+                    "dense_overlap_at_100": 0.9998501872659178,
+                    "map_at_100": 0.7083273514340641,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872672880271518,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "msmarco",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0004102807304933287
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 531,
+                "dense_spend_rows": 94,
+                "query_count": 201,
+                "strict_positive_rows": 51,
+                "utility_positive_rows": 65,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.0002046848915967514,
+                  "p99": 0.006942438493018465
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 162,
+                  "applied_queries": 202,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 9.480264977934638e-05,
+                    "dense_overlap_at_100": -0.0011070110701107971,
+                    "map_at_100": 0.00030281220120387253,
+                    "mrr_at_20": -0.00016693024073088925,
+                    "ndcg_at_10": 0.0005810399404997391,
+                    "recall_at_100": 0.0010086922428917955
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971722178825023,
+                    "dense_overlap_at_100": 0.9988929889298892,
+                    "map_at_100": 0.6974838669762846,
+                    "mrr_at_20": 0.8599908456642489,
+                    "ndcg_at_10": 0.7789770775691495,
+                    "query_count": 271,
+                    "recall_at_100": 0.8755523202503849
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0008978674184471069
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 176,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.782715469368707e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002049574894925632,
+                    "mrr_at_20": -0.00016693024073088925,
+                    "ndcg_at_10": 0.0005810399404997391,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717152033299373,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6973860122645733,
+                    "mrr_at_20": 0.8599908456642489,
+                    "ndcg_at_10": 0.7789770775691495,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.000796524959192968
+                },
+                "strict_positive": {
+                  "accepted_hits": 45,
+                  "applied_queries": 45,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.703415104172052e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00034911679083193814,
+                    "mrr_at_20": 0.00014057283429980139,
+                    "ndcg_at_10": 0.0007135609573359902,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717144103262854,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6975301715659127,
+                    "mrr_at_20": 0.8602983487392796,
+                    "ndcg_at_10": 0.7791095985859857,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.001134309390548749
+                },
+                "utility_positive": {
+                  "accepted_hits": 41,
+                  "applied_queries": 50,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 9.480264977934638e-05,
+                    "dense_overlap_at_100": -0.0002952029520294497,
+                    "map_at_100": 0.0004461803531045083,
+                    "mrr_at_20": 0.00014057283429980139,
+                    "ndcg_at_10": 0.0007135609573359902,
+                    "recall_at_100": 0.0010086922428917955
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971722178825023,
+                    "dense_overlap_at_100": 0.9997047970479706,
+                    "map_at_100": 0.6976272351281853,
+                    "mrr_at_20": 0.8602983487392796,
+                    "ndcg_at_10": 0.7791095985859857,
+                    "query_count": 271,
+                    "recall_at_100": 0.8755523202503849
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.001235257202190132
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 578,
+                "dense_spend_rows": 65,
+                "query_count": 202,
+                "strict_positive_rows": 72,
+                "utility_positive_rows": 88,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.000656837858485761,
+                  "p99": 0.013574353914953843
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1122,
+          "name": "seed7643",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 170,
+                  "applied_queries": 206,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.3651693460812204e-05,
+                    "dense_overlap_at_100": -0.0008614232209738226,
+                    "map_at_100": 0.0007624743722948191,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0009586231496342412
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718997929004319,
+                    "dense_overlap_at_100": 0.9991385767790262,
+                    "map_at_100": 0.6811925570651608,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8627804380213343
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0015085809759208702
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 183,
+                  "applied_queries": 198,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.3651693460812204e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0006964923022572123,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718997929004319,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811265749951232,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0014425989058832634
+                },
+                "strict_positive": {
+                  "accepted_hits": 40,
+                  "applied_queries": 40,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.217846057601559e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0007248492570989251,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718983196675471,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811549319499649,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.001470219244282578
+                },
+                "utility_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 46,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.925845746088896e-05,
+                    "dense_overlap_at_100": -0.00026217228464420206,
+                    "map_at_100": 0.0007886741077944848,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0009586231496342412
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971905399664432,
+                    "dense_overlap_at_100": 0.9997378277153558,
+                    "map_at_100": 0.6812187568006605,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8627804380213343
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0015375840934205743
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 557,
+                "dense_spend_rows": 69,
+                "query_count": 206,
+                "strict_positive_rows": 63,
+                "utility_positive_rows": 80,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00037912598688212876,
+                  "p99": 0.021183630164250355
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 157,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021668990149958933,
+                    "dense_overlap_at_100": -0.0011070110701107971,
+                    "map_at_100": 0.0002590141259762868,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 4.944397324424532e-05,
+                    "recall_at_100": 0.0007456789744613168
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615853828040495,
+                    "dense_overlap_at_100": 0.9988929889298892,
+                    "map_at_100": 0.7168150821306442,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8023526271801699,
+                    "query_count": 271,
+                    "recall_at_100": 0.869643309665806
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00042998175318594847
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 173,
+                  "applied_queries": 195,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021668990149958933,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00021983109464185357,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": -4.564029051101759e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615853828040495,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7167758990993097,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8022575429164146,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0002957144580962523
+                },
+                "strict_positive": {
+                  "accepted_hits": 37,
+                  "applied_queries": 37,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00020109601211282246,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003260292750940641,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.0003475389916293148,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615697889146627,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7168820972797619,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026507221985549,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0007872949759954118
+                },
+                "utility_positive": {
+                  "accepted_hits": 34,
+                  "applied_queries": 39,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00020998766729452,
+                    "dense_overlap_at_100": -0.00014760147601466933,
+                    "map_at_100": 0.00035960610522778325,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.0003475389916293148,
+                    "recall_at_100": 0.0007456789744613168
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615786805698444,
+                    "dense_overlap_at_100": 0.9998523985239853,
+                    "map_at_100": 0.7169156741098957,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026507221985549,
+                    "query_count": 271,
+                    "recall_at_100": 0.869643309665806
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0008253176337199797
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 565,
+                "dense_spend_rows": 74,
+                "query_count": 205,
+                "strict_positive_rows": 67,
+                "utility_positive_rows": 78,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.0004134366925064581,
+                  "p99": 0.012460513658905997
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "score_name": "margin_bundle",
+      "surfaces": [
+        {
+          "bundle_count": 1112,
+          "name": "original",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 176,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.387495236337415e-05,
+                    "dense_overlap_at_100": -0.0006367041198500623,
+                    "map_at_100": 0.00031206680452877666,
+                    "mrr_at_20": 0.0002808988764044784,
+                    "ndcg_at_10": 0.0002173132414698964,
+                    "recall_at_100": 0.0007490636704119424
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700723594758157,
+                    "dense_overlap_at_100": 0.9993632958801499,
+                    "map_at_100": 0.6755773188522206,
+                    "mrr_at_20": 0.8302675124491314,
+                    "ndcg_at_10": 0.7500774178391724,
+                    "query_count": 267,
+                    "recall_at_100": 0.8593015254953823
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0006174972974612558
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 186,
+                  "applied_queries": 200,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.387495236337415e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00027684214415313324,
+                    "mrr_at_20": 0.0002808988764044784,
+                    "ndcg_at_10": 0.00012080449436258078,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700723594758157,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.675542094191845,
+                    "mrr_at_20": 0.8302675124491314,
+                    "ndcg_at_10": 0.749980909092065,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "msmarco"
+                  ],
+                  "utility": 0.0004857638899782968
+                },
+                "strict_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 38,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.4678873630067386e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00030544549509625707,
+                    "mrr_at_20": 0.0002808988764044784,
+                    "ndcg_at_10": 0.0002173132414698964,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700431633970824,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6755706975427881,
+                    "mrr_at_20": 0.8302675124491314,
+                    "ndcg_at_10": 0.7500774178391724,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0005962779486620828
+                },
+                "utility_positive": {
+                  "accepted_hits": 34,
+                  "applied_queries": 41,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.387495236337415e-05,
+                    "dense_overlap_at_100": -0.0001872659176028746,
+                    "map_at_100": 0.00033250442565435634,
+                    "mrr_at_20": 0.0002808988764044784,
+                    "ndcg_at_10": 0.0002173132414698964,
+                    "recall_at_100": 0.0007490636704119424
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700723594758157,
+                    "dense_overlap_at_100": 0.9998127340823971,
+                    "map_at_100": 0.6755977564733462,
+                    "mrr_at_20": 0.8302675124491314,
+                    "ndcg_at_10": 0.7500774178391724,
+                    "query_count": 267,
+                    "recall_at_100": 0.8593015254953823
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fiqa",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0006379349185868354
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 584,
+                "dense_spend_rows": 60,
+                "query_count": 205,
+                "strict_positive_rows": 65,
+                "utility_positive_rows": 75,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00018708239243063243,
+                  "p99": 0.0088144852565217
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 161,
+                  "applied_queries": 199,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": -0.0007137628249297423,
+                    "dense_overlap_at_100": -0.0008118081180812364,
+                    "map_at_100": 0.00029380268723422365,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0010821343258865523,
+                    "recall_at_100": 2.9147210902635834e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9687421468252738,
+                    "dense_overlap_at_100": 0.9991881918819188,
+                    "map_at_100": 0.7197949772488419,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8053547748488727,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799454197220786
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0010404343858723465
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 173,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.1329834053562813e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002850243038743372,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0010821343258865523,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694772394842571,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.719786198865482,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8053547748488727,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [
+                    "hotpotqa",
+                    "nfcorpus"
+                  ],
+                  "utility": 0.0013992023320041126
+                },
+                "strict_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 38,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.1329834053562813e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003711202239339295,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013557491253813891,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694772394842571,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7198722947855416,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056283896483676,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0017589130515585417
+                },
+                "utility_positive": {
+                  "accepted_hits": 37,
+                  "applied_queries": 41,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.424455514393742e-05,
+                    "dense_overlap_at_100": -0.00014760147601466933,
+                    "map_at_100": 0.00037831931333220936,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013557491253813891,
+                    "recall_at_100": 2.9147210902635834e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694801542053475,
+                    "dense_overlap_at_100": 0.9998523985239853,
+                    "map_at_100": 0.7198794938749399,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056283896483676,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799454197220786
+                  },
+                  "negative_tasks": [
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0017675695015020088
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 528,
+                "dense_spend_rows": 70,
+                "query_count": 199,
+                "strict_positive_rows": 62,
+                "utility_positive_rows": 70,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.0003381500529599069,
+                  "p99": 0.03443930169226736
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1109,
+          "name": "seed7642",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 167,
+                  "applied_queries": 201,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00012651294705767757,
+                    "dense_overlap_at_100": -0.0007865168539327172,
+                    "map_at_100": 0.00017778770907994623,
+                    "mrr_at_20": 0.00018577968016175728,
+                    "ndcg_at_10": 0.00011949329018345889,
+                    "recall_at_100": 2.9583873237815084e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660457681722624,
+                    "dense_overlap_at_100": 0.9992134831460673,
+                    "map_at_100": 0.7082887080070818,
+                    "mrr_at_20": 0.866669441283314,
+                    "ndcg_at_10": 0.7872814471891557,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759943748379017
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fever",
+                    "hotpotqa",
+                    "msmarco",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00039769340882459534
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 179,
+                  "applied_queries": 193,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00012355455973378504,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00017420989471128578,
+                    "mrr_at_20": 0.00018577968016175728,
+                    "ndcg_at_10": 0.00011949329018345889,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660428097849385,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7082851301927131,
+                    "mrr_at_20": 0.866669441283314,
+                    "ndcg_at_10": 0.7872814471891557,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [
+                    "msmarco",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00039263640079398863
+                },
+                "strict_positive": {
+                  "accepted_hits": 36,
+                  "applied_queries": 36,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.0001113944352141294,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00018467542681388505,
+                    "mrr_at_20": 0.00018577968016175728,
+                    "ndcg_at_10": 0.0001307098941315532,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660306496604188,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7082955957248157,
+                    "mrr_at_20": 0.866669441283314,
+                    "ndcg_at_10": 0.7872926637931038,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0004082384745848544
+                },
+                "utility_positive": {
+                  "accepted_hits": 35,
+                  "applied_queries": 38,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00012651294705767757,
+                    "dense_overlap_at_100": -7.490636704110543e-05,
+                    "map_at_100": 0.00018717519654631865,
+                    "mrr_at_20": 0.00018577968016175728,
+                    "ndcg_at_10": 0.00012577836743588033,
+                    "recall_at_100": 2.9583873237815084e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660457681722624,
+                    "dense_overlap_at_100": 0.9999250936329589,
+                    "map_at_100": 0.7082980954945481,
+                    "mrr_at_20": 0.866669441283314,
+                    "ndcg_at_10": 0.7872877322664081,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759943748379017
+                  },
+                  "negative_tasks": [
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0004133659735433892
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 552,
+                "dense_spend_rows": 79,
+                "query_count": 201,
+                "strict_positive_rows": 59,
+                "utility_positive_rows": 68,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00014540563230997706,
+                  "p99": 0.00933089668615983
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 173,
+                  "applied_queries": 202,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 7.460455744834338e-05,
+                    "dense_overlap_at_100": -0.0007011070110700679,
+                    "map_at_100": 0.0003060238338417065,
+                    "mrr_at_20": 0.00012300123001229846,
+                    "ndcg_at_10": 0.0006509896241108093,
+                    "recall_at_100": 7.85114234120865e-05
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971701980732692,
+                    "dense_overlap_at_100": 0.9992988929889299,
+                    "map_at_100": 0.6974870786089225,
+                    "mrr_at_20": 0.8602807771349921,
+                    "ndcg_at_10": 0.7790470272527605,
+                    "query_count": 271,
+                    "recall_at_100": 0.8746221394309052
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0010189159826791473
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 179,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 7.460455744834338e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002555283767962102,
+                    "mrr_at_20": 0.00012300123001229846,
+                    "ndcg_at_10": 0.0006509896241108093,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971701980732692,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.697436583151877,
+                    "mrr_at_20": 0.8602807771349921,
+                    "ndcg_at_10": 0.7790470272527605,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa"
+                  ],
+                  "utility": 0.0009684205256336509
+                },
+                "strict_positive": {
+                  "accepted_hits": 43,
+                  "applied_queries": 43,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.796780043327733e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003259063778581206,
+                    "mrr_at_20": 0.00012300123001229846,
+                    "ndcg_at_10": 0.0006836490589364752,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9716953439756769,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6975069611529389,
+                    "mrr_at_20": 0.8602807771349921,
+                    "ndcg_at_10": 0.7790796866875862,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0010681395830136942
+                },
+                "utility_positive": {
+                  "accepted_hits": 41,
+                  "applied_queries": 47,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 7.460455744834338e-05,
+                    "dense_overlap_at_100": -0.00022140221402211502,
+                    "map_at_100": 0.0003751185697895565,
+                    "mrr_at_20": 0.00012300123001229846,
+                    "ndcg_at_10": 0.0006836490589364752,
+                    "recall_at_100": 7.85114234120865e-05
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.971701980732692,
+                    "dense_overlap_at_100": 0.9997785977859779,
+                    "map_at_100": 0.6975561733448703,
+                    "mrr_at_20": 0.8602807771349921,
+                    "ndcg_at_10": 0.7790796866875862,
+                    "query_count": 271,
+                    "recall_at_100": 0.8746221394309052
+                  },
+                  "negative_tasks": [
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0011206701534526632
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 557,
+                "dense_spend_rows": 55,
+                "query_count": 202,
+                "strict_positive_rows": 69,
+                "utility_positive_rows": 79,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00034875306700608014,
+                  "p99": 0.01218676212730718
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1141,
+          "name": "seed7643",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 177,
+                  "applied_queries": 206,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.657169657593883e-05,
+                    "dense_overlap_at_100": -0.000674157303370615,
+                    "map_at_100": 0.0007166136471566942,
+                    "mrr_at_20": 0.0003834492598536743,
+                    "ndcg_at_10": 0.0007294433011102441,
+                    "recall_at_100": 2.2293561619313174e-05
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718927129035471,
+                    "dense_overlap_at_100": 0.9993258426966294,
+                    "map_at_100": 0.6811466963400227,
+                    "mrr_at_20": 0.8486452922715836,
+                    "ndcg_at_10": 0.7618862410514561,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618441084333194
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0015360326485256426
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 186,
+                  "applied_queries": 198,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.657169657593883e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0006927626632651229,
+                    "mrr_at_20": 0.0003834492598536743,
+                    "ndcg_at_10": 0.0007294433011102441,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718927129035471,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811228453561311,
+                    "mrr_at_20": 0.8486452922715836,
+                    "ndcg_at_10": 0.7618862410514561,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0015121816646340713
+                },
+                "strict_positive": {
+                  "accepted_hits": 40,
+                  "applied_queries": 40,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.217846057601559e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0007199209668361517,
+                    "mrr_at_20": 0.0003834492598536743,
+                    "ndcg_at_10": 0.0006754797042478611,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718983196675471,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811500036597021,
+                    "mrr_at_20": 0.8486452922715836,
+                    "ndcg_at_10": 0.7618322774545937,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0014881797533427554
+                },
+                "utility_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 45,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.217846057601559e-05,
+                    "dense_overlap_at_100": -0.00022471910112364935,
+                    "map_at_100": 0.0007421279468575737,
+                    "mrr_at_20": 0.0003834492598536743,
+                    "ndcg_at_10": 0.0007294433011102441,
+                    "recall_at_100": 2.2293561619313174e-05
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718983196675471,
+                    "dense_overlap_at_100": 0.9997752808988764,
+                    "map_at_100": 0.6811722106397236,
+                    "mrr_at_20": 0.8486452922715836,
+                    "ndcg_at_10": 0.7618862410514561,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618441084333194
+                  },
+                  "negative_tasks": [
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0015643503302265604
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 561,
+                "dense_spend_rows": 59,
+                "query_count": 206,
+                "strict_positive_rows": 64,
+                "utility_positive_rows": 80,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00033700187275209625,
+                  "p99": 0.02401752796917056
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 163,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021089706492116722,
+                    "dense_overlap_at_100": -0.0008118081180812364,
+                    "map_at_100": 0.00021913246745841608,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 3.4469400212566725e-05,
+                    "recall_at_100": 0.0007380073800739018
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615795899674711,
+                    "dense_overlap_at_100": 0.9991881918819188,
+                    "map_at_100": 0.7167752004721263,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8023376526071382,
+                    "query_count": 271,
+                    "recall_at_100": 0.8696356380714186
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0003722291033471881
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 172,
+                  "applied_queries": 196,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021089706492116722,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00018178181597050536,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": -6.061486354247414e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615795899674711,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7167378498206384,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8022425683433831,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00023979418810423647
+                },
+                "strict_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 38,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00018036375488539313,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00029179092343423196,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.0003325644185977472,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615490566574353,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7168478589281021,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026357476255234,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0007277159226902974
+                },
+                "utility_positive": {
+                  "accepted_hits": 34,
+                  "applied_queries": 40,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.0002041948307160979,
+                    "dense_overlap_at_100": -0.00014760147601466933,
+                    "map_at_100": 0.00031756844639008186,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.0003325644185977472,
+                    "recall_at_100": 0.0007380073800739018
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.961572887733266,
+                    "dense_overlap_at_100": 0.9998523985239853,
+                    "map_at_100": 0.716873636451058,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026357476255234,
+                    "query_count": 271,
+                    "recall_at_100": 0.8696356380714186
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0007654089835614997
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 580,
+                "dense_spend_rows": 69,
+                "query_count": 205,
+                "strict_positive_rows": 66,
+                "utility_positive_rows": 77,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00033797090400861123,
+                  "p99": 0.00993714267207152
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "score_name": "conservative_margin",
+      "surfaces": [
+        {
+          "bundle_count": 1087,
+          "name": "original",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 170,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 7.355277756249112e-05,
+                    "dense_overlap_at_100": -0.0009737827715355918,
+                    "map_at_100": 0.00036090854108350445,
+                    "mrr_at_20": 0.00021401819154631685,
+                    "ndcg_at_10": 0.0001911878146521051,
+                    "recall_at_100": 0.0016931797830674888
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700820373010148,
+                    "dense_overlap_at_100": 0.9990262172284644,
+                    "map_at_100": 0.6756261605887753,
+                    "mrr_at_20": 0.8302006317642733,
+                    "ndcg_at_10": 0.7500512924123546,
+                    "query_count": 267,
+                    "recall_at_100": 0.8602456416080378
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0006316763828261185
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 188,
+                  "applied_queries": 199,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 6.484273488338577e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00028166433209098063,
+                    "mrr_at_20": 0.00021401819154631685,
+                    "ndcg_at_10": 9.467906754490052e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700733272583357,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6755469163797828,
+                    "mrr_at_20": 0.8302006317642733,
+                    "ndcg_at_10": 0.7499547836652474,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [
+                    "msmarco"
+                  ],
+                  "utility": 0.0004515684053868374
+                },
+                "strict_positive": {
+                  "accepted_hits": 37,
+                  "applied_queries": 37,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 4.98421058247045e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00029155892073562395,
+                    "mrr_at_20": 0.00021401819154631685,
+                    "ndcg_at_10": 0.0001911878146521051,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.970058326629277,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6755568109684275,
+                    "mrr_at_20": 0.8302006317642733,
+                    "ndcg_at_10": 0.7500512924123546,
+                    "query_count": 267,
+                    "recall_at_100": 0.8585524618249704
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0005504714266093447
+                },
+                "utility_positive": {
+                  "accepted_hits": 32,
+                  "applied_queries": 40,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 7.355277756249112e-05,
+                    "dense_overlap_at_100": -0.00026217228464420206,
+                    "map_at_100": 0.0003706712767156395,
+                    "mrr_at_20": 0.00021401819154631685,
+                    "ndcg_at_10": 0.0001911878146521051,
+                    "recall_at_100": 0.0016931797830674888
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9700820373010148,
+                    "dense_overlap_at_100": 0.9997378277153558,
+                    "map_at_100": 0.6756359233244075,
+                    "mrr_at_20": 0.8302006317642733,
+                    "ndcg_at_10": 0.7500512924123546,
+                    "query_count": 267,
+                    "recall_at_100": 0.8602456416080378
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0006414391184582536
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 587,
+                "dense_spend_rows": 75,
+                "query_count": 205,
+                "strict_positive_rows": 60,
+                "utility_positive_rows": 73,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.0001934783606074462,
+                  "p99": 0.006691637331667074
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 156,
+                  "applied_queries": 199,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": -0.0007231553253901346,
+                    "dense_overlap_at_100": -0.0009594095940959058,
+                    "map_at_100": 0.00022380402142796463,
+                    "mrr_at_20": -0.00020060914894859394,
+                    "ndcg_at_10": 0.0009910403616966157,
+                    "recall_at_100": 2.9147210902635834e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9687327543248134,
+                    "dense_overlap_at_100": 0.9990405904059041,
+                    "map_at_100": 0.7197249785830356,
+                    "mrr_at_20": 0.8807034498916418,
+                    "ndcg_at_10": 0.8052636808846828,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799454197220786
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0008131448906397941
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 170,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 4.961838507622218e-06,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0002103006636344773,
+                    "mrr_at_20": -0.00020060914894859394,
+                    "ndcg_at_10": 0.0009910403616966157,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694608714887112,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7197114752252421,
+                    "mrr_at_20": 0.8807034498916418,
+                    "ndcg_at_10": 0.8052636808846828,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [
+                    "hotpotqa",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0011637001147951852
+                },
+                "strict_positive": {
+                  "accepted_hits": 37,
+                  "applied_queries": 37,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.7122670631984924e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003754958503366934,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013676128974945412,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694830323208355,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7198766704119444,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056402534204807,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799425050009884
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0017780488683636687
+                },
+                "utility_positive": {
+                  "accepted_hits": 36,
+                  "applied_queries": 41,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 3.003739172235953e-05,
+                    "dense_overlap_at_100": -0.00018450184501828115,
+                    "map_at_100": 0.0003902247317659757,
+                    "mrr_at_20": 0.00010689392608220771,
+                    "ndcg_at_10": 0.0013676128974945412,
+                    "recall_at_100": 2.9147210902635834e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9694859470419259,
+                    "dense_overlap_at_100": 0.9998154981549817,
+                    "map_at_100": 0.7198913992933736,
+                    "mrr_at_20": 0.8810109529666726,
+                    "ndcg_at_10": 0.8056402534204807,
+                    "query_count": 271,
+                    "recall_at_100": 0.8799454197220786
+                  },
+                  "negative_tasks": [
+                    "msmarco",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0017942351103381383
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 500,
+                "dense_spend_rows": 69,
+                "query_count": 199,
+                "strict_positive_rows": 61,
+                "utility_positive_rows": 70,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00037736092064778796,
+                  "p99": 0.03536411363257227
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1111,
+          "name": "seed7642",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 158,
+                  "applied_queries": 201,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 9.320846615457068e-05,
+                    "dense_overlap_at_100": -0.0010486891385766972,
+                    "map_at_100": 0.00021150289358473628,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00010533412817959054,
+                    "recall_at_100": 2.9583873237815084e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660124636913593,
+                    "dense_overlap_at_100": 0.9989513108614233,
+                    "map_at_100": 0.7083224231915866,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872672880271518,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759943748379017
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0003872210539023313
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 175,
+                  "applied_queries": 193,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 9.025007883056713e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00019951953269781164,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 9.590651230073632e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660095053040353,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7083104398306996,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.787257860411273,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [
+                    "trec-covid"
+                  ],
+                  "utility": 0.0003643308834745507
+                },
+                "strict_positive": {
+                  "accepted_hits": 33,
+                  "applied_queries": 33,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.753890430934774e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00021489681197917054,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00011026565487526341,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660067941295141,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.708325817109981,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872722195538475,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759914164505779
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.000392711718069827
+                },
+                "utility_positive": {
+                  "accepted_hits": 30,
+                  "applied_queries": 36,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00010862129887900807,
+                    "dense_overlap_at_100": -0.00014981273408221085,
+                    "map_at_100": 0.00022517926804199728,
+                    "mrr_at_20": 0.00011889899530359571,
+                    "ndcg_at_10": 0.00010533412817959054,
+                    "recall_at_100": 2.9583873237815084e-06
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9660278765240837,
+                    "dense_overlap_at_100": 0.9998501872659178,
+                    "map_at_100": 0.7083360995660438,
+                    "mrr_at_20": 0.8666025605984559,
+                    "ndcg_at_10": 0.7872672880271518,
+                    "query_count": 267,
+                    "recall_at_100": 0.8759943748379017
+                  },
+                  "negative_tasks": [
+                    "msmarco",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.000408603844721811
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 537,
+                "dense_spend_rows": 90,
+                "query_count": 201,
+                "strict_positive_rows": 55,
+                "utility_positive_rows": 67,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00019629043261122406,
+                  "p99": 0.007644616891243547
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 165,
+                  "applied_queries": 202,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.703415104172052e-05,
+                    "dense_overlap_at_100": -0.0010332103321032404,
+                    "map_at_100": 0.00030311063092736124,
+                    "mrr_at_20": -0.00016693024073088925,
+                    "ndcg_at_10": 0.0005779663872446106,
+                    "recall_at_100": 0.0010086922428917955
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717144103262854,
+                    "dense_overlap_at_100": 0.9989667896678968,
+                    "map_at_100": 0.6974841654060081,
+                    "mrr_at_20": 0.8599908456642489,
+                    "ndcg_at_10": 0.7789740040158943,
+                    "query_count": 271,
+                    "recall_at_100": 0.8755523202503849
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0008912080455466542
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 178,
+                  "applied_queries": 190,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.005865595606121e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00020554280991513796,
+                    "mrr_at_20": -0.00016693024073088925,
+                    "ndcg_at_10": 0.0005779663872446106,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717074348311997,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6973865975849959,
+                    "mrr_at_20": 0.8599908456642489,
+                    "ndcg_at_10": 0.7789740040158943,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0007901524769916013
+                },
+                "strict_positive": {
+                  "accepted_hits": 46,
+                  "applied_queries": 46,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.703415104172052e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003494570397103436,
+                    "mrr_at_20": 0.00014057283429980139,
+                    "ndcg_at_10": 0.0007104874040809728,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717144103262854,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6975305118147911,
+                    "mrr_at_20": 0.8602983487392796,
+                    "ndcg_at_10": 0.7791065250327307,
+                    "query_count": 271,
+                    "recall_at_100": 0.8745436280074931
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.001131576086172137
+                },
+                "utility_positive": {
+                  "accepted_hits": 42,
+                  "applied_queries": 50,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.703415104172052e-05,
+                    "dense_overlap_at_100": -0.0002952029520294497,
+                    "map_at_100": 0.000446478782827886,
+                    "mrr_at_20": 0.00014057283429980139,
+                    "ndcg_at_10": 0.0007104874040809728,
+                    "recall_at_100": 0.0010086922428917955
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9717144103262854,
+                    "dense_overlap_at_100": 0.9997047970479706,
+                    "map_at_100": 0.6976275335579086,
+                    "mrr_at_20": 0.8602983487392796,
+                    "ndcg_at_10": 0.7791065250327307,
+                    "query_count": 271,
+                    "recall_at_100": 0.8755523202503849
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0012285978292896794
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 574,
+                "dense_spend_rows": 67,
+                "query_count": 202,
+                "strict_positive_rows": 67,
+                "utility_positive_rows": 81,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00039578842210422766,
+                  "p99": 0.011994981174338901
+                }
+              }
+            }
+          }
+        },
+        {
+          "bundle_count": 1127,
+          "name": "seed7643",
+          "splits": {
+            "dev": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 170,
+                  "applied_queries": 206,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 1.57600452821427e-05,
+                    "dense_overlap_at_100": -0.0008239700374532699,
+                    "map_at_100": 0.0007689217487417688,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0009586231496342412
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718819012522533,
+                    "dense_overlap_at_100": 0.9991760299625467,
+                    "map_at_100": 0.6811990044416077,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8627804380213343
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid",
+                    "webis-touche2020"
+                  ],
+                  "utility": 0.0015060825282784851
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 183,
+                  "applied_queries": 198,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 1.57600452821427e-05,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0007032308673912135,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718819012522533,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811333135602572,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00144039164692793
+                },
+                "strict_positive": {
+                  "accepted_hits": 42,
+                  "applied_queries": 42,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 8.322929671233936e-06,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0007321295973263808,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718744641366424,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.6811622122901924,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8618218148717001
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0014655718190576428
+                },
+                "utility_positive": {
+                  "accepted_hits": 38,
+                  "applied_queries": 47,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 2.1366809282219457e-05,
+                    "dense_overlap_at_100": -0.00026217228464420206,
+                    "map_at_100": 0.0007952053031760054,
+                    "mrr_at_20": 0.00033440342429102987,
+                    "ndcg_at_10": 0.000662400072037439,
+                    "recall_at_100": 0.0009586231496342412
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9718875080162533,
+                    "dense_overlap_at_100": 0.9997378277153558,
+                    "map_at_100": 0.681225287996042,
+                    "mrr_at_20": 0.8485962464360209,
+                    "ndcg_at_10": 0.7618191978223833,
+                    "query_count": 267,
+                    "recall_at_100": 0.8627804380213343
+                  },
+                  "negative_tasks": [
+                    "climate-fever",
+                    "dbpedia-entity",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.00153516946471276
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 562,
+                "dense_spend_rows": 67,
+                "query_count": 206,
+                "strict_positive_rows": 64,
+                "utility_positive_rows": 80,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00033574580948554964,
+                  "p99": 0.020930603574525593
+                }
+              }
+            },
+            "test": {
+              "mode_results": {
+                "best_utility": {
+                  "accepted_hits": 155,
+                  "applied_queries": 205,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021668990149958933,
+                    "dense_overlap_at_100": -0.0011808118081180208,
+                    "map_at_100": 0.0002541806478275621,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 4.620481548844868e-05,
+                    "recall_at_100": 0.0007456789744613168
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615853828040495,
+                    "dense_overlap_at_100": 0.998819188191882,
+                    "map_at_100": 0.7168102486524954,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8023493880224141,
+                    "query_count": 271,
+                    "recall_at_100": 0.869643309665806
+                  },
+                  "negative_tasks": [
+                    "arguana",
+                    "climate-fever",
+                    "cqadupstack",
+                    "dbpedia-entity",
+                    "fever",
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "nq",
+                    "quora",
+                    "scidocs",
+                    "scifact",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0004219091172814271
+                },
+                "no_dense_spend_best": {
+                  "accepted_hits": 173,
+                  "applied_queries": 195,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00021668990149958933,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.00021499761649301785,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": -4.887944826670321e-05,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615853828040495,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7167710656211609,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8022543037586589,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [
+                    "fiqa",
+                    "hotpotqa",
+                    "msmarco",
+                    "nfcorpus",
+                    "trec-covid"
+                  ],
+                  "utility": 0.000287641822191731
+                },
+                "strict_positive": {
+                  "accepted_hits": 37,
+                  "applied_queries": 37,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00020109601211282246,
+                    "dense_overlap_at_100": 0.0,
+                    "map_at_100": 0.0003211957969452284,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.00034429983387362917,
+                    "recall_at_100": 0.0
+                  },
+                  "gate": true,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615697889146627,
+                    "dense_overlap_at_100": 1.0,
+                    "map_at_100": 0.7168772638016131,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026474830407992,
+                    "query_count": 271,
+                    "recall_at_100": 0.8688976306913447
+                  },
+                  "negative_tasks": [],
+                  "utility": 0.0007792223400908904
+                },
+                "utility_positive": {
+                  "accepted_hits": 34,
+                  "applied_queries": 39,
+                  "best_hits": 0,
+                  "delta": {
+                    "candidate_upper_bound": 0.00020998766729452,
+                    "dense_overlap_at_100": -0.00014760147601466933,
+                    "map_at_100": 0.0003547726270789475,
+                    "mrr_at_20": 6.589351607810823e-05,
+                    "ndcg_at_10": 0.00034429983387362917,
+                    "recall_at_100": 0.0007456789744613168
+                  },
+                  "gate": false,
+                  "metrics": {
+                    "candidate_upper_bound": 0.9615786805698444,
+                    "dense_overlap_at_100": 0.9998523985239853,
+                    "map_at_100": 0.7169108406317468,
+                    "mrr_at_20": 0.8844375489209437,
+                    "ndcg_at_10": 0.8026474830407992,
+                    "query_count": 271,
+                    "recall_at_100": 0.869643309665806
+                  },
+                  "negative_tasks": [
+                    "cqadupstack",
+                    "nfcorpus",
+                    "scidocs",
+                    "trec-covid"
+                  ],
+                  "utility": 0.0008172449978154584
+                }
+              },
+              "row_summary": {
+                "candidate_rows": 565,
+                "dense_spend_rows": 75,
+                "query_count": 205,
+                "strict_positive_rows": 57,
+                "utility_positive_rows": 68,
+                "utility_quantiles": {
+                  "p50": 0.0,
+                  "p90": 0.00021259222638091488,
+                  "p99": 0.012460513658905997
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

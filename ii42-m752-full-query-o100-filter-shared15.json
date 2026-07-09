@@ -1,0 +1,223 @@
+{
+  "config": {
+    "eval_split": "test",
+    "feature_sets": [
+      "context"
+    ],
+    "include_all_query_rows": true,
+    "min_ctx_overlap_at_100": 1.0,
+    "min_ctx_overlap_at_128": 0.0,
+    "min_ctx_overlap_at_256": 0.0,
+    "query_rows": "runs/m749_context_scale_export_shared15_v1/m749_context_scale_export_shared15/m749_context_scale_export_shared15_query_rows.jsonl",
+    "scale_rows": "runs/m749_context_scale_export_shared15_v1/scale_rows.jsonl",
+    "title": "M752 Full-Query O100 Filter Shared15",
+    "train_split": "dev"
+  },
+  "decision": "Accepted-region selector found held-out top100 or NDCG movement. Expand to the next broader native replay surface.",
+  "dev": {
+    "context": {
+      "accepted_hits": 11,
+      "applied_queries": 13,
+      "baseline": {
+        "candidate_upper_bound": 0.9676759028817044,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6977090142723977,
+        "mrr_at_20": 0.8605256960224436,
+        "ndcg_at_10": 0.7795342124670188,
+        "query_count": 267,
+        "recall_at_100": 0.865417501527079
+      },
+      "hit_rate": 0.8461538461538461,
+      "oracle": {
+        "candidate_upper_bound": 0.9677900017422367,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6979997735835006,
+        "mrr_at_20": 0.8608556407344107,
+        "ndcg_at_10": 0.7804577919593383,
+        "query_count": 267,
+        "recall_at_100": 0.865417501527079
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0001140988605323745,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.000290759311102895,
+        "mrr_at_20": 0.00032994471196712283,
+        "ndcg_at_10": 0.0009235794923194707,
+        "recall_at_100": 0.0
+      },
+      "query_count": 267,
+      "selected": {
+        "candidate_upper_bound": 0.9677151911257741,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6978082755391362,
+        "mrr_at_20": 0.8605256960224436,
+        "ndcg_at_10": 0.7795572362771348,
+        "query_count": 267,
+        "recall_at_100": 0.865417501527079
+      },
+      "selected_accepted_hits": 0,
+      "selected_delta": {
+        "candidate_upper_bound": 3.928824406973508e-05,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 9.926126673842628e-05,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 2.30238101159852e-05,
+        "recall_at_100": 0.0
+      },
+      "threshold": 487.93662811654406
+    }
+  },
+  "models": {
+    "context": {
+      "auc": 0.9545248516382446,
+      "feature_names": [
+        "ctx_margin_at_10",
+        "ctx_margin_at_100",
+        "ctx_margin_at_128",
+        "ctx_margin_at_20",
+        "ctx_margin_at_256",
+        "ctx_margin_at_50",
+        "ctx_margin_delta_at_10",
+        "ctx_margin_delta_at_100",
+        "ctx_margin_delta_at_128",
+        "ctx_margin_delta_at_20",
+        "ctx_margin_delta_at_256",
+        "ctx_margin_delta_at_50",
+        "ctx_overlap_at_10",
+        "ctx_overlap_at_100",
+        "ctx_overlap_at_128",
+        "ctx_overlap_at_20",
+        "ctx_overlap_at_256",
+        "ctx_overlap_at_50",
+        "ctx_score_mean_delta",
+        "ctx_score_std_delta",
+        "ctx_threshold_delta_at_10",
+        "ctx_threshold_delta_at_100",
+        "ctx_threshold_delta_at_128",
+        "ctx_threshold_delta_at_20",
+        "ctx_threshold_delta_at_256",
+        "ctx_threshold_delta_at_50",
+        "ctx_top_mean_delta_at_10",
+        "ctx_top_mean_delta_at_100",
+        "ctx_top_mean_delta_at_128",
+        "ctx_top_mean_delta_at_20",
+        "ctx_top_mean_delta_at_256",
+        "ctx_top_mean_delta_at_50",
+        "dim_log",
+        "dim_mod_17",
+        "dim_mod_31",
+        "direction",
+        "intruder_risk_log",
+        "protected_drop_log",
+        "scale",
+        "scale_log"
+      ],
+      "intercept": -8.69661695130238,
+      "item_weights": [
+        -26.089090093582783,
+        667.8865227101677,
+        -421.98973968772333,
+        51.65586699303352,
+        448.0231804106568,
+        -73.7073183757925,
+        90.81143421152063,
+        -43.23499518656858,
+        696.428206019824,
+        -107.11665913013681,
+        83.18993377989705,
+        106.84485509737142,
+        0.3408647982003048,
+        485.1681295520965,
+        4.53822247432696,
+        -9.42562465905775,
+        1.4232441178830524,
+        12.394238523933799,
+        -293.3285512995499,
+        -362.1865656411164,
+        -36.29139289659878,
+        -337.237428109469,
+        29.536331925747252,
+        41.76789639917684,
+        79.75621452998945,
+        -48.18288097095726,
+        3.586550647879829,
+        423.29289146839244,
+        234.75695751753426,
+        -2.1380865179524693,
+        -322.8215181686024,
+        159.13194271633913,
+        -0.06886197156409556,
+        0.015839646253029263,
+        0.004717829258057575,
+        -0.017006129660326795,
+        25.067611597407236,
+        14.75265338691823,
+        -0.292483259898684,
+        5.67256956810631
+      ],
+      "positive_rows": 1086,
+      "rows": 7920,
+      "status": "trained"
+    }
+  },
+  "outputs": {
+    "json": "runs/m752_full_query_o100_filter_shared15_v1/m743_summary.json",
+    "markdown": "runs/m752_full_query_o100_filter_shared15_v1/m743_report.md",
+    "root_json": "ii42-m752-full-query-o100-filter-shared15.json",
+    "root_markdown": "ii42-m752-full-query-o100-filter-shared15-report.md"
+  },
+  "schema": "m752_full_query_o100_filter_shared15_v1",
+  "test": {
+    "context": {
+      "accepted_hits": 12,
+      "applied_queries": 17,
+      "baseline": {
+        "candidate_upper_bound": 0.9723588983046344,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7046758638304503,
+        "mrr_at_20": 0.8617606183701255,
+        "ndcg_at_10": 0.7788756423855514,
+        "query_count": 271,
+        "recall_at_100": 0.8841925673105382
+      },
+      "hit_rate": 0.7058823529411765,
+      "oracle": {
+        "candidate_upper_bound": 0.972481659718262,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7050553954159967,
+        "mrr_at_20": 0.86360563682031,
+        "ndcg_at_10": 0.7796075137624137,
+        "query_count": 271,
+        "recall_at_100": 0.8841925673105382
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0001227614136275479,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.00037953158554637767,
+        "mrr_at_20": 0.0018450184501844769,
+        "ndcg_at_10": 0.0007318713768622587,
+        "recall_at_100": 0.0
+      },
+      "query_count": 271,
+      "selected": {
+        "candidate_upper_bound": 0.9725301569697831,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7048519256375181,
+        "mrr_at_20": 0.8617606183701255,
+        "ndcg_at_10": 0.7789347893056813,
+        "query_count": 271,
+        "recall_at_100": 0.8841925673105382
+      },
+      "selected_accepted_hits": 2,
+      "selected_delta": {
+        "candidate_upper_bound": 0.00017125866514866583,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0001760618070677511,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 5.9146920129871106e-05,
+        "recall_at_100": 0.0
+      },
+      "threshold": 487.93662811654406
+    }
+  }
+}

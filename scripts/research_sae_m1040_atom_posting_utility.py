@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 import random
@@ -73,6 +74,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--rank-batch-size', type=int, default=8)
     parser.add_argument('--learning-rate', type=float, default=5.0e-4)
     parser.add_argument('--margin', type=float, default=0.08)
+    parser.add_argument('--posting-score-gamma', type=float, default=1.0)
+    parser.add_argument('--listwise-score-gamma', type=float)
+    parser.add_argument('--listwise-rank-weight', type=float, default=0.0)
+    parser.add_argument('--listwise-temperature', type=float, default=0.07)
+    parser.add_argument('--top-rank-preserve-weight', type=float, default=0.0)
+    parser.add_argument('--top-rank-preserve-margin', type=float, default=0.02)
+    parser.add_argument('--top-rank-preserve-k', type=int, default=4)
     parser.add_argument('--activation-l1', type=float, default=1.0e-5)
     parser.add_argument('--fanout-penalty', type=float, default=0.04)
     parser.add_argument('--query-fanout-penalty', type=float, default=0.01)
@@ -88,6 +96,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-b', type=float, default=0.75)
     parser.add_argument('--sae-scale', type=float, action='append', default=[])
     parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument('--ranking-export-dir', type=Path)
+    parser.add_argument('--ranking-export-k', type=int, default=1000)
     parser.add_argument('--trust-remote-code', action='store_true')
     return parser.parse_args()
 
@@ -119,13 +129,42 @@ def posting_scores(
     query_vectors: torch.Tensor,
     doc_vectors: torch.Tensor,
     idf: torch.Tensor,
+    *,
+    score_gamma: float = 1.0,
 ) -> torch.Tensor:
     query_tf = normalize_tf(query_vectors)
     doc_tf = normalize_tf(doc_vectors)
     raw = (query_tf * doc_tf * idf.unsqueeze(0)).sum(dim=1)
     query_len = query_tf.sum(dim=1).clamp_min(1.0)
     doc_len = doc_tf.sum(dim=1).clamp_min(1.0)
-    return raw / torch.sqrt(query_len * doc_len)
+    scores = raw / torch.sqrt(query_len * doc_len)
+    if abs(score_gamma - 1.0) < 1.0e-12:
+        return scores
+    safe_abs = torch.abs(scores).clamp_min(1.0e-12)
+    return torch.sign(scores) * safe_abs.pow(score_gamma)
+
+
+def posting_score_matrix(
+    query_vectors: torch.Tensor,
+    doc_vectors: torch.Tensor,
+    idf: torch.Tensor,
+    *,
+    score_gamma: float = 1.0,
+) -> torch.Tensor:
+    query_tf = normalize_tf(query_vectors)
+    doc_tf = normalize_tf(doc_vectors)
+    raw = (
+        query_tf.unsqueeze(1)
+        * doc_tf.unsqueeze(0)
+        * idf.view(1, 1, -1)
+    ).sum(dim=2)
+    query_len = query_tf.sum(dim=1).clamp_min(1.0)
+    doc_len = doc_tf.sum(dim=1).clamp_min(1.0)
+    scores = raw / torch.sqrt(query_len.unsqueeze(1) * doc_len.unsqueeze(0))
+    if abs(score_gamma - 1.0) < 1.0e-12:
+        return scores
+    safe_abs = torch.abs(scores).clamp_min(1.0e-12)
+    return torch.sign(scores) * safe_abs.pow(score_gamma)
 
 
 def batch_vectors(
@@ -158,6 +197,8 @@ def train_posting_utility(
         fanout_losses: list[float] = []
         coverage_losses: list[float] = []
         background_losses: list[float] = []
+        listwise_losses: list[float] = []
+        top_rank_losses: list[float] = []
         random_pairs = list(pairs)
         rng = random.Random(args.seed + epoch)
         rng.shuffle(random_pairs)
@@ -178,11 +219,93 @@ def train_posting_utility(
             else:
                 doc_vec = torch.cat([p_vec, n_vec], dim=0)
             idf = batch_idf(doc_vec)
-            pos_scores = posting_scores(q_vec, p_vec, idf)
-            neg_scores = posting_scores(q_vec, n_vec, idf)
+            score_gamma = float(getattr(args, 'posting_score_gamma', 1.0))
+            pos_scores = posting_scores(
+                q_vec,
+                p_vec,
+                idf,
+                score_gamma=score_gamma,
+            )
+            neg_scores = posting_scores(
+                q_vec,
+                n_vec,
+                idf,
+                score_gamma=score_gamma,
+            )
             rank_loss = F.softplus(
                 args.margin - pos_scores + neg_scores,
             ).mean()
+            listwise_weight = float(getattr(args, 'listwise_rank_weight', 0.0))
+            top_rank_weight = float(
+                getattr(args, 'top_rank_preserve_weight', 0.0),
+            )
+            if top_rank_weight > 0.0:
+                score_matrix = posting_score_matrix(
+                    q_vec,
+                    doc_vec,
+                    idf,
+                    score_gamma=score_gamma,
+                )
+            else:
+                score_matrix = None
+            if listwise_weight > 0.0:
+                listwise_gamma = getattr(args, 'listwise_score_gamma', None)
+                if listwise_gamma is None:
+                    listwise_score_matrix = score_matrix
+                    if listwise_score_matrix is None:
+                        listwise_score_matrix = posting_score_matrix(
+                            q_vec,
+                            doc_vec,
+                            idf,
+                            score_gamma=score_gamma,
+                        )
+                else:
+                    listwise_score_matrix = posting_score_matrix(
+                        q_vec,
+                        doc_vec,
+                        idf,
+                        score_gamma=float(listwise_gamma),
+                    )
+                temperature = max(
+                    1.0e-6,
+                    float(getattr(args, 'listwise_temperature', 0.07)),
+                )
+                targets = torch.arange(q_vec.shape[0], device=device)
+                listwise_loss = F.cross_entropy(
+                    listwise_score_matrix / temperature,
+                    targets,
+                )
+            else:
+                listwise_loss = torch.zeros((), device=device)
+            if top_rank_weight > 0.0:
+                assert score_matrix is not None
+                batch_size = q_vec.shape[0]
+                preserve_k = max(1, int(getattr(args, 'top_rank_preserve_k', 4)))
+                diagonal = torch.arange(batch_size, device=device)
+                non_positive_scores = score_matrix.clone()
+                non_positive_scores[diagonal, diagonal] = -torch.inf
+                top_count = min(preserve_k, non_positive_scores.shape[1] - 1)
+                if top_count > 0:
+                    hardest_non_positive = torch.topk(
+                        non_positive_scores,
+                        k=top_count,
+                        dim=1,
+                    ).values
+                    positive_scores = (
+                        score_matrix[diagonal, diagonal].unsqueeze(1)
+                    )
+                    preserve_margin = float(
+                        getattr(args, 'top_rank_preserve_margin', 0.02),
+                    )
+                    top_rank_loss = F.softplus(
+                        preserve_margin
+                        - positive_scores
+                        + hardest_non_positive,
+                    ).mean()
+                else:
+                    top_rank_loss = torch.zeros((), device=device)
+            else:
+                top_rank_loss = torch.zeros((), device=device)
 
             q_tf = normalize_tf(q_vec)
             p_tf = normalize_tf(p_vec)
@@ -213,6 +336,8 @@ def train_posting_utility(
                 rank_loss
                 + args.positive_coverage_weight * coverage_loss
                 + args.negative_overlap_weight * negative_loss
+                + listwise_weight * listwise_loss
+                + top_rank_weight * top_rank_loss
                 + args.background_overlap_weight * background_loss
                 + args.fanout_penalty * fanout_loss
                 + args.query_fanout_penalty * query_fanout
@@ -226,9 +351,13 @@ def train_posting_utility(
             fanout_losses.append(float(fanout_loss.detach().cpu()))
             coverage_losses.append(float(coverage_loss.detach().cpu()))
             background_losses.append(float(background_loss.detach().cpu()))
+            listwise_losses.append(float(listwise_loss.detach().cpu()))
+            top_rank_losses.append(float(top_rank_loss.detach().cpu()))
         history = {
             'loss': average(losses),
             'rank_loss': average(rank_losses),
+            'listwise_loss': average(listwise_losses),
+            'top_rank_loss': average(top_rank_losses),
             'fanout_loss': average(fanout_losses),
             'coverage_loss': average(coverage_losses),
             'background_loss': average(background_losses),
@@ -238,6 +367,8 @@ def train_posting_utility(
             f'{epoch + 1}/{args.rank_epochs} '
             f"loss={history['loss']:.6f} "
             f"rank={history['rank_loss']:.6f} "
+            f"listwise={history['listwise_loss']:.6f} "
+            f"top_rank={history['top_rank_loss']:.6f} "
             f"fanout={history['fanout_loss']:.6f} "
             f"background={history['background_loss']:.6f}",
         )
@@ -248,6 +379,104 @@ def average(values: Sequence[float | int]) -> float:
     if not values:
         return 0.0
     return float(sum(values) / len(values))
+
+
+def top_score_items(
+    scores: Mapping[int, float],
+    *,
+    limit: int,
+) -> list[tuple[int, float]]:
+    items = sorted(
+        scores.items(),
+        key=lambda item: (float(item[1]), -int(item[0])),
+        reverse=True,
+    )
+    if limit > 0:
+        return [(int(index), float(score)) for index, score in items[:limit]]
+    return [(int(index), float(score)) for index, score in items]
+
+
+def rank_map(rankings: Sequence[tuple[str, float]]) -> dict[str, int]:
+    return {
+        str(doc_id): rank
+        for rank, (doc_id, _score) in enumerate(rankings, start=1)
+    }
+
+
+def export_candidate_scores(
+    *,
+    output_path: Path,
+    dataset: str,
+    doc_ids: Sequence[str],
+    query_ids: Sequence[str],
+    qrels: Mapping[str, set[str]],
+    train_ids: Sequence[str],
+    heldout_ids: Sequence[str],
+    lexical_rankings_rows: Sequence[Sequence[tuple[str, float]]],
+    atom_rankings_rows: Sequence[Sequence[tuple[str, float]]],
+    lexical_scores: Sequence[Mapping[int, float]],
+    atom_scores: Sequence[Mapping[int, float]],
+    limit: int,
+) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    query_path = output_path.with_name(
+        output_path.name.replace('_candidate_scores.jsonl', '_queries.jsonl'),
+    )
+    with query_path.open('w', encoding='utf-8') as handle:
+        for query_id in query_ids:
+            if query_id in set(train_ids):
+                split = 'train'
+            elif query_id in set(heldout_ids):
+                split = 'heldout'
+            else:
+                split = 'other'
+            row = {
+                'dataset': dataset,
+                'query_id': query_id,
+                'split': split,
+                'relevant_count': len(qrels.get(query_id, set())),
+            }
+            handle.write(json.dumps(row, sort_keys=True) + '\n')
+    train_set = set(train_ids)
+    heldout_set = set(heldout_ids)
+    with output_path.open('w', encoding='utf-8') as handle:
+        for query_index, query_id in enumerate(query_ids):
+            lex_items = top_score_items(lexical_scores[query_index], limit=limit)
+            atom_items = top_score_items(atom_scores[query_index], limit=limit)
+            candidate_indexes = {
+                index for index, _score in [*lex_items, *atom_items]
+            }
+            lex_rank = rank_map(lexical_rankings_rows[query_index])
+            atom_rank = rank_map(atom_rankings_rows[query_index])
+            lex_score = {
+                int(index): float(score)
+                for index, score in lexical_scores[query_index].items()
+            }
+            atom_score = {
+                int(index): float(score)
+                for index, score in atom_scores[query_index].items()
+            }
+            if query_id in train_set:
+                split = 'train'
+            elif query_id in heldout_set:
+                split = 'heldout'
+            else:
+                split = 'other'
+            relevant = qrels.get(query_id, set())
+            for doc_index in sorted(candidate_indexes):
+                doc_id = str(doc_ids[doc_index])
+                row = {
+                    'dataset': dataset,
+                    'query_id': query_id,
+                    'doc_id': doc_id,
+                    'split': split,
+                    'label': 1 if doc_id in relevant else 0,
+                    'lexical_score': lex_score.get(doc_index, 0.0),
+                    'atom_score': atom_score.get(doc_index, 0.0),
+                    'lexical_rank': lex_rank.get(doc_id),
+                    'atom_rank': atom_rank.get(doc_id),
+                }
+                handle.write(json.dumps(row, sort_keys=True) + '\n')
 
 
 def evaluate_rows(
@@ -262,6 +491,7 @@ def evaluate_rows(
     qrels: Mapping[str, set[str]],
     train_ids: Sequence[str],
     heldout_ids: Sequence[str],
+    dataset_name: str | None = None,
 ) -> dict[str, Any]:
     doc_texts = [text_of(row) for row in doc_rows]
     query_texts = [text_of(row) for row in query_rows]
@@ -367,6 +597,29 @@ def evaluate_rows(
             ),
             'cost': cost,
         }
+    export_dir = getattr(args, 'ranking_export_dir', None)
+    if export_dir is not None:
+        dataset = dataset_name
+        if dataset is None:
+            raw_dataset = getattr(args, 'dataset', 'unknown')
+            if isinstance(raw_dataset, list):
+                dataset = str(raw_dataset[0]) if raw_dataset else 'unknown'
+            else:
+                dataset = str(raw_dataset)
+        export_candidate_scores(
+            output_path=Path(export_dir) / f'{dataset}_candidate_scores.jsonl',
+            dataset=str(dataset),
+            doc_ids=doc_ids,
+            query_ids=query_ids,
+            qrels=qrels,
+            train_ids=train_ids,
+            heldout_ids=heldout_ids,
+            lexical_rankings_rows=lex_rankings,
+            atom_rankings_rows=atom_rankings,
+            lexical_scores=lex_scores,
+            atom_scores=atom_scores,
+            limit=int(getattr(args, 'ranking_export_k', 1000)),
+        )
     return {
         'rows': rows,
         'atom_df': df_diagnostics(atom_index),

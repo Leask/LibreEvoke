@@ -1,0 +1,340 @@
+{
+  "cases": [
+    {
+      "audit_summary": {
+        "drop_no_safe": 0,
+        "keep_safe": 3,
+        "replace_with_safe": 0,
+        "selected_count": 3,
+        "selected_safe_rate": 1.0
+      },
+      "baseline_result": {
+        "accepted_hits": 3,
+        "applied_queries": 3,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": 5.829442180860234e-06,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 3.6817176246595196e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 6.894367810050817e-05,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "metrics": {
+          "candidate_upper_bound": 0.9694617390923844,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.7195048562792323,
+          "mrr_at_20": 0.8809040590405904,
+          "ndcg_at_10": 0.8043415842010867,
+          "query_count": 271,
+          "recall_at_100": 0.8799425050009884
+        },
+        "negative_tasks": [],
+        "utility": 7.55401168155978e-05
+      },
+      "heldout": "original",
+      "oracle_result": {
+        "accepted_hits": 3,
+        "applied_queries": 3,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": 5.829442180860234e-06,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 3.6817176246595196e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 6.894367810050817e-05,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "metrics": {
+          "candidate_upper_bound": 0.9694617390923844,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.7195048562792323,
+          "mrr_at_20": 0.8809040590405904,
+          "ndcg_at_10": 0.8043415842010867,
+          "query_count": 271,
+          "recall_at_100": 0.8799425050009884
+        },
+        "negative_tasks": [],
+        "utility": 7.55401168155978e-05
+      },
+      "residual_rows": [
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0006488968753118884,
+          "query_id": "182539",
+          "selected_safe": true,
+          "selected_utility": 0.0006488968753118884,
+          "surface": "original",
+          "task": "msmarco"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.018956996174670726,
+          "query_id": "1113437",
+          "selected_safe": true,
+          "selected_utility": 0.018956996174670726,
+          "surface": "original",
+          "task": "msmarco"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0008654786069684853,
+          "query_id": "38",
+          "selected_safe": true,
+          "selected_utility": 0.0008654786069684853,
+          "surface": "original",
+          "task": "trec-covid"
+        }
+      ],
+      "train_stats": {
+        "pair_count": 1138,
+        "pair_query_count": 80,
+        "query_count": 391,
+        "winner_count": 80
+      }
+    },
+    {
+      "audit_summary": {
+        "drop_no_safe": 0,
+        "keep_safe": 3,
+        "replace_with_safe": 0,
+        "selected_count": 3,
+        "selected_safe_rate": 1.0
+      },
+      "baseline_result": {
+        "accepted_hits": 3,
+        "applied_queries": 3,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": 0.0,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 1.1589215968332844e-05,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "metrics": {
+          "candidate_upper_bound": 0.9716273761752436,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.6971926439910491,
+          "mrr_at_20": 0.8601577759049798,
+          "ndcg_at_10": 0.7783960376286497,
+          "query_count": 271,
+          "recall_at_100": 0.8745436280074931
+        },
+        "negative_tasks": [],
+        "utility": 1.1589215968332844e-05
+      },
+      "heldout": "seed7642",
+      "oracle_result": {
+        "accepted_hits": 3,
+        "applied_queries": 3,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": 0.0,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 1.1589215968332844e-05,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "metrics": {
+          "candidate_upper_bound": 0.9716273761752436,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.6971926439910491,
+          "mrr_at_20": 0.8601577759049798,
+          "ndcg_at_10": 0.7783960376286497,
+          "query_count": 271,
+          "recall_at_100": 0.8745436280074931
+        },
+        "negative_tasks": [],
+        "utility": 1.1589215968332844e-05
+      },
+      "residual_rows": [
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0001983077736647243,
+          "query_id": "67",
+          "selected_safe": true,
+          "selected_utility": 0.0001983077736647243,
+          "surface": "seed7642",
+          "task": "climate-fever"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0003746253746253758,
+          "query_id": "97",
+          "selected_safe": true,
+          "selected_utility": 0.0003746253746253758,
+          "surface": "seed7642",
+          "task": "climate-fever"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0025677443791480847,
+          "query_id": "17",
+          "selected_safe": true,
+          "selected_utility": 0.0025677443791480847,
+          "surface": "seed7642",
+          "task": "webis-touche2020"
+        }
+      ],
+      "train_stats": {
+        "pair_count": 1186,
+        "pair_query_count": 86,
+        "query_count": 398,
+        "winner_count": 86
+      }
+    },
+    {
+      "audit_summary": {
+        "drop_no_safe": 1,
+        "keep_safe": 7,
+        "replace_with_safe": 0,
+        "selected_count": 8,
+        "selected_safe_rate": 0.875
+      },
+      "baseline_result": {
+        "accepted_hits": 7,
+        "applied_queries": 8,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": -7.76849873751484e-06,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 5.943669332042489e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 4.85873663369496e-06,
+          "recall_at_100": 0.0
+        },
+        "gate": false,
+        "metrics": {
+          "candidate_upper_bound": 0.9613609244038124,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.7165620116739999,
+          "mrr_at_20": 0.8843716554048656,
+          "ndcg_at_10": 0.8023080419435593,
+          "query_count": 271,
+          "recall_at_100": 0.8688976306913447
+        },
+        "negative_tasks": [
+          "nfcorpus"
+        ],
+        "utility": 6.91815659698003e-06
+      },
+      "heldout": "seed7643",
+      "oracle_result": {
+        "accepted_hits": 7,
+        "applied_queries": 7,
+        "best_hits": 0,
+        "delta": {
+          "candidate_upper_bound": 2.4717477072444538e-05,
+          "dense_overlap_at_100": 0.0,
+          "map_at_100": 8.217887995431994e-06,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "gate": true,
+        "metrics": {
+          "candidate_upper_bound": 0.9613934103796223,
+          "dense_overlap_at_100": 1.0,
+          "map_at_100": 0.7165642858926633,
+          "mrr_at_20": 0.8843716554048656,
+          "ndcg_at_10": 0.8023031832069256,
+          "query_count": 271,
+          "recall_at_100": 0.8688976306913447
+        },
+        "negative_tasks": [],
+        "utility": 2.0576626531654263e-05
+      },
+      "residual_rows": [
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0006488968753118884,
+          "query_id": "182539",
+          "selected_safe": true,
+          "selected_utility": 0.0006488968753118884,
+          "surface": "seed7643",
+          "task": "msmarco"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0005341880341880323,
+          "query_id": "1114646",
+          "selected_safe": true,
+          "selected_utility": 0.0005341880341880323,
+          "surface": "seed7643",
+          "task": "msmarco"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.00024180476990168231,
+          "query_id": "PLAIN-270",
+          "selected_safe": true,
+          "selected_utility": 6.284182992614962e-05,
+          "surface": "seed7643",
+          "task": "nfcorpus"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0002668491181102295,
+          "query_id": "PLAIN-344",
+          "selected_safe": true,
+          "selected_utility": 6.557384542221767e-06,
+          "surface": "seed7643",
+          "task": "nfcorpus"
+        },
+        {
+          "action": "drop_no_safe",
+          "best_safe_utility": 0.0,
+          "query_id": "PLAIN-660",
+          "selected_safe": false,
+          "selected_utility": -0.0009809524398557007,
+          "surface": "seed7643",
+          "task": "nfcorpus"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.0015921181500309078,
+          "query_id": "1",
+          "selected_safe": true,
+          "selected_utility": 6.727483248251953e-05,
+          "surface": "seed7643",
+          "task": "trec-covid"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 7.080007080007e-05,
+          "query_id": "7",
+          "selected_safe": true,
+          "selected_utility": 7.080007080007e-05,
+          "surface": "seed7643",
+          "task": "trec-covid"
+        },
+        {
+          "action": "keep_safe",
+          "best_safe_utility": 0.002221608771727779,
+          "query_id": "33",
+          "selected_safe": true,
+          "selected_utility": 0.0014652138503293277,
+          "surface": "seed7643",
+          "task": "trec-covid"
+        }
+      ],
+      "train_stats": {
+        "pair_count": 1032,
+        "pair_query_count": 78,
+        "query_count": 393,
+        "winner_count": 78
+      }
+    }
+  ],
+  "decision": "M819 found partial same-pool replacement gains, but not a common clean ceiling. Proposal coverage and top-bundle teacher both need inspection before scaling.",
+  "feature_jsonl": "runs/m802_generated_bundle_feature_table_v1/feature_rows.jsonl",
+  "schema": "m819_residual_proposal_teacher_audit_v1",
+  "threshold_floor": 0.5
+}

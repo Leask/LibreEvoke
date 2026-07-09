@@ -1,0 +1,1318 @@
+{
+  "config": {
+    "query_rows": "runs/m742a_local_m654_scale_export_shared4_v1/m742a_local_m654_scale_export_shared4/m742a_local_m654_scale_export_shared4_query_rows.jsonl",
+    "scale_rows": "runs/m742a_local_m654_scale_export_shared4_v1/scale_rows.jsonl"
+  },
+  "decision": "M742 did not produce a gate-passing held-out selector. The M654 oracle depends on native replay interactions not captured by current coordinate/scale features.",
+  "dev": {
+    "conservative": {
+      "accepted_hits": 0,
+      "applied_queries": 4,
+      "baseline": {
+        "candidate_upper_bound": 0.8733308384340067,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2010402010504894,
+        "mrr_at_20": 0.7563492063492063,
+        "ndcg_at_10": 0.5100772491106598,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "hit_rate": 0.0,
+      "oracle": {
+        "candidate_upper_bound": 0.8744591493881607,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2015995528983981,
+        "mrr_at_20": 0.7565255731922399,
+        "ndcg_at_10": 0.5108575436483381,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0011283109541539993,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0005593518479087012,
+        "mrr_at_20": 0.00017636684303357075,
+        "ndcg_at_10": 0.000780294537678361,
+        "recall_at_100": 0.0
+      },
+      "query_count": 27,
+      "selected": {
+        "candidate_upper_bound": 0.8733308384340067,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.20108768443130615,
+        "mrr_at_20": 0.7563492063492063,
+        "ndcg_at_10": 0.5100772491106598,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "selected_delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 4.748338081675407e-05,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.0
+      },
+      "selected_rows": [
+        {
+          "applied": false,
+          "chosen_dim": 709,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "1159",
+          "score": -3.04636475441855,
+          "task": "fiqa"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 24,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5853",
+          "score": -2.046626179752666,
+          "task": "fiqa"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 12,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9701",
+          "score": -1.8137349915909073,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 22,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9771",
+          "score": -2.5297110325513676,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 178,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "26ebc1b9e21db68d5abf01acd2a0c38d260c65a1",
+          "score": -2.351523597467493,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 20,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9",
+          "score": -2.553318662989785,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 2,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "458f1428273254fc5dd399f3c104f507680ddd54",
+          "score": -2.459248470762814,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 154,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5bb6b779de7929c573f39cd84169cafbd72e5bae",
+          "score": -2.6948525418827503,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 39,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "73d54af530d22599cc76b9785ae0a663cc694df2",
+          "score": -2.3232193275575823,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "74bd4761b373447079c6e5cd31832c00fab2fa77",
+          "score": -3.068948969003665,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 120,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7a373793804ea9813d64641919e14841f927c38f",
+          "score": -2.861006507176698,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "84424eee012089dac9414979f0cb1465c97c4408",
+          "score": -3.2571260978542664,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8a6080396fa7195c7c627bea4b2aeeb9ca39b5f8",
+          "score": -2.672903065043017,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 102,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8fad88b5678bfecab78d0d6389f649ccfb310d22",
+          "score": -2.8942951034052884,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 124,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "ddbf21ca1de9617894b15d45787a27557f02a494",
+          "score": -2.857025151485049,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 62,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "df0ef17f63582603dafb1ac5c489dec1416ecbf4",
+          "score": -3.2952130975037224,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 13,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0",
+          "score": -1.7003816319732852,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 58,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "1",
+          "score": -2.536261948749193,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 418,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "10",
+          "score": -3.574324563043327,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "18",
+          "score": -3.0926115386202393,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "19",
+          "score": -2.9866364006164883,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 338,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "2",
+          "score": -2.57477518656516,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 92,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "22",
+          "score": -2.9185708635707015,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "31",
+          "score": -3.1542357410039847,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "34",
+          "score": -2.924887442133833,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "41",
+          "score": -3.0890481683998194,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "46",
+          "score": -2.936588105452895,
+          "task": "trec-covid"
+        }
+      ],
+      "threshold": -2.3232193275575823
+    },
+    "oracle_feature": {
+      "accepted_hits": 0,
+      "applied_queries": 3,
+      "baseline": {
+        "candidate_upper_bound": 0.8733308384340067,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2010402010504894,
+        "mrr_at_20": 0.7563492063492063,
+        "ndcg_at_10": 0.5100772491106598,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "hit_rate": 0.0,
+      "oracle": {
+        "candidate_upper_bound": 0.8744591493881607,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2015995528983981,
+        "mrr_at_20": 0.7565255731922399,
+        "ndcg_at_10": 0.5108575436483381,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0011283109541539993,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0005593518479087012,
+        "mrr_at_20": 0.00017636684303357075,
+        "ndcg_at_10": 0.000780294537678361,
+        "recall_at_100": 0.0
+      },
+      "query_count": 27,
+      "selected": {
+        "candidate_upper_bound": 0.8734487907812584,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.20105881651827057,
+        "mrr_at_20": 0.7563492063492063,
+        "ndcg_at_10": 0.5101949157211186,
+        "query_count": 27,
+        "recall_at_100": 0.40189998659237025
+      },
+      "selected_delta": {
+        "candidate_upper_bound": 0.0001179523472516486,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 1.861546778117451e-05,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0001176666104588664,
+        "recall_at_100": 0.0
+      },
+      "selected_rows": [
+        {
+          "applied": false,
+          "chosen_dim": 182,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "1159",
+          "score": 2731.860622028757,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 710,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5853",
+          "score": 2730.65811545204,
+          "task": "fiqa"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 719,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9701",
+          "score": 2734.002883779391,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 193,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9771",
+          "score": 2731.999763620608,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 135,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "26ebc1b9e21db68d5abf01acd2a0c38d260c65a1",
+          "score": 2733.1687221041925,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9",
+          "score": 2730.680232418402,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 610,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "458f1428273254fc5dd399f3c104f507680ddd54",
+          "score": 2733.0641321670387,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 666,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5bb6b779de7929c573f39cd84169cafbd72e5bae",
+          "score": 2731.248251132389,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 39,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "73d54af530d22599cc76b9785ae0a663cc694df2",
+          "score": 2731.8874701948653,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "74bd4761b373447079c6e5cd31832c00fab2fa77",
+          "score": 2730.0004121590996,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 356,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7a373793804ea9813d64641919e14841f927c38f",
+          "score": 2730.251401032347,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "84424eee012089dac9414979f0cb1465c97c4408",
+          "score": 2730.561291497661,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8a6080396fa7195c7c627bea4b2aeeb9ca39b5f8",
+          "score": 2730.4461295592496,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 81,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8fad88b5678bfecab78d0d6389f649ccfb310d22",
+          "score": 2731.4471086622502,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 738,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "ddbf21ca1de9617894b15d45787a27557f02a494",
+          "score": 2731.852626653608,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 576,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "df0ef17f63582603dafb1ac5c489dec1416ecbf4",
+          "score": 2731.3856007452678,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 13,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0",
+          "score": 2732.5193257565775,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "1",
+          "score": 2733.203824470443,
+          "task": "trec-covid"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "10",
+          "score": 2733.6143461376446,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "18",
+          "score": 2733.342391883754,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "19",
+          "score": 2731.250915728237,
+          "task": "trec-covid"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 338,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "2",
+          "score": 2735.840467761613,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "22",
+          "score": 2727.5430012176585,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "31",
+          "score": 2732.3922571313137,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "34",
+          "score": 2732.2341387482916,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "41",
+          "score": 2733.118614860582,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "46",
+          "score": 2732.5119771464374,
+          "task": "trec-covid"
+        }
+      ],
+      "threshold": 2733.6143461376446
+    }
+  },
+  "models": {
+    "conservative": {
+      "auc": 0.7351276781440919,
+      "feature_names": [
+        "coord_rank_log_proxy",
+        "dim_log",
+        "dim_mod_17",
+        "dim_mod_31",
+        "direction",
+        "intruder_risk_log",
+        "protected_drop_log",
+        "scale",
+        "scale_log"
+      ],
+      "intercept": -0.5305226878509877,
+      "item_weights": [
+        -0.18096986069363005,
+        -0.18096986069363005,
+        -0.013088654572326046,
+        0.028029542574354874,
+        -0.26722035534940597,
+        -34.25634462107819,
+        -199.4320737882447,
+        -0.9882807900711007,
+        -10.004110240894326
+      ],
+      "positive_rows": 11,
+      "rows": 3240,
+      "scaler_mean": [
+        5.7304764948191504,
+        5.7304764948191504,
+        7.8919753086419755,
+        14.58641975308642,
+        0.024691358024691357,
+        0.024730874771191128,
+        0.006390485070261422,
+        0.07599999999999942,
+        0.07123497178341143
+      ],
+      "scaler_scale": [
+        0.8970437770620273,
+        0.8970437770620273,
+        4.903456558552598,
+        8.70957686441438,
+        0.9996951219441035,
+        0.01683064106930603,
+        0.0057228206361390685,
+        0.06945502141674102,
+        0.06296778171856639
+      ],
+      "status": "trained",
+      "weights": [
+        -0.16233788737100283,
+        -0.16233788737100283,
+        -0.0641796491053016,
+        0.2441254555257191,
+        -0.2671388857269711,
+        -0.5765562406638194,
+        -1.1413139873833762,
+        -0.06864106344014204,
+        -0.6299366299371085
+      ]
+    },
+    "oracle_feature": {
+      "auc": 0.838424505194403,
+      "feature_names": [
+        "boundary_positive_count_log",
+        "coord_rank_log_proxy",
+        "dim_log",
+        "dim_mod_17",
+        "dim_mod_31",
+        "direction",
+        "feasibility_score",
+        "intruder_risk_log",
+        "positive_gain_coord_count_log",
+        "protected_drop_log",
+        "safe_coord",
+        "safe_coord_count_log",
+        "scale",
+        "scale_log",
+        "unit_gain"
+      ],
+      "intercept": -1.2525590859616997,
+      "item_weights": [
+        0.8766749529510608,
+        -0.02907002183330749,
+        -0.02907002183330749,
+        0.011083369256508796,
+        0.038438946822301784,
+        0.06626835140153273,
+        29.536125440364536,
+        -66.02023249416358,
+        597.0018182636497,
+        -182.30250898986472,
+        0.0,
+        0.0,
+        3.5131298249629586,
+        -17.61376130982042,
+        -4.496731434469647
+      ],
+      "positive_rows": 11,
+      "rows": 3240,
+      "scaler_mean": [
+        2.5044928187478375,
+        5.7304764948191504,
+        5.7304764948191504,
+        7.8919753086419755,
+        14.58641975308642,
+        0.024691358024691357,
+        0.00992510839182895,
+        0.024730874771191128,
+        4.574327171575799,
+        0.006390485070261422,
+        0.0,
+        0.0,
+        0.07599999999999942,
+        0.07123497178341143,
+        0.04796455467869326
+      ],
+      "scaler_scale": [
+        1.9801969898425988,
+        0.8970437770620273,
+        0.8970437770620273,
+        4.903456558552598,
+        8.70957686441438,
+        0.9996951219441035,
+        0.03366227345568885,
+        0.01683064106930603,
+        0.0019570390114614744,
+        0.0057228206361390685,
+        1.0,
+        1.0,
+        0.06945502141674102,
+        0.06296778171856639,
+        0.02586560748879854
+      ],
+      "status": "trained",
+      "weights": [
+        1.7359891029040926,
+        -0.02607708218462575,
+        -0.02607708218462575,
+        0.05434681967168829,
+        0.3347869619359743,
+        0.06624814763538996,
+        0.9942531313950792,
+        -1.1111628364214021,
+        1.168355848255396,
+        -1.043284560467126,
+        0.0,
+        0.0,
+        0.24400450723259393,
+        -1.109099477399702,
+        -0.1163106902665339
+      ]
+    }
+  },
+  "outputs": {
+    "json": "runs/m742_scale_coordinate_selector_shared4_v1/m742_summary.json",
+    "markdown": "runs/m742_scale_coordinate_selector_shared4_v1/m742_report.md",
+    "root_json": "ii42-m742-scale-coordinate-selector.json",
+    "root_markdown": "ii42-m742-scale-coordinate-selector-report.md"
+  },
+  "schema": "m742_scale_coordinate_selector_v1",
+  "test": {
+    "conservative": {
+      "accepted_hits": 0,
+      "applied_queries": 6,
+      "baseline": {
+        "candidate_upper_bound": 0.9124949758854943,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.23567047362908725,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.5442051685112308,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "hit_rate": 0.0,
+      "oracle": {
+        "candidate_upper_bound": 0.9132007096092174,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.23760230897612264,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.545307962994657,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0007057337237230676,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0019318353470353933,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.001102794483426206,
+        "recall_at_100": 0.0
+      },
+      "query_count": 25,
+      "selected": {
+        "candidate_upper_bound": 0.9124949758854943,
+        "dense_overlap_at_100": 0.9992,
+        "map_at_100": 0.23567413411867771,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.5442051685112308,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "selected_delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": -0.0008000000000000229,
+        "map_at_100": 3.6604895904679413e-06,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.0
+      },
+      "selected_rows": [
+        {
+          "applied": false,
+          "chosen_dim": 170,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5888",
+          "score": -2.3574211515256094,
+          "task": "fiqa"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 17,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7124",
+          "score": -1.6929447607573431,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 507,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8513",
+          "score": -2.984433682549785,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 119,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8539",
+          "score": -3.1610693753074215,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 734,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "129397ed6557da93db5ba18cf112ee7b0a7927d8",
+          "score": -2.9008208190041387,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 76,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "30c9a7660281ad8e4538ff9beb20282c74fac810",
+          "score": -2.1020578667987992,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 367,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "3136f52540fb7925998eff94e9c016d2e1a6fe12",
+          "score": -3.4148662312144764,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 174,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "382bbb79d7ffda63395db3d9b4ebce55d0b2f038",
+          "score": -3.482705145816617,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 188,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "44a56dc083e3e2b07f11aae29c1ee560f46efa4a",
+          "score": -2.480933826905514,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 17,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "6c89453c09abde95d998f5acd244f00519472ee0",
+          "score": -2.1794356536202577,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 13,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8",
+          "score": -2.265869215788308,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 477,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "958ebc7e24012b419316489515f2c2f908773bd5",
+          "score": -2.816803626403238,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 12,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9a7e12ef462e779263ee3f2dd415d2d21233f15d",
+          "score": -1.9168801366969523,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 31,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "ac58b487e864afafe71c6158553eed10fbc8eef5",
+          "score": -2.5935239599429667,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 551,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "c2e57b2871fdfd06566820c5329815ac06f66197",
+          "score": -3.580700832806802,
+          "task": "scidocs"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 30,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "de8e80d409aaaa3244da4f2cb5b5bb053d453cee",
+          "score": -2.07730923693624,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "12",
+          "score": -2.8720545570600926,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 276,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "24",
+          "score": -2.9229217572229254,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 214,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "30",
+          "score": -2.927362731007215,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 23,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "33",
+          "score": -2.7007649601960595,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "37",
+          "score": -3.1128232224430095,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "44",
+          "score": -2.893578590367256,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "49",
+          "score": -2.8778062673120197,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7",
+          "score": -2.855215311315569,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9",
+          "score": -2.925197008551599,
+          "task": "trec-covid"
+        }
+      ],
+      "threshold": -2.3232193275575823
+    },
+    "oracle_feature": {
+      "accepted_hits": 0,
+      "applied_queries": 2,
+      "baseline": {
+        "candidate_upper_bound": 0.9124949758854943,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.23567047362908725,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.5442051685112308,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "hit_rate": 0.0,
+      "oracle": {
+        "candidate_upper_bound": 0.9132007096092174,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.23760230897612264,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.545307962994657,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0007057337237230676,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0019318353470353933,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.001102794483426206,
+        "recall_at_100": 0.0
+      },
+      "query_count": 25,
+      "selected": {
+        "candidate_upper_bound": 0.9124949758854943,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2356694247631735,
+        "mrr_at_20": 0.7513333333333333,
+        "ndcg_at_10": 0.5442051685112308,
+        "query_count": 25,
+        "recall_at_100": 0.45736771412130706
+      },
+      "selected_delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": -1.0488659137330991e-06,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.0,
+        "recall_at_100": 0.0
+      },
+      "selected_rows": [
+        {
+          "applied": false,
+          "chosen_dim": 81,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "5888",
+          "score": 2733.233489316282,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 629,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7124",
+          "score": 2732.02667096968,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 584,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8513",
+          "score": 2731.6234406092485,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 440,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8539",
+          "score": 2731.595851690504,
+          "task": "fiqa"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 459,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "129397ed6557da93db5ba18cf112ee7b0a7927d8",
+          "score": 2732.4307660632235,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 76,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "30c9a7660281ad8e4538ff9beb20282c74fac810",
+          "score": 2732.8662961502023,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 758,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "3136f52540fb7925998eff94e9c016d2e1a6fe12",
+          "score": 2730.9355515583866,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 400,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "382bbb79d7ffda63395db3d9b4ebce55d0b2f038",
+          "score": 2730.898572260192,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 361,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "44a56dc083e3e2b07f11aae29c1ee560f46efa4a",
+          "score": 2732.486960957485,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 587,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "6c89453c09abde95d998f5acd244f00519472ee0",
+          "score": 2731.445712792199,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 425,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8",
+          "score": 2730.696169132143,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 264,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "958ebc7e24012b419316489515f2c2f908773bd5",
+          "score": 2732.3443156269655,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 12,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9a7e12ef462e779263ee3f2dd415d2d21233f15d",
+          "score": 2732.9240647803617,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 112,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "ac58b487e864afafe71c6158553eed10fbc8eef5",
+          "score": 2731.348817841461,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 389,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "c2e57b2871fdfd06566820c5329815ac06f66197",
+          "score": 2729.9899129290097,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 30,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "de8e80d409aaaa3244da4f2cb5b5bb053d453cee",
+          "score": 2732.919851759129,
+          "task": "scidocs"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "12",
+          "score": 2733.522104768198,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 766,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "24",
+          "score": 2733.0129735886235,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "30",
+          "score": 2733.1876204043565,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 339,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "33",
+          "score": 2732.870392975837,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "37",
+          "score": 2733.5398962724253,
+          "task": "trec-covid"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "44",
+          "score": 2733.8925609368407,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "49",
+          "score": 2732.9552265739676,
+          "task": "trec-covid"
+        },
+        {
+          "applied": true,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "7",
+          "score": 2733.865964836767,
+          "task": "trec-covid"
+        },
+        {
+          "applied": false,
+          "chosen_dim": 664,
+          "chosen_scale": 0.01,
+          "hit_accepted": false,
+          "query_id": "9",
+          "score": 2732.302529017621,
+          "task": "trec-covid"
+        }
+      ],
+      "threshold": 2733.6143461376446
+    }
+  }
+}

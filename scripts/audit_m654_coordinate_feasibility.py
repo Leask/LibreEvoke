@@ -57,6 +57,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--shared-root', type=Path, default=DEFAULT_SHARED_ROOT)
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--report-root', type=Path, default=Path('.'))
+    parser.add_argument('--coordinate-rows', type=Path)
+    parser.add_argument('--scale-rows', type=Path)
     parser.add_argument('--tasks', default=DEFAULT_TASKS)
     parser.add_argument('--candidate-k', type=int, default=512)
     parser.add_argument('--eval-top-k', type=int, default=1000)
@@ -220,6 +222,42 @@ def query_metrics(
     )
 
 
+def score_context_features(
+    baseline_scores: np.ndarray,
+    candidate_scores: np.ndarray,
+) -> dict[str, float]:
+    n_docs = int(baseline_scores.shape[0])
+    base_sorted = np.sort(baseline_scores)[::-1]
+    cand_sorted = np.sort(candidate_scores)[::-1]
+    features: dict[str, float] = {
+        'ctx_score_mean_delta': float(candidate_scores.mean() - baseline_scores.mean()),
+        'ctx_score_std_delta': float(candidate_scores.std() - baseline_scores.std()),
+    }
+    for k in (10, 20, 50, 100, 128, 256):
+        k_eff = min(k, n_docs)
+        if k_eff <= 0:
+            continue
+        base_top = set(top_indices(baseline_scores, top_k=k_eff).tolist())
+        cand_top = set(top_indices(candidate_scores, top_k=k_eff).tolist())
+        base_mean = float(base_sorted[:k_eff].mean())
+        cand_mean = float(cand_sorted[:k_eff].mean())
+        threshold_index = k_eff - 1
+        next_index = min(k_eff, n_docs - 1)
+        base_margin = float(base_sorted[threshold_index] - base_sorted[next_index])
+        cand_margin = float(cand_sorted[threshold_index] - cand_sorted[next_index])
+        features.update({
+            f'ctx_margin_at_{k}': cand_margin,
+            f'ctx_margin_delta_at_{k}': cand_margin - base_margin,
+            f'ctx_overlap_at_{k}': len(base_top & cand_top) / float(k_eff),
+            f'ctx_threshold_delta_at_{k}': (
+                float(cand_sorted[threshold_index])
+                - float(base_sorted[threshold_index])
+            ),
+            f'ctx_top_mean_delta_at_{k}': cand_mean - base_mean,
+        })
+    return features
+
+
 def simulate_coordinate_updates(
     *,
     args: argparse.Namespace,
@@ -231,7 +269,7 @@ def simulate_coordinate_updates(
     doc_matrix: np.ndarray,
     qrels: dict[str, float],
     scales: Sequence[float],
-) -> tuple[np.ndarray, dict[str, Any]]:
+) -> tuple[np.ndarray, dict[str, Any], list[dict[str, Any]]]:
     best = {
         'accepted': False,
         'dim': None,
@@ -242,6 +280,7 @@ def simulate_coordinate_updates(
         'score': (-1.0, -1.0, -1.0),
     }
     candidate_scores = baseline_scores
+    attempts = []
     for coord in coord_rows[:args.max_probe_dims]:
         dim = int(coord['dim'])
         direction = float(coord['direction'])
@@ -264,6 +303,22 @@ def simulate_coordinate_updates(
                 metrics['map_at_100'] - baseline_metrics['map_at_100'],
                 metrics['dense_overlap_at_100'],
             )
+            context = score_context_features(baseline_scores, scores)
+            attempts.append({
+                'accepted': bool(accepted),
+                'candidate_upper_bound': float(metrics['recall_at_1000']),
+                'dense_overlap_at_100': float(metrics['dense_overlap_at_100']),
+                'dim': dim,
+                'direction': direction,
+                'failed_checks': failed,
+                'map_at_100': float(metrics['map_at_100']),
+                'mrr_at_20': float(metrics['mrr_at_20']),
+                'ndcg_at_10': float(metrics['ndcg_at_10']),
+                'recall_at_100': float(metrics['recall_at_100']),
+                'scale': float(scale),
+                'score': [float(value) for value in score],
+                **context,
+            })
             if accepted and score > best['score']:
                 best = {
                     'accepted': True,
@@ -285,7 +340,7 @@ def simulate_coordinate_updates(
                     'scale': float(scale),
                     'score': score,
                 }
-    return candidate_scores, best
+    return candidate_scores, best, attempts
 
 
 def audit_cases(
@@ -294,12 +349,21 @@ def audit_cases(
     cases: Sequence[QueryCase],
     split: str,
     tasks: Sequence[Any],
-) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], Counter[int]]:
+) -> tuple[
+    dict[str, Any],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    dict[str, Any],
+    Counter[int],
+    list[dict[str, Any]],
+]:
     grouped: dict[int, list[QueryCase]] = defaultdict(list)
     for case in cases:
         grouped[case.task_index].append(case)
     task_rows = []
     query_rows = []
+    coordinate_rows = []
+    scale_rows = []
     top_dims: Counter[int] = Counter()
     counters = {
         'accepted': 0,
@@ -395,7 +459,7 @@ def audit_cases(
                     counters['queries_with_safe_coord'] += 1
                 for row in coord_rows[:args.max_probe_dims]:
                     top_dims[int(row['dim'])] += 1
-                candidate_scores, best = simulate_coordinate_updates(
+                candidate_scores, best, attempts = simulate_coordinate_updates(
                     args=args,
                     baseline_metrics=baseline_metrics,
                     baseline_scores=baseline_scores,
@@ -412,6 +476,81 @@ def audit_cases(
                 else:
                     candidate_scores = baseline_scores
                     status = 'no_safe_simulated_update'
+                best_dim = best.get('dim')
+                for rank, coord in enumerate(coord_rows, start=1):
+                    dim = int(coord['dim'])
+                    coordinate_rows.append({
+                        'best_dim': best_dim,
+                        'best_failed_checks': best.get('failed_checks', []),
+                        'best_scale': best.get('scale', 0.0),
+                        'boundary_positive_count': len(boundary),
+                        'coord_rank': rank,
+                        'dim': dim,
+                        'direction': float(coord['direction']),
+                        'feasibility_score': float(
+                            coord['feasibility_score'],
+                        ),
+                        'intruder_risk': float(coord['intruder_risk']),
+                        'is_best_dim': bool(best_dim is not None and dim == best_dim),
+                        'positive_gain_coord_count': positive_gain_count,
+                        'protected_drop': float(coord['protected_drop']),
+                        'query_id': query_id,
+                        'safe_coord': bool(coord['safe_coord']),
+                        'safe_coord_count': safe_coord_count,
+                        'selected_accepted': bool(
+                            best.get('accepted') and dim == best_dim
+                        ),
+                        'split': split,
+                        'task': task.task,
+                        'unit_gain': float(coord['unit_gain']),
+                        'update_status': status,
+                    })
+                best_dim = best.get('dim')
+                best_scale = float(best.get('scale', 0.0))
+                for attempt in attempts:
+                    is_best = (
+                        best.get('accepted')
+                        and int(attempt['dim']) == best_dim
+                        and abs(float(attempt['scale']) - best_scale) < 1.0e-12
+                    )
+                    coord = next(
+                        item for item in coord_rows
+                        if int(item['dim']) == int(attempt['dim'])
+                    )
+                    scale_rows.append({
+                        'accepted': bool(attempt['accepted']),
+                        'best_dim': best_dim,
+                        'best_failed_checks': best.get('failed_checks', []),
+                        'best_scale': best_scale,
+                        'boundary_positive_count': len(boundary),
+                        'candidate_upper_bound': attempt['candidate_upper_bound'],
+                        'dense_overlap_at_100': attempt['dense_overlap_at_100'],
+                        'dim': int(attempt['dim']),
+                        'direction': float(attempt['direction']),
+                        'failed_checks': attempt['failed_checks'],
+                        'feasibility_score': float(coord['feasibility_score']),
+                        'intruder_risk': float(coord['intruder_risk']),
+                        'is_best_scale': bool(is_best),
+                        'map_at_100': attempt['map_at_100'],
+                        'mrr_at_20': attempt['mrr_at_20'],
+                        'ndcg_at_10': attempt['ndcg_at_10'],
+                        'positive_gain_coord_count': positive_gain_count,
+                        'protected_drop': float(coord['protected_drop']),
+                        'query_id': query_id,
+                        'recall_at_100': attempt['recall_at_100'],
+                        'safe_coord': bool(coord['safe_coord']),
+                        'safe_coord_count': safe_coord_count,
+                        'scale': float(attempt['scale']),
+                        'selected_accepted_scale': bool(is_best),
+                        'split': split,
+                        'task': task.task,
+                        'unit_gain': float(coord['unit_gain']),
+                        'update_status': status,
+                        **{
+                            key: value for key, value in attempt.items()
+                            if key.startswith('ctx_')
+                        },
+                    })
             else:
                 counters['queries_without_boundary_positive'] += 1
             candidate_metrics = query_metrics(
@@ -471,8 +610,10 @@ def audit_cases(
     return (
         {'macro': macro, 'per_task': task_rows, 'split': split},
         query_rows,
+        coordinate_rows,
         counters,
         top_dims,
+        scale_rows,
     )
 
 
@@ -640,6 +781,12 @@ def main() -> int:
     args = parse_args()
     output_root = args.output_root / args.run_name
     output_root.mkdir(parents=True, exist_ok=True)
+    if args.coordinate_rows is not None:
+        args.coordinate_rows.parent.mkdir(parents=True, exist_ok=True)
+        args.coordinate_rows.write_text('', encoding='utf-8')
+    if args.scale_rows is not None:
+        args.scale_rows.parent.mkdir(parents=True, exist_ok=True)
+        args.scale_rows.write_text('', encoding='utf-8')
     tasks = load_tasks(args)
     all_cases, boundary_cases, audit = m638.build_boundary_cases(tasks, args=args)
     split_reports = {}
@@ -648,13 +795,27 @@ def main() -> int:
     query_rows = []
     top_dims_total: Counter[int] = Counter()
     for split in ('dev', 'test'):
-        split_report, rows, split_counters, top_dims = audit_cases(
+        (
+            split_report,
+            rows,
+            coord_rows,
+            split_counters,
+            top_dims,
+            scale_rows,
+        ) = audit_cases(
             args=args,
             cases=all_cases[split],
             split=split,
             tasks=tasks,
         )
-        boundary_report, boundary_rows, boundary_counters, boundary_dims = audit_cases(
+        (
+            boundary_report,
+            boundary_rows,
+            boundary_coord_rows,
+            boundary_counters,
+            boundary_dims,
+            boundary_scale_rows,
+        ) = audit_cases(
             args=args,
             cases=boundary_cases[split],
             split=f'{split}_boundary',
@@ -666,6 +827,16 @@ def main() -> int:
         counters[f'{split}_boundary'] = boundary_counters
         query_rows.extend(rows)
         query_rows.extend(boundary_rows)
+        if args.coordinate_rows is not None:
+            coord_path_rows = coord_rows + boundary_coord_rows
+            with args.coordinate_rows.open('a', encoding='utf-8') as handle:
+                for row in coord_path_rows:
+                    handle.write(json.dumps(row, sort_keys=True) + '\n')
+        if args.scale_rows is not None:
+            scale_path_rows = scale_rows + boundary_scale_rows
+            with args.scale_rows.open('a', encoding='utf-8') as handle:
+                for row in scale_path_rows:
+                    handle.write(json.dumps(row, sort_keys=True) + '\n')
         top_dims_total.update(top_dims)
         top_dims_total.update(boundary_dims)
     rows_path = output_root / f'{args.run_name}_query_rows.jsonl'

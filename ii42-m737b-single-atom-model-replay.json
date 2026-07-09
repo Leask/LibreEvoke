@@ -1,0 +1,152 @@
+{
+  "config": {
+    "datasets": [
+      "fiqa",
+      "arguana",
+      "scidocs",
+      "cqadupstack"
+    ],
+    "delta_scale": 0.005,
+    "input_rows": "runs/m736b_positive_enriched_atom_replay_v1/m735a_rows.jsonl",
+    "max_bundle_atoms": 1,
+    "policies": [
+      "oracle_productive_bundle",
+      "oracle_productive_plus_safe_bundle",
+      "model_productive_bundle"
+    ],
+    "selector_json": "runs/m736b_causal_signal_separability_v1/m735b_summary.json"
+  },
+  "created_at_unix": 1783485922.6782532,
+  "elapsed_seconds": 37.02548429201124,
+  "interpretation": "M736A oracle bundles are viable, but the current M735B model scores do not recover productive holdout bundles. Next step is a larger positive-enriched teacher and selector redesign, not deep compiler training yet.",
+  "outputs": {
+    "json": "runs/m737b_single_atom_model_replay_v1/m736a_summary.json",
+    "markdown": "runs/m737b_single_atom_model_replay_v1/m736a_report.md",
+    "root_json": "ii42-m737b-single-atom-model-replay.json",
+    "root_markdown": "ii42-m737b-single-atom-model-replay-report.md",
+    "root_rows": "ii42-m737b-single-atom-model-replay-rows.jsonl",
+    "rows": "runs/m737b_single_atom_model_replay_v1/m736a_rows.jsonl"
+  },
+  "schema": "m736a_positive_enriched_bundle_replay_v1",
+  "surfaces": {
+    "model_productive_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 0.9547738693467337,
+        "bundle_safe_rows": 190,
+        "d_candidate_upper_bound": -0.0009858452568184434,
+        "d_dense_overlap_at_100": 0.00010050251256281415,
+        "d_dense_overlap_at_256": 7.85175879396985e-05,
+        "d_map_at_100": -3.1617308298303304e-06,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0,
+        "d_recall_at_100": 0.0,
+        "failure_classes": {
+          "accepted": 186,
+          "cub_regression": 1,
+          "o100_regression": 2,
+          "o256_regression": 6,
+          "retrieval_metric_negative": 4
+        },
+        "holdout_rows": 29,
+        "productive_bundle_rate": 0.005025125628140704,
+        "productive_bundle_rows": 1,
+        "rows": 199
+      },
+      "holdout": {
+        "bundle_safe_rate": 0.9655172413793104,
+        "bundle_safe_rows": 28,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0,
+        "d_dense_overlap_at_256": 0.0,
+        "d_map_at_100": 0.0,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0,
+        "d_recall_at_100": 0.0,
+        "failure_classes": {
+          "accepted": 28,
+          "o256_regression": 1
+        },
+        "holdout_rows": 29,
+        "productive_bundle_rate": 0.0,
+        "productive_bundle_rows": 0,
+        "rows": 29
+      }
+    },
+    "oracle_productive_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 42,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0019047619047619026,
+        "d_dense_overlap_at_256": 0.002697172619047619,
+        "d_map_at_100": 0.005603989525050261,
+        "d_mrr_at_20": 0.005952380952380952,
+        "d_ndcg_at_10": 0.006001161431713501,
+        "d_recall_at_100": 0.004761904761904761,
+        "failure_classes": {
+          "accepted": 42
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 42,
+        "rows": 42
+      },
+      "holdout": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 5,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0020000000000000018,
+        "d_dense_overlap_at_256": 0.00234375,
+        "d_map_at_100": 0.007166233743733751,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0026071516701887676,
+        "d_recall_at_100": 0.039999999999999994,
+        "failure_classes": {
+          "accepted": 5
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 5,
+        "rows": 5
+      }
+    },
+    "oracle_productive_plus_safe_bundle_s0.005": {
+      "full": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 42,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0019047619047619026,
+        "d_dense_overlap_at_256": 0.002697172619047619,
+        "d_map_at_100": 0.005603989525050261,
+        "d_mrr_at_20": 0.005952380952380952,
+        "d_ndcg_at_10": 0.006001161431713501,
+        "d_recall_at_100": 0.004761904761904761,
+        "failure_classes": {
+          "accepted": 42
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 42,
+        "rows": 42
+      },
+      "holdout": {
+        "bundle_safe_rate": 1.0,
+        "bundle_safe_rows": 5,
+        "d_candidate_upper_bound": 0.0,
+        "d_dense_overlap_at_100": 0.0020000000000000018,
+        "d_dense_overlap_at_256": 0.00234375,
+        "d_map_at_100": 0.007166233743733751,
+        "d_mrr_at_20": 0.0,
+        "d_ndcg_at_10": 0.0026071516701887676,
+        "d_recall_at_100": 0.039999999999999994,
+        "failure_classes": {
+          "accepted": 5
+        },
+        "holdout_rows": 5,
+        "productive_bundle_rate": 1.0,
+        "productive_bundle_rows": 5,
+        "rows": 5
+      }
+    }
+  }
+}

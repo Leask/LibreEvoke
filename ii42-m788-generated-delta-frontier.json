@@ -1,0 +1,5500 @@
+{
+  "config": {
+    "delta_scale_grid": [
+      0.25,
+      0.5,
+      1.0,
+      2.0
+    ],
+    "max_bundles": 32,
+    "max_total_scale": 0.08,
+    "threshold_quantiles": [
+      0.8,
+      0.9,
+      0.95,
+      0.975,
+      0.99,
+      0.9975
+    ],
+    "top_n_grid": [
+      2,
+      4,
+      8,
+      16
+    ],
+    "top_singles": 10
+  },
+  "decision": "M788 found boundary movement only in unsafe settings. The signal is not dead, but row-mixed deltas need hard constrained generation rather than threshold policy tuning.",
+  "results": [
+    {
+      "best_clean_map": {
+        "all_gate": true,
+        "all_no_negative_tasks": true,
+        "delta_candidate_upper_bound": 2.5625256252714834e-05,
+        "delta_dense_overlap_at_100": 0.0,
+        "delta_map_at_100": 1.862929772522559e-05,
+        "delta_mrr_at_20": 0.0,
+        "delta_ndcg_at_10": 8.020822563366743e-05,
+        "delta_recall_at_100": 0.0,
+        "delta_scale": 0.5,
+        "mean_applied": 3.6666666666666665,
+        "mean_utility": 0.00011165015148525044,
+        "negative_surfaces": {},
+        "threshold": 0.9010478388426663,
+        "top_n": 4
+      },
+      "best_clean_recall": null,
+      "best_recall_any": null,
+      "frontier_rows": [
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2836170254262694e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.561149975063773e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00011524338106797909,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00014227296594574815,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.808114392431153e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -3.5067540353132344e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00011712920450220506,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 9.610223611122848e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "fiqa",
+              "msmarco"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.012443499773327e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -9.815757204930294e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.0002537761718690579,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.0001664001227572857,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -7.081880662969849e-05,
+          "delta_dense_overlap_at_100": -0.001574415744157472,
+          "delta_map_at_100": -0.00022664204270180419,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.0004546687729807634,
+          "delta_recall_at_100": -0.0009678371776971803,
+          "delta_scale": 2.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00019333663240277412,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2836170254262694e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.4617224932752157e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 3.0796720455065575e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 5.683203051494908e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.808114392431153e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.585717031755885e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.989394629477232e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 3.807734793936923e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.012443499773327e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -0.00010123896084790474,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.00026530622535362686,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00017484878744325287,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00010429950036346576,
+          "delta_dense_overlap_at_100": -0.0015129151291512304,
+          "delta_map_at_100": -0.00021650394237674822,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.0004320930178613273,
+          "delta_recall_at_100": -0.0006603341026664525,
+          "delta_scale": 2.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00016415863074151031,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2836170254262694e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.4343952417802027e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 3.0796720455065575e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 5.655875799999895e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.808114392431153e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.562556283377467e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.989394629477232e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 3.8308955423153414e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2055380523762953e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -0.00010246806700742184,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.00026530622535362686,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.0001745851540467506,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00010429950036346576,
+          "delta_dense_overlap_at_100": -0.0014760147601475815,
+          "delta_map_at_100": -0.00021771719923716995,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.00044151913311263336,
+          "delta_recall_at_100": -0.0006603341026664525,
+          "delta_scale": 2.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00017237148913239466,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2836170254262694e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.4343952417802027e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 3.0796720455065575e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 5.655875799999895e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.808114392431153e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.562556283377467e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.989394629477232e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 3.8308955423153414e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.2055380523762953e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -0.0001023132906008047,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.00026530622535362686,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.00017473993045336774,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00010429950036346576,
+          "delta_dense_overlap_at_100": -0.0014637146371463776,
+          "delta_map_at_100": -0.00021763333863970372,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 0.00044151913311263336,
+          "delta_recall_at_100": -0.0006603341026664525,
+          "delta_scale": 2.0,
+          "mean_applied": 57.666666666666664,
+          "mean_utility": 0.0001724553497298609,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5783693008182461,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.9882245975155755e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.9899765290191478e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.444666061287649e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 30.0,
+          "mean_utility": 0.00010534053820182576,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -6.012749817300526e-07,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.891739264458219e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00010607285126629229,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 30.0,
+          "mean_utility": 0.00013468960642000946,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "msmarco",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.413665402215918e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.763323619954129e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 5.9371501968293515e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 30.0,
+          "mean_utility": 8.565571659541935e-05,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "msmarco",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00010163845305740289,
+          "delta_dense_overlap_at_100": -0.0007995079950800325,
+          "delta_map_at_100": -7.276800898758928e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 8.632689983941362e-05,
+          "delta_recall_at_100": -0.0009633919666803085,
+          "delta_scale": 2.0,
+          "mean_applied": 30.0,
+          "mean_utility": -3.654103023821298e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.9882245975155755e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.84191337320172e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 30.0,
+          "mean_utility": 1.941324603077499e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -6.012749817300526e-07,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.8673451929954002e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.988054268165551e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 30.0,
+          "mean_utility": 0.00012825335712074448,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "msmarco",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.413665402215918e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.691308730602305e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.090155545286247e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 30.0,
+          "mean_utility": 9.646562118647007e-05,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "msmarco",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00013511914679105916,
+          "delta_dense_overlap_at_100": -0.0007749077490774766,
+          "delta_map_at_100": -7.109820821634323e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 6.483086397187272e-05,
+          "delta_recall_at_100": -0.0009633919666803085,
+          "delta_scale": 2.0,
+          "mean_applied": 30.0,
+          "mean_utility": -7.310761220133596e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.9882245975155755e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.8364320349665657e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 30.0,
+          "mean_utility": 1.9358432648423445e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -6.012749817300526e-07,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.8494467765390514e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.988054268165551e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 30.0,
+          "mean_utility": 0.000128074372956181,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "msmarco",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.413665402215918e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.6304386459592074e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.090155545286247e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 30.0,
+          "mean_utility": 9.58569203400391e-05,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "msmarco",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00013511914679105916,
+          "delta_dense_overlap_at_100": -0.0007503075030750687,
+          "delta_map_at_100": -7.158062406028194e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.42569792231788e-05,
+          "delta_recall_at_100": -0.0009633919666803085,
+          "delta_scale": 2.0,
+          "mean_applied": 30.0,
+          "mean_utility": -6.41639127939686e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.9882245975155755e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.8364320349665657e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 30.0,
+          "mean_utility": 1.9358432648423445e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -6.012749817300526e-07,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.8997053436434033e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.988054268165551e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 30.0,
+          "mean_utility": 0.0001285769586272245,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "msmarco",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.413665402215918e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.643899792882266e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.090155545286247e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 30.0,
+          "mean_utility": 9.599153180926967e-05,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "msmarco",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00013511914679105916,
+          "delta_dense_overlap_at_100": -0.0007503075030750687,
+          "delta_map_at_100": -7.146472665923535e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.42569792231788e-05,
+          "delta_recall_at_100": -0.0009633919666803085,
+          "delta_scale": 2.0,
+          "mean_applied": 30.0,
+          "mean_utility": -6.404801539292201e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.7102253497997127,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 4.721585264359322e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.6774776622911308e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.444666061287649e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 0.00010358222986796746,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.1320856851136938e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.2234545996147048e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0001298584244426119,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 0.0001531590132813158,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -3.601423404631099e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.691334496097448e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.128596229368569e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 9.091149567016881e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -9.377835492770566e-05,
+          "delta_dense_overlap_at_100": -0.0004059040590405812,
+          "delta_map_at_100": -3.230120108854706e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 5.480614482718712e-05,
+          "delta_recall_at_100": -3.814938092113381e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": -2.366492828654865e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 4.721585264359322e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.5611510262525385e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.192308584636781e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 2.416461147934183e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.1320856851136938e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.2761356547625528e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0001298584244426119,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 0.00015368582383279428,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -3.601423404631099e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7431204294908003e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.128596229368569e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 9.142935500410232e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00011940361118016145,
+          "delta_dense_overlap_at_100": -0.0004059040590405812,
+          "delta_map_at_100": -3.0768152274947745e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 3.950241754432001e-05,
+          "delta_recall_at_100": -3.814938092113381e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": -5.024823488204433e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 4.721585264359322e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.5611510262525385e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.192308584636781e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 2.416461147934183e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.1320856851136938e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.2761356547625528e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0001298584244426119,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 0.00015368582383279428,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -3.601423404631099e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7688036593114614e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.128596229368569e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 9.168618730230893e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00011940361118016145,
+          "delta_dense_overlap_at_100": -0.0004059040590405812,
+          "delta_map_at_100": -3.029958818279166e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 5.7224779613525754e-05,
+          "delta_recall_at_100": -3.814938092113381e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": -3.2057308720682504e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 4.721585264359322e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.5611510262525385e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.192308584636781e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 2.416461147934183e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.1320856851136938e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.2761356547625528e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0001298584244426119,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 0.00015368582383279428,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -3.601423404631099e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7688036593114614e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.128596229368569e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": 9.168618730230893e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -0.00011940361118016145,
+          "delta_dense_overlap_at_100": -0.0004059040590405812,
+          "delta_map_at_100": -3.029958818279166e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 5.7224779613525754e-05,
+          "delta_recall_at_100": -3.814938092113381e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 14.333333333333334,
+          "mean_utility": -3.2057308720682504e-05,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "msmarco",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8156283763008412,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.3327327149389076e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.825435202823972e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 6.0,
+          "mean_utility": 0.0001043943073039862,
+          "negative_surfaces": {},
+          "threshold": 0.8739469530727157,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.8842822228785454e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 6.0,
+          "mean_utility": 0.00011186367598881031,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5598535444334067e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.725820117341274e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 6.0,
+          "mean_utility": 9.874635357929688e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -5.160041447127561e-06,
+          "delta_dense_overlap_at_100": -0.00014760147601474335,
+          "delta_map_at_100": -1.5916526333222453e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.401209840742553e-05,
+          "delta_recall_at_100": -1.1978906450401302e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 6.0,
+          "mean_utility": 7.623485678930342e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2164060789003154e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 6.0,
+          "mean_utility": 2.4976688915360572e-05,
+          "negative_surfaces": {},
+          "threshold": 0.8739469530727157,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.9620219895026086e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 6.0,
+          "mean_utility": 0.00011264107365505094,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5598535444334067e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7044076705071316e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 6.0,
+          "mean_utility": 9.853222911095545e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -5.160041447127561e-06,
+          "delta_dense_overlap_at_100": -0.00014760147601474335,
+          "delta_map_at_100": -1.6320069085325645e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 7.628973633821978e-05,
+          "delta_recall_at_100": -1.1978906450401302e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 6.0,
+          "mean_utility": 5.810895196799448e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2164060789003154e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 6.0,
+          "mean_utility": 2.4976688915360572e-05,
+          "negative_surfaces": {},
+          "threshold": 0.8739469530727157,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.9620219895026086e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 6.0,
+          "mean_utility": 0.00011264107365505094,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5598535444334067e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.713530360558657e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 6.0,
+          "mean_utility": 9.862345601147071e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -5.160041447127561e-06,
+          "delta_dense_overlap_at_100": -0.00014760147601474335,
+          "delta_map_at_100": -1.6320069085325645e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.401209840742553e-05,
+          "delta_recall_at_100": -1.1978906450401302e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 6.0,
+          "mean_utility": 7.583131403720023e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2164060789003154e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 6.0,
+          "mean_utility": 2.4976688915360572e-05,
+          "negative_surfaces": {},
+          "threshold": 0.8739469530727157,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.9620219895026086e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 6.0,
+          "mean_utility": 0.00011264107365505094,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5598535444334067e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.713530360558657e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 6.0,
+          "mean_utility": 9.862345601147071e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -5.160041447127561e-06,
+          "delta_dense_overlap_at_100": -0.00014760147601474335,
+          "delta_map_at_100": -1.6320069085325645e-05,
+          "delta_mrr_at_20": 3.5965271933206346e-06,
+          "delta_ndcg_at_10": 9.401209840742553e-05,
+          "delta_recall_at_100": -1.1978906450401302e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 6.0,
+          "mean_utility": 7.583131403720023e-05,
+          "negative_surfaces": {
+            "original": [
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.8739469530727157,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.3186127416668173e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.825435202823972e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00010425310757126531,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7711198583329295e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00011073205234335415,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.8553360168908444e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00010132411142791768,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -9.840098400977955e-05,
+          "delta_map_at_100": -1.5008577520569943e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.401209840742553e-05,
+          "delta_recall_at_100": -9.389406871155673e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 8.156604651219738e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2022861056282252e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 2.483548918263967e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.862929772522559e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00011165015148525044,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.822996099957545e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00010100071225858469,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -9.840098400977955e-05,
+          "delta_map_at_100": -1.5431656299580432e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.628973633821978e-05,
+          "delta_recall_at_100": -9.389406871155673e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 6.342060566398115e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2022861056282252e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 2.483548918263967e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.862929772522559e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00011165015148525044,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.822996099957545e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00010100071225858469,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -9.840098400977955e-05,
+          "delta_map_at_100": -1.5431656299580432e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.628973633821978e-05,
+          "delta_recall_at_100": -9.389406871155673e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 6.342060566398115e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2022861056282252e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 2.483548918263967e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.862929772522559e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00011165015148525044,
+          "negative_surfaces": {},
+          "threshold": 0.9010478388426663,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.822996099957545e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 0.00010100071225858469,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -9.840098400977955e-05,
+          "delta_map_at_100": -1.5431656299580432e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.628973633821978e-05,
+          "delta_recall_at_100": -9.389406871155673e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 3.6666666666666665,
+          "mean_utility": 6.342060566398115e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9010478388426663,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2637553848948713e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.825435202823972e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.2330735539492e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 5.9132083591132796e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.893406211913813e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 7.40512324500416e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.017587450401339e-05,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -6.15006150060567e-05,
+          "delta_map_at_100": 6.8700750800824535e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.551195291653454e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 0.0001049445536219588,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0048902450895032e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 1.2913117150866368e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.831307500972568e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.985216126099743e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.929998211539316e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 8.970074947054855e-05,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -6.15006150060567e-05,
+          "delta_map_at_100": 6.2952704368661e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.551195291653454e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 0.00010436974897874245,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0048902450895032e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 1.2913117150866368e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.831307500972568e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.985216126099743e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.929998211539316e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 8.970074947054855e-05,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -6.15006150060567e-05,
+          "delta_map_at_100": 6.2952704368661e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.551195291653454e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 0.00010436974897874245,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0048902450895032e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 1.2913117150866368e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.831307500972568e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 9.985216126099743e-05,
+          "negative_surfaces": {},
+          "threshold": 0.9200953407453023,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 6.929998211539316e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.020822563366743e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 8.970074947054855e-05,
+          "negative_surfaces": {
+            "seed7642": [
+              "dbpedia-entity"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.125051250683595e-06,
+          "delta_dense_overlap_at_100": -6.15006150060567e-05,
+          "delta_map_at_100": 6.2952704368661e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 9.551195291653454e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.6666666666666665,
+          "mean_utility": 0.00010436974897874245,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.9200953407453023,
+          "top_n": 16
+        }
+      ],
+      "model": "logistic",
+      "num_clean": 20,
+      "num_clean_recall_positive": 0,
+      "num_recall_positive": 0,
+      "num_rows": 96
+    },
+    {
+      "best_clean_map": {
+        "all_gate": true,
+        "all_no_negative_tasks": true,
+        "delta_candidate_upper_bound": 0.0,
+        "delta_dense_overlap_at_100": 0.0,
+        "delta_map_at_100": 0.0,
+        "delta_mrr_at_20": 0.0,
+        "delta_ndcg_at_10": 0.0,
+        "delta_recall_at_100": 0.0,
+        "delta_scale": 0.25,
+        "mean_applied": 0.0,
+        "mean_utility": 0.0,
+        "negative_surfaces": {},
+        "threshold": 0.6358355383866285,
+        "top_n": 2
+      },
+      "best_clean_recall": null,
+      "best_recall_any": {
+        "all_gate": false,
+        "all_no_negative_tasks": false,
+        "delta_candidate_upper_bound": 3.545098777761139e-05,
+        "delta_dense_overlap_at_100": -0.0008610086100860522,
+        "delta_map_at_100": -0.00030277041994401327,
+        "delta_mrr_at_20": -3.740388281077885e-05,
+        "delta_ndcg_at_10": 2.7455924906938378e-05,
+        "delta_recall_at_100": 1.9375005780123782e-05,
+        "delta_scale": 2.0,
+        "mean_applied": 29.0,
+        "mean_utility": -0.0002650697777104249,
+        "negative_surfaces": {
+          "original": [
+            "climate-fever",
+            "dbpedia-entity",
+            "fiqa",
+            "msmarco",
+            "nfcorpus",
+            "scifact",
+            "webis-touche2020"
+          ],
+          "seed7642": [
+            "climate-fever",
+            "cqadupstack",
+            "dbpedia-entity",
+            "fiqa",
+            "nfcorpus",
+            "scifact",
+            "webis-touche2020"
+          ],
+          "seed7643": [
+            "climate-fever",
+            "cqadupstack",
+            "dbpedia-entity",
+            "fiqa",
+            "msmarco",
+            "nfcorpus",
+            "scifact",
+            "trec-covid",
+            "webis-touche2020"
+          ]
+        },
+        "threshold": 0.3223674456480286,
+        "top_n": 4
+      },
+      "frontier_rows": [
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 7.735112788879542e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.5157365487887079e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.815494421599864e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 2.6840416303926713e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.3671810455010794e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.3939848650974167e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0002039069972991451,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00018680305387567633,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "fiqa",
+              "nfcorpus",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -1.2723909790938551e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.3722423325461067e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0004590464480207131,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.0004664069164507049,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.994782169252197e-06,
+          "delta_dense_overlap_at_100": -0.001795817958179587,
+          "delta_map_at_100": -0.0002748456052180659,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 0.00046521718345038376,
+          "delta_recall_at_100": -3.085669483123462e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.0001843881927547882,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "quora",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "nq",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.352794936722764e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.058422775548981e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.815494421599864e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 3.5163696860703496e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.3671810455010794e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -1.8188519398498748e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00022688822333261083,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00021553560916161749,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "fiqa",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.5113598799909589e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7125627653028868e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.000467002064830561,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.0004916844918835447,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 5.207034507607548e-06,
+          "delta_dense_overlap_at_100": -0.0017343173431734564,
+          "delta_map_at_100": -0.000308224577605191,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 0.0004521298506374727,
+          "delta_recall_at_100": -2.6863148402278547e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00013902801372392968,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "quora",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "nq",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 7.735112788879542e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.076853509484315e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.815494421599864e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 3.2451585910882784e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.3671810455010794e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -1.9312400497388065e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00022688822333261083,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00021441172806272815,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "fiqa",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.0906435378294692e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7654119560783776e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.000467002064830561,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.0004951094020804921,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.0999871085955645e-05,
+          "delta_dense_overlap_at_100": -0.0017220172201722155,
+          "delta_map_at_100": -0.0003096026921698784,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 0.00042397944698531936,
+          "delta_recall_at_100": -2.6863148402278547e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00011239591379626303,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "quora",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "nq",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 7.735112788879542e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.076853509484315e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 7.815494421599864e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 3.2451585910882784e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "nfcorpus"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.3671810455010794e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -1.9312400497388065e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.00022688822333261083,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00021441172806272815,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "fiqa",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.0906435378294692e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.7654119560783776e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.000467002064830561,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.0004951094020804921,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "nfcorpus",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.0999871085955645e-05,
+          "delta_dense_overlap_at_100": -0.0017220172201722155,
+          "delta_map_at_100": -0.00030914349697475085,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 0.00042397944698531936,
+          "delta_recall_at_100": -2.6863148402278547e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 61.666666666666664,
+          "mean_utility": 0.00011285510899139055,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "quora",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fever",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "nq",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scidocs",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.2125764044739935,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.400759241016053e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0957230898130573e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 29.0,
+          "mean_utility": 2.796102710321084e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.14180928309149e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -4.822808198175673e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 5.721140240548076e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 29.0,
+          "mean_utility": 2.4692366839181485e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "fiqa",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -6.325032266126425e-06,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -5.944514134407589e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 5.3518706314537035e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 29.0,
+          "mean_utility": -9.088951162602074e-06,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.545098777761139e-05,
+          "delta_dense_overlap_at_100": -0.0008610086100860522,
+          "delta_map_at_100": -0.00030239095827966356,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 1.9500308097053498e-05,
+          "delta_recall_at_100": 1.9375005780123782e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 29.0,
+          "mean_utility": -0.00027264593285596014,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.400759241016053e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0955007567425845e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 29.0,
+          "mean_utility": 2.795880377250611e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.14180928309149e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -4.761625559161301e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.019262843898349e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 29.0,
+          "mean_utility": 4.828541926282792e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "fiqa",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.930022398640337e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.101542394694922e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.14743231243849e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 29.0,
+          "mean_utility": 1.0109011170637375e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.545098777761139e-05,
+          "delta_dense_overlap_at_100": -0.0008610086100860522,
+          "delta_map_at_100": -0.00030277041994401327,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 2.7455924906938378e-05,
+          "delta_recall_at_100": 1.9375005780123782e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 29.0,
+          "mean_utility": -0.0002650697777104249,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.400759241016053e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0955007567425845e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 29.0,
+          "mean_utility": 2.795880377250611e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.14180928309149e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -4.878435844072696e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.019262843898349e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 29.0,
+          "mean_utility": 4.711731641371397e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "fiqa",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.930022398640337e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.101542394694922e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.14743231243849e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 29.0,
+          "mean_utility": 1.0109011170637375e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.545098777761139e-05,
+          "delta_dense_overlap_at_100": -0.0008610086100860522,
+          "delta_map_at_100": -0.00030435809919012363,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 2.7455924906938378e-05,
+          "delta_recall_at_100": 1.9375005780123782e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 29.0,
+          "mean_utility": -0.00026665745695653533,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.400759241016053e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.0955007567425845e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 29.0,
+          "mean_utility": 2.795880377250611e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "cqadupstack",
+              "trec-covid"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "trec-covid"
+            ],
+            "seed7643": [
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.14180928309149e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -4.878435844072696e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 8.019262843898349e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 29.0,
+          "mean_utility": 4.711731641371397e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "fiqa",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 1.930022398640337e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -6.101542394694922e-05,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 6.14743231243849e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 29.0,
+          "mean_utility": 1.0109011170637375e-05,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "fiqa",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "trec-covid"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 3.545098777761139e-05,
+          "delta_dense_overlap_at_100": -0.0008610086100860522,
+          "delta_map_at_100": -0.0003041993196333248,
+          "delta_mrr_at_20": -3.740388281077885e-05,
+          "delta_ndcg_at_10": 2.7455924906938378e-05,
+          "delta_recall_at_100": 1.9375005780123782e-05,
+          "delta_scale": 2.0,
+          "mean_applied": 29.0,
+          "mean_utility": -0.0002664986773997365,
+          "negative_surfaces": {
+            "original": [
+              "climate-fever",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "nfcorpus",
+              "scifact",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "cqadupstack",
+              "dbpedia-entity",
+              "fiqa",
+              "msmarco",
+              "nfcorpus",
+              "scifact",
+              "trec-covid",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.3223674456480286,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.7862219301650533e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 10.0,
+          "mean_utility": 1.659885005652247e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.8042100783582575e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6616838204715673e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.887448937616277e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 4.603550726955952e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 10.0,
+          "mean_utility": 7.490999664572229e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.5894995791716133e-06,
+          "delta_dense_overlap_at_100": -0.0002952029520295237,
+          "delta_map_at_100": -0.00020305565182573057,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": -8.028472481654465e-05,
+          "delta_recall_at_100": -2.5894995792086206e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 10.0,
+          "mean_utility": -0.000284635126431861,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.7591470919047984e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6571775218262214e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.4454677521796504e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6258095878537066e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2364875737747028e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 4.603550726955952e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 10.0,
+          "mean_utility": 5.8400383007306544e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.5894995791716133e-06,
+          "delta_dense_overlap_at_100": -0.0002952029520295237,
+          "delta_map_at_100": -0.00020413264181725252,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": -8.028472481654465e-05,
+          "delta_recall_at_100": -2.5894995792086206e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 10.0,
+          "mean_utility": -0.00028571211642338296,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.7591470919047984e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6571775218262214e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.4454677521796504e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6258095878537066e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2364875737747028e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 4.603550726955952e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 10.0,
+          "mean_utility": 5.8400383007306544e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.5894995791716133e-06,
+          "delta_dense_overlap_at_100": -0.0002952029520295237,
+          "delta_map_at_100": -0.00020413264181725252,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": -8.028472481654465e-05,
+          "delta_recall_at_100": -2.5894995792086206e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 10.0,
+          "mean_utility": -0.00028571211642338296,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.7591470919047984e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6571775218262214e-05,
+          "negative_surfaces": {
+            "original": [
+              "cqadupstack"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 2.5625256252714834e-05,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 3.4454677521796504e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 10.0,
+          "mean_utility": 1.6258095878537066e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 1.2364875737747028e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 4.603550726955952e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 10.0,
+          "mean_utility": 5.8400383007306544e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "nfcorpus"
+            ],
+            "seed7643": [
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": -2.5894995791716133e-06,
+          "delta_dense_overlap_at_100": -0.0002952029520295237,
+          "delta_map_at_100": -0.00020413264181725252,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": -8.028472481654465e-05,
+          "delta_recall_at_100": -2.5894995792086206e-06,
+          "delta_scale": 2.0,
+          "mean_applied": 10.0,
+          "mean_utility": -0.00028571211642338296,
+          "negative_surfaces": {
+            "original": [
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "climate-fever",
+              "dbpedia-entity",
+              "nfcorpus",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "climate-fever",
+              "dbpedia-entity",
+              "msmarco",
+              "nfcorpus",
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.44404631430691255,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.0117549192436948e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.0,
+          "mean_utility": 2.0117549192436948e-06,
+          "negative_surfaces": {
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -8.797007633084183e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.0,
+          "mean_utility": -8.797007633084183e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.506863344464705e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.0,
+          "mean_utility": -2.506863344464705e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.173175682871862e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9676235674633464e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.0,
+          "mean_utility": 2.384941135750533e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.155515122614915e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.0,
+          "mean_utility": 2.155515122614915e-06,
+          "negative_surfaces": {
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -8.797007633084183e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.0,
+          "mean_utility": -8.797007633084183e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.506863344464705e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.0,
+          "mean_utility": -2.506863344464705e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.173175682871862e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9676235674633464e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.0,
+          "mean_utility": 2.384941135750533e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.155515122614915e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.0,
+          "mean_utility": 2.155515122614915e-06,
+          "negative_surfaces": {
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -8.797007633084183e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.0,
+          "mean_utility": -8.797007633084183e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.506863344464705e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.0,
+          "mean_utility": -2.506863344464705e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.173175682871862e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9676235674633464e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.0,
+          "mean_utility": 2.384941135750533e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.155515122614915e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 2.0,
+          "mean_utility": 2.155515122614915e-06,
+          "negative_surfaces": {
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -8.797007633084183e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 2.0,
+          "mean_utility": -8.797007633084183e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.506863344464705e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 2.0,
+          "mean_utility": -2.506863344464705e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.173175682871862e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9676235674633464e-05,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 2.0,
+          "mean_utility": 2.384941135750533e-05,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.524390793649483,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.0117549192436948e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 2.0117549192436948e-06,
+          "negative_surfaces": {
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -7.279748991765681e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -7.279748991765681e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.71387978663847e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -2.71387978663847e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.114513418936501e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9538736054277215e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 6.068387024364223e-06,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 2
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.0117549192436948e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 2.0117549192436948e-06,
+          "negative_surfaces": {
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -7.279748991765681e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -7.279748991765681e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.71387978663847e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -2.71387978663847e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.114513418936501e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9538736054277215e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 6.068387024364223e-06,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 4
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.0117549192436948e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 2.0117549192436948e-06,
+          "negative_surfaces": {
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -7.279748991765681e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -7.279748991765681e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.71387978663847e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -2.71387978663847e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.114513418936501e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9538736054277215e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 6.068387024364223e-06,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 8
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 2.0117549192436948e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 2.0117549192436948e-06,
+          "negative_surfaces": {
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -7.279748991765681e-07,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -7.279748991765681e-07,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": -2.71387978663847e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": -2.71387978663847e-06,
+          "negative_surfaces": {
+            "original": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 16
+        },
+        {
+          "all_gate": false,
+          "all_no_negative_tasks": false,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": -4.920049200485277e-05,
+          "delta_map_at_100": 4.114513418936501e-06,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 1.9538736054277215e-06,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 1.3333333333333333,
+          "mean_utility": 6.068387024364223e-06,
+          "negative_surfaces": {
+            "original": [
+              "dbpedia-entity",
+              "webis-touche2020"
+            ],
+            "seed7642": [
+              "webis-touche2020"
+            ],
+            "seed7643": [
+              "webis-touche2020"
+            ]
+          },
+          "threshold": 0.5884252383474452,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 2
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 4
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 8
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.25,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 0.5,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 1.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 16
+        },
+        {
+          "all_gate": true,
+          "all_no_negative_tasks": true,
+          "delta_candidate_upper_bound": 0.0,
+          "delta_dense_overlap_at_100": 0.0,
+          "delta_map_at_100": 0.0,
+          "delta_mrr_at_20": 0.0,
+          "delta_ndcg_at_10": 0.0,
+          "delta_recall_at_100": 0.0,
+          "delta_scale": 2.0,
+          "mean_applied": 0.0,
+          "mean_utility": 0.0,
+          "negative_surfaces": {},
+          "threshold": 0.6358355383866285,
+          "top_n": 16
+        }
+      ],
+      "model": "hgb",
+      "num_clean": 16,
+      "num_clean_recall_positive": 0,
+      "num_recall_positive": 4,
+      "num_rows": 96
+    }
+  ],
+  "schema": "m788_generated_delta_frontier_v1"
+}

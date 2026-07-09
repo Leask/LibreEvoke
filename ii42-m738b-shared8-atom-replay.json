@@ -1,0 +1,108 @@
+{
+  "config": {
+    "datasets": [
+      "fiqa",
+      "arguana",
+      "scidocs",
+      "cqadupstack",
+      "nfcorpus",
+      "scifact",
+      "trec-covid",
+      "webis-touche2020"
+    ],
+    "delta_scales": [
+      0.005
+    ],
+    "limit_queries": 30,
+    "policies": [
+      "source_atoms",
+      "head_risk_atoms"
+    ]
+  },
+  "created_at_unix": 1783486496.791348,
+  "elapsed_seconds": 85.66758008301258,
+  "interpretation": "M735A produced atom-level causal rows.  Proceed to M735B to test safe/productive/danger separability; do not infer deployability from mean deltas.",
+  "outputs": {
+    "json": "runs/m738b_shared8_atom_replay_v1/m735a_summary.json",
+    "markdown": "runs/m738b_shared8_atom_replay_v1/m735a_report.md",
+    "root_json": "ii42-m738b-shared8-atom-replay.json",
+    "root_markdown": "ii42-m738b-shared8-atom-replay-report.md",
+    "root_rows": "ii42-m738b-shared8-atom-replay-rows.jsonl",
+    "rows": "runs/m738b_shared8_atom_replay_v1/m735a_rows.jsonl"
+  },
+  "schema": "m735a_causal_atom_replay_v1",
+  "surfaces": {
+    "head_risk_atoms_s0.005": {
+      "full": {
+        "d_candidate_upper_bound": -0.0001598439327745808,
+        "d_dense_overlap_at_100": -0.00011458333333333355,
+        "d_dense_overlap_at_256": -8.138020833333333e-05,
+        "d_map_at_100": -0.00038891451130774346,
+        "d_mrr_at_20": -0.00043755349361967,
+        "d_ndcg_at_10": -0.00041968037621310084,
+        "d_recall_at_100": 0.00010916700303934564,
+        "danger_atoms": 367,
+        "danger_rate": 0.38229166666666664,
+        "holdout_rows": 160,
+        "productive_atoms": 89,
+        "productive_rate": 0.09270833333333334,
+        "rows": 960,
+        "safe_atoms": 593,
+        "safe_rate": 0.6177083333333333
+      },
+      "holdout": {
+        "d_candidate_upper_bound": -0.00031355962451368733,
+        "d_dense_overlap_at_100": 6.250000000000075e-05,
+        "d_dense_overlap_at_256": -0.0006591796875,
+        "d_map_at_100": 0.00019236102040815026,
+        "d_mrr_at_20": -0.00011160714285714281,
+        "d_ndcg_at_10": 0.0010900433821538018,
+        "d_recall_at_100": 0.002091762841500236,
+        "danger_atoms": 69,
+        "danger_rate": 0.43125,
+        "holdout_rows": 160,
+        "productive_atoms": 21,
+        "productive_rate": 0.13125,
+        "rows": 160,
+        "safe_atoms": 91,
+        "safe_rate": 0.56875
+      }
+    },
+    "source_atoms_s0.005": {
+      "full": {
+        "d_candidate_upper_bound": -0.0001183983314732043,
+        "d_dense_overlap_at_100": -0.0002656250000000004,
+        "d_dense_overlap_at_256": 7.527669270833334e-05,
+        "d_map_at_100": -0.00025540456552886835,
+        "d_mrr_at_20": -8.512639831573653e-05,
+        "d_ndcg_at_10": -0.0004255739331304912,
+        "d_recall_at_100": 0.00026646903438283667,
+        "danger_atoms": 538,
+        "danger_rate": 0.28020833333333334,
+        "holdout_rows": 320,
+        "productive_atoms": 142,
+        "productive_rate": 0.07395833333333333,
+        "rows": 1920,
+        "safe_atoms": 1382,
+        "safe_rate": 0.7197916666666667
+      },
+      "holdout": {
+        "d_candidate_upper_bound": -6.569757346669147e-05,
+        "d_dense_overlap_at_100": -3.4694469519536144e-19,
+        "d_dense_overlap_at_256": -0.00018310546875,
+        "d_map_at_100": -1.902828984348922e-05,
+        "d_mrr_at_20": -9.92063492063492e-05,
+        "d_ndcg_at_10": 0.00041846209511137096,
+        "d_recall_at_100": 0.0010509544726981699,
+        "danger_atoms": 87,
+        "danger_rate": 0.271875,
+        "holdout_rows": 320,
+        "productive_atoms": 27,
+        "productive_rate": 0.084375,
+        "rows": 320,
+        "safe_atoms": 233,
+        "safe_rate": 0.728125
+      }
+    }
+  }
+}

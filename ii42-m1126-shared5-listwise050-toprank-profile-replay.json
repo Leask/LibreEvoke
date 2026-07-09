@@ -1,0 +1,294 @@
+{
+  "best_heldout_delta_vs_lexical": {
+    "map_at_100": 0.03136155349469916,
+    "mrr_at_20": 0.045186174649796906,
+    "ndcg_at_10": 0.0286815849870784,
+    "recall_at_100": 0.06768643803372587
+  },
+  "best_heldout_profile": "additive_atom_0.75",
+  "candidate_paths": [
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/arguana_candidate_scores.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/fiqa_candidate_scores.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/nfcorpus_candidate_scores.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/scidocs_candidate_scores.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/scifact_candidate_scores.jsonl"
+  ],
+  "heldout": {
+    "additive_atom_0.25": {
+      "map_at_100": 0.3996185754173926,
+      "mrr_at_20": 0.5680161135161135,
+      "ndcg_at_10": 0.5076459509229028,
+      "recall_at_100": 0.7092742899720774
+    },
+    "additive_atom_0.5": {
+      "map_at_100": 0.4049171709243571,
+      "mrr_at_20": 0.5779753487253487,
+      "ndcg_at_10": 0.5101467280305392,
+      "recall_at_100": 0.7214482716008463
+    },
+    "additive_atom_0.75": {
+      "map_at_100": 0.40529877661953906,
+      "mrr_at_20": 0.5808701997749985,
+      "ndcg_at_10": 0.5092043367948936,
+      "recall_at_100": 0.7408223179642545
+    },
+    "additive_atom_1": {
+      "map_at_100": 0.39053769945005634,
+      "mrr_at_20": 0.5564191456691457,
+      "ndcg_at_10": 0.49133655098298656,
+      "recall_at_100": 0.7435724770096263
+    },
+    "atom": {
+      "map_at_100": 0.1946141489652339,
+      "mrr_at_20": 0.2834393651011298,
+      "ndcg_at_10": 0.25792111427694936,
+      "recall_at_100": 0.6170924616132335
+    },
+    "atom_residual_lex_0.25": {
+      "map_at_100": 0.2122188731033116,
+      "mrr_at_20": 0.3008262498595316,
+      "ndcg_at_10": 0.27783292075278504,
+      "recall_at_100": 0.7284929806950721
+    },
+    "atom_residual_lex_0.5": {
+      "map_at_100": 0.2354589492569469,
+      "mrr_at_20": 0.33088886629366504,
+      "ndcg_at_10": 0.3194636466240993,
+      "recall_at_100": 0.7473422140576799
+    },
+    "atom_residual_lex_0.75": {
+      "map_at_100": 0.2560482507222613,
+      "mrr_at_20": 0.3573568646695582,
+      "ndcg_at_10": 0.3570719619607284,
+      "recall_at_100": 0.7488350047206833
+    },
+    "atom_residual_lex_1": {
+      "map_at_100": 0.29999973189086976,
+      "mrr_at_20": 0.44838672438672444,
+      "ndcg_at_10": 0.4133306083183795,
+      "recall_at_100": 0.742308653916016
+    },
+    "lex_residual_atom_0.25": {
+      "map_at_100": 0.3833990326277932,
+      "mrr_at_20": 0.5438029312735195,
+      "ndcg_at_10": 0.48936542147182893,
+      "recall_at_100": 0.7109679836657712
+    },
+    "lex_residual_atom_0.5": {
+      "map_at_100": 0.38484726115139684,
+      "mrr_at_20": 0.5446153198653199,
+      "ndcg_at_10": 0.4941962697029054,
+      "recall_at_100": 0.7301225887751635
+    },
+    "lex_residual_atom_0.75": {
+      "map_at_100": 0.372550396030399,
+      "mrr_at_20": 0.5290299635005518,
+      "ndcg_at_10": 0.4775732662022771,
+      "recall_at_100": 0.7387642720764213
+    },
+    "lex_residual_atom_1": {
+      "map_at_100": 0.3044441763353142,
+      "mrr_at_20": 0.4550533910533911,
+      "ndcg_at_10": 0.41694572206161573,
+      "recall_at_100": 0.742308653916016
+    },
+    "lexical": {
+      "map_at_100": 0.3739372231248399,
+      "mrr_at_20": 0.5356840251252016,
+      "ndcg_at_10": 0.48052275180781523,
+      "recall_at_100": 0.6731358799305286
+    }
+  },
+  "heldout_delta_vs_lexical": {
+    "additive_atom_0.25": {
+      "map_at_100": 0.025681352292552695,
+      "mrr_at_20": 0.03233208839091184,
+      "ndcg_at_10": 0.027123199115087537,
+      "recall_at_100": 0.03613841004154883
+    },
+    "additive_atom_0.5": {
+      "map_at_100": 0.030979947799517182,
+      "mrr_at_20": 0.04229132360014709,
+      "ndcg_at_10": 0.029623976222723947,
+      "recall_at_100": 0.048312391670317756
+    },
+    "additive_atom_0.75": {
+      "map_at_100": 0.03136155349469916,
+      "mrr_at_20": 0.045186174649796906,
+      "ndcg_at_10": 0.0286815849870784,
+      "recall_at_100": 0.06768643803372587
+    },
+    "additive_atom_1": {
+      "map_at_100": 0.01660047632521644,
+      "mrr_at_20": 0.020735120543944108,
+      "ndcg_at_10": 0.010813799175171335,
+      "recall_at_100": 0.07043659707909766
+    },
+    "atom": {
+      "map_at_100": -0.179323074159606,
+      "mrr_at_20": -0.2522446600240718,
+      "ndcg_at_10": -0.22260163753086587,
+      "recall_at_100": -0.05604341831729509
+    },
+    "atom_residual_lex_0.25": {
+      "map_at_100": -0.1617183500215283,
+      "mrr_at_20": -0.23485777526567003,
+      "ndcg_at_10": -0.2026898310550302,
+      "recall_at_100": 0.055357100764543477
+    },
+    "atom_residual_lex_0.5": {
+      "map_at_100": -0.138478273867893,
+      "mrr_at_20": -0.2047951588315366,
+      "ndcg_at_10": -0.1610591051837159,
+      "recall_at_100": 0.07420633412715127
+    },
+    "atom_residual_lex_0.75": {
+      "map_at_100": -0.11788897240257862,
+      "mrr_at_20": -0.17832716045564345,
+      "ndcg_at_10": -0.12345078984708685,
+      "recall_at_100": 0.07569912479015473
+    },
+    "atom_residual_lex_1": {
+      "map_at_100": -0.07393749123397014,
+      "mrr_at_20": -0.08729730073847719,
+      "ndcg_at_10": -0.06719214348943575,
+      "recall_at_100": 0.06917277398548738
+    },
+    "lex_residual_atom_0.25": {
+      "map_at_100": 0.009461809502953278,
+      "mrr_at_20": 0.008118906148317895,
+      "ndcg_at_10": 0.008842669664013703,
+      "recall_at_100": 0.037832103735242595
+    },
+    "lex_residual_atom_0.5": {
+      "map_at_100": 0.010910038026556934,
+      "mrr_at_20": 0.008931294740118223,
+      "ndcg_at_10": 0.013673517895090193,
+      "recall_at_100": 0.05698670884463486
+    },
+    "lex_residual_atom_0.75": {
+      "map_at_100": -0.001386827094440879,
+      "mrr_at_20": -0.006654061624649876,
+      "ndcg_at_10": -0.002949485605538149,
+      "recall_at_100": 0.06562839214589267
+    },
+    "lex_residual_atom_1": {
+      "map_at_100": -0.06949304678952573,
+      "mrr_at_20": -0.08063063407181054,
+      "ndcg_at_10": -0.0635770297461995,
+      "recall_at_100": 0.06917277398548738
+    }
+  },
+  "profiles": [
+    "lexical",
+    "atom",
+    "additive_atom_0.25",
+    "additive_atom_0.5",
+    "additive_atom_0.75",
+    "additive_atom_1",
+    "lex_residual_atom_0.25",
+    "lex_residual_atom_0.5",
+    "lex_residual_atom_0.75",
+    "lex_residual_atom_1",
+    "atom_residual_lex_0.25",
+    "atom_residual_lex_0.5",
+    "atom_residual_lex_0.75",
+    "atom_residual_lex_1"
+  ],
+  "query_count": 500,
+  "query_paths": [
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/arguana_queries.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/fiqa_queries.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/nfcorpus_queries.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/scidocs_queries.jsonl",
+    "/Volumes/Betty/Tmp/ii42-m1000/m1126-shared5-listwise050-toprank-export-v1/rankings/scifact_queries.jsonl"
+  ],
+  "schema": "m1110_candidate_score_profile_replay_v1",
+  "train": {
+    "additive_atom_0.25": {
+      "map_at_100": 0.5338550792421587,
+      "mrr_at_20": 0.6975744584547106,
+      "ndcg_at_10": 0.618453504126342,
+      "recall_at_100": 0.7999255913670386
+    },
+    "additive_atom_0.5": {
+      "map_at_100": 0.602757895589967,
+      "mrr_at_20": 0.7731163623344074,
+      "ndcg_at_10": 0.6895331467471071,
+      "recall_at_100": 0.8541674124321289
+    },
+    "additive_atom_0.75": {
+      "map_at_100": 0.6541679941868674,
+      "mrr_at_20": 0.821272778808493,
+      "ndcg_at_10": 0.7462960286217333,
+      "recall_at_100": 0.872463831816419
+    },
+    "additive_atom_1": {
+      "map_at_100": 0.7053129743195069,
+      "mrr_at_20": 0.8752690999476713,
+      "ndcg_at_10": 0.7961069839181767,
+      "recall_at_100": 0.8801547046759113
+    },
+    "atom": {
+      "map_at_100": 0.7967280349896633,
+      "mrr_at_20": 0.9809285714285714,
+      "ndcg_at_10": 0.8751073916700767,
+      "recall_at_100": 0.8847326778061116
+    },
+    "atom_residual_lex_0.25": {
+      "map_at_100": 0.8031991037808345,
+      "mrr_at_20": 0.9809285714285714,
+      "ndcg_at_10": 0.8803200151244998,
+      "recall_at_100": 0.8888017452874445
+    },
+    "atom_residual_lex_0.5": {
+      "map_at_100": 0.8054486560065943,
+      "mrr_at_20": 0.9809285714285714,
+      "ndcg_at_10": 0.8837508900798519,
+      "recall_at_100": 0.8898552786258653
+    },
+    "atom_residual_lex_0.75": {
+      "map_at_100": 0.8018571799940905,
+      "mrr_at_20": 0.9809285714285714,
+      "ndcg_at_10": 0.882249952384876,
+      "recall_at_100": 0.8874004756287408
+    },
+    "atom_residual_lex_1": {
+      "map_at_100": 0.7209033348991549,
+      "mrr_at_20": 0.8842619047619048,
+      "ndcg_at_10": 0.8170916308357596,
+      "recall_at_100": 0.8817854518718193
+    },
+    "lex_residual_atom_0.25": {
+      "map_at_100": 0.487177832889756,
+      "mrr_at_20": 0.6297093645702668,
+      "ndcg_at_10": 0.575363473503191,
+      "recall_at_100": 0.8125866057065236
+    },
+    "lex_residual_atom_0.5": {
+      "map_at_100": 0.5402557622868196,
+      "mrr_at_20": 0.6629507580973746,
+      "ndcg_at_10": 0.6373799363690343,
+      "recall_at_100": 0.8723952432963894
+    },
+    "lex_residual_atom_0.75": {
+      "map_at_100": 0.5979726776308396,
+      "mrr_at_20": 0.7066758293060814,
+      "ndcg_at_10": 0.7057580477670848,
+      "recall_at_100": 0.8771407316685135
+    },
+    "lex_residual_atom_1": {
+      "map_at_100": 0.7187604777562978,
+      "mrr_at_20": 0.8814047619047619,
+      "ndcg_at_10": 0.8153905890301612,
+      "recall_at_100": 0.8817854518718193
+    },
+    "lexical": {
+      "map_at_100": 0.4054525549310401,
+      "mrr_at_20": 0.5653993435921786,
+      "ndcg_at_10": 0.4881497336306358,
+      "recall_at_100": 0.6937766513596979
+    }
+  },
+  "verdict": "pass"
+}

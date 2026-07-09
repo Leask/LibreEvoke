@@ -1,0 +1,223 @@
+{
+  "config": {
+    "eval_split": "test",
+    "feature_sets": [
+      "context"
+    ],
+    "include_all_query_rows": true,
+    "min_ctx_overlap_at_100": 1.0,
+    "min_ctx_overlap_at_128": 0.0,
+    "min_ctx_overlap_at_256": 0.0,
+    "query_rows": "runs/m754_global_proposal_context_top16_v1/m754_global_proposal_context_top16/m754_global_proposal_context_top16_query_rows.jsonl",
+    "scale_rows": "runs/m754_global_proposal_context_top16_v1/scale_rows.jsonl",
+    "title": "M754 Top16 Global Proposal O100 Filter Shared15",
+    "train_split": "dev"
+  },
+  "decision": "Accepted-region selector did not find a strict-gate selector. The M654 coordinate oracle remains non-deployable with current features.",
+  "dev": {
+    "context": {
+      "accepted_hits": 2,
+      "applied_queries": 5,
+      "baseline": {
+        "candidate_upper_bound": 0.9700084845234523,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6752652520476918,
+        "mrr_at_20": 0.829986613572727,
+        "ndcg_at_10": 0.7498601045977025,
+        "query_count": 267,
+        "recall_at_100": 0.8585524618249704
+      },
+      "hit_rate": 0.4,
+      "oracle": {
+        "candidate_upper_bound": 0.9701758043410362,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6757775426091882,
+        "mrr_at_20": 0.8305796223118032,
+        "ndcg_at_10": 0.7501858623106757,
+        "query_count": 267,
+        "recall_at_100": 0.8585524618249704
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.00016731981758388859,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0005122905614963758,
+        "mrr_at_20": 0.0005930087390761951,
+        "ndcg_at_10": 0.0003257577129732736,
+        "recall_at_100": 0.0
+      },
+      "query_count": 267,
+      "selected": {
+        "candidate_upper_bound": 0.9700084845234523,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6752883031248085,
+        "mrr_at_20": 0.829986613572727,
+        "ndcg_at_10": 0.7498714832289206,
+        "query_count": 267,
+        "recall_at_100": 0.8585524618249704
+      },
+      "selected_accepted_hits": 1,
+      "selected_delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 2.305107711664256e-05,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 1.1378631218139645e-05,
+        "recall_at_100": 0.0
+      },
+      "threshold": 476.74759391062327
+    }
+  },
+  "models": {
+    "context": {
+      "auc": 0.9023915627940221,
+      "feature_names": [
+        "ctx_margin_at_10",
+        "ctx_margin_at_100",
+        "ctx_margin_at_128",
+        "ctx_margin_at_20",
+        "ctx_margin_at_256",
+        "ctx_margin_at_50",
+        "ctx_margin_delta_at_10",
+        "ctx_margin_delta_at_100",
+        "ctx_margin_delta_at_128",
+        "ctx_margin_delta_at_20",
+        "ctx_margin_delta_at_256",
+        "ctx_margin_delta_at_50",
+        "ctx_overlap_at_10",
+        "ctx_overlap_at_100",
+        "ctx_overlap_at_128",
+        "ctx_overlap_at_20",
+        "ctx_overlap_at_256",
+        "ctx_overlap_at_50",
+        "ctx_score_mean_delta",
+        "ctx_score_std_delta",
+        "ctx_threshold_delta_at_10",
+        "ctx_threshold_delta_at_100",
+        "ctx_threshold_delta_at_128",
+        "ctx_threshold_delta_at_20",
+        "ctx_threshold_delta_at_256",
+        "ctx_threshold_delta_at_50",
+        "ctx_top_mean_delta_at_10",
+        "ctx_top_mean_delta_at_100",
+        "ctx_top_mean_delta_at_128",
+        "ctx_top_mean_delta_at_20",
+        "ctx_top_mean_delta_at_256",
+        "ctx_top_mean_delta_at_50",
+        "dim_log",
+        "dim_mod_17",
+        "dim_mod_31",
+        "direction",
+        "intruder_risk_log",
+        "protected_drop_log",
+        "scale",
+        "scale_log"
+      ],
+      "intercept": -5.2290030573052615,
+      "item_weights": [
+        -22.481164346025942,
+        -52.53293380043925,
+        -269.1661595558535,
+        57.307965019390686,
+        660.9267957304095,
+        80.29661734935829,
+        -83.09324156433664,
+        -392.978483629876,
+        -179.23469831223133,
+        -129.45659319643033,
+        -985.1906581839696,
+        -233.08942663644183,
+        4.787751960479991,
+        445.31261550409477,
+        20.271087634443845,
+        0.8764746265029095,
+        -24.041646538285192,
+        33.023369905267714,
+        -790.5362456822429,
+        -3133.5940167481235,
+        -184.99045372130837,
+        234.28248192644594,
+        159.3100330505919,
+        71.54966324316902,
+        307.4045136182035,
+        163.59107921288208,
+        291.1915342258914,
+        -220.55705906978378,
+        -131.09669797922416,
+        459.45875076593273,
+        -304.89114855269287,
+        277.26563792314533,
+        -0.020536652110595813,
+        0.0012002490485495748,
+        -0.005306687356671264,
+        0.037534265417612504,
+        0.0,
+        0.0,
+        -0.19073983837717748,
+        1.9776153434459465
+      ],
+      "positive_rows": 167,
+      "rows": 4272,
+      "status": "trained"
+    }
+  },
+  "outputs": {
+    "json": "runs/m754_top16_o100_filter_shared15_v1/m743_summary.json",
+    "markdown": "runs/m754_top16_o100_filter_shared15_v1/m743_report.md",
+    "root_json": "ii42-m754-top16-o100-filter-shared15.json",
+    "root_markdown": "ii42-m754-top16-o100-filter-shared15-report.md"
+  },
+  "schema": "m754_top16_o100_filter_shared15_v1",
+  "test": {
+    "context": {
+      "accepted_hits": 1,
+      "applied_queries": 10,
+      "baseline": {
+        "candidate_upper_bound": 0.9694559096502036,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7195011745616077,
+        "mrr_at_20": 0.8809040590405904,
+        "ndcg_at_10": 0.8042726405229862,
+        "query_count": 271,
+        "recall_at_100": 0.8799425050009884
+      },
+      "hit_rate": 0.1,
+      "oracle": {
+        "candidate_upper_bound": 0.9695185062509608,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.720330428462871,
+        "mrr_at_20": 0.8811295612956129,
+        "ndcg_at_10": 0.8056748396319912,
+        "query_count": 271,
+        "recall_at_100": 0.8799425050009884
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 6.25966007572476e-05,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.000829253901263316,
+        "mrr_at_20": 0.00022550225502249166,
+        "ndcg_at_10": 0.0014021991090049646,
+        "recall_at_100": 0.0
+      },
+      "query_count": 271,
+      "selected": {
+        "candidate_upper_bound": 0.9694559096502036,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7194951670365037,
+        "mrr_at_20": 0.8809040590405904,
+        "ndcg_at_10": 0.8042629230497189,
+        "query_count": 271,
+        "recall_at_100": 0.8799425050009884
+      },
+      "selected_accepted_hits": 0,
+      "selected_delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": -6.007525103934874e-06,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": -9.717473267278898e-06,
+        "recall_at_100": 0.0
+      },
+      "threshold": 476.74759391062327
+    }
+  }
+}

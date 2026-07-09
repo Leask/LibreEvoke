@@ -65,6 +65,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--rank-batch-size', type=int, default=8)
     parser.add_argument('--learning-rate', type=float, default=1.0e-3)
     parser.add_argument('--margin', type=float, default=0.08)
+    parser.add_argument('--posting-score-gamma', type=float, default=1.0)
+    parser.add_argument('--listwise-score-gamma', type=float)
+    parser.add_argument('--listwise-rank-weight', type=float, default=0.0)
+    parser.add_argument('--listwise-temperature', type=float, default=0.07)
+    parser.add_argument('--top-rank-preserve-weight', type=float, default=0.0)
+    parser.add_argument('--top-rank-preserve-margin', type=float, default=0.02)
+    parser.add_argument('--top-rank-preserve-k', type=int, default=4)
     parser.add_argument('--activation-l1', type=float, default=1.0e-5)
     parser.add_argument('--fanout-penalty', type=float, default=0.04)
     parser.add_argument('--query-fanout-penalty', type=float, default=0.01)
@@ -82,6 +89,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-b', type=float, default=0.75)
     parser.add_argument('--sae-scale', type=float, action='append', default=[])
     parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument('--ranking-export-dir', type=Path)
+    parser.add_argument('--ranking-export-k', type=int, default=1000)
     parser.add_argument('--trust-remote-code', action='store_true')
     return parser.parse_args()
 
@@ -186,9 +195,15 @@ def prepare_dataset(
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     root = args.datasets_root / dataset
-    doc_rows = load_rows(root / 'documents.input.jsonl')
+    doc_rows = load_rows(first_existing(
+        root / 'documents.input.jsonl',
+        root / 'documents.jsonl',
+    ))
     qrels = normalize_qrel_doc_ids(load_qrels(root / 'quality_qrels.json'), doc_rows)
-    query_rows_all = load_rows(root / 'queries.input.jsonl')
+    query_rows_all = load_rows(first_existing(
+        root / 'queries.input.jsonl',
+        root / 'queries.jsonl',
+    ))
     query_rows = [
         row for row in query_rows_all
         if str(row.get('id')) in set(qrels)
@@ -262,6 +277,14 @@ def prepare_dataset(
         'background_rows': background_rows,
         'pairs': prefixed_pairs,
     }
+
+
+def first_existing(*paths: Path) -> Path:
+    for path in paths:
+        if path.exists():
+            return path
+    names = ', '.join(str(path) for path in paths)
+    raise FileNotFoundError(names)
 
 
 def normalize_qrel_doc_ids(
@@ -395,6 +418,7 @@ def main() -> int:
             qrels=dataset_info['qrels'],
             train_ids=dataset_info['train_ids'],
             heldout_ids=dataset_info['heldout_ids'],
+            dataset_name=dataset,
         )
         result.update({
             'docs': len(dataset_info['doc_rows']),

@@ -1,0 +1,52 @@
+{
+  "config": {
+    "input_rows": "runs/m735a_causal_atom_replay_v1/m735a_rows.jsonl",
+    "max_atoms_per_query": 1,
+    "selector_json": "runs/m735b_causal_signal_separability_v1/m735b_summary.json"
+  },
+  "created_at_unix": 1783484743.474947,
+  "elapsed_seconds": 0.09443050000118092,
+  "full_summary": {
+    "d_candidate_upper_bound": -0.002483331722871775,
+    "d_dense_overlap_at_100": -0.00012658227848101277,
+    "d_dense_overlap_at_256": -4.944620253164557e-05,
+    "d_map_at_100": 4.36490772731242e-05,
+    "d_mrr_at_20": 0.0,
+    "d_ndcg_at_10": 0.0012410036181184437,
+    "d_recall_at_100": 0.0,
+    "danger_atoms": 7,
+    "holdout_rows": 10,
+    "productive_atoms": 2,
+    "productive_rate": 0.02531645569620253,
+    "rows": 79,
+    "safe_atoms": 72,
+    "safe_rate": 0.9113924050632911
+  },
+  "holdout_summary": {
+    "d_candidate_upper_bound": 0.0,
+    "d_dense_overlap_at_100": 0.0,
+    "d_dense_overlap_at_256": -0.000390625,
+    "d_map_at_100": 0.0,
+    "d_mrr_at_20": 0.0,
+    "d_ndcg_at_10": 0.0,
+    "d_recall_at_100": 0.0,
+    "danger_atoms": 1,
+    "holdout_rows": 10,
+    "productive_atoms": 0,
+    "productive_rate": 0.0,
+    "rows": 10,
+    "safe_atoms": 9,
+    "safe_rate": 0.9
+  },
+  "interpretation": "M735C did not select any holdout productive atom.  Stop before tiny bundle smoke or redesign the utility surface.",
+  "outputs": {
+    "json": "runs/m735c_conservative_utility_v1/m735c_summary.json",
+    "markdown": "runs/m735c_conservative_utility_v1/m735c_report.md",
+    "root_json": "ii42-m735c-conservative-utility.json",
+    "root_markdown": "ii42-m735c-conservative-utility-report.md",
+    "root_rows": "ii42-m735c-selected-atoms.jsonl",
+    "rows": "runs/m735c_conservative_utility_v1/m735c_selected_rows.jsonl"
+  },
+  "schema": "m735c_conservative_utility_v1",
+  "status": "evaluated"
+}

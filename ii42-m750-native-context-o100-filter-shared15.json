@@ -1,0 +1,222 @@
+{
+  "config": {
+    "eval_split": "test_boundary",
+    "feature_sets": [
+      "context"
+    ],
+    "min_ctx_overlap_at_100": 1.0,
+    "min_ctx_overlap_at_128": 0.0,
+    "min_ctx_overlap_at_256": 0.0,
+    "query_rows": "runs/m749_context_scale_export_shared15_v1/m749_context_scale_export_shared15/m749_context_scale_export_shared15_query_rows.jsonl",
+    "scale_rows": "runs/m749_context_scale_export_shared15_v1/scale_rows.jsonl",
+    "title": "M750 Native-Context O100 Filter Shared15",
+    "train_split": "dev_boundary"
+  },
+  "decision": "Accepted-region selector found held-out top100 or NDCG movement. Expand to the next broader native replay surface.",
+  "dev": {
+    "context": {
+      "accepted_hits": 11,
+      "applied_queries": 13,
+      "baseline": {
+        "candidate_upper_bound": 0.8802628479543706,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2862858590978694,
+        "mrr_at_20": 0.7495986761776234,
+        "ndcg_at_10": 0.5103936533974991,
+        "query_count": 65,
+        "recall_at_100": 0.47724364343668174
+      },
+      "hit_rate": 0.8461538461538461,
+      "oracle": {
+        "candidate_upper_bound": 0.8807315309660961,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.28748020888347675,
+        "mrr_at_20": 0.7509539875329349,
+        "ndcg_at_10": 0.5141874337736428,
+        "query_count": 65,
+        "recall_at_100": 0.47724364343668174
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0004686830117255347,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0011943497856073404,
+        "mrr_at_20": 0.0013553113553114171,
+        "ndcg_at_10": 0.0037937803761437516,
+        "recall_at_100": 0.0
+      },
+      "query_count": 65,
+      "selected": {
+        "candidate_upper_bound": 0.8804242319723191,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.2866935938397027,
+        "mrr_at_20": 0.7495986761776234,
+        "ndcg_at_10": 0.5104882281252068,
+        "query_count": 65,
+        "recall_at_100": 0.47724364343668174
+      },
+      "selected_accepted_hits": 0,
+      "selected_delta": {
+        "candidate_upper_bound": 0.0001613840179485182,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.00040773474183330993,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 9.457472770768582e-05,
+        "recall_at_100": 0.0
+      },
+      "threshold": 487.93662811654406
+    }
+  },
+  "models": {
+    "context": {
+      "auc": 0.9545248516382446,
+      "feature_names": [
+        "ctx_margin_at_10",
+        "ctx_margin_at_100",
+        "ctx_margin_at_128",
+        "ctx_margin_at_20",
+        "ctx_margin_at_256",
+        "ctx_margin_at_50",
+        "ctx_margin_delta_at_10",
+        "ctx_margin_delta_at_100",
+        "ctx_margin_delta_at_128",
+        "ctx_margin_delta_at_20",
+        "ctx_margin_delta_at_256",
+        "ctx_margin_delta_at_50",
+        "ctx_overlap_at_10",
+        "ctx_overlap_at_100",
+        "ctx_overlap_at_128",
+        "ctx_overlap_at_20",
+        "ctx_overlap_at_256",
+        "ctx_overlap_at_50",
+        "ctx_score_mean_delta",
+        "ctx_score_std_delta",
+        "ctx_threshold_delta_at_10",
+        "ctx_threshold_delta_at_100",
+        "ctx_threshold_delta_at_128",
+        "ctx_threshold_delta_at_20",
+        "ctx_threshold_delta_at_256",
+        "ctx_threshold_delta_at_50",
+        "ctx_top_mean_delta_at_10",
+        "ctx_top_mean_delta_at_100",
+        "ctx_top_mean_delta_at_128",
+        "ctx_top_mean_delta_at_20",
+        "ctx_top_mean_delta_at_256",
+        "ctx_top_mean_delta_at_50",
+        "dim_log",
+        "dim_mod_17",
+        "dim_mod_31",
+        "direction",
+        "intruder_risk_log",
+        "protected_drop_log",
+        "scale",
+        "scale_log"
+      ],
+      "intercept": -8.69661695130238,
+      "item_weights": [
+        -26.089090093582783,
+        667.8865227101677,
+        -421.98973968772333,
+        51.65586699303352,
+        448.0231804106568,
+        -73.7073183757925,
+        90.81143421152063,
+        -43.23499518656858,
+        696.428206019824,
+        -107.11665913013681,
+        83.18993377989705,
+        106.84485509737142,
+        0.3408647982003048,
+        485.1681295520965,
+        4.53822247432696,
+        -9.42562465905775,
+        1.4232441178830524,
+        12.394238523933799,
+        -293.3285512995499,
+        -362.1865656411164,
+        -36.29139289659878,
+        -337.237428109469,
+        29.536331925747252,
+        41.76789639917684,
+        79.75621452998945,
+        -48.18288097095726,
+        3.586550647879829,
+        423.29289146839244,
+        234.75695751753426,
+        -2.1380865179524693,
+        -322.8215181686024,
+        159.13194271633913,
+        -0.06886197156409556,
+        0.015839646253029263,
+        0.004717829258057575,
+        -0.017006129660326795,
+        25.067611597407236,
+        14.75265338691823,
+        -0.292483259898684,
+        5.67256956810631
+      ],
+      "positive_rows": 1086,
+      "rows": 7920,
+      "status": "trained"
+    }
+  },
+  "outputs": {
+    "json": "runs/m750_native_context_o100_filter_shared15_v1/m743_summary.json",
+    "markdown": "runs/m750_native_context_o100_filter_shared15_v1/m743_report.md",
+    "root_json": "ii42-m750-native-context-o100-filter-shared15.json",
+    "root_markdown": "ii42-m750-native-context-o100-filter-shared15-report.md"
+  },
+  "schema": "m750_native_context_o100_filter_shared15_v1",
+  "test": {
+    "context": {
+      "accepted_hits": 12,
+      "applied_queries": 17,
+      "baseline": {
+        "candidate_upper_bound": 0.8980975652955087,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.3837943428983459,
+        "mrr_at_20": 0.7965174129353234,
+        "ndcg_at_10": 0.5769282415257853,
+        "query_count": 67,
+        "recall_at_100": 0.5632561128654681
+      },
+      "hit_rate": 0.7058823529411765,
+      "oracle": {
+        "candidate_upper_bound": 0.8985941077297338,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.3853294631921225,
+        "mrr_at_20": 0.8039800995024876,
+        "ndcg_at_10": 0.5798884973933925,
+        "query_count": 67,
+        "recall_at_100": 0.5632561128654681
+      },
+      "oracle_delta": {
+        "candidate_upper_bound": 0.0004965424342251445,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.001535120293776615,
+        "mrr_at_20": 0.007462686567164201,
+        "ndcg_at_10": 0.0029602558676072865,
+        "recall_at_100": 0.0
+      },
+      "query_count": 67,
+      "selected": {
+        "candidate_upper_bound": 0.898790268254543,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.38450647349111267,
+        "mrr_at_20": 0.7965174129353234,
+        "ndcg_at_10": 0.577167477575863,
+        "query_count": 67,
+        "recall_at_100": 0.5632561128654681
+      },
+      "selected_accepted_hits": 2,
+      "selected_delta": {
+        "candidate_upper_bound": 0.0006927029590343414,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.0007121305927667576,
+        "mrr_at_20": 0.0,
+        "ndcg_at_10": 0.00023923605007769577,
+        "recall_at_100": 0.0
+      },
+      "threshold": 487.93662811654406
+    }
+  }
+}

@@ -1,0 +1,358 @@
+{
+  "alphas": [
+    0.5,
+    0.6,
+    0.75
+  ],
+  "features": [
+    "candidate_count",
+    "lex_atom_corr",
+    "lex_atom_overlap_10",
+    "lex_atom_overlap_50",
+    "lex_atom_overlap_100",
+    "lex_top1_atom_rank",
+    "atom_top1_lex_rank",
+    "lex_gap_top1_top10",
+    "atom_gap_top1_top10"
+  ],
+  "schema": "m1123_alpha_gate_separability_v1",
+  "split": "heldout",
+  "top_k": 100,
+  "transitions": [
+    {
+      "cross_test": null,
+      "left_alpha": 0.5,
+      "lodo": {
+        "macro": {
+          "auc": 0.5172485738662209,
+          "average_precision": 0.6155924101043565,
+          "f1_at_0.5": 0.4410883987807065,
+          "precision_at_0.5": 0.44166666666666665,
+          "recall_at_0.5": 0.522027972027972
+        },
+        "rows": [
+          {
+            "auc": 0.4,
+            "average_precision": 0.25,
+            "dataset": "arguana",
+            "f1_at_0.5": 0.3333333333333333,
+            "positive_rate": 0.16666666666666666,
+            "precision_at_0.5": 0.2,
+            "recall_at_0.5": 1.0,
+            "sample_count": 6.0,
+            "train_count": 153.0
+          },
+          {
+            "auc": 0.3928571428571429,
+            "average_precision": 0.558974358974359,
+            "dataset": "climate-fever",
+            "f1_at_0.5": 0.5,
+            "positive_rate": 0.5333333333333333,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 0.5,
+            "sample_count": 15.0,
+            "train_count": 144.0
+          },
+          {
+            "auc": 0.4857142857142857,
+            "average_precision": 0.5093939393939393,
+            "dataset": "cqadupstack",
+            "f1_at_0.5": 0.6,
+            "positive_rate": 0.4166666666666667,
+            "precision_at_0.5": 0.6,
+            "recall_at_0.5": 0.6,
+            "sample_count": 12.0,
+            "train_count": 147.0
+          },
+          {
+            "auc": 0.6875000000000001,
+            "average_precision": 0.5545454545454546,
+            "dataset": "dbpedia-entity",
+            "f1_at_0.5": 0.5,
+            "positive_rate": 0.2727272727272727,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 0.5,
+            "sample_count": 22.0,
+            "train_count": 137.0
+          },
+          {
+            "auc": 0.575,
+            "average_precision": 0.7616768648018648,
+            "dataset": "fiqa",
+            "f1_at_0.5": 0.36363636363636365,
+            "positive_rate": 0.6153846153846154,
+            "precision_at_0.5": 0.6666666666666666,
+            "recall_at_0.5": 0.25,
+            "sample_count": 13.0,
+            "train_count": 146.0
+          },
+          {
+            "auc": 0.5,
+            "average_precision": 0.6388888888888888,
+            "dataset": "hotpotqa",
+            "f1_at_0.5": 0.0,
+            "positive_rate": 0.6,
+            "precision_at_0.5": 0.0,
+            "recall_at_0.5": 0.0,
+            "sample_count": 5.0,
+            "train_count": 154.0
+          },
+          {
+            "auc": 0.4666666666666667,
+            "average_precision": 0.6295238095238094,
+            "dataset": "msmarco",
+            "f1_at_0.5": 0.6,
+            "positive_rate": 0.625,
+            "precision_at_0.5": 0.6,
+            "recall_at_0.5": 0.6,
+            "sample_count": 8.0,
+            "train_count": 151.0
+          },
+          {
+            "auc": 0.7083333333333333,
+            "average_precision": 0.7507575757575757,
+            "dataset": "nfcorpus",
+            "f1_at_0.5": 0.6,
+            "positive_rate": 0.42857142857142855,
+            "precision_at_0.5": 0.75,
+            "recall_at_0.5": 0.5,
+            "sample_count": 14.0,
+            "train_count": 145.0
+          },
+          {
+            "auc": 1.0,
+            "average_precision": 1.0,
+            "dataset": "nq",
+            "f1_at_0.5": 0.0,
+            "positive_rate": 0.4,
+            "precision_at_0.5": 0.0,
+            "recall_at_0.5": 0.0,
+            "sample_count": 5.0,
+            "train_count": 154.0
+          },
+          {
+            "auc": 0.35294117647058826,
+            "average_precision": 0.3581682206682207,
+            "dataset": "scidocs",
+            "f1_at_0.5": 0.15384615384615385,
+            "positive_rate": 0.22727272727272727,
+            "precision_at_0.5": 0.125,
+            "recall_at_0.5": 0.2,
+            "sample_count": 22.0,
+            "train_count": 137.0
+          },
+          {
+            "auc": 0.8,
+            "average_precision": 0.75,
+            "dataset": "scifact",
+            "f1_at_0.5": 0.6666666666666666,
+            "positive_rate": 0.2857142857142857,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 1.0,
+            "sample_count": 7.0,
+            "train_count": 152.0
+          },
+          {
+            "auc": 0.20370370370370372,
+            "average_precision": 0.5411983078649745,
+            "dataset": "trec-covid",
+            "f1_at_0.5": 0.75,
+            "positive_rate": 0.6,
+            "precision_at_0.5": 0.6,
+            "recall_at_0.5": 1.0,
+            "sample_count": 15.0,
+            "train_count": 144.0
+          },
+          {
+            "auc": 0.15151515151515152,
+            "average_precision": 0.6995739109375473,
+            "dataset": "webis-touche2020",
+            "f1_at_0.5": 0.6666666666666666,
+            "positive_rate": 0.7857142857142857,
+            "precision_at_0.5": 0.7,
+            "recall_at_0.5": 0.6363636363636364,
+            "sample_count": 14.0,
+            "train_count": 145.0
+          }
+        ]
+      },
+      "right_alpha": 0.6,
+      "train_class_counts": {
+        "clean_recall_gain": 15,
+        "mixed_gain_damage": 1,
+        "pure_top_damage": 87,
+        "top_gain_no_recall": 56
+      },
+      "train_sample_count": 159,
+      "verdict": "fail_no_stable_gate_signal"
+    },
+    {
+      "cross_test": null,
+      "left_alpha": 0.6,
+      "lodo": {
+        "macro": {
+          "auc": 0.6557575186251656,
+          "average_precision": 0.6490694364302664,
+          "f1_at_0.5": 0.4638314676776215,
+          "precision_at_0.5": 0.46987179487179487,
+          "recall_at_0.5": 0.5566433566433566
+        },
+        "rows": [
+          {
+            "auc": 0.8571428571428572,
+            "average_precision": 0.5,
+            "dataset": "arguana",
+            "f1_at_0.5": 0.2857142857142857,
+            "positive_rate": 0.125,
+            "precision_at_0.5": 0.16666666666666666,
+            "recall_at_0.5": 1.0,
+            "sample_count": 8.0,
+            "train_count": 169.0
+          },
+          {
+            "auc": 0.16666666666666666,
+            "average_precision": 0.2828398453398453,
+            "dataset": "climate-fever",
+            "f1_at_0.5": 0.25,
+            "positive_rate": 0.375,
+            "precision_at_0.5": 0.2,
+            "recall_at_0.5": 0.3333333333333333,
+            "sample_count": 16.0,
+            "train_count": 161.0
+          },
+          {
+            "auc": 0.7333333333333334,
+            "average_precision": 0.7441558441558442,
+            "dataset": "cqadupstack",
+            "f1_at_0.5": 0.46153846153846156,
+            "positive_rate": 0.29411764705882354,
+            "precision_at_0.5": 0.375,
+            "recall_at_0.5": 0.6,
+            "sample_count": 17.0,
+            "train_count": 160.0
+          },
+          {
+            "auc": 0.734375,
+            "average_precision": 0.44999999999999996,
+            "dataset": "dbpedia-entity",
+            "f1_at_0.5": 0.4444444444444444,
+            "positive_rate": 0.2,
+            "precision_at_0.5": 0.4,
+            "recall_at_0.5": 0.5,
+            "sample_count": 20.0,
+            "train_count": 157.0
+          },
+          {
+            "auc": 0.5357142857142858,
+            "average_precision": 0.5772321428571429,
+            "dataset": "fiqa",
+            "f1_at_0.5": 0.2,
+            "positive_rate": 0.5333333333333333,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 0.125,
+            "sample_count": 15.0,
+            "train_count": 162.0
+          },
+          {
+            "auc": 0.8,
+            "average_precision": 0.7555555555555555,
+            "dataset": "hotpotqa",
+            "f1_at_0.5": 0.0,
+            "positive_rate": 0.375,
+            "precision_at_0.5": 0.0,
+            "recall_at_0.5": 0.0,
+            "sample_count": 8.0,
+            "train_count": 169.0
+          },
+          {
+            "auc": 0.3125,
+            "average_precision": 0.475,
+            "dataset": "msmarco",
+            "f1_at_0.5": 0.5454545454545454,
+            "positive_rate": 0.5,
+            "precision_at_0.5": 0.42857142857142855,
+            "recall_at_0.5": 0.75,
+            "sample_count": 8.0,
+            "train_count": 169.0
+          },
+          {
+            "auc": 0.734375,
+            "average_precision": 0.812202380952381,
+            "dataset": "nfcorpus",
+            "f1_at_0.5": 0.6153846153846154,
+            "positive_rate": 0.5,
+            "precision_at_0.5": 0.8,
+            "recall_at_0.5": 0.5,
+            "sample_count": 16.0,
+            "train_count": 161.0
+          },
+          {
+            "auc": 0.75,
+            "average_precision": 0.75,
+            "dataset": "nq",
+            "f1_at_0.5": 0.5,
+            "positive_rate": 0.3333333333333333,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 0.5,
+            "sample_count": 6.0,
+            "train_count": 171.0
+          },
+          {
+            "auc": 0.7279411764705882,
+            "average_precision": 0.5643379281537175,
+            "dataset": "scidocs",
+            "f1_at_0.5": 0.5555555555555556,
+            "positive_rate": 0.32,
+            "precision_at_0.5": 0.5,
+            "recall_at_0.5": 0.625,
+            "sample_count": 25.0,
+            "train_count": 152.0
+          },
+          {
+            "auc": 0.7777777777777778,
+            "average_precision": 0.8666666666666667,
+            "dataset": "scifact",
+            "f1_at_0.5": 0.6666666666666666,
+            "positive_rate": 0.5,
+            "precision_at_0.5": 0.6666666666666666,
+            "recall_at_0.5": 0.6666666666666666,
+            "sample_count": 6.0,
+            "train_count": 171.0
+          },
+          {
+            "auc": 0.6071428571428571,
+            "average_precision": 0.7094627594627595,
+            "dataset": "trec-covid",
+            "f1_at_0.5": 0.7272727272727273,
+            "positive_rate": 0.5333333333333333,
+            "precision_at_0.5": 0.5714285714285714,
+            "recall_at_0.5": 1.0,
+            "sample_count": 15.0,
+            "train_count": 162.0
+          },
+          {
+            "auc": 0.787878787878788,
+            "average_precision": 0.9504495504495505,
+            "dataset": "webis-touche2020",
+            "f1_at_0.5": 0.7777777777777778,
+            "positive_rate": 0.7857142857142857,
+            "precision_at_0.5": 1.0,
+            "recall_at_0.5": 0.6363636363636364,
+            "sample_count": 14.0,
+            "train_count": 163.0
+          }
+        ]
+      },
+      "right_alpha": 0.75,
+      "train_class_counts": {
+        "clean_recall_gain": 14,
+        "mixed_gain_damage": 2,
+        "pure_top_damage": 104,
+        "top_gain_no_recall": 57
+      },
+      "train_sample_count": 177,
+      "verdict": "possible_gate_signal"
+    }
+  ],
+  "verdict": "possible_gate_signal"
+}

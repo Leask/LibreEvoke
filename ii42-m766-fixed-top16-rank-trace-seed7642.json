@@ -1,0 +1,73 @@
+{
+  "config": {
+    "guard": {
+      "feature": "trace_position_keep_at_128",
+      "mode": "le",
+      "threshold": 0.4765625
+    },
+    "policy_json": "ii42-m758-deterministic-context-top16.json",
+    "query_rows": "runs/m766_global_proposal_context_top16_seed7642_v1/m766_global_proposal_context_top16_seed7642/m766_global_proposal_context_top16_seed7642_query_rows.jsonl",
+    "scale_rows": "runs/m766_global_proposal_context_top16_seed7642_v1/scale_rows.jsonl",
+    "seed": 7642
+  },
+  "decision": "M766 fixed guard failed held-out negative-task replay.",
+  "results": {
+    "dev": {
+      "accepted_hits": 7,
+      "applied_queries": 57,
+      "best_hits": 4,
+      "delta": {
+        "candidate_upper_bound": 0.0,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": -0.00024966071438914383,
+        "mrr_at_20": 0.00011889899530359571,
+        "ndcg_at_10": -0.00010242024218121148,
+        "recall_at_100": 0.0
+      },
+      "gate": false,
+      "metrics": {
+        "candidate_upper_bound": 0.9659192552252047,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.7078612595836127,
+        "mrr_at_20": 0.8666025605984559,
+        "ndcg_at_10": 0.787059533656791,
+        "query_count": 267,
+        "recall_at_100": 0.8759914164505779
+      },
+      "negative_tasks": [
+        "dbpedia-entity",
+        "hotpotqa",
+        "scidocs"
+      ],
+      "utility": -0.00032830115750963617
+    },
+    "test": {
+      "accepted_hits": 7,
+      "applied_queries": 58,
+      "best_hits": 5,
+      "delta": {
+        "candidate_upper_bound": 4.228568093833651e-05,
+        "dense_overlap_at_100": 0.0,
+        "map_at_100": 0.00022491868033802653,
+        "mrr_at_20": 0.0001845018450185032,
+        "ndcg_at_10": 0.00020265080113934797,
+        "recall_at_100": 0.0
+      },
+      "gate": true,
+      "metrics": {
+        "candidate_upper_bound": 0.971669661856182,
+        "dense_overlap_at_100": 1.0,
+        "map_at_100": 0.6974059734554188,
+        "mrr_at_20": 0.8603422777499983,
+        "ndcg_at_10": 0.7785986884297891,
+        "query_count": 271,
+        "recall_at_100": 0.8745436280074931
+      },
+      "negative_tasks": [
+        "trec-covid"
+      ],
+      "utility": 0.0004856126909502434
+    }
+  },
+  "schema": "m766_fixed_rank_trace_replay_v1"
+}

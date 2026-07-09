@@ -1,0 +1,202 @@
+{
+  "cases": [
+    {
+      "heldout": "original",
+      "model": "logistic",
+      "pair_auc": 0.8044945987654322,
+      "test_stats": {
+        "pair_count": 576,
+        "pair_query_count": 41,
+        "query_count": 190,
+        "winner_count": 41
+      },
+      "top1": {
+        "evaluated_queries": 41,
+        "mean_predicted_utility": 0.008164468228686923,
+        "mean_random_baseline": 0.1576206314011192,
+        "mean_winner_utility": 0.011867437830009517,
+        "safe_positive_rate": 0.7073170731707317,
+        "top1_winner_recall": 0.4634146341463415
+      },
+      "train_stats": {
+        "pair_count": 1138,
+        "pair_query_count": 80,
+        "query_count": 391,
+        "winner_count": 80
+      }
+    },
+    {
+      "heldout": "original",
+      "model": "hgb",
+      "pair_auc": 0.8854166666666666,
+      "test_stats": {
+        "pair_count": 576,
+        "pair_query_count": 41,
+        "query_count": 190,
+        "winner_count": 41
+      },
+      "top1": {
+        "evaluated_queries": 41,
+        "mean_predicted_utility": 0.01124600261165834,
+        "mean_random_baseline": 0.1576206314011192,
+        "mean_winner_utility": 0.011867437830009517,
+        "safe_positive_rate": 0.8292682926829268,
+        "top1_winner_recall": 0.6585365853658537
+      },
+      "train_stats": {
+        "pair_count": 1138,
+        "pair_query_count": 80,
+        "query_count": 391,
+        "winner_count": 80
+      }
+    },
+    {
+      "heldout": "seed7642",
+      "model": "logistic",
+      "pair_auc": 0.8859627521476967,
+      "test_stats": {
+        "pair_count": 754,
+        "pair_query_count": 49,
+        "query_count": 190,
+        "winner_count": 49
+      },
+      "top1": {
+        "evaluated_queries": 49,
+        "mean_predicted_utility": 0.005080937333506681,
+        "mean_random_baseline": 0.14632020473857207,
+        "mean_winner_utility": 0.006323565725279455,
+        "safe_positive_rate": 0.5714285714285714,
+        "top1_winner_recall": 0.4489795918367347
+      },
+      "train_stats": {
+        "pair_count": 1186,
+        "pair_query_count": 86,
+        "query_count": 398,
+        "winner_count": 86
+      }
+    },
+    {
+      "heldout": "seed7642",
+      "model": "hgb",
+      "pair_auc": 0.9236960789142257,
+      "test_stats": {
+        "pair_count": 754,
+        "pair_query_count": 49,
+        "query_count": 190,
+        "winner_count": 49
+      },
+      "top1": {
+        "evaluated_queries": 49,
+        "mean_predicted_utility": 0.0033664457303525536,
+        "mean_random_baseline": 0.14632020473857207,
+        "mean_winner_utility": 0.006323565725279455,
+        "safe_positive_rate": 0.6530612244897959,
+        "top1_winner_recall": 0.5306122448979592
+      },
+      "train_stats": {
+        "pair_count": 1186,
+        "pair_query_count": 86,
+        "query_count": 398,
+        "winner_count": 86
+      }
+    },
+    {
+      "heldout": "seed7643",
+      "model": "logistic",
+      "pair_auc": 0.886447174963243,
+      "test_stats": {
+        "pair_count": 552,
+        "pair_query_count": 40,
+        "query_count": 196,
+        "winner_count": 40
+      },
+      "top1": {
+        "evaluated_queries": 40,
+        "mean_predicted_utility": 0.003778656985224436,
+        "mean_random_baseline": 0.15622700216450217,
+        "mean_winner_utility": 0.005429242135459972,
+        "safe_positive_rate": 0.625,
+        "top1_winner_recall": 0.3
+      },
+      "train_stats": {
+        "pair_count": 1032,
+        "pair_query_count": 78,
+        "query_count": 393,
+        "winner_count": 78
+      }
+    },
+    {
+      "heldout": "seed7643",
+      "model": "hgb",
+      "pair_auc": 0.9636630959882377,
+      "test_stats": {
+        "pair_count": 552,
+        "pair_query_count": 40,
+        "query_count": 196,
+        "winner_count": 40
+      },
+      "top1": {
+        "evaluated_queries": 40,
+        "mean_predicted_utility": 0.004791395201892898,
+        "mean_random_baseline": 0.15622700216450217,
+        "mean_winner_utility": 0.005429242135459972,
+        "safe_positive_rate": 0.8,
+        "top1_winner_recall": 0.6
+      },
+      "train_stats": {
+        "pair_count": 1032,
+        "pair_query_count": 78,
+        "query_count": 393,
+        "winner_count": 78
+      }
+    }
+  ],
+  "common_models": [
+    {
+      "mean_auc": 0.9242586138563768,
+      "mean_random": 0.15338927943473113,
+      "mean_top1_recall": 0.596382943421271,
+      "min_auc": 0.8854166666666666,
+      "min_top1_lift": 0.3842920401593871,
+      "model": "hgb"
+    },
+    {
+      "mean_auc": 0.8589681752921239,
+      "mean_random": 0.15338927943473113,
+      "mean_top1_recall": 0.4041314086610254,
+      "min_auc": 0.8044945987654322,
+      "min_top1_lift": 0.14377299783549782,
+      "model": "logistic"
+    }
+  ],
+  "config": {
+    "feature_jsonl": "runs/m802_generated_bundle_feature_table_v1/feature_rows.jsonl",
+    "include_crossing_rows": false,
+    "max_losers_per_query": 12,
+    "models": [
+      "logistic",
+      "hgb"
+    ],
+    "score_names": [
+      "conservative_margin",
+      "margin_bundle",
+      "score_mean_margin"
+    ],
+    "surfaces": [
+      {
+        "name": "original",
+        "raw": "original,runs/m754_global_proposal_context_top16_v1/scale_rows.jsonl,runs/m754_global_proposal_context_top16_v1/m754_global_proposal_context_top16/m754_global_proposal_context_top16_query_rows.jsonl"
+      },
+      {
+        "name": "seed7642",
+        "raw": "seed7642,runs/m766_global_proposal_context_top16_seed7642_v1/scale_rows.jsonl,runs/m766_global_proposal_context_top16_seed7642_v1/m766_global_proposal_context_top16_seed7642/m766_global_proposal_context_top16_seed7642_query_rows.jsonl"
+      },
+      {
+        "name": "seed7643",
+        "raw": "seed7643,runs/m767_global_proposal_context_top16_seed7643_v1/scale_rows.jsonl,runs/m767_global_proposal_context_top16_seed7643_v1/m767_global_proposal_context_top16_seed7643/m767_global_proposal_context_top16_seed7643_query_rows.jsonl"
+      }
+    ]
+  },
+  "decision": "M815A found robust pairwise separability. Proceed to M815B pairwise winner selector replay.",
+  "schema": "m815a_pairwise_oracle_separability_v1"
+}
