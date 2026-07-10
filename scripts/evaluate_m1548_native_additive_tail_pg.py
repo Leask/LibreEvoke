@@ -58,6 +58,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--progress-every', type=int, default=250)
     parser.add_argument('--include-query-rows', action='store_true')
+    parser.add_argument('--selected-only', action='store_true')
     return parser.parse_args()
 
 
@@ -110,6 +111,7 @@ def evaluate_dataset(
     rrf_k: float,
     limit_queries: int,
     progress_every: int,
+    selected_only: bool,
 ) -> dict[str, Any]:
     info = fetch_dataset_info(conn, schema=schema, dataset=dataset)
     doc_table = str(info['table_name'])
@@ -123,9 +125,12 @@ def evaluate_dataset(
             'SELECT set_config(%s, %s, false)',
             ('vchordrq.probes', str(vector_probes)),
         )
+    enabled_policies = (
+        POLICIES[:2] if selected_only else POLICIES
+    )
     accumulators = {
         name: empty_accumulator()
-        for name in ('dense', 'bm25', *POLICIES)
+        for name in ('dense', 'bm25', *enabled_policies)
     }
     total_k = dense_k + lexical_reserve
     query_rows = []
@@ -159,20 +164,6 @@ def evaluate_dataset(
             semantic_prefix=dense_k,
             total_k=total_k,
         )
-        step = time.monotonic()
-        rrf_ranking = fuse_candidates_native(
-            conn,
-            schema=schema,
-            doc_table=doc_table,
-            selected_ids=candidates,
-            dense_ids=dense_ids,
-            bm25_ids=bm25_ids,
-            dense_weight=0.875,
-            bm25_weight=0.125,
-            total_k=total_k,
-            rrf_k=rrf_k,
-        )
-        fuse_ms = (time.monotonic() - step) * 1000.0
         rankings = {
             'additive_append': candidates,
             'additive_head95_bm25': bm25_tail_order(
@@ -181,12 +172,28 @@ def evaluate_dataset(
                 bm25_ids,
                 preserve_top_k=preserve_top_k,
             ),
-            'additive_head95_rrf_p1': head_protected_order(
+        }
+        fuse_ms = 0.0
+        if not selected_only:
+            step = time.monotonic()
+            rrf_ranking = fuse_candidates_native(
+                conn,
+                schema=schema,
+                doc_table=doc_table,
+                selected_ids=candidates,
+                dense_ids=dense_ids,
+                bm25_ids=bm25_ids,
+                dense_weight=0.875,
+                bm25_weight=0.125,
+                total_k=total_k,
+                rrf_k=rrf_k,
+            )
+            fuse_ms = (time.monotonic() - step) * 1000.0
+            rankings['additive_head95_rrf_p1'] = head_protected_order(
                 dense_ids,
                 rrf_ranking,
                 preserve_top_k=preserve_top_k,
-            ),
-        }
+            )
         per_query = {
             'query_id': query_id,
             'lexical_added': max(0, len(candidates) - len(dense_ids)),
@@ -287,7 +294,7 @@ def retrieval_gate(
 ) -> dict[str, Any]:
     policies = []
     dense_macro = macro['dense']['quality']
-    for policy in POLICIES:
+    for policy in (name for name in POLICIES if name in macro):
         candidate = macro[policy]['quality']
         delta = {
             key: candidate[key] - dense_macro[key]
@@ -397,6 +404,7 @@ def main() -> None:
                 rrf_k=args.rrf_k,
                 limit_queries=args.limit_queries,
                 progress_every=args.progress_every,
+                selected_only=args.selected_only,
             )
             for dataset in names
         ]

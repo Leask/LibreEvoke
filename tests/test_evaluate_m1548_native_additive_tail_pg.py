@@ -34,3 +34,33 @@ def test_bm25_tail_order_keeps_dense_head_and_uses_bm25_rank() -> None:
     )
 
     assert result == ['d1', 'd2', 'b1', 'd3']
+
+
+def test_retrieval_gate_accepts_selected_only_surface() -> None:
+    def row(value: float, *, cub: float | None = None) -> dict[str, object]:
+        return {
+            'quality': {
+                'candidate_upper_bound': value if cub is None else cub,
+                'map_at_100': value,
+                'mrr_at_20': value,
+                'ndcg_at_10': value,
+                'recall_at_100': value,
+            }
+        }
+
+    datasets = [
+        {
+            'dataset': 'a',
+            'variants': {
+                'dense': row(0.5),
+                'additive_append': row(0.5, cub=0.6),
+                'additive_head95_bm25': row(0.6),
+            },
+        }
+    ]
+    macro = datasets[0]['variants']
+
+    gate = MODULE.retrieval_gate(datasets, macro)
+
+    assert gate['retrieval_authorized']
+    assert gate['selected_policy'] == 'additive_head95_bm25'

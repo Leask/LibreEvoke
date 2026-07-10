@@ -50,6 +50,15 @@ def compile_matrix(paths: list[Path]) -> dict[str, Any]:
     datasets = load_datasets(paths)
     if not datasets:
         raise ValueError('no M1548 datasets found')
+    common_variants = set(datasets[0]['variants'])
+    for dataset in datasets[1:]:
+        common_variants &= set(dataset['variants'])
+    for dataset in datasets:
+        dataset['variants'] = {
+            name: row
+            for name, row in dataset['variants'].items()
+            if name in common_variants
+        }
     macro = macro_rows(datasets)
     capacity = capacity_gate(datasets, macro)
     retrieval = retrieval_gate(datasets, macro)
@@ -79,6 +88,7 @@ def compile_matrix(paths: list[Path]) -> dict[str, Any]:
         'inputs': [str(path) for path in paths],
         'dataset_count': len(datasets),
         'query_count': sum(int(row['queries']) for row in datasets),
+        'common_variants': sorted(common_variants),
         'datasets': datasets,
         'macro': macro,
         'capacity_gate': capacity,
