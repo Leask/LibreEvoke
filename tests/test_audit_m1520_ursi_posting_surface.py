@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -139,6 +140,28 @@ class AuditM1520URSISurfaceTest(unittest.TestCase):
             without_qrels['summary']['touch_ratio_mean'],
             with_qrels['summary']['touch_ratio_mean'],
         )
+
+    def test_native_beir15_ids_are_canonicalized_explicitly(
+        self,
+    ) -> None:
+        path = Path(self.id().replace('.', '_') + '.jsonl')
+        try:
+            path.write_text(
+                json.dumps(
+                    {
+                        'query_id': 'beir15:nfcorpus:q:q1',
+                        'doc_ids': ['beir15:nfcorpus:d:d1'],
+                    }
+                )
+                + '\n',
+                encoding='utf-8',
+            )
+
+            rankings = MODULE.load_rankings(path, 'nfcorpus')
+
+            self.assertEqual(rankings, {'q1': ['d1']})
+        finally:
+            path.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

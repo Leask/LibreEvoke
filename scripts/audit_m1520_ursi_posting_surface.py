@@ -56,6 +56,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--qrels', type=Path)
     parser.add_argument('--bm25-rankings', type=Path)
     parser.add_argument('--dense-rankings', type=Path)
+    parser.add_argument('--beir15-dataset')
     parser.add_argument('--document-k', type=int, default=96)
     parser.add_argument('--query-k', type=int, default=24)
     parser.add_argument('--candidate-k', type=int, default=1000)
@@ -224,7 +225,18 @@ def rank_query(
     }
 
 
-def load_qrels(path: Path | None) -> dict[str, dict[str, float]]:
+def canonical_beir15_id(value: Any, dataset: str | None, kind: str) -> str:
+    row_id = str(value)
+    if dataset is None:
+        return row_id
+    prefix = f'beir15:{dataset}:{kind}:'
+    return row_id.removeprefix(prefix)
+
+
+def load_qrels(
+    path: Path | None,
+    dataset: str | None = None,
+) -> dict[str, dict[str, float]]:
     if path is None:
         return {}
     payload = json.loads(path.read_text(encoding='utf-8'))
@@ -232,15 +244,18 @@ def load_qrels(path: Path | None) -> dict[str, dict[str, float]]:
     if not isinstance(raw, dict):
         raise ValueError(f'{path}: qrels must be an object')
     return {
-        str(query_id): {
-            str(doc_id): float(relevance)
+        canonical_beir15_id(query_id, dataset, 'q'): {
+            canonical_beir15_id(doc_id, dataset, 'd'): float(relevance)
             for doc_id, relevance in values.items()
         }
         for query_id, values in raw.items()
     }
 
 
-def load_rankings(path: Path | None) -> dict[str, list[str]]:
+def load_rankings(
+    path: Path | None,
+    dataset: str | None = None,
+) -> dict[str, list[str]]:
     if path is None:
         return {}
     rankings: dict[str, list[str]] = {}
@@ -249,7 +264,11 @@ def load_rankings(path: Path | None) -> dict[str, list[str]]:
             if not line.strip():
                 continue
             payload = json.loads(line)
-            query_id = str(payload.get('query_id') or '')
+            query_id = canonical_beir15_id(
+                payload.get('query_id') or '',
+                dataset,
+                'q',
+            )
             doc_ids = payload.get('doc_ids')
             if not query_id or not isinstance(doc_ids, list):
                 raise ValueError(
@@ -257,7 +276,10 @@ def load_rankings(path: Path | None) -> dict[str, list[str]]:
                 )
             if query_id in rankings:
                 raise ValueError(f'{path}: duplicate query {query_id}')
-            rankings[query_id] = [str(value) for value in doc_ids]
+            rankings[query_id] = [
+                canonical_beir15_id(value, dataset, 'd')
+                for value in doc_ids
+            ]
     return rankings
 
 
@@ -619,9 +641,15 @@ def main() -> None:
     payload = evaluate_surface(
         load_sparse_rows(args.documents),
         load_sparse_rows(args.queries),
-        qrels=load_qrels(args.qrels),
-        bm25_rankings=load_rankings(args.bm25_rankings),
-        dense_rankings=load_rankings(args.dense_rankings),
+        qrels=load_qrels(args.qrels, args.beir15_dataset),
+        bm25_rankings=load_rankings(
+            args.bm25_rankings,
+            args.beir15_dataset,
+        ),
+        dense_rankings=load_rankings(
+            args.dense_rankings,
+            args.beir15_dataset,
+        ),
         document_k=args.document_k,
         query_k=args.query_k,
         candidate_k=args.candidate_k,
