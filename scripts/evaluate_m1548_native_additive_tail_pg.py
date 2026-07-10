@@ -57,6 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--rrf-k', type=float, default=60.0)
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--progress-every', type=int, default=250)
+    parser.add_argument('--include-query-rows', action='store_true')
     return parser.parse_args()
 
 
@@ -437,6 +438,9 @@ def main() -> None:
         'retrieval_gate': retrieval,
         'interpretation': interpretation,
     }
+    if not args.include_query_rows:
+        for dataset in payload['datasets']:
+            dataset.pop('query_rows', None)
     json_path = args.output_dir / 'summary.json'
     report_path = args.output_dir / 'summary.md'
     json_path.write_text(
