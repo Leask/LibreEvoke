@@ -1,0 +1,103 @@
+{
+  "schema": "m1520_ursi_baseline_manifest_v1",
+  "created_at": "2026-07-10",
+  "frozen_route_commit": "f13658b8",
+  "product_contract": {
+    "dense_runtime": false,
+    "lexical_source": "deterministic_bm25",
+    "p1_role": "baseline_teacher_reference_and_rollback_only",
+    "score": "bm25_plus_non_negative_semantic_sparse_dot",
+    "semantic_source": "new_retrieval_native_corpus_vocabulary",
+    "single_sparse_index_lifecycle": true
+  },
+  "data_policy": {
+    "development": [
+      "msmarco_disjoint_heldout"
+    ],
+    "one_shot_capacity_canaries": [
+      "nfcorpus",
+      "scifact",
+      "fiqa"
+    ],
+    "sealed_until_final_validation": [
+      "remaining_beir15_rows",
+      "official1024",
+      "mteb_retrieval_heldout"
+    ],
+    "qrels_usage": "evaluation_only_after_artifact_lock"
+  },
+  "frozen_artifacts": [
+    {
+      "path": "runs/m1510_external_sparse_control_v1/m1510_external_sparse_matrix.json",
+      "role": "external_retrieval_sparse_quality_cost_control",
+      "sha256": "efc61febfb7816403a51ba342f0803d2b7aac788df4c8d0b349dc74bb7a27172",
+      "size": 13166
+    },
+    {
+      "path": "runs/m1516_splare_df_budget_v1/m1516_splare_df_budget_capacity.json",
+      "role": "failed_post_hoc_df_budget_capacity_control",
+      "sha256": "e5ccff0d96ee9b17760e32170286e29f7ae353742d7754ca8400f4b8d290c2f9",
+      "size": 56171
+    },
+    {
+      "path": "runs/m1518_df_flops_paired_smoke_v1/m1518_s1_paired_gate.json",
+      "role": "ordinary_vs_df_flops_paired_control",
+      "sha256": "b3940e678e4d802549338e3f68145ca22152e72d7c38f5d53721f1d60463ce58",
+      "size": 2951
+    },
+    {
+      "path": "runs/m1518b_df_flops_budget_match_v1/m1518_s1_paired_gate.json",
+      "role": "budget_matched_df_flops_control",
+      "sha256": "bdbe68fdc098b8b81ca8c5f2d4a53231c9716818b34b1405e7e2e3238824dc5f",
+      "size": 2949
+    },
+    {
+      "path": "runs/m608_p1p3_native_shared15_v1/m603_p1_native_p1p3_signed_dot_query_shared15_matrix.json",
+      "role": "p1p3_native_engineering_baseline",
+      "sha256": "b0554b2d7ed244fe79c1852eee611933a6252b02c3c7f729fab91a65e9443abd",
+      "size": 44627
+    },
+    {
+      "path": "runs/m603_p1_native_baselines_v1/nfcorpus/baselines.json",
+      "role": "nfcorpus_bm25_dense_metric_baseline",
+      "sha256": "c2eda1df1ac09e1a72b0b8cc961d221ebe83bec3d77b0da2a5aa426c08de3b53",
+      "size": 228266
+    },
+    {
+      "path": "runs/m603_p1_native_dense_rankings_v1/nfcorpus/dense_rankings.jsonl",
+      "role": "nfcorpus_dense_candidate_reference",
+      "sha256": "840c7f3b1e2700d09a2df98c99d03b033b1acff9517248cc3246f010105a2d1f",
+      "size": 985601
+    },
+    {
+      "path": "runs/m603_p1_native_baselines_v1/scifact/baselines.json",
+      "role": "scifact_bm25_dense_metric_baseline",
+      "sha256": "e2993d42e61e70ab840ed9fd43f3c65f2d5b0a845f54f997ae634b5e48c5fe89",
+      "size": 188302
+    },
+    {
+      "path": "runs/m603_p1_native_dense_rankings_v1/scifact/dense_rankings.jsonl",
+      "role": "scifact_dense_candidate_reference",
+      "sha256": "4866edc756e87c64eae9f799a3d9589ff8289196fab521f6d8cd8e1efbe30226",
+      "size": 873379
+    },
+    {
+      "path": "runs/m603_p1_native_baselines_v1/fiqa/baselines.json",
+      "role": "fiqa_bm25_dense_metric_baseline",
+      "sha256": "cb0dc90feb261190f0aecd88901907659903498e661b5f842074b595c8ed6653",
+      "size": 420163
+    },
+    {
+      "path": "runs/m603_p1_native_dense_rankings_v1/fiqa/dense_rankings.jsonl",
+      "role": "fiqa_dense_candidate_reference",
+      "sha256": "350bcb8d2588e400c2b0cf9a555591281dacfdae34ceaedca3993a0f2717e9ee",
+      "size": 1574068
+    }
+  ],
+  "m1520c_required_exports": {
+    "bm25_rankings": "one JSONL per canary with query_id and ordered doc_ids",
+    "codebook_documents": "qrels-free concept/impact JSONL",
+    "codebook_queries": "locked concept/impact JSONL",
+    "qrels": "evaluation-only JSON after semantic artifacts are locked"
+  }
+}
