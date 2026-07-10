@@ -15,10 +15,6 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
 from evaluate_ii42_beir15_native_baselines import (
     fetch_dataset_info,
     load_qrels,
