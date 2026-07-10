@@ -555,7 +555,12 @@ def main() -> None:
     started = time.monotonic()
     names = [value.strip() for value in args.datasets.split(',') if value.strip()]
     with psycopg.connect(args.dsn) as conn:
+        conn.prepare_threshold = None
         conn.execute('SELECT set_config(%s, %s, false)', ('statement_timeout', '0'))
+        conn.execute(
+            'SELECT set_config(%s, %s, false)',
+            ('plan_cache_mode', 'force_custom_plan'),
+        )
         datasets = [
             evaluate_dataset(
                 conn,
