@@ -1,0 +1,503 @@
+{
+  "config": {
+    "active_k": 16,
+    "epochs": 3,
+    "hidden_batch_size": 16,
+    "latent_dims": 32768,
+    "learning_rate": 0.0002,
+    "max_documents": 4096,
+    "max_length": 256,
+    "max_tokens": 262144,
+    "seed": 1540,
+    "train_batch_size": 2048
+  },
+  "datasets": [
+    {
+      "dataset": "nfcorpus",
+      "documents": 2063,
+      "exact_bge_dense": {
+        "candidate_upper_bound": 0.8141256479560455,
+        "map_at_100": 0.23271140947805233,
+        "mrr_at_20": 0.6976366550116551,
+        "ndcg_at_10": 0.4593678798334746,
+        "recall_at_100": 0.38661031202638474,
+        "touched_upper_bound": 0.8141256479560455
+      },
+      "latent_bounded": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 96,
+          "query_k": 24
+        },
+        "index": {
+          "active_features": 20640.0,
+          "head_1pct_posting_share": 0.2658294958797867,
+          "max_df_ratio": 0.9912748424624334,
+          "postings_per_document_mean": 96.0,
+          "postings_per_document_p95": 96.0,
+          "zipf_loglog_slope": -1.1554019548027894
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.5680427532019376,
+            "map_at_100": 0.10316864443364855,
+            "mrr_at_20": 0.4867420634920635,
+            "ndcg_at_10": 0.2710222032513137,
+            "recall_at_100": 0.2590441227075362,
+            "touched_upper_bound": 0.5861173355202683
+          },
+          "query_active_mean": 24.0,
+          "query_active_p95": 24.0,
+          "residual": {
+            "dense_recoverable_bm25_miss": 624,
+            "residual_recovery_micro": 0.5897435897435898,
+            "semantic_recovered_bm25_miss": 368
+          },
+          "touch_ratio_mean": 0.35183228308288894,
+          "touch_ratio_p95": 0.6156325739214735,
+          "touched_postings_mean": 1007.13
+        }
+      },
+      "latent_full": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 0,
+          "query_k": 0
+        },
+        "index": {
+          "active_features": 29424.0,
+          "head_1pct_posting_share": 0.16765876038042782,
+          "max_df_ratio": 0.9970916141541445,
+          "postings_per_document_mean": 318.2375181774115,
+          "postings_per_document_p95": 421.0,
+          "zipf_loglog_slope": -1.2302934824768166
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.7167395938033013,
+            "map_at_100": 0.17186835134427433,
+            "mrr_at_20": 0.6129404761904762,
+            "ndcg_at_10": 0.38830621754026917,
+            "recall_at_100": 0.3261836532102076,
+            "touched_upper_bound": 0.9309124362441393
+          },
+          "query_active_mean": 76.82,
+          "query_active_p95": 110.05,
+          "residual": {
+            "dense_recoverable_bm25_miss": 624,
+            "residual_recovery_micro": 0.8189102564102564,
+            "semantic_recovered_bm25_miss": 511
+          },
+          "touch_ratio_mean": 0.8829083858458556,
+          "touch_ratio_p95": 0.991832283082889,
+          "touched_postings_mean": 6722.71
+        }
+      },
+      "m1520c": {
+        "checks": {
+          "background_not_indexed": true,
+          "document_encoder_qrels_free": true,
+          "fixed_document_k": true,
+          "fixed_query_k": true,
+          "fixed_vocabulary": true,
+          "mean_touch_at_most_30pct": true,
+          "no_universal_indexed_key": true,
+          "non_negative_impacts": true,
+          "qrels_evaluation_only": true,
+          "query_encoder_qrels_free": true,
+          "residual_recovery_at_least_90pct": false,
+          "unified_cub_floor": true
+        },
+        "dataset": "nfcorpus",
+        "metrics": {
+          "background_document_token_ratio": 0.3093232927709163,
+          "background_query_token_ratio": 0.1444043321299639,
+          "bm25_candidate_upper_bound": 0.3080146673651126,
+          "dense_candidate_upper_bound": 0.35515976951283396,
+          "head_1pct_posting_share": 0.5006814114247246,
+          "max_df_ratio": 0.32525448376151234,
+          "residual_recovery": 0.13782051282051283,
+          "touch_mean": 0.057799321376635966,
+          "touch_p95": 0.25887057682985926,
+          "unified_candidate_upper_bound": 0.3596123624934521
+        },
+        "passed": false
+      },
+      "queries": 100,
+      "reference_bm25": {
+        "candidate_upper_bound": 0.4243189773807452,
+        "map_at_100": 0.1802403670337039,
+        "mrr_at_20": 0.6069429824561403,
+        "ndcg_at_10": 0.37367838798736325,
+        "recall_at_100": 0.26457666618998055,
+        "touched_upper_bound": 0.4243189773807452
+      },
+      "reference_dense": {
+        "candidate_upper_bound": 0.48097586621339417,
+        "map_at_100": 0.22665694266660444,
+        "mrr_at_20": 0.7050791975482378,
+        "ndcg_at_10": 0.4566073340158175,
+        "recall_at_100": 0.36320930909858623,
+        "touched_upper_bound": 0.48097586621339417
+      }
+    },
+    {
+      "dataset": "scifact",
+      "documents": 2000,
+      "exact_bge_dense": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.8126701627256547,
+        "mrr_at_20": 0.8226071428571429,
+        "ndcg_at_10": 0.8487825310048034,
+        "recall_at_100": 0.98,
+        "touched_upper_bound": 1.0
+      },
+      "latent_bounded": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 96,
+          "query_k": 24
+        },
+        "index": {
+          "active_features": 22794.0,
+          "head_1pct_posting_share": 0.21245833333333333,
+          "max_df_ratio": 0.996,
+          "postings_per_document_mean": 96.0,
+          "postings_per_document_p95": 96.0,
+          "zipf_loglog_slope": -1.0855640723489033
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.98,
+            "map_at_100": 0.49596989826676,
+            "mrr_at_20": 0.5136125669566072,
+            "ndcg_at_10": 0.5222381119728139,
+            "recall_at_100": 0.8846666666666667,
+            "touched_upper_bound": 0.98
+          },
+          "query_active_mean": 24.0,
+          "query_active_p95": 24.0,
+          "residual": {
+            "dense_recoverable_bm25_miss": 1,
+            "residual_recovery_micro": 0.0,
+            "semantic_recovered_bm25_miss": 0
+          },
+          "touch_ratio_mean": 0.37443,
+          "touch_ratio_p95": 0.620225,
+          "touched_postings_mean": 1029.86
+        }
+      },
+      "latent_full": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 0,
+          "query_k": 0
+        },
+        "index": {
+          "active_features": 30677.0,
+          "head_1pct_posting_share": 0.13519047917768198,
+          "max_df_ratio": 1.0,
+          "postings_per_document_mean": 334.761,
+          "postings_per_document_p95": 432.04999999999995,
+          "zipf_loglog_slope": -1.140522590286916
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.98,
+            "map_at_100": 0.6621939081412829,
+            "mrr_at_20": 0.6734118381618381,
+            "ndcg_at_10": 0.696744378926753,
+            "recall_at_100": 0.96,
+            "touched_upper_bound": 1.0
+          },
+          "query_active_mean": 122.2,
+          "query_active_p95": 173.14999999999998,
+          "residual": {
+            "dense_recoverable_bm25_miss": 1,
+            "residual_recovery_micro": 1.0,
+            "semantic_recovered_bm25_miss": 1
+          },
+          "touch_ratio_mean": 0.9634950000000001,
+          "touch_ratio_p95": 1.0,
+          "touched_postings_mean": 10320.39
+        }
+      },
+      "m1520c": {
+        "checks": {
+          "background_not_indexed": true,
+          "document_encoder_qrels_free": true,
+          "fixed_document_k": true,
+          "fixed_query_k": true,
+          "fixed_vocabulary": true,
+          "mean_touch_at_most_30pct": true,
+          "no_universal_indexed_key": true,
+          "non_negative_impacts": true,
+          "qrels_evaluation_only": true,
+          "query_encoder_qrels_free": true,
+          "residual_recovery_at_least_90pct": false,
+          "unified_cub_floor": true
+        },
+        "dataset": "scifact",
+        "metrics": {
+          "background_document_token_ratio": 0.29164562502104163,
+          "background_query_token_ratio": 0.23535457348406988,
+          "bm25_candidate_upper_bound": 0.9913793103448276,
+          "dense_candidate_upper_bound": 1.0,
+          "head_1pct_posting_share": 0.4460804936194082,
+          "max_df_ratio": 0.265,
+          "residual_recovery": 0.0,
+          "touch_mean": 0.13878000000000001,
+          "touch_p95": 0.3701749999999999,
+          "unified_candidate_upper_bound": 0.9913793103448276
+        },
+        "passed": false
+      },
+      "queries": 100,
+      "reference_bm25": {
+        "candidate_upper_bound": 0.99,
+        "map_at_100": 0.7741136999289275,
+        "mrr_at_20": 0.7902619047619048,
+        "ndcg_at_10": 0.8093388182426979,
+        "recall_at_100": 0.9516666666666667,
+        "touched_upper_bound": 0.99
+      },
+      "reference_dense": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.7814227114791231,
+        "mrr_at_20": 0.7907500000000001,
+        "ndcg_at_10": 0.8097370717144591,
+        "recall_at_100": 0.98,
+        "touched_upper_bound": 1.0
+      }
+    },
+    {
+      "dataset": "fiqa",
+      "documents": 2000,
+      "exact_bge_dense": {
+        "candidate_upper_bound": 0.9966666666666667,
+        "map_at_100": 0.6414902841424499,
+        "mrr_at_20": 0.7521495310245311,
+        "ndcg_at_10": 0.694896957254429,
+        "recall_at_100": 0.9348055555555556,
+        "touched_upper_bound": 0.9966666666666667
+      },
+      "latent_bounded": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 96,
+          "query_k": 24
+        },
+        "index": {
+          "active_features": 23063.0,
+          "head_1pct_posting_share": 0.2220510597855886,
+          "max_df_ratio": 0.9765,
+          "postings_per_document_mean": 95.7505,
+          "postings_per_document_p95": 96.0,
+          "zipf_loglog_slope": -1.0873476343274913
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.9097103174603174,
+            "map_at_100": 0.32360054526686466,
+            "mrr_at_20": 0.4664320114010516,
+            "ndcg_at_10": 0.38433431164993465,
+            "recall_at_100": 0.6763214285714285,
+            "touched_upper_bound": 0.9097103174603174
+          },
+          "query_active_mean": 24.0,
+          "query_active_p95": 24.0,
+          "residual": {
+            "dense_recoverable_bm25_miss": 17,
+            "residual_recovery_micro": 0.7647058823529411,
+            "semantic_recovered_bm25_miss": 13
+          },
+          "touch_ratio_mean": 0.357385,
+          "touch_ratio_p95": 0.515925,
+          "touched_postings_mean": 998.4
+        }
+      },
+      "latent_full": {
+        "config": {
+          "bm25_b": 0.7,
+          "bm25_k1": 8.0,
+          "candidate_k": 1000,
+          "document_k": 0,
+          "query_k": 0
+        },
+        "index": {
+          "active_features": 29718.0,
+          "head_1pct_posting_share": 0.1520050648383186,
+          "max_df_ratio": 0.9795,
+          "postings_per_document_mean": 250.3535,
+          "postings_per_document_p95": 383.04999999999995,
+          "zipf_loglog_slope": -1.1466388811466477
+        },
+        "summary": {
+          "quality": {
+            "candidate_upper_bound": 0.9805555555555556,
+            "map_at_100": 0.47376555658910746,
+            "mrr_at_20": 0.6157723475355055,
+            "ndcg_at_10": 0.5305016177125838,
+            "recall_at_100": 0.8398134920634921,
+            "touched_upper_bound": 0.9883333333333333
+          },
+          "query_active_mean": 93.69,
+          "query_active_p95": 118.1,
+          "residual": {
+            "dense_recoverable_bm25_miss": 17,
+            "residual_recovery_micro": 0.8823529411764706,
+            "semantic_recovered_bm25_miss": 15
+          },
+          "touch_ratio_mean": 0.873505,
+          "touch_ratio_p95": 0.94185,
+          "touched_postings_mean": 6351.85
+        }
+      },
+      "m1520c": {
+        "checks": {
+          "background_not_indexed": true,
+          "document_encoder_qrels_free": true,
+          "fixed_document_k": true,
+          "fixed_query_k": true,
+          "fixed_vocabulary": true,
+          "mean_touch_at_most_30pct": true,
+          "no_universal_indexed_key": true,
+          "non_negative_impacts": true,
+          "qrels_evaluation_only": true,
+          "query_encoder_qrels_free": true,
+          "residual_recovery_at_least_90pct": false,
+          "unified_cub_floor": true
+        },
+        "dataset": "fiqa",
+        "metrics": {
+          "background_document_token_ratio": 0.31957588902476197,
+          "background_query_token_ratio": 0.23773584905660378,
+          "bm25_candidate_upper_bound": 0.9288389513108615,
+          "dense_candidate_upper_bound": 0.9775280898876404,
+          "head_1pct_posting_share": 0.48620236530880423,
+          "max_df_ratio": 0.169,
+          "residual_recovery": 0.35294117647058826,
+          "touch_mean": 0.115365,
+          "touch_p95": 0.23529999999999995,
+          "unified_candidate_upper_bound": 0.9550561797752809
+        },
+        "passed": false
+      },
+      "queries": 100,
+      "reference_bm25": {
+        "candidate_upper_bound": 0.9224484126984127,
+        "map_at_100": 0.408719104687703,
+        "mrr_at_20": 0.5333382352941176,
+        "ndcg_at_10": 0.4647205831072926,
+        "recall_at_100": 0.7426746031746032,
+        "touched_upper_bound": 0.9224484126984127
+      },
+      "reference_dense": {
+        "candidate_upper_bound": 0.9747222222222223,
+        "map_at_100": 0.6591151822970525,
+        "mrr_at_20": 0.7659383753501401,
+        "ndcg_at_10": 0.7123967840300387,
+        "recall_at_100": 0.9210555555555555,
+        "touched_upper_bound": 0.9747222222222223
+      }
+    }
+  ],
+  "decision": "stop_at_smoke",
+  "gate": {
+    "cost_dataset_passes": 0,
+    "cost_gate": false,
+    "datasets": [
+      {
+        "cost_pass": false,
+        "dataset": "nfcorpus",
+        "residual_improvement": true,
+        "source_floor": true,
+        "source_pass": true
+      },
+      {
+        "cost_pass": false,
+        "dataset": "scifact",
+        "residual_improvement": false,
+        "source_floor": true,
+        "source_pass": false
+      },
+      {
+        "cost_pass": false,
+        "dataset": "fiqa",
+        "residual_improvement": true,
+        "source_floor": true,
+        "source_pass": true
+      }
+    ],
+    "scale_authorized": false,
+    "source_dataset_passes": 2,
+    "source_gate": true,
+    "training_healthy": true
+  },
+  "inputs": {
+    "m1520_baseline": {
+      "mtime_ns": 1783681416432751015,
+      "path": "/home/huoju/leask/runs/ii42-m1520-ursi-v1/m1520c/capacity-gate.json",
+      "sha256": "8ee6aa00968a93d3eab2ce32762dd8e39c5051b6a285a08967249847d0359a55",
+      "size": 5629
+    },
+    "model_config": {
+      "mtime_ns": 1782601921851111320,
+      "path": "/home/huoju/leask/hf_cache/hub/models--BAAI--bge-base-en-v1.5/blobs/09a8200d8a549a3b9dba53b67156ca26810cc720",
+      "sha256": "bc00af31a4a31b74040d73370aa83b62da34c90b75eb77bfa7db039d90abd591",
+      "size": 777
+    },
+    "train_corpus": {
+      "mtime_ns": 1778867815872980581,
+      "path": "/home/huoju/leask/data/psql_bm25s_sae_beir15_shared/msmarco/documents.jsonl",
+      "sha256": "493c1491aac14148f091fc703927fe2743a0a944b6f32bf6b8e970275b757c4c",
+      "size": 71542949
+    }
+  },
+  "paper_boundary": "mechanism_smoke_not_30b_token_reproduction",
+  "qrels_usage": "evaluation_only",
+  "schema": "m1540a_latent_terms_mechanism_v1",
+  "training": {
+    "checkpoint": {
+      "mtime_ns": 1783687700192018943,
+      "path": "/home/huoju/leask/runs/ii42-m1540-latent-terms-v1/runs/m1540a-paper-shape-262k-v1/m1540a_sae.pt",
+      "sha256": "72393dfe1fa3996671627f9791b4aece2b1521fcec199ed7ff4344fa2bd2f1d2",
+      "size": 201463483
+    },
+    "elapsed_seconds": 60.28734469390474,
+    "history": [
+      {
+        "active_feature_ratio": 1.0,
+        "dead_feature_ratio": 0.0,
+        "epoch": 1.0,
+        "normalized_mse": 0.5386789496988058,
+        "reconstruction_cosine": 0.8391563007608056
+      },
+      {
+        "active_feature_ratio": 1.0,
+        "dead_feature_ratio": 0.0,
+        "epoch": 2.0,
+        "normalized_mse": 0.2882615686394274,
+        "reconstruction_cosine": 0.918246878311038
+      },
+      {
+        "active_feature_ratio": 1.0,
+        "dead_feature_ratio": 0.0,
+        "epoch": 3.0,
+        "normalized_mse": 0.2105260156095028,
+        "reconstruction_cosine": 0.9411426736041903
+      }
+    ],
+    "tokens": 262144
+  }
+}
