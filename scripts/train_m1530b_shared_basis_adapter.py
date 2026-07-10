@@ -23,6 +23,7 @@ import train_m1530_retrieval_ursi_head as base
 
 
 SCHEMA = 'm1530b_shared_basis_adapter_v1'
+HARD_SOFT_SCHEMA = 'm1530c_hard_soft_adapter_v1'
 IDENTITY_TOLERANCE = 1.0e-6
 
 
@@ -46,6 +47,7 @@ class ExperimentConfig:
     initial_score_scale: float
     gradient_clip: float
     adapter_rank: int
+    hard_top1_weight: float
 
 
 def parse_args() -> argparse.Namespace:
@@ -76,6 +78,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--initial-score-scale', type=float, default=10.0)
     parser.add_argument('--gradient-clip', type=float, default=1.0)
     parser.add_argument('--adapter-rank', type=int, default=8)
+    parser.add_argument('--hard-top1-weight', type=float, default=0.0)
     parser.add_argument('--clearml-project', default='II42/M1530')
     parser.add_argument('--clearml-task', default='m1530b-rank8')
     parser.add_argument(
@@ -300,6 +303,29 @@ def dominates_frontier(
     return False
 
 
+def distillation_loss(
+    student: torch.Tensor,
+    teacher: torch.Tensor,
+    hard_top1_weight: float,
+) -> tuple[torch.Tensor, dict[str, float]]:
+    soft_kl = base.teacher_kl(student, teacher)
+    hard_top1 = functional.cross_entropy(
+        student,
+        teacher.argmax(dim=-1),
+    )
+    total = soft_kl + hard_top1_weight * hard_top1
+    return total, {
+        'soft_kl': float(soft_kl.detach().item()),
+        'hard_top1_ce': float(hard_top1.detach().item()),
+    }
+
+
+def schema_for(config: ExperimentConfig) -> str:
+    if config.hard_top1_weight > 0.0:
+        return HARD_SOFT_SCHEMA
+    return SCHEMA
+
+
 def save_checkpoint(
     model: SharedBasisConceptModel,
     path: Path,
@@ -309,7 +335,7 @@ def save_checkpoint(
     config: ExperimentConfig,
 ) -> None:
     state = {
-        'schema': SCHEMA,
+        'schema': schema_for(config),
         'optimizer_step': step,
         'config': asdict(config),
         'metrics': metrics,
@@ -339,7 +365,7 @@ def write_invalid_summary(
     clearml_task: Any,
 ) -> None:
     summary = {
-        'schema': SCHEMA,
+        'schema': schema_for(config),
         'decision': 'invalid_identity',
         'config': asdict(config),
         'initial_metrics': initial,
@@ -373,10 +399,13 @@ def main() -> None:
         initial_score_scale=args.initial_score_scale,
         gradient_clip=args.gradient_clip,
         adapter_rank=args.adapter_rank,
+        hard_top1_weight=args.hard_top1_weight,
     )
     base.validate_config(config)
     if config.adapter_rank <= 0:
         raise ValueError('adapter rank must be positive')
+    if config.hard_top1_weight < 0.0:
+        raise ValueError('hard top1 weight must be non-negative')
     base.seed_everything(config.seed)
     if args.device == 'cuda' and not torch.cuda.is_available():
         raise RuntimeError('M1530B requires CUDA')
@@ -505,7 +534,11 @@ def main() -> None:
                 max_length=config.max_length,
                 device=device,
             )
-            loss = base.teacher_kl(student, teacher)
+            loss, loss_metrics = distillation_loss(
+                student,
+                teacher,
+                config.hard_top1_weight,
+            )
             (loss / config.grad_accum).backward()
             micro_step += 1
             if micro_step % config.grad_accum:
@@ -529,6 +562,7 @@ def main() -> None:
                         'loss': float(loss.detach().item()),
                         'gradient_norm': float(gradient_norm),
                         'elapsed_seconds': time.monotonic() - started,
+                        **loss_metrics,
                     }
                 )
             if (
@@ -599,13 +633,16 @@ def main() -> None:
 
     if selected_metrics is not None:
         decision = 'pass'
-    elif frontier_metrics is not None:
+    elif (
+        config.hard_top1_weight == 0.0
+        and frontier_metrics is not None
+    ):
         decision = 'frontier_dominance'
     else:
         decision = 'fail'
     decision_metrics = selected_metrics or diagnostic_metrics
     summary = {
-        'schema': SCHEMA,
+        'schema': schema_for(config),
         'decision': decision,
         'config': asdict(config),
         'train_rows': len(training),

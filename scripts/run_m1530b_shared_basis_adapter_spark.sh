@@ -34,6 +34,7 @@ MAX_LENGTH="${MAX_LENGTH:-192}"
 EVAL_EVERY="${EVAL_EVERY:-50}"
 LOGGING_EVERY="${LOGGING_EVERY:-10}"
 ADAPTER_RANK="${ADAPTER_RANK:-8}"
+HARD_TOP1_WEIGHT="${HARD_TOP1_WEIGHT:-0.0}"
 CLEARML_PROJECT="${CLEARML_PROJECT:-II42/M1530}"
 CLEARML_TASK="${CLEARML_TASK:-${RUN_NAME}}"
 
@@ -132,6 +133,7 @@ docker run --rm --gpus all --ipc=host \
         --eval-every "${EVAL_EVERY}" \
         --logging-every "${LOGGING_EVERY}" \
         --adapter-rank "${ADAPTER_RANK}" \
+        --hard-top1-weight "${HARD_TOP1_WEIGHT}" \
         --clearml-project "${CLEARML_PROJECT}" \
         --clearml-task "${CLEARML_TASK}" \
     2>&1 | tee -a "${log_path}"

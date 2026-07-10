@@ -165,3 +165,24 @@ def test_frontier_dominance_requires_all_metrics() -> None:
 
     assert MODULE.dominates_frontier(dominating, frontier) is True
     assert MODULE.dominates_frontier(tradeoff, frontier) is False
+
+
+def test_hard_soft_loss_preserves_soft_default() -> None:
+    student = torch.tensor([[0.4, 0.3, 0.2]], requires_grad=True)
+    teacher = torch.tensor([[0.0, 3.0, 1.0]])
+
+    soft_only, soft_metrics = MODULE.distillation_loss(
+        student,
+        teacher,
+        0.0,
+    )
+    hard_soft, hard_metrics = MODULE.distillation_loss(
+        student,
+        teacher,
+        1.0,
+    )
+
+    assert torch.equal(soft_only, BASE.teacher_kl(student, teacher))
+    assert hard_soft > soft_only
+    assert soft_metrics['soft_kl'] == hard_metrics['soft_kl']
+    assert hard_metrics['hard_top1_ce'] > 0.0
