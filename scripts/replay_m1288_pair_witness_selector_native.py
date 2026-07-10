@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""Replay the M1287 pair/witness selector through the native scorer.
+
+M1287 found a strong witness-level source-compression signal, but that signal
+is still teacher/witness-side evidence. M1288 keeps the source fixed and asks
+whether the selected atoms can move dense-boundary pairs through the native P1
+posting scorer while preserving the protected head.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from audit_m1287_pair_witness_selector import collect_entries
+from audit_m1287_pair_witness_selector import fit_models
+from audit_m1287_pair_witness_selector import load_pair_doc_atoms
+from audit_m1287_pair_witness_selector import parse_floats
+from audit_m1287_pair_witness_selector import parse_ints
+from audit_m1287_pair_witness_selector import raw_feature_names
+from audit_m1287_pair_witness_selector import score_entry_rows
+from audit_m1287_pair_witness_selector import select_model
+from audit_m703_expanded_budget_native_feasibility import add_variant_counts
+from audit_m703_expanded_budget_native_feasibility import best_variants
+from audit_m703_expanded_budget_native_feasibility import native_ranked_rows
+from audit_m703_expanded_budget_native_feasibility import pair_counts_for_rows
+from audit_m703_expanded_budget_native_feasibility import ranking_maps
+from audit_m703_expanded_budget_native_feasibility import summarize
+from audit_m703_expanded_budget_native_feasibility import top_overlap
+from audit_m700_dense_boundary_atom_admission import DEFAULT_ROWS
+from audit_m700_dense_boundary_atom_admission import parse_csv
+from audit_m700_dense_boundary_atom_admission import share
+from evaluate_p1_native_atoms_pg import QueryAtoms
+from evaluate_p1_native_atoms_pg import load_doc_ord_map
+from run_m674_native_bm25_rescue_sweep import DEFAULT_QUERY_ATOMS_ROOT
+from run_m674_native_bm25_rescue_sweep import DEFAULT_SHARED15_SCHEMA
+from run_m674_native_bm25_rescue_sweep import build_eval_args
+from train_m679_candidate_aware_expansion_selector import ensure_eval_compat_args
+from train_m686_atom_delta_compiler import query_atom_map
+
+
+DEFAULT_OUTPUT_ROOT = Path('runs/m1288_pair_witness_selector_native_v1')
+
+
+@dataclass(frozen=True)
+class Variant:
+    budget: int
+    feature_group: str
+    name: str
+    risk_penalty: float
+    scale: float
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Replay M1287 pair/witness selection through native scorer.',
+    )
+    parser.add_argument('--dsn', default='dbname=postgres')
+    parser.add_argument('--base-schema', default=DEFAULT_SHARED15_SCHEMA)
+    parser.add_argument('--training-rows', type=Path, default=DEFAULT_ROWS)
+    parser.add_argument('--datasets', default='arguana,cqadupstack,fiqa,scidocs')
+    parser.add_argument('--query-atoms-root', type=Path,
+                        default=DEFAULT_QUERY_ATOMS_ROOT)
+    parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument('--eval-root', type=Path)
+    parser.add_argument('--output-json', type=Path)
+    parser.add_argument('--output-md', type=Path)
+    parser.add_argument('--preserve-top-k', type=int, default=95)
+    parser.add_argument('--candidate-k', type=int, default=1000)
+    parser.add_argument('--k', type=int, default=1000)
+    parser.add_argument('--semantic-candidate-k', type=int, default=1000)
+    parser.add_argument('--bm25-candidate-k', type=int, default=1000)
+    parser.add_argument('--semantic-weight', type=float, default=1.0)
+    parser.add_argument('--bm25-weight', type=float, default=0.0)
+    parser.add_argument('--proposal-pool-size', type=int, default=96)
+    parser.add_argument('--native-tail-size', type=int, default=64)
+    parser.add_argument('--p1-tail-size', type=int, default=48)
+    parser.add_argument('--bm25-tail-size', type=int, default=0)
+    parser.add_argument('--doc-atom-head', type=int, default=48)
+    parser.add_argument('--support-head', type=int, default=32)
+    parser.add_argument('--max-query-atoms', type=int, default=0)
+    parser.add_argument('--max-atom-candidates-per-query', type=int,
+                        default=1536)
+    parser.add_argument('--bm25-head-size', type=int, default=0)
+    parser.add_argument('--p1-head-size', type=int, default=64)
+    parser.add_argument('--fused-head-size', type=int, default=95)
+    parser.add_argument('--corpus-source-size', type=int, default=384)
+    parser.add_argument('--target-doc-atom-head', type=int, default=12)
+    parser.add_argument('--max-pairs-per-query', type=int, default=8)
+    parser.add_argument('--pair-doc-atom-head', type=int, default=48)
+    parser.add_argument('--feature-groups', default='pair')
+    parser.add_argument('--budgets', default='96,192,384')
+    parser.add_argument('--risk-penalties', default='0,0.5,1')
+    parser.add_argument('--scales', default='0.02,0.05')
+    parser.add_argument('--limit-queries', type=int, default=0)
+    parser.add_argument('--progress-every', type=int, default=10)
+    return parser.parse_args()
+
+
+def variants(args: argparse.Namespace) -> list[Variant]:
+    result = []
+    for group in parse_csv(args.feature_groups):
+        for penalty in parse_floats(args.risk_penalties):
+            for budget in parse_ints(args.budgets):
+                for scale in parse_floats(args.scales):
+                    result.append(Variant(
+                        budget=budget,
+                        feature_group=group,
+                        name=(
+                            f'{group}_risk{penalty:g}_b{budget}_s{scale:g}'
+                        ),
+                        risk_penalty=penalty,
+                        scale=scale,
+                    ))
+    return result
+
+
+def apply_selected_atoms(
+    *,
+    args: argparse.Namespace,
+    query: QueryAtoms,
+    selected_rows: list[dict[str, Any]],
+    variant: Variant,
+) -> QueryAtoms:
+    weights = dict(query_atom_map(query))
+    original_atoms = set(weights)
+    for row in selected_rows:
+        atom_id = int(row['atom_id'])
+        impact = float(row.get('impact') or 0.0)
+        weights[atom_id] = weights.get(atom_id, 0.0) + variant.scale * impact
+    ordered = sorted(
+        weights.items(),
+        key=lambda item: (
+            item[0] not in original_atoms,
+            -abs(item[1]),
+            item[0],
+        ),
+    )
+    if args.max_query_atoms > 0:
+        ordered = ordered[:args.max_query_atoms]
+    return QueryAtoms(
+        atom_ids=[atom_id for atom_id, _impact in ordered],
+        atom_impacts=[impact for _atom_id, impact in ordered],
+        query_id=query.query_id,
+        text=query.text,
+    )
+
+
+def add_label_counts(
+    counter: Counter[str],
+    *,
+    entry: Any,
+    mode: str,
+    selected_rows: list[dict[str, Any]],
+) -> None:
+    selected = {int(row['atom_id']) for row in selected_rows}
+    target = set(entry.target_atoms)
+    risk = set(entry.negative_only_atoms)
+    visible = {int(row['atom_id']) for row in entry.candidate_rows} & target
+    prefix = f'{mode}.'
+    counter[prefix + 'selected_atoms'] += len(selected)
+    counter[prefix + 'selected_negative_only'] += len(selected & risk)
+    counter[prefix + 'selected_target'] += len(selected & target)
+    counter[prefix + 'target_atoms'] += len(target)
+    counter[prefix + 'visible_target_atoms'] += len(visible)
+
+
+def summarize_with_labels(counter: Counter[str], mode: str) -> dict[str, Any]:
+    row = summarize(counter, mode)
+    prefix = f'{mode}.'
+    selected = int(counter[prefix + 'selected_atoms'])
+    target = int(counter[prefix + 'target_atoms'])
+    visible = int(counter[prefix + 'visible_target_atoms'])
+    row['selected_negative_only_share'] = share(
+        counter[prefix + 'selected_negative_only'],
+        selected,
+    )
+    row['selected_target_share'] = share(
+        counter[prefix + 'selected_target'],
+        selected,
+    )
+    row['target_recall'] = share(counter[prefix + 'selected_target'], target)
+    row['visible_target_recall'] = share(
+        counter[prefix + 'selected_target'],
+        visible,
+    )
+    return row
+
+
+def add_counts_for_surface(
+    counter: Counter[str],
+    *,
+    baseline_docs: list[str],
+    entry: Any,
+    generated: QueryAtoms,
+    mode: str,
+    selected_rows: list[dict[str, Any]],
+    variant_rows: list[tuple[str, float]],
+) -> None:
+    variant_docs = [doc_id for doc_id, _score in variant_rows]
+    variant_ranks, variant_scores = ranking_maps(variant_rows)
+    pair_counts = pair_counts_for_rows(
+        baseline_ranks=entry.baseline_ranks,
+        baseline_scores=entry.baseline_scores,
+        rows=entry.dense_rows,
+        variant_ranks=variant_ranks,
+        variant_scores=variant_scores,
+    )
+    add_variant_counts(
+        counter,
+        mode=mode,
+        pair_counts=pair_counts,
+        query_atom_count=len(generated.atom_ids),
+        top95_overlap=top_overlap(baseline_docs, variant_docs, 95),
+        top100_overlap=top_overlap(baseline_docs, variant_docs, 100),
+        top256_overlap=top_overlap(baseline_docs, variant_docs, 256),
+    )
+    add_label_counts(
+        counter,
+        entry=entry,
+        mode=mode,
+        selected_rows=selected_rows,
+    )
+
+
+def summarize_surface(
+    counter: Counter[str],
+    *,
+    surface: str,
+    variant_rows: list[Variant],
+) -> dict[str, Any]:
+    rows = {}
+    for variant in variant_rows:
+        mode = f'{surface}:{variant.name}'
+        if counter[f'{mode}.queries'] > 0:
+            rows[variant.name] = summarize_with_labels(counter, mode)
+    return rows
+
+
+def min_dataset_top95(
+    surfaces: dict[str, dict[str, Any]],
+    *,
+    name: str,
+) -> float:
+    values = [
+        float(rows[name]['mean_top95_overlap'])
+        for surface, rows in surfaces.items()
+        if surface.startswith('eval:dataset:') and name in rows
+    ]
+    return min(values) if values else 0.0
+
+
+def gate_passing_variants(payload: dict[str, Any]) -> list[tuple[str, Any]]:
+    rows = payload['surfaces'].get('eval', {})
+    passed = []
+    for name, row in best_variants(rows, limit=len(rows)):
+        lift = (
+            float(row['variant_pair_success_share'])
+            - float(row['baseline_pair_success_share'])
+        )
+        fixed = int(row['fixed_pairs'])
+        regressed = int(row['regressed_pairs'])
+        top95 = float(row['mean_top95_overlap'])
+        min_top95 = min_dataset_top95(payload['surfaces'], name=name)
+        if (
+            lift >= 0.005
+            and fixed >= 2 * max(1, regressed)
+            and top95 >= 0.95
+            and min_top95 >= 0.90
+        ):
+            passed.append((name, row))
+    return passed
+
+
+def interpret(payload: dict[str, Any]) -> str:
+    rows = payload['surfaces'].get('eval', {})
+    if not rows:
+        return 'M1288 produced no eval rows; check input splits.'
+    ranked = best_variants(rows, limit=len(rows))
+    passed = gate_passing_variants(payload)
+    best_name, best = (passed or ranked)[0]
+    baseline = float(best['baseline_pair_success_share'])
+    variant = float(best['variant_pair_success_share'])
+    lift = variant - baseline
+    fixed = int(best['fixed_pairs'])
+    regressed = int(best['regressed_pairs'])
+    top95 = float(best['mean_top95_overlap'])
+    if passed:
+        return (
+            f'M1288 native replay passes the smoke gate: {best_name} raises '
+            f'pair success {baseline:.6f}->{variant:.6f}, fixed/regressed '
+            f'{fixed}/{regressed}, top95 {top95:.6f}. Expand cautiously; '
+            'the pair/witness source is still teacher-side and must be turned '
+            'into a deployable source/objective before default promotion.'
+        )
+    if lift > 0.0:
+        return (
+            f'M1288 shows weak native movement but fails the smoke gate: '
+            f'{best_name} raises pair success {baseline:.6f}->{variant:.6f}, '
+            f'fixed/regressed {fixed}/{regressed}, top95 {top95:.6f}. Do not '
+            'expand until head preservation and regressions improve.'
+        )
+    return (
+        f'M1288 does not transfer M1287 pair/witness compression into native '
+        f'pair success. Best {best_name} has {variant:.6f} vs baseline '
+        f'{baseline:.6f}. Keep M1287 only as a teacher/source diagnostic.'
+    )
+
+
+def render_markdown(path: Path, payload: dict[str, Any]) -> None:
+    lines = [
+        '# M1288 Pair/Witness Native Replay',
+        '',
+        'M1288 replays M1287 pair/witness-selected atoms through the native',
+        'P1 posting scorer. This is a smoke gate, not a deployable policy:',
+        'the pair/witness features still use dense-boundary witness documents.',
+        '',
+        '## Eval Best Variants',
+        '',
+        '| Variant | PairSuccess | Baseline | Fixed | Regressed | Top95 | '
+        'Top100 | Top256 | TargetRecall | NegOnly |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ]
+    for name, row in best_variants(
+        payload['surfaces'].get('eval', {}),
+        limit=16,
+    ):
+        lines.append(
+            f"| `{name}` | {row['variant_pair_success_share']:.6f} | "
+            f"{row['baseline_pair_success_share']:.6f} | "
+            f"{row['fixed_pairs']} | {row['regressed_pairs']} | "
+            f"{row['mean_top95_overlap']:.6f} | "
+            f"{row['mean_top100_overlap']:.6f} | "
+            f"{row['mean_top256_overlap']:.6f} | "
+            f"{row['target_recall']:.6f} | "
+            f"{row['selected_negative_only_share']:.6f} |"
+        )
+    lines.extend([
+        '',
+        '## Gate-Passing Variants',
+        '',
+        '| Variant | PairSuccess | Baseline | Fixed | Regressed | Top95 | '
+        'MinDatasetTop95 | TargetRecall | NegOnly |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ])
+    gated = gate_passing_variants(payload)
+    for name, row in gated[:16]:
+        lines.append(
+            f"| `{name}` | {row['variant_pair_success_share']:.6f} | "
+            f"{row['baseline_pair_success_share']:.6f} | "
+            f"{row['fixed_pairs']} | {row['regressed_pairs']} | "
+            f"{row['mean_top95_overlap']:.6f} | "
+            f"{min_dataset_top95(payload['surfaces'], name=name):.6f} | "
+            f"{row['target_recall']:.6f} | "
+            f"{row['selected_negative_only_share']:.6f} |"
+        )
+    if not gated:
+        lines.append('| _none_ | - | - | - | - | - | - | - | - |')
+    lines.extend([
+        '',
+        '## Dataset Eval Best Variants',
+        '',
+    ])
+    for surface, rows in sorted(payload['surfaces'].items()):
+        if not surface.startswith('eval:dataset:'):
+            continue
+        lines.extend([
+            f"### {surface.removeprefix('eval:dataset:')}",
+            '',
+            '| Variant | PairSuccess | Baseline | Fixed | Regressed | Top95 |',
+            '| --- | ---: | ---: | ---: | ---: | ---: |',
+        ])
+        for name, row in best_variants(rows, limit=5):
+            lines.append(
+                f"| `{name}` | {row['variant_pair_success_share']:.6f} | "
+                f"{row['baseline_pair_success_share']:.6f} | "
+                f"{row['fixed_pairs']} | {row['regressed_pairs']} | "
+                f"{row['mean_top95_overlap']:.6f} |"
+            )
+        lines.append('')
+    lines.extend([
+        '## Interpretation',
+        '',
+        payload['interpretation'],
+        '',
+    ])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('\n'.join(lines), encoding='utf-8')
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    started = time.monotonic()
+    ensure_eval_compat_args(args)
+    entries = collect_entries(args)
+    names = raw_feature_names(entries)
+    variant_rows = variants(args)
+    with psycopg.connect(args.dsn) as conn:
+        pair_doc_atoms = load_pair_doc_atoms(conn, args=args, entries=entries)
+    models = {}
+    model_stats = {}
+    for group in parse_csv(args.feature_groups):
+        target_model, risk_model, stats = fit_models(
+            entries,
+            doc_atoms_by_dataset=pair_doc_atoms,
+            feature_group=group,
+            names=names,
+        )
+        models[group] = (target_model, risk_model)
+        model_stats[group] = stats
+
+    entries_by_dataset: dict[str, list[Any]] = {}
+    for entry in entries:
+        entries_by_dataset.setdefault(entry.dataset, []).append(entry)
+
+    counter: Counter[str] = Counter()
+    query_counter = 0
+    with psycopg.connect(args.dsn) as conn:
+        for dataset, dataset_entries in sorted(entries_by_dataset.items()):
+            eval_args = build_eval_args(
+                args,
+                dataset=dataset,
+                preserve_top_k=args.preserve_top_k,
+            )
+            doc_ord_map = load_doc_ord_map(conn, eval_args.doc_atom_table)
+            for entry in dataset_entries:
+                scored_by_group = {}
+                for group, (target_model, risk_model) in models.items():
+                    scored_by_group[group] = score_entry_rows(
+                        doc_atoms_by_dataset=pair_doc_atoms,
+                        entry=entry,
+                        feature_group=group,
+                        names=names,
+                        risk_model=risk_model,
+                        target_model=target_model,
+                    )
+                for variant in variant_rows:
+                    selected = select_model(
+                        scored_by_group[variant.feature_group],
+                        budget=variant.budget,
+                        risk_penalty=variant.risk_penalty,
+                    )
+                    generated = apply_selected_atoms(
+                        args=args,
+                        query=entry.query,
+                        selected_rows=selected,
+                        variant=variant,
+                    )
+                    native_rows = native_ranked_rows(
+                        conn,
+                        doc_ord_map=doc_ord_map,
+                        eval_args=eval_args,
+                        query=generated,
+                    )
+                    baseline_docs = entry.baseline_docs
+                    surfaces = [
+                        'all',
+                        entry.split,
+                        f'{entry.split}:dataset:{dataset}',
+                    ]
+                    if entry.split != 'train':
+                        surfaces.extend([
+                            'eval',
+                            f'eval:dataset:{dataset}',
+                        ])
+                    for surface in surfaces:
+                        add_counts_for_surface(
+                            counter,
+                            baseline_docs=baseline_docs,
+                            entry=entry,
+                            generated=generated,
+                            mode=f'{surface}:{variant.name}',
+                            selected_rows=selected,
+                            variant_rows=native_rows,
+                        )
+                query_counter += 1
+                if (
+                    args.progress_every > 0
+                    and query_counter % args.progress_every == 0
+                ):
+                    print(json.dumps({
+                        'dataset': dataset,
+                        'processed_queries': query_counter,
+                        'variants': len(variant_rows),
+                    }, sort_keys=True), flush=True)
+
+    surface_names = {
+        key.rsplit('.', 1)[0].rsplit(':', 1)[0]
+        for key in counter
+        if key.endswith('.queries')
+    }
+    surfaces = {
+        surface: summarize_surface(
+            counter,
+            surface=surface,
+            variant_rows=variant_rows,
+        )
+        for surface in sorted(surface_names)
+    }
+    payload = {
+        'config': {
+            'budgets': list(parse_ints(args.budgets)),
+            'datasets': sorted(entries_by_dataset),
+            'feature_groups': parse_csv(args.feature_groups),
+            'limit_queries': args.limit_queries,
+            'risk_penalties': list(parse_floats(args.risk_penalties)),
+            'scales': list(parse_floats(args.scales)),
+            'training_rows': str(args.training_rows),
+        },
+        'created_at_unix': time.time(),
+        'elapsed_seconds': time.monotonic() - started,
+        'model_stats': model_stats,
+        'schema': 'm1288_pair_witness_selector_native_v1',
+        'surfaces': surfaces,
+    }
+    payload['interpretation'] = interpret(payload)
+    output_json = args.output_json or args.output_root / 'm1288_native.json'
+    output_md = args.output_md or args.output_root / 'm1288_native.md'
+    payload['outputs'] = {
+        'json': str(output_json),
+        'markdown': str(output_md),
+    }
+    output_json.parent.mkdir(parents=True, exist_ok=True)
+    output_json.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    render_markdown(output_md, payload)
+    return payload
+
+
+def main() -> int:
+    payload = run(parse_args())
+    print(json.dumps({
+        'elapsed_seconds': payload['elapsed_seconds'],
+        'interpretation': payload['interpretation'],
+        'json': payload['outputs']['json'],
+        'markdown': payload['outputs']['markdown'],
+        'schema': payload['schema'],
+    }, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

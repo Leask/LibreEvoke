@@ -1,0 +1,655 @@
+# Upstream: c64bc0599f3b00669db7b8dbddf130c07a6b3ea8
+# Apply with: git apply patches/m1513-ssr-paper-alignment.patch
+
+diff --git a/ssr/dataset.py b/ssr/dataset.py
+index 9e8e4ad..d08627c 100644
+--- a/ssr/dataset.py
++++ b/ssr/dataset.py
+@@ -69,14 +69,23 @@ def validate_loss_weights(
+     sample_format: SampleFormat,
+     *,
+     recon_coef: float,
++    recon_4k_coef: float,
+     auxk_coef: float,
+     ucl_coef: float,
+     maxsim_coef: float,
+ ) -> None:
+     """Validate loss weights vs sample format; raises ValueError on mismatch."""
+-    if recon_coef <= 0 and auxk_coef <= 0 and ucl_coef <= 0 and maxsim_coef <= 0:
++    if (
++        recon_coef <= 0
++        and recon_4k_coef <= 0
++        and auxk_coef <= 0
++        and ucl_coef <= 0
++        and maxsim_coef <= 0
++    ):
+         raise ValueError(
+-            "At least one loss coefficient must be > 0 (--recon-coef / --auxk-coef / --ucl-coef / --maxsim-coef)."
++            "At least one loss coefficient must be > 0 "
++            "(--recon-coef / --recon-4k-coef / --auxk-coef / "
++            "--ucl-coef / --maxsim-coef)."
+         )
+     if maxsim_coef > 0 and sample_format != "triplet":
+         raise ValueError(
+@@ -100,6 +109,7 @@ def validate_loss_sample_format(loss_type: str, sample_format: SampleFormat) ->
+     validate_loss_weights(
+         sample_format,
+         recon_coef=recon,
++        recon_4k_coef=0.125 if recon > 0.0 else 0.0,
+         auxk_coef=0.1 if loss_type == "unsupervised-cl" else 0.0,
+         ucl_coef=ucl,
+         maxsim_coef=maxsim,
+diff --git a/ssr/losses.py b/ssr/losses.py
+index 0376490..5cacce2 100644
+--- a/ssr/losses.py
++++ b/ssr/losses.py
+@@ -30,18 +30,25 @@ __all__ = [
+
+ @dataclass(frozen=True)
+ class LossWeights:
+-    """Four independent loss coefficients configured from the CLI."""
++    """Independent loss coefficients configured from the CLI."""
+
+     recon: float = 1.0
++    recon_4k: float = 0.0
+     auxk: float = 0.1
+     ucl: float = 0.0
+     maxsim: float = 0.0
+
+     def any_sae_loss(self) -> bool:
+-        return self.recon > 0.0 or self.auxk > 0.0
++        return self.recon > 0.0 or self.recon_4k > 0.0 or self.auxk > 0.0
+
+     def any_active(self) -> bool:
+-        return self.recon > 0.0 or self.auxk > 0.0 or self.ucl > 0.0 or self.maxsim > 0.0
++        return (
++            self.recon > 0.0
++            or self.recon_4k > 0.0
++            or self.auxk > 0.0
++            or self.ucl > 0.0
++            or self.maxsim > 0.0
++        )
+
+
+ def pool_sparse_latents(
+@@ -102,6 +109,7 @@ def compute_sae_loss_components(
+     sae_aux: dict[str, Tensor | None] | None,
+     *,
+     need_recon: bool = True,
++    need_recon_4k: bool = True,
+     need_auxk: bool = True,
+ ) -> dict[str, Tensor]:
+     """Return unweighted SAE loss components; skip terms that are not needed."""
+@@ -112,9 +120,12 @@ def compute_sae_loss_components(
+     )
+     zero = torch.tensor(0.0, device=device)
+
+-    if sae_aux is None or (not need_recon and not need_auxk):
++    if sae_aux is None or (
++        not need_recon and not need_recon_4k and not need_auxk
++    ):
+         return {
+             "reconstruction": zero,
++            "reconstruction_4k": zero,
+             "auxk": zero,
+         }
+
+@@ -125,6 +136,12 @@ def compute_sae_loss_components(
+     if need_recon:
+         reconstruction = criterion(x, sae_aux["recons_k"])
+
++    reconstruction_4k = zero
++    if need_recon_4k:
++        if sae_aux["recons_4k"] is None:
++            raise ValueError("4K reconstruction requested but recons_4k is missing")
++        reconstruction_4k = criterion(x, sae_aux["recons_4k"])
++
+     auxk = zero
+     if need_auxk and sae_aux["recons_aux"] is not None:
+         residual = x - sae_aux["recons_k"].detach() + sae_aux["pre_bias"].detach()
+@@ -132,6 +149,7 @@ def compute_sae_loss_components(
+
+     return {
+         "reconstruction": reconstruction,
++        "reconstruction_4k": reconstruction_4k,
+         "auxk": auxk,
+     }
+
+@@ -140,15 +158,21 @@ def compute_sae_loss(
+     sae_aux: dict[str, Tensor | None] | None,
+     *,
+     recon_coef: float = 1.0,
++    recon_4k_coef: float = 0.0,
+     auxk_coef: float = 0.1,
+ ) -> Tensor:
+     """Compute weighted SAE loss from module outputs."""
+     parts = compute_sae_loss_components(
+         sae_aux,
+         need_recon=recon_coef > 0.0,
++        need_recon_4k=recon_4k_coef > 0.0,
+         need_auxk=auxk_coef > 0.0,
+     )
+-    return recon_coef * parts["reconstruction"] + auxk_coef * parts["auxk"]
++    return (
++        recon_coef * parts["reconstruction"]
++        + recon_4k_coef * parts["reconstruction_4k"]
++        + auxk_coef * parts["auxk"]
++    )
+
+
+ def _aggregate_sae_losses(
+@@ -159,21 +183,28 @@ def _aggregate_sae_losses(
+         return {}
+
+     need_recon = weights.recon > 0.0
++    need_recon_4k = weights.recon_4k > 0.0
+     need_auxk = weights.auxk > 0.0
+     sae_parts = [
+         compute_sae_loss_components(
+             out.get("sae_aux"),
+             need_recon=need_recon,
++            need_recon_4k=need_recon_4k,
+             need_auxk=need_auxk,
+         )
+         for out in outputs
+     ]
+     mean_recon = torch.stack([part["reconstruction"] for part in sae_parts]).mean()
++    mean_recon_4k = torch.stack(
++        [part["reconstruction_4k"] for part in sae_parts]
++    ).mean()
+     mean_auxk = torch.stack([part["auxk"] for part in sae_parts]).mean()
+
+     losses: dict[str, Tensor] = {}
+     if need_recon:
+         losses["reconstruction"] = weights.recon * mean_recon
++    if need_recon_4k:
++        losses["reconstruction_4k"] = weights.recon_4k * mean_recon_4k
+     if need_auxk:
+         losses["auxk"] = weights.auxk * mean_auxk
+     return losses
+@@ -349,10 +380,15 @@ class SAEWithUnsupervisedCL(CombinedSAELoss):
+         auxk_coef: float = 0.1,
+         loss_4k_coef: float = 0.125,
+     ) -> None:
+-        del loss_4k_coef  # 4x-K term merged into single reconstruction coefficient
+         super().__init__(
+             model,
+-            LossWeights(recon=sae_coef, auxk=auxk_coef, ucl=cl_coef, maxsim=0.0),
++            LossWeights(
++                recon=sae_coef,
++                recon_4k=loss_4k_coef,
++                auxk=auxk_coef,
++                ucl=cl_coef,
++                maxsim=0.0,
++            ),
+             ucl_temperature=cl_temperature,
+             gather_across_devices=gather_across_devices,
+         )
+@@ -374,10 +410,15 @@ class ContrastiveWithSAE(CombinedSAELoss):
+         auxk_coef: float = 0.1,
+         loss_4k_coef: float = 0.125,
+     ) -> None:
+-        del loss_4k_coef
+         super().__init__(
+             model,
+-            LossWeights(recon=sae_coef, auxk=auxk_coef, ucl=0.0, maxsim=1.0),
++            LossWeights(
++                recon=sae_coef,
++                recon_4k=loss_4k_coef,
++                auxk=auxk_coef,
++                ucl=0.0,
++                maxsim=1.0,
++            ),
+             maxsim_temperature=temperature,
+             score_metric=score_metric,
+             score_mini_batch_size=score_mini_batch_size,
+diff --git a/ssr/model.py b/ssr/model.py
+index 992e939..aced4cc 100644
+--- a/ssr/model.py
++++ b/ssr/model.py
+@@ -2,8 +2,10 @@
+
+ from __future__ import annotations
+
++import json
+ import logging
+ import string
++from pathlib import Path
+ from typing import Iterable
+
+ from pylate.models.colbert import ColBERT
+@@ -18,6 +20,37 @@ logger = logging.getLogger(__name__)
+ __all__ = ["SSR", "build_ssr"]
+
+
++def _saved_ssr_layout(
++    model_path: str | Path,
++) -> tuple[Path, dict] | None:
++    """Return the saved SAE module path and ColBERT config, if present."""
++    root = Path(model_path)
++    modules_path = root / "modules.json"
++    if not root.is_dir() or not modules_path.is_file():
++        return None
++    with modules_path.open(encoding="utf-8") as stream:
++        modules = json.load(stream)
++    sae_entry = next(
++        (
++            entry
++            for entry in modules
++            if str(entry.get("type", "")).endswith("SparseAutoencoder")
++        ),
++        None,
++    )
++    if sae_entry is None or not sae_entry.get("path"):
++        return None
++    sae_path = root / str(sae_entry["path"])
++    if not (sae_path / "config.json").is_file():
++        return None
++    config_path = root / "config_sentence_transformers.json"
++    config: dict = {}
++    if config_path.is_file():
++        with config_path.open(encoding="utf-8") as stream:
++            config = json.load(stream)
++    return sae_path, config
++
++
+ class SSR(ColBERT):
+     """Sparse Semantic Retrieval model (ColBERT backbone + SAE sparse projector)."""
+
+@@ -32,9 +65,35 @@ class SSR(ColBERT):
+         embedding_size = kwargs.pop("embedding_size", None)
+
+         if modules is None and model_name_or_path is not None:
++            saved_layout = _saved_ssr_layout(model_name_or_path)
+             transformer = Transformer(model_name_or_path)
+-            hidden_size = transformer.get_word_embedding_dimension()
+-            sae = SparseAutoencoder(in_features=hidden_size, **sae_kwargs)
++            if saved_layout is None:
++                hidden_size = transformer.get_word_embedding_dimension()
++                sae = SparseAutoencoder(
++                    in_features=hidden_size,
++                    **sae_kwargs,
++                )
++            else:
++                sae_path, saved_config = saved_layout
++                sae = SparseAutoencoder.load(str(sae_path))
++                for key in (
++                    "query_prefix",
++                    "document_prefix",
++                    "query_length",
++                    "document_length",
++                    "do_query_expansion",
++                    "attend_to_expansion_tokens",
++                    "skiplist_words",
++                ):
++                    if kwargs.get(key) is None and key in saved_config:
++                        kwargs[key] = saved_config[key]
++                logger.info(
++                    "Loaded saved SSR SAE from %s "
++                    "(n_latents=%d, topk=%d)",
++                    sae_path,
++                    sae.n_latents,
++                    sae.topk,
++                )
+             modules = [transformer, sae]
+
+         if modules is not None:
+diff --git a/ssr/train.py b/ssr/train.py
+index fe2d5f9..7a9832c 100644
+--- a/ssr/train.py
++++ b/ssr/train.py
+@@ -80,6 +80,18 @@ def parse_args() -> argparse.Namespace:
+         help="SAE latent dimension (default: 4 * hidden_size).",
+     )
+     parser.add_argument("--topk", type=int, default=32, help="Final Top-K sparsity.")
++    parser.add_argument(
++        "--query-length",
++        type=int,
++        default=32,
++        help="Maximum query token length.",
++    )
++    parser.add_argument(
++        "--document-length",
++        type=int,
++        default=180,
++        help="Maximum document token length.",
++    )
+     parser.add_argument(
+         "--initial-topk",
+         type=int,
+@@ -115,6 +127,12 @@ def parse_args() -> argparse.Namespace:
+         default=1.0,
+         help="Top-K SAE reconstruction loss weight; 0 disables this term.",
+     )
++    parser.add_argument(
++        "--recon-4k-coef",
++        type=float,
++        default=0.125,
++        help="4x-Top-K SAE reconstruction loss weight; 0 disables this term.",
++    )
+     parser.add_argument(
+         "--auxk-coef",
+         type=float,
+@@ -225,6 +243,12 @@ def parse_args() -> argparse.Namespace:
+     parser.add_argument("--output-dir", type=Path, default=Path("output/ssr"))
+     parser.add_argument("--run-name", default="ssr-bert-base")
+     parser.add_argument("--epochs", type=int, default=1)
++    parser.add_argument(
++        "--max-steps",
++        type=int,
++        default=-1,
++        help="Maximum optimizer steps; negative uses the epoch schedule.",
++    )
+     parser.add_argument("--batch-size", type=int, default=256)
+     parser.add_argument(
+         "--eval-batch-size",
+@@ -241,11 +265,39 @@ def parse_args() -> argparse.Namespace:
+         ),
+     )
+     parser.add_argument("--learning-rate", type=float, default=2e-5)
++    parser.add_argument(
++        "--warmup-steps",
++        type=int,
++        default=0,
++        help="Number of optimizer warmup steps.",
++    )
+     parser.add_argument("--fp16", action="store_true", default=True)
+     parser.add_argument("--bf16", action="store_true", default=False)
+     parser.add_argument("--compile", action="store_true", help="torch.compile the model.")
+     parser.add_argument("--seed", type=int, default=42)
++    parser.add_argument(
++        "--save-initial",
++        action="store_true",
++        help="Save the seeded pre-training model as output-dir/initial.",
++    )
++    parser.add_argument(
++        "--freeze-backbone",
++        action="store_true",
++        help="Freeze the Transformer and train only the sparse projector.",
++    )
+     parser.add_argument("--logging-steps", type=int, default=10, help="Log every N steps.")
++    parser.add_argument(
++        "--eval-steps",
++        type=int,
++        default=500,
++        help="Run trainer evaluation every N steps.",
++    )
++    parser.add_argument(
++        "--save-strategy",
++        choices=("epoch", "steps", "no"),
++        default="epoch",
++    )
++    parser.add_argument("--save-steps", type=int, default=500)
+     parser.add_argument(
+         "--gpu",
+         type=int,
+@@ -334,6 +386,7 @@ def load_datasets(args: argparse.Namespace, sample_format: str):
+ def main(args: argparse.Namespace) -> None:
+     import torch
+     from sentence_transformers import SentenceTransformerTrainer, SentenceTransformerTrainingArguments
++    from transformers import set_seed
+
+     from pylate import evaluation, utils
+
+@@ -349,6 +402,8 @@ def main(args: argparse.Namespace) -> None:
+     device = resolve_training_device(args)
+     device_info = get_device_info()
+     logger.info("Training device: %s (%s)", device, device_info)
++    set_seed(args.seed)
++    logger.info("Seeded model initialization with seed=%d", args.seed)
+
+     initial_topk = args.initial_topk
+
+@@ -362,10 +417,33 @@ def main(args: argparse.Namespace) -> None:
+         normalize=args.normalize_input,
+         dead_threshold=args.dead_threshold,
+         token_scope=args.sae_token_scope,
++        query_length=args.query_length,
++        document_length=args.document_length,
+         device=device,
+     )
+     if initial_topk is not None and initial_topk != args.topk:
+         model.sae_module.set_topk(initial_topk)
++    if args.freeze_backbone:
++        for parameter in model[0].parameters():
++            parameter.requires_grad = False
++    trainable_parameters = sum(
++        parameter.numel()
++        for parameter in model.parameters()
++        if parameter.requires_grad
++    )
++    total_parameters = sum(
++        parameter.numel() for parameter in model.parameters()
++    )
++    logger.info(
++        "Trainable parameters: %d / %d (freeze_backbone=%s)",
++        trainable_parameters,
++        total_parameters,
++        args.freeze_backbone,
++    )
++    if args.save_initial:
++        initial_dir = args.output_dir / "initial"
++        model.save_pretrained(str(initial_dir))
++        logger.info("Saved seeded initial model to %s", initial_dir)
+     if args.compile:
+         model = torch.compile(model)
+
+@@ -374,6 +452,7 @@ def main(args: argparse.Namespace) -> None:
+
+     loss_weights = LossWeights(
+         recon=args.recon_coef,
++        recon_4k=args.recon_4k_coef,
+         auxk=args.auxk_coef,
+         ucl=args.ucl_coef,
+         maxsim=args.maxsim_coef,
+@@ -381,14 +460,17 @@ def main(args: argparse.Namespace) -> None:
+     validate_loss_weights(
+         sample_format,
+         recon_coef=loss_weights.recon,
++        recon_4k_coef=loss_weights.recon_4k,
+         auxk_coef=loss_weights.auxk,
+         ucl_coef=loss_weights.ucl,
+         maxsim_coef=loss_weights.maxsim,
+     )
+     logger.info(
+-        "sample_format=%s | loss weights: recon=%s auxk=%s ucl=%s maxsim=%s",
++        "sample_format=%s | loss weights: "
++        "recon=%s recon_4k=%s auxk=%s ucl=%s maxsim=%s",
+         sample_format,
+         loss_weights.recon,
++        loss_weights.recon_4k,
+         loss_weights.auxk,
+         loss_weights.ucl,
+         loss_weights.maxsim,
+@@ -448,17 +530,20 @@ def main(args: argparse.Namespace) -> None:
+     training_args = SentenceTransformerTrainingArguments(
+         output_dir=str(args.output_dir),
+         num_train_epochs=args.epochs,
++        max_steps=args.max_steps,
+         per_device_train_batch_size=args.batch_size,
+         per_device_eval_batch_size=eval_batch_size,
+         fp16=args.fp16,
+         bf16=args.bf16,
+         run_name=args.run_name,
+         learning_rate=args.learning_rate,
++        warmup_steps=args.warmup_steps,
+         seed=args.seed,
+         logging_steps=args.logging_steps,
+         eval_strategy="steps",
+-        eval_steps=500,
+-        save_strategy="epoch",
++        eval_steps=args.eval_steps,
++        save_strategy=args.save_strategy,
++        save_steps=args.save_steps,
+         report_to=[] if args.report_to == "none" else args.report_to,
+     )
+
+diff --git a/ssr/wandb_utils.py b/ssr/wandb_utils.py
+index 143a449..aa9bf91 100644
+--- a/ssr/wandb_utils.py
++++ b/ssr/wandb_utils.py
+@@ -43,10 +43,17 @@ def _collect_hyperparameters(
+         "corpus_path": str(getattr(args, "corpus_path", "") or ""),
+         "validation_split": args.validation_split,
+         "epochs": args.epochs,
++        "max_steps": args.max_steps,
+         "batch_size": args.batch_size,
+         "eval_batch_size": args.eval_batch_size or args.batch_size,
+         "learning_rate": args.learning_rate,
++        "warmup_steps": args.warmup_steps,
++        "eval_steps": args.eval_steps,
++        "save_strategy": args.save_strategy,
++        "save_steps": args.save_steps,
+         "seed": args.seed,
++        "save_initial": args.save_initial,
++        "freeze_backbone": args.freeze_backbone,
+         "fp16": args.fp16,
+         "bf16": args.bf16,
+         "compile": args.compile,
+@@ -55,12 +62,15 @@ def _collect_hyperparameters(
+         "n_latents": sae.n_latents,
+         "sae_in_features": sae.in_features,
+         "topk": args.topk,
++        "query_length": args.query_length,
++        "document_length": args.document_length,
+         "initial_topk": initial_topk,
+         "auxk": args.auxk,
+         "dead_threshold": args.dead_threshold,
+         "normalize_input": args.normalize_input,
+         "sae_token_scope": getattr(args, "sae_token_scope", "non-cls"),
+         "recon_coef": args.recon_coef,
++        "recon_4k_coef": args.recon_4k_coef,
+         "auxk_coef": args.auxk_coef,
+         "ucl_coef": args.ucl_coef,
+         "maxsim_coef": args.maxsim_coef,
+diff --git a/tests/test_paper_aligned_losses.py b/tests/test_paper_aligned_losses.py
+new file mode 100644
+index 0000000..3976305
+--- /dev/null
++++ b/tests/test_paper_aligned_losses.py
+@@ -0,0 +1,66 @@
++from __future__ import annotations
++
++import unittest
++
++import torch
++
++from ssr.dataset import validate_loss_weights
++from ssr.losses import LossWeights, compute_sae_loss_components
++
++
++class PaperAlignedLossTest(unittest.TestCase):
++    def setUp(self) -> None:
++        self.sae_aux = {
++            'input': torch.tensor([[1.0, 2.0]]),
++            'recons_k': torch.tensor([[0.0, 1.0]]),
++            'recons_4k': torch.tensor([[0.5, 1.5]]),
++            'recons_aux': None,
++            'pre_bias': torch.zeros(2),
++        }
++
++    def test_four_k_reconstruction_is_independent(self) -> None:
++        parts = compute_sae_loss_components(
++            self.sae_aux,
++            need_recon=True,
++            need_recon_4k=True,
++            need_auxk=False,
++        )
++
++        self.assertAlmostEqual(parts['reconstruction'].item(), 1.0)
++        self.assertAlmostEqual(parts['reconstruction_4k'].item(), 0.25)
++        self.assertEqual(parts['auxk'].item(), 0.0)
++
++    def test_missing_four_k_reconstruction_is_not_silent(self) -> None:
++        self.sae_aux['recons_4k'] = None
++
++        with self.assertRaisesRegex(ValueError, 'recons_4k is missing'):
++            compute_sae_loss_components(
++                self.sae_aux,
++                need_recon=False,
++                need_recon_4k=True,
++                need_auxk=False,
++            )
++
++    def test_four_k_only_is_a_valid_loss_configuration(self) -> None:
++        validate_loss_weights(
++            'pair',
++            recon_coef=0.0,
++            recon_4k_coef=0.125,
++            auxk_coef=0.0,
++            ucl_coef=0.0,
++            maxsim_coef=0.0,
++        )
++
++    def test_four_k_is_opt_in_for_direct_loss_weights(self) -> None:
++        weights = LossWeights(
++            recon=0.0,
++            auxk=0.0,
++            ucl=0.0,
++            maxsim=1.0,
++        )
++
++        self.assertEqual(weights.recon_4k, 0.0)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tests/test_model_checkpoint_layout.py b/tests/test_model_checkpoint_layout.py
+new file mode 100644
+index 0000000..12c6558
+--- /dev/null
++++ b/tests/test_model_checkpoint_layout.py
+@@ -0,0 +1,53 @@
++from __future__ import annotations
++
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from ssr.model import _saved_ssr_layout
++
++
++class SavedSSRLayoutTest(unittest.TestCase):
++    def test_detects_sparse_autoencoder_module(self) -> None:
++        with tempfile.TemporaryDirectory() as temporary:
++            root = Path(temporary)
++            sae = root / '1_SparseAutoencoder'
++            sae.mkdir()
++            (sae / 'config.json').write_text(
++                json.dumps({'n_latents': 16384}),
++                encoding='utf-8',
++            )
++            (root / 'modules.json').write_text(
++                json.dumps(
++                    [
++                        {
++                            'type': (
++                                'ssr.sparse_autoencoder.'
++                                'SparseAutoencoder'
++                            ),
++                            'path': '1_SparseAutoencoder',
++                        }
++                    ]
++                ),
++                encoding='utf-8',
++            )
++            (root / 'config_sentence_transformers.json').write_text(
++                json.dumps({'document_length': 32}),
++                encoding='utf-8',
++            )
++
++            layout = _saved_ssr_layout(root)
++
++            self.assertIsNotNone(layout)
++            assert layout is not None
++            self.assertEqual(layout[0], sae)
++            self.assertEqual(layout[1]['document_length'], 32)
++
++    def test_rejects_base_model_directory(self) -> None:
++        with tempfile.TemporaryDirectory() as temporary:
++            self.assertIsNone(_saved_ssr_layout(temporary))
++
++
++if __name__ == '__main__':
++    unittest.main()

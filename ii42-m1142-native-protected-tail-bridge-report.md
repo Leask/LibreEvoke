@@ -244,15 +244,17 @@ Earlier k=2000 output:
 - `runs/m1142_shared15_table_replay_partial_v1/summary.json`
 - `runs/m1142_shared15_table_replay_partial_v1/summary.md`
 
-The k=5000 replay is the primary partial surface because it removes the
-candidate-cap artifact seen on larger rows such as `msmarco`.
+The k=5000 replay is the primary shared15 surface because it removes the
+candidate-cap artifact seen on larger rows such as `msmarco`.  The output root
+keeps its original `partial` name, but it now contains all 15 shared15
+datasets.
 
-Partial macro at k=5000:
+Full shared15 macro at k=5000:
 
 | protect_k | dCUB | dRecall@100 | dMAP@100 | dNDCG@10 | dMRR@20 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 5 | +0.000000 | +0.015163 | +0.007958 | +0.003466 | +0.000673 |
-| 20 | +0.000000 | +0.015005 | +0.004286 | +0.000000 | +0.000000 |
+| 5 | -0.000628 | +0.012608 | +0.007468 | +0.002665 | +0.000379 |
+| 20 | -0.000624 | +0.012743 | +0.004062 | +0.000000 | +0.000000 |
 
 Per dataset:
 
@@ -276,21 +278,45 @@ Per dataset:
 | msmarco | 20 | accepted | +0.000000 | +0.006911 | +0.011255 | +0.000000 | +0.000000 |
 | nfcorpus | 5 | accepted | +0.000000 | +0.039637 | +0.017456 | +0.025556 | +0.001596 |
 | nfcorpus | 20 | accepted | +0.000000 | +0.040051 | +0.008877 | +0.000000 | +0.000000 |
+| nq | 5 | rejected | +0.000000 | +0.000000 | +0.001110 | +0.003443 | +0.000790 |
+| nq | 20 | rejected | +0.000000 | +0.000000 | +0.000367 | +0.000000 | +0.000000 |
+| quora | 5 | accepted | +0.000000 | +0.000175 | +0.001551 | +0.000112 | +0.000000 |
+| quora | 20 | accepted | +0.000000 | +0.000175 | +0.000505 | +0.000000 | +0.000000 |
+| scidocs | 5 | rejected | +0.000000 | +0.026000 | +0.007961 | +0.002375 | -0.002645 |
+| scidocs | 20 | accepted | +0.000000 | +0.030000 | +0.004308 | +0.000000 | +0.000000 |
+| scifact | 5 | rejected | +0.000000 | +0.008000 | -0.000637 | +0.000068 | +0.001488 |
+| scifact | 20 | accepted | +0.000000 | +0.008000 | +0.000410 | +0.000000 | +0.000000 |
+| trec-covid | 5 | rejected | -0.009421 | +0.013014 | +0.014126 | +0.010383 | +0.000000 |
+| trec-covid | 20 | rejected | -0.009358 | +0.012458 | +0.011871 | +0.000000 | +0.000000 |
+| webis-touche2020 | 5 | rejected | +0.000000 | +0.005473 | +0.016283 | -0.007598 | +0.000000 |
+| webis-touche2020 | 20 | accepted | +0.000000 | +0.005473 | +0.004895 | +0.000000 | +0.000000 |
 
 Interpretation:
 
-- the signal now spans `nfcorpus`, `arguana`, `climate-fever`, and
-  `cqadupstack`, `dbpedia-entity`, `fever`, `fiqa`, `hotpotqa`, and
-  `msmarco`;
+- the signal now spans the full shared15 table-backed native surface;
 - `protect5_then_tail` has the better macro top metrics, but `fiqa` shows it
   can buy Recall/MAP by spending NDCG@10;
-- `protect20_then_tail` is lower upside but safer on `fiqa`;
+- `protect20_then_tail` is lower upside but safer on `fiqa`, `scidocs`,
+  `scifact`, `msmarco`, and `webis-touche2020`;
 - `hotpotqa` shows a true harm-risk row: the tail adds no Recall and can still
   perturb MAP/NDCG;
 - `msmarco` confirms the candidate-cap issue: k=2000 made CUB negative, while
   k=5000 restores CUB to zero and lets `protect20_then_tail` pass;
-- the partial shared15 table replay has accepted positive movement on 7/9
-  ready datasets under at least one protection policy;
+- `nq` is a top-metric-only row: MAP/NDCG/MRR improve slightly, but Recall does
+  not move, so the recall-focused guard rejects it;
+- `quora` is accepted but very low-amplitude, with many empty document atom
+  rows during table load: M1129 skipped 74 rows and M1137 skipped 86 rows;
+- `scidocs` matches the `fiqa` pattern: `protect5` improves Recall/MAP but
+  spends MRR, while `protect20` passes the guard;
+- `scifact` also supports the safer `protect20` fallback: `protect5` buys
+  Recall/MRR but loses MAP;
+- `trec-covid` is a cap-risk row even at k=5000: Recall/MAP/NDCG move
+  positive, but CUB drops by about 0.0094, so the guard correctly rejects it;
+- `webis-touche2020` follows the same protect5/protect20 split as `fiqa`:
+  protect5 buys MAP/Recall while spending NDCG, protect20 keeps a conservative
+  accepted Recall/MAP gain;
+- the full shared15 table replay has accepted positive movement on 11/15
+  datasets under at least one protection policy;
 - `fever` is a neutral no-op row where all deltas are exactly zero;
 - `hotpotqa` is a harm-risk row where appending tail creates no Recall gain
   and slightly hurts MAP/NDCG;
@@ -300,30 +326,32 @@ Interpretation:
 - `protect5_then_tail` is the stronger shape for top metrics;
 - `protect20_then_tail` preserves Recall movement but is too conservative for
   MAP/NDCG/MRR improvement;
-- full shared15 remains the decisive gate.
+- full shared15 validates the bridge and the signal, but also rejects a fixed
+  protect-k policy as the final route.
 
 ## Next Step
 
-The next useful engineering step is not another alpha/gamma experiment.
+The next useful step is not another alpha/gamma experiment and not a fixed
+`protect_k` search.  M1142 should branch into a query-level, dataset-agnostic
+tail-helpfulness/harm-risk gate over native candidate features:
 
-Export or publish the actual trained M1129/M1137 base/tail streams into the
-existing native atom/index path:
-
-1. export full M1129 and M1137 `documents.p1_atoms.jsonl` /
-   `queries.p1_atoms.jsonl` roots for shared15;
-2. load those atoms through the existing M603 table-backed path;
-3. run `evaluate_m1142_native_protected_tail_pg.py` on shared15 with
-   `m1132` order mode;
-4. only after table-backed shared15 stays positive, build model-backed native
-   indexes for those two streams;
-5. compile a matrix comparing BM25, dense, base M1129-native, tail
-   M1137-native, and `protect20_then_tail`;
-6. only if native replay preserves the M1140/M1141 gain, promote the route to
-   distillation/training target.
+1. keep M1129 as the protected base and M1137 as the tail source;
+2. compute per-query features from the native streams: base/tail score margin,
+   tail insertion depth, BM25 lexical support, atom overlap, fanout/idf shape,
+   and whether tail candidates cross top100;
+3. choose `protect5`, `protect20`, or abstain per query;
+4. keep hard guards on CUB, NDCG@10, MRR@20, and Recall@100;
+5. rerun full shared15 through the same table-backed native path before any
+   model-backed index promotion.
 
 ## Verdict
 
 Keep M1142 as the engineering bridge.  The route is no longer blocked at
-checkpoint export: nfcorpus table-backed replay is positive.  The remaining
-gate is breadth and productization: shared15 table-backed replay first, then
-model-backed plugin index replay.
+checkpoint export or shared15 breadth: full shared15 table-backed replay is
+complete and shows real positive movement.  The fixed `protect_k` policy is
+not promotable, because some rows spend CUB/NDCG/MRR to buy Recall/MAP.
+
+The remaining gate is policy and productization: first build a query-level
+tail-helpfulness/harm-risk selector over native features, then replay through
+the model-backed plugin index only if that selector preserves the full
+shared15 guard.
