@@ -1,0 +1,148 @@
+
+=============
+== PyTorch ==
+=============
+
+NVIDIA Release 26.03 (build 286725636)
+PyTorch Version 2.11.0a0+a6c236b
+Container image Copyright (c) 2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+Copyright (c) 2014-2024 Facebook Inc.
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+Copyright (c) 2015      Google Inc.
+Copyright (c) 2015      Yangqing Jia
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+NOTE: CUDA Forward Compatibility mode ENABLED.
+  Using CUDA 13.2 driver version 595.45.04 with kernel driver version 580.142.
+  See https://docs.nvidia.com/deploy/cuda-compatibility/ for details.
+
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+ClearML Task: created new task id=cf0aaaf3eef844bbbc369208c10c9da6
+ClearML results page: http://100.116.110.26:8080/projects/a8494112bc8b4767abf94d2ce08c51b7/experiments/cf0aaaf3eef844bbbc369208c10c9da6/output/log
+[m1552] holdout=nfcorpus epoch=1 train_loss=5.2244 val_loss=6.0172 val_target=0.0000
+[m1552] holdout=nfcorpus epoch=2 train_loss=2.9348 val_loss=5.9977 val_target=0.0112
+[m1552] holdout=nfcorpus epoch=3 train_loss=1.8045 val_loss=6.6848 val_target=0.0225
+[m1552] holdout=nfcorpus epoch=4 train_loss=0.8724 val_loss=7.4038 val_target=0.0225
+[m1552] holdout=nfcorpus epoch=5 train_loss=0.3459 val_loss=7.6694 val_target=0.0337
+[m1552] holdout=nfcorpus epoch=6 train_loss=0.1557 val_loss=7.7651 val_target=0.0337
+[m1552] holdout=nfcorpus epoch=7 train_loss=0.0723 val_loss=7.8445 val_target=0.0225
+[m1552] holdout=nfcorpus epoch=8 train_loss=0.0642 val_loss=7.8341 val_target=0.0337
+[m1552] holdout=nfcorpus epoch=9 train_loss=0.0340 val_loss=7.8859 val_target=0.0337
+[m1552] holdout=nfcorpus epoch=10 train_loss=0.0241 val_loss=7.8815 val_target=0.0337
+[m1552] holdout=nfcorpus epoch=11 train_loss=0.0283 val_loss=7.8467 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=12 train_loss=0.0177 val_loss=7.8650 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=13 train_loss=0.0164 val_loss=7.9114 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=14 train_loss=0.0115 val_loss=7.9115 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=15 train_loss=0.0104 val_loss=7.8389 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=16 train_loss=0.0081 val_loss=7.8651 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=17 train_loss=0.0077 val_loss=7.8675 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=18 train_loss=0.0212 val_loss=7.9256 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=19 train_loss=0.0074 val_loss=7.9122 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=20 train_loss=0.0067 val_loss=7.9031 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=21 train_loss=0.0105 val_loss=7.8692 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=22 train_loss=0.0093 val_loss=7.8968 val_target=0.0449
+[m1552] holdout=nfcorpus epoch=23 train_loss=0.0072 val_loss=7.8903 val_target=0.0449
+[m1552] holdout=scifact epoch=1 train_loss=5.2290 val_loss=5.5320 val_target=0.0619
+[m1552] holdout=scifact epoch=2 train_loss=2.9597 val_loss=5.4199 val_target=0.0722
+[m1552] holdout=scifact epoch=3 train_loss=1.8431 val_loss=5.8560 val_target=0.0722
+[m1552] holdout=scifact epoch=4 train_loss=0.8874 val_loss=6.4412 val_target=0.0619
+[m1552] holdout=scifact epoch=5 train_loss=0.3554 val_loss=6.6541 val_target=0.0722
+[m1552] holdout=scifact epoch=6 train_loss=0.1477 val_loss=6.6525 val_target=0.0515
+[m1552] holdout=scifact epoch=7 train_loss=0.0793 val_loss=6.6639 val_target=0.0722
+[m1552] holdout=scifact epoch=8 train_loss=0.0479 val_loss=6.7128 val_target=0.0722
+[m1552] holdout=scifact epoch=9 train_loss=0.0271 val_loss=6.7320 val_target=0.0619
+[m1552] holdout=scifact epoch=10 train_loss=0.0178 val_loss=6.7564 val_target=0.0722
+[m1552] holdout=fiqa epoch=1 train_loss=5.3547 val_loss=5.8947 val_target=0.0714
+[m1552] holdout=fiqa epoch=2 train_loss=2.7363 val_loss=5.7062 val_target=0.0893
+[m1552] holdout=fiqa epoch=3 train_loss=1.5261 val_loss=6.1830 val_target=0.0893
+[m1552] holdout=fiqa epoch=4 train_loss=0.5196 val_loss=7.0842 val_target=0.1250
+[m1552] holdout=fiqa epoch=5 train_loss=0.1542 val_loss=7.2454 val_target=0.1250
+[m1552] holdout=fiqa epoch=6 train_loss=0.1135 val_loss=7.1759 val_target=0.1071
+[m1552] holdout=fiqa epoch=7 train_loss=0.0760 val_loss=7.1878 val_target=0.1071
+[m1552] holdout=fiqa epoch=8 train_loss=0.0433 val_loss=7.1399 val_target=0.0714
+[m1552] holdout=fiqa epoch=9 train_loss=0.0447 val_loss=7.1920 val_target=0.0893
+[m1552] holdout=fiqa epoch=10 train_loss=0.0431 val_loss=7.2780 val_target=0.0714
+[m1552] holdout=fiqa epoch=11 train_loss=0.0175 val_loss=7.2975 val_target=0.0714
+[m1552] holdout=fiqa epoch=12 train_loss=0.0138 val_loss=7.2872 val_target=0.0714
+{
+  "decision": "stop_residual_head_current_mode",
+  "elapsed_seconds": 14.121932910988107,
+  "gate": {
+    "failures": [
+      {
+        "dataset": "nfcorpus",
+        "reasons": [
+          "row_recall_gain_retention",
+          "target_recovery_below_signal_floor"
+        ]
+      },
+      {
+        "dataset": "scifact",
+        "reasons": [
+          "row_recall_gain_retention",
+          "target_recovery_below_signal_floor"
+        ]
+      },
+      {
+        "dataset": "fiqa",
+        "reasons": [
+          "target_recovery_below_signal_floor"
+        ]
+      },
+      {
+        "dataset": "macro",
+        "reasons": [
+          "macro_recall_gain_retention"
+        ]
+      }
+    ],
+    "macro_recall_gain_retention": 0.0032741800267182737,
+    "passed": false
+  },
+  "macro": {
+    "dense": {
+      "candidate_upper_bound": 0.7118086029147909,
+      "dense_head_retention_at_100": 1.0,
+      "dense_overlap_at_10": 1.0,
+      "map_at_100": 0.425518833854898,
+      "mrr_at_20": 0.6144660570101559,
+      "ndcg_at_10": 0.5158998189627536,
+      "recall_at_100": 0.6572641526694952,
+      "teacher_target_at_rank100": 0.0
+    },
+    "m1549_teacher": {
+      "candidate_upper_bound": 0.7537810463761985,
+      "dense_head_retention_at_100": 1.0,
+      "dense_overlap_at_10": 1.0,
+      "map_at_100": 0.4258841320190756,
+      "mrr_at_20": 0.6144660570101559,
+      "ndcg_at_10": 0.5158998189627536,
+      "recall_at_100": 0.6811954228057385,
+      "teacher_target_at_rank100": 1.0
+    },
+    "residual_head": {
+      "candidate_upper_bound": 0.7537810463761985,
+      "dense_head_retention_at_100": 1.0,
+      "dense_overlap_at_10": 1.0,
+      "map_at_100": 0.4255399373883111,
+      "mrr_at_20": 0.6144660570101559,
+      "ndcg_at_10": 0.5158998189627536,
+      "recall_at_100": 0.6573425079561893,
+      "teacher_target_at_rank100": 0.007454929990189708
+    }
+  }
+}
