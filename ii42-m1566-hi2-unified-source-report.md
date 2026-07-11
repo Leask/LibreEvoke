@@ -78,11 +78,11 @@ absence of useful retrieval signal.
 ## Next Source Gate
 
 Before any neural term selector, test one analytically derived background
-channel. With 32 maximum query terms and a 30% read budget, an indexed term's
-DF ceiling is:
+channel. The combined read budget is 30%; reserving the M1565 route cap of 5%
+leaves 25% for at most 32 lexical query terms. An indexed term's DF ceiling is:
 
 ```text
-max_df_ratio = 0.30 / 32 = 0.009375
+max_df_ratio = (0.30 - 0.05) / 32 = 0.0078125
 ```
 
 Keep every exact term below that ceiling and make higher-DF terms non-indexed
