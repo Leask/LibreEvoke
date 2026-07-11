@@ -118,16 +118,20 @@ def route_load_stats(index: RouteIndex) -> dict[str, float]:
     }
 
 
-def bipartite_dual_assignments(
+def bipartite_residual_assignments(
     documents: np.ndarray,
     centroids: np.ndarray,
     query_routes: np.ndarray,
     dense_neighbors: np.ndarray,
     source_queries: Sequence[int],
+    *,
+    base_fanout: int,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    if base_fanout < 1 or base_fanout >= len(centroids):
+        raise ValueError('base-fanout must leave room for one residual route')
     centroid_scores = normalize_rows(documents) @ normalize_rows(centroids).T
-    centroid_dual = top_routes(centroid_scores, 2)
-    primary = centroid_dual[:, 0]
+    centroid_routes = top_routes(centroid_scores, base_fanout + 1)
+    base_routes = centroid_routes[:, :base_fanout]
     mass: list[dict[int, float]] = [defaultdict(float) for _ in documents]
     teacher_edges = 0
     for query_index in source_queries:
@@ -139,16 +143,17 @@ def bipartite_dual_assignments(
             mass[int(document)][route] += 1.0 / math.log2(rank + 1.0)
             teacher_edges += 1
 
-    assignments = np.empty_like(centroid_dual)
-    weights = np.empty_like(centroid_dual, dtype=np.float32)
-    assignments[:, 0] = primary
+    assignments = np.empty_like(centroid_routes)
+    weights = np.empty_like(centroid_routes, dtype=np.float32)
+    assignments[:, :base_fanout] = base_routes
     teacher_routed = 0
     observed_assignment_edges = 0
     for document in range(len(documents)):
+        protected = set(base_routes[document].tolist())
         alternatives = {
             route: value
             for route, value in mass[document].items()
-            if route != int(primary[document])
+            if route not in protected
         }
         if alternatives:
             secondary = min(
@@ -157,8 +162,8 @@ def bipartite_dual_assignments(
             )
             teacher_routed += 1
         else:
-            secondary = int(centroid_dual[document, 1])
-        assignments[document, 1] = secondary
+            secondary = int(centroid_routes[document, base_fanout])
+        assignments[document, base_fanout] = secondary
         for offset, route in enumerate(assignments[document].tolist()):
             route_mass = mass[document].get(int(route), 0.0)
             if route_mass > 0.0:
@@ -178,6 +183,23 @@ def bipartite_dual_assignments(
         ),
     }
     return assignments, weights, stats
+
+
+def bipartite_dual_assignments(
+    documents: np.ndarray,
+    centroids: np.ndarray,
+    query_routes: np.ndarray,
+    dense_neighbors: np.ndarray,
+    source_queries: Sequence[int],
+) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    return bipartite_residual_assignments(
+        documents,
+        centroids,
+        query_routes,
+        dense_neighbors,
+        source_queries,
+        base_fanout=1,
+    )
 
 
 def direct_edge_coverage(
