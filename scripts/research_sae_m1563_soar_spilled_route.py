@@ -189,6 +189,45 @@ def score_error_diagnostics(
     }
 
 
+def load_matching_qrels(
+    path: Path,
+    *,
+    dataset: str,
+    query_ids: Sequence[str],
+    doc_ids: Sequence[str],
+) -> tuple[dict[str, dict[str, float]], dict[str, Any]]:
+    query_set = set(query_ids)
+    doc_set = set(doc_ids)
+    candidates = {
+        'raw': load_qrels(path, None),
+        'canonical': load_qrels(path, dataset),
+    }
+    scored = []
+    for namespace, qrels in candidates.items():
+        query_hits = sum(query_id in query_set for query_id in qrels)
+        doc_hits = sum(
+            doc_id in doc_set
+            for values in qrels.values()
+            for doc_id in values
+        )
+        scored.append((query_hits, doc_hits, namespace, qrels))
+    query_hits, doc_hits, namespace, qrels = max(
+        scored,
+        key=lambda item: (item[0], item[1], item[2]),
+    )
+    if query_hits == 0 or doc_hits == 0:
+        raise ValueError(
+            f'{path}: no qrels namespace matches query/document ids'
+        )
+    return qrels, {
+        'namespace': namespace,
+        'query_hits': query_hits,
+        'qrel_queries': len(qrels),
+        'document_hits': doc_hits,
+        'qrel_edges': sum(len(values) for values in qrels.values()),
+    }
+
+
 def evaluate_dataset(
     dataset: str,
     *,
@@ -286,7 +325,12 @@ def evaluate_dataset(
     }
 
     # The codebook, assignments, and diagnostics are frozen before qrels.
-    qrels = load_qrels(reference_root / 'quality_qrels.json', dataset)
+    qrels, qrels_identity = load_matching_qrels(
+        reference_root / 'quality_qrels.json',
+        dataset=dataset,
+        query_ids=query_ids,
+        doc_ids=doc_ids,
+    )
     qrel_indices = np.asarray(
         [index for index, query_id in enumerate(query_ids) if query_id in qrels],
         dtype=np.int64,
@@ -337,6 +381,7 @@ def evaluate_dataset(
         'qrel_queries': len(qrel_indices),
         'cluster_count': cluster_count,
         'candidate_budget': candidate_budget,
+        'qrels_identity': qrels_identity,
         'kmeans_history': kmeans_history,
         'soar_assignment': soar_stats,
         'diagnostics': diagnostics,
