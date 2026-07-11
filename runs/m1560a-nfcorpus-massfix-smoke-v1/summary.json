@@ -1,0 +1,417 @@
+{
+  "arguments": {
+    "batch_size": 32,
+    "candidate_budget": 0.15,
+    "candidate_k": 1000,
+    "clearml_project": "II42/M1560",
+    "clearml_task": "m1560a-nfcorpus-massfix-smoke-v1",
+    "data_root": "/home/huoju/leask/data/psql_bm25s_sae_beir15_shared",
+    "datasets": "nfcorpus",
+    "device": "cuda",
+    "graph_k": 32,
+    "kmeans_iterations": 20,
+    "m1542_summary": "/home/huoju/leask/runs/ii42-m1542-corpus-route-posting-v1/runs/m1542a-exact-canary-v1/summary.json",
+    "max_length": 256,
+    "model_path": "/home/huoju/leask/hf_cache/hub/models--BAAI--bge-base-en-v1.5/snapshots/a5beb1e3e68b9ab74eb54cfd186867f64f240e1a",
+    "output_dir": "/home/huoju/leask/runs/ii42-m1560-dense-neighborhood-posting-v1/runs/m1560a-nfcorpus-massfix-smoke-v1",
+    "query_max_length": 128,
+    "query_prefix": "Represent this sentence for searching relevant passages: ",
+    "reference_root": "/home/huoju/leask/runs/ii42-m1520-ursi-v1/references",
+    "seed": 1542,
+    "target_cell_size": 16
+  },
+  "datasets": [
+    {
+      "cluster_count": 129,
+      "dataset": "nfcorpus",
+      "documents": 2063,
+      "graph_k": 32,
+      "kmeans_history": [
+        {
+          "changed_fraction": 0.9694619486185168,
+          "empty_clusters": 0.0,
+          "iteration": 1.0,
+          "mean_cosine": 0.8608131408691406
+        },
+        {
+          "changed_fraction": 0.1977702375181774,
+          "empty_clusters": 0.0,
+          "iteration": 2.0,
+          "mean_cosine": 0.8682885766029358
+        },
+        {
+          "changed_fraction": 0.08579738245273873,
+          "empty_clusters": 0.0,
+          "iteration": 3.0,
+          "mean_cosine": 0.8709048628807068
+        },
+        {
+          "changed_fraction": 0.03974793989335919,
+          "empty_clusters": 0.0,
+          "iteration": 4.0,
+          "mean_cosine": 0.8719857931137085
+        },
+        {
+          "changed_fraction": 0.022782355792535142,
+          "empty_clusters": 0.0,
+          "iteration": 5.0,
+          "mean_cosine": 0.8724929094314575
+        },
+        {
+          "changed_fraction": 0.013572467280659235,
+          "empty_clusters": 0.0,
+          "iteration": 6.0,
+          "mean_cosine": 0.8727183938026428
+        },
+        {
+          "changed_fraction": 0.010664081434803683,
+          "empty_clusters": 0.0,
+          "iteration": 7.0,
+          "mean_cosine": 0.8729636669158936
+        },
+        {
+          "changed_fraction": 0.006301502666020358,
+          "empty_clusters": 0.0,
+          "iteration": 8.0,
+          "mean_cosine": 0.8730632066726685
+        },
+        {
+          "changed_fraction": 0.004362578768783325,
+          "empty_clusters": 0.0,
+          "iteration": 9.0,
+          "mean_cosine": 0.8731245994567871
+        },
+        {
+          "changed_fraction": 0.003877847794474067,
+          "empty_clusters": 0.0,
+          "iteration": 10.0,
+          "mean_cosine": 0.8731725811958313
+        },
+        {
+          "changed_fraction": 0.006301502666020358,
+          "empty_clusters": 0.0,
+          "iteration": 11.0,
+          "mean_cosine": 0.8732666373252869
+        },
+        {
+          "changed_fraction": 0.0058167716917111,
+          "empty_clusters": 0.0,
+          "iteration": 12.0,
+          "mean_cosine": 0.8733623623847961
+        },
+        {
+          "changed_fraction": 0.003877847794474067,
+          "empty_clusters": 0.0,
+          "iteration": 13.0,
+          "mean_cosine": 0.8734506964683533
+        },
+        {
+          "changed_fraction": 0.0009694619486185168,
+          "empty_clusters": 0.0,
+          "iteration": 14.0,
+          "mean_cosine": 0.8734683990478516
+        },
+        {
+          "changed_fraction": 0.001454192922927775,
+          "empty_clusters": 0.0,
+          "iteration": 15.0,
+          "mean_cosine": 0.8735001087188721
+        },
+        {
+          "changed_fraction": 0.0009694619486185168,
+          "empty_clusters": 0.0,
+          "iteration": 16.0,
+          "mean_cosine": 0.8735237717628479
+        },
+        {
+          "changed_fraction": 0.0004847309743092584,
+          "empty_clusters": 0.0,
+          "iteration": 17.0,
+          "mean_cosine": 0.8735359907150269
+        },
+        {
+          "changed_fraction": 0.0004847309743092584,
+          "empty_clusters": 0.0,
+          "iteration": 18.0,
+          "mean_cosine": 0.8735412955284119
+        },
+        {
+          "changed_fraction": 0.0,
+          "empty_clusters": 0.0,
+          "iteration": 19.0,
+          "mean_cosine": 0.8735412955284119
+        }
+      ],
+      "queries": 100,
+      "route_surfaces": {
+        "centroid_dual": {
+          "edge_coverage_at_k": 0.6148357973824528,
+          "storage": {
+            "bytes_per_document": 108.04653417353369,
+            "centroid_bytes_fp16": 198144.0,
+            "centroids": 129.0,
+            "posting_bytes": 24756.0,
+            "posting_edges": 4126.0,
+            "total_bytes": 222900.0
+          }
+        },
+        "graph_dual": {
+          "edge_coverage_at_k": 0.6728823315559864,
+          "storage": {
+            "bytes_per_document": 108.04653417353369,
+            "centroid_bytes_fp16": 198144.0,
+            "centroids": 129.0,
+            "posting_bytes": 24756.0,
+            "posting_edges": 4126.0,
+            "total_bytes": 222900.0
+          }
+        }
+      },
+      "variants": {
+        "centroid_dual_centroid": {
+          "dense_overlap_at_10": 0.851,
+          "dense_overlap_at_100": 0.6442999999999999,
+          "dense_overlap_at_256": 0.49015625,
+          "posting_read_ratio_mean": 0.17298109549200194,
+          "posting_read_ratio_p95": 0.19777023751817738,
+          "quality": {
+            "candidate_upper_bound": 0.4925277647100561,
+            "map_at_100": 0.2254839937509637,
+            "mrr_at_20": 0.7016174242424242,
+            "ndcg_at_10": 0.4552500380207525,
+            "recall_at_100": 0.3552829624200948,
+            "touched_upper_bound": 0.4925277647100561
+          },
+          "raw_union_ratio_mean": 0.15026660203587008,
+          "raw_union_ratio_p95": 0.15026660203587008,
+          "rerank_ratio_mean": 0.15026660203587008,
+          "rerank_ratio_p95": 0.15026660203587008,
+          "route_probes_mean": 8.42,
+          "route_probes_p95": 13.0
+        },
+        "centroid_dual_oracle": {
+          "dense_overlap_at_10": 0.865,
+          "dense_overlap_at_100": 0.7343999999999999,
+          "dense_overlap_at_256": 0.52609375,
+          "posting_read_ratio_mean": 0.1685797382452739,
+          "posting_read_ratio_p95": 0.18545807077072224,
+          "quality": {
+            "candidate_upper_bound": 0.4653419435637446,
+            "map_at_100": 0.2080388798018544,
+            "mrr_at_20": 0.6766991341991342,
+            "ndcg_at_10": 0.43410669301452065,
+            "recall_at_100": 0.33241181397645275,
+            "touched_upper_bound": 0.4653419435637446
+          },
+          "raw_union_ratio_mean": 0.15026660203587008,
+          "raw_union_ratio_p95": 0.15026660203587008,
+          "rerank_ratio_mean": 0.15026660203587008,
+          "rerank_ratio_p95": 0.15026660203587008,
+          "route_probes_mean": 10.03,
+          "route_probes_p95": 16.0
+        },
+        "exact_bge_dense": {
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 1.0,
+          "posting_read_ratio_mean": 1.0,
+          "posting_read_ratio_p95": 1.0,
+          "quality": {
+            "candidate_upper_bound": 0.8126505025303449,
+            "map_at_100": 0.23277390129875908,
+            "mrr_at_20": 0.6977765151515152,
+            "ndcg_at_10": 0.45873942804935786,
+            "recall_at_100": 0.3865861123072954,
+            "touched_upper_bound": 0.8126505025303449
+          },
+          "raw_union_ratio_mean": 0.4847309743092584,
+          "raw_union_ratio_p95": 0.4847309743092584,
+          "rerank_ratio_mean": 0.4847309743092584,
+          "rerank_ratio_p95": 0.4847309743092584,
+          "route_probes_mean": 0.0,
+          "route_probes_p95": 0.0
+        },
+        "graph_dual_centroid": {
+          "dense_overlap_at_10": 0.835,
+          "dense_overlap_at_100": 0.6293,
+          "dense_overlap_at_256": 0.4815625,
+          "posting_read_ratio_mean": 0.16861366941347553,
+          "posting_read_ratio_p95": 0.19355307804168684,
+          "quality": {
+            "candidate_upper_bound": 0.49918237071373434,
+            "map_at_100": 0.22267316328302791,
+            "mrr_at_20": 0.6897083333333334,
+            "ndcg_at_10": 0.45137199399968003,
+            "recall_at_100": 0.3501239234162472,
+            "touched_upper_bound": 0.49918237071373434
+          },
+          "raw_union_ratio_mean": 0.15026660203587008,
+          "raw_union_ratio_p95": 0.15026660203587008,
+          "rerank_ratio_mean": 0.15026660203587008,
+          "rerank_ratio_p95": 0.15026660203587008,
+          "route_probes_mean": 8.92,
+          "route_probes_p95": 16.0
+        },
+        "graph_dual_oracle": {
+          "dense_overlap_at_10": 0.847,
+          "dense_overlap_at_100": 0.708,
+          "dense_overlap_at_256": 0.5063671875,
+          "posting_read_ratio_mean": 0.16500727096461465,
+          "posting_read_ratio_p95": 0.18191953465826466,
+          "quality": {
+            "candidate_upper_bound": 0.48993477841246164,
+            "map_at_100": 0.21742158238750262,
+            "mrr_at_20": 0.6648964589332236,
+            "ndcg_at_10": 0.4464065878431638,
+            "recall_at_100": 0.353978550601483,
+            "touched_upper_bound": 0.48993477841246164
+          },
+          "raw_union_ratio_mean": 0.15026660203587008,
+          "raw_union_ratio_p95": 0.15026660203587008,
+          "rerank_ratio_mean": 0.15026660203587008,
+          "rerank_ratio_p95": 0.15026660203587008,
+          "route_probes_mean": 10.17,
+          "route_probes_p95": 16.0
+        }
+      }
+    }
+  ],
+  "decision": "stop_graph_route_source_before_training",
+  "elapsed_seconds": 11.520133256912231,
+  "gates": {
+    "codebook": {
+      "checks": {
+        "macro_o100": false,
+        "macro_o256": false,
+        "rows": false
+      },
+      "passed": false,
+      "rows": [
+        {
+          "dataset": "nfcorpus",
+          "o100_pass": false,
+          "read_pass": true,
+          "union_pass": true
+        }
+      ]
+    },
+    "fanout4_extension_authorized": false,
+    "graph_oracle_o100_gain": -0.02639999999999998,
+    "query_router": {
+      "checks": {
+        "macro_o100": false,
+        "rows": false
+      },
+      "passed": false,
+      "rows": [
+        {
+          "dataset": "nfcorpus",
+          "ndcg_pass": true,
+          "o100_pass": false,
+          "read_pass": true,
+          "recall_pass": false,
+          "union_pass": true
+        }
+      ]
+    }
+  },
+  "macro": {
+    "centroid_dual_centroid": {
+      "dense_overlap_at_10": 0.851,
+      "dense_overlap_at_100": 0.6442999999999999,
+      "dense_overlap_at_256": 0.49015625,
+      "posting_read_ratio_mean": 0.17298109549200194,
+      "quality": {
+        "candidate_upper_bound": 0.4925277647100561,
+        "map_at_100": 0.2254839937509637,
+        "mrr_at_20": 0.7016174242424242,
+        "ndcg_at_10": 0.4552500380207525,
+        "recall_at_100": 0.3552829624200948,
+        "touched_upper_bound": 0.4925277647100561
+      },
+      "raw_union_ratio_mean": 0.15026660203587008,
+      "route_probes_mean": 8.42
+    },
+    "centroid_dual_oracle": {
+      "dense_overlap_at_10": 0.865,
+      "dense_overlap_at_100": 0.7343999999999999,
+      "dense_overlap_at_256": 0.52609375,
+      "posting_read_ratio_mean": 0.1685797382452739,
+      "quality": {
+        "candidate_upper_bound": 0.4653419435637446,
+        "map_at_100": 0.2080388798018544,
+        "mrr_at_20": 0.6766991341991342,
+        "ndcg_at_10": 0.43410669301452065,
+        "recall_at_100": 0.33241181397645275,
+        "touched_upper_bound": 0.4653419435637446
+      },
+      "raw_union_ratio_mean": 0.15026660203587008,
+      "route_probes_mean": 10.03
+    },
+    "exact_bge_dense": {
+      "dense_overlap_at_10": 1.0,
+      "dense_overlap_at_100": 1.0,
+      "dense_overlap_at_256": 1.0,
+      "posting_read_ratio_mean": 1.0,
+      "quality": {
+        "candidate_upper_bound": 0.8126505025303449,
+        "map_at_100": 0.23277390129875908,
+        "mrr_at_20": 0.6977765151515152,
+        "ndcg_at_10": 0.45873942804935786,
+        "recall_at_100": 0.3865861123072954,
+        "touched_upper_bound": 0.8126505025303449
+      },
+      "raw_union_ratio_mean": 0.4847309743092584,
+      "route_probes_mean": 0.0
+    },
+    "graph_dual_centroid": {
+      "dense_overlap_at_10": 0.835,
+      "dense_overlap_at_100": 0.6293,
+      "dense_overlap_at_256": 0.4815625,
+      "posting_read_ratio_mean": 0.16861366941347553,
+      "quality": {
+        "candidate_upper_bound": 0.49918237071373434,
+        "map_at_100": 0.22267316328302791,
+        "mrr_at_20": 0.6897083333333334,
+        "ndcg_at_10": 0.45137199399968003,
+        "recall_at_100": 0.3501239234162472,
+        "touched_upper_bound": 0.49918237071373434
+      },
+      "raw_union_ratio_mean": 0.15026660203587008,
+      "route_probes_mean": 8.92
+    },
+    "graph_dual_oracle": {
+      "dense_overlap_at_10": 0.847,
+      "dense_overlap_at_100": 0.708,
+      "dense_overlap_at_256": 0.5063671875,
+      "posting_read_ratio_mean": 0.16500727096461465,
+      "quality": {
+        "candidate_upper_bound": 0.48993477841246164,
+        "map_at_100": 0.21742158238750262,
+        "mrr_at_20": 0.6648964589332236,
+        "ndcg_at_10": 0.4464065878431638,
+        "recall_at_100": 0.353978550601483,
+        "touched_upper_bound": 0.48993477841246164
+      },
+      "raw_union_ratio_mean": 0.15026660203587008,
+      "route_probes_mean": 10.17
+    }
+  },
+  "parity": {
+    "comparisons": [
+      {
+        "dataset": "nfcorpus",
+        "deltas": {
+          "dense_overlap_at_10": 0.0,
+          "dense_overlap_at_100": 0.0,
+          "posting_read_ratio_mean": 0.0,
+          "raw_union_ratio_mean": 0.0
+        }
+      }
+    ],
+    "max_abs_delta": 0.0,
+    "passed": true
+  },
+  "qrels_usage": "evaluation_only",
+  "schema": "m1560_dense_neighborhood_posting_v1"
+}

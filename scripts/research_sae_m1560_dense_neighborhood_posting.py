@@ -150,8 +150,8 @@ def graph_dual_assignments(
             secondary = min(
                 mass,
                 key=lambda route: (
-                    -(mass[route] / max(count[route], 1)),
                     -mass[route],
+                    -(mass[route] / max(count[route], 1)),
                     route,
                 ),
             )
