@@ -1,0 +1,94 @@
+{
+  "config": {
+    "base_probes": 8,
+    "read_cap": 0.18
+  },
+  "decision": "stop_additive_native_score_unrepresentable",
+  "gate": {
+    "cost": {
+      "max_df_pass": true,
+      "read_pass": true
+    },
+    "passing_scores": [],
+    "scores": {
+      "key_hit_count": {
+        "o100_capture_pass": false,
+        "o100_gain": 0.0018300000000000538,
+        "o100_gain_capture": 0.07724778387505471,
+        "o100_gain_positive": true,
+        "o10_non_regression": false,
+        "o256_capture_pass": false,
+        "o256_gain": 0.009761718750000037,
+        "o256_gain_capture": 0.24528857479387567,
+        "o256_gain_positive": true
+      },
+      "query_logit_sum": {
+        "o100_capture_pass": false,
+        "o100_gain": 0.0035600000000000076,
+        "o100_gain_capture": 0.15027437737441926,
+        "o100_gain_positive": true,
+        "o10_non_regression": true,
+        "o256_capture_pass": false,
+        "o256_gain": 0.009492187499999971,
+        "o256_gain_capture": 0.23851590106006956,
+        "o256_gain_positive": true
+      }
+    }
+  },
+  "inputs": {
+    "codebook_checkpoint": {
+      "mtime_ns": 1783752740050817389,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/runs/m1600a-s2b-multicode-capacity10k-seed1601/codebook-initial.pt",
+      "size": 4132225
+    },
+    "validation_cache": {
+      "mtime_ns": 1783751461584157248,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/cache/bge-msmarco10k-v1/validation.npz",
+      "size": 33499132
+    },
+    "validation_text_data": {
+      "mtime_ns": 1783666653250452338,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/validation.jsonl",
+      "size": 3554404
+    }
+  },
+  "result": {
+    "cost": {
+      "base_mean_read_ratio": 0.14608644859813086,
+      "expanded_mean_read_ratio": 0.1799093235425011,
+      "fixed_incremental_posting_reads": 304,
+      "max_df_ratio": 0.009457053849577214
+    },
+    "dense_upper_base": {
+      "unified_overlap_at_10": 0.9847,
+      "unified_overlap_at_100": 0.86539,
+      "unified_overlap_at_256": 0.7457421875
+    },
+    "dense_upper_expanded": {
+      "unified_overlap_at_10": 0.987,
+      "unified_overlap_at_100": 0.8890800000000001,
+      "unified_overlap_at_256": 0.7855390625
+    },
+    "key_hit_count_base": {
+      "unified_overlap_at_10": 0.3841,
+      "unified_overlap_at_100": 0.43463999999999997,
+      "unified_overlap_at_256": 0.44373828125
+    },
+    "key_hit_count_expanded": {
+      "unified_overlap_at_10": 0.3777,
+      "unified_overlap_at_100": 0.43647,
+      "unified_overlap_at_256": 0.4535
+    },
+    "query_logit_sum_base": {
+      "unified_overlap_at_10": 0.42969999999999997,
+      "unified_overlap_at_100": 0.44433,
+      "unified_overlap_at_256": 0.45170703125
+    },
+    "query_logit_sum_expanded": {
+      "unified_overlap_at_10": 0.43410000000000004,
+      "unified_overlap_at_100": 0.44789,
+      "unified_overlap_at_256": 0.46119921875
+    }
+  },
+  "schema": "m1728_native_score_representability_v1"
+}

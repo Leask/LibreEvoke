@@ -1,0 +1,101 @@
+{
+  "config": {
+    "assignment_temperature_end": 0.25,
+    "assignment_temperature_start": 1.0,
+    "balance_batch": 128,
+    "batch_size": 16,
+    "candidates": 128,
+    "eval_every": 100,
+    "lambda_balance": 1.0,
+    "lambda_codebook_anchor": 0.01,
+    "lambda_decorrelation": 0.01,
+    "lambda_df": 5.0,
+    "lambda_geometry_anchor": 0.01,
+    "lambda_pair": 0.5,
+    "learning_rate": 0.0001,
+    "max_df_target": 0.02,
+    "max_steps": 2000,
+    "query_probes": 8,
+    "seed": 1723,
+    "student_temperature": 0.1,
+    "teacher_documents": 96,
+    "weight_decay": 0.01
+  },
+  "decision": "hold_joint_source_below_scale_gate",
+  "dense_control": {
+    "base": {
+      "candidate_union_ratio": 0.1325900400177857,
+      "max_df_ratio": 0.012227656736327256,
+      "residual_recovery_at_100": 0.7340892499976119,
+      "residual_recovery_at_256": 0.5648916864564862,
+      "semantic_posting_read_ratio": 0.15524232992441087,
+      "unified_overlap_at_100": 0.81562,
+      "unified_overlap_at_256": 0.6648203125
+    },
+    "kind": "dense",
+    "selected": {
+      "candidate_union_ratio": 0.1325900400177857,
+      "max_df_ratio": 0.012227656736327256,
+      "residual_recovery_at_100": 0.7340892499976119,
+      "residual_recovery_at_256": 0.5648916864564862,
+      "semantic_posting_read_ratio": 0.15524232992441087,
+      "unified_overlap_at_100": 0.81562,
+      "unified_overlap_at_256": 0.6648203125
+    },
+    "selected_step": 0,
+    "selected_trained_checkpoint": false
+  },
+  "gate": {
+    "beats_dense_control": true,
+    "dense_control_variant_score": 0.6276574293960958,
+    "max_df_pass": true,
+    "read_pass": true,
+    "residual_r100_gain_pass": false,
+    "residual_r256_gain_pass": true,
+    "residual_variant_score": 0.6583128097364891,
+    "selected_trained_checkpoint": true,
+    "unified_o100_gain_pass": false,
+    "unified_o256_gain_pass": true
+  },
+  "inputs": {
+    "codebook_checkpoint": {
+      "mtime_ns": 1783750666094442392,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/runs/m1600a-s1b-multicode-capacity-seed1601/codebook-initial.pt",
+      "size": 4132225
+    },
+    "train_cache": {
+      "mtime_ns": 1783749811748789695,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/cache/bge-msmarco4k-v1/train.npz",
+      "size": 133604732
+    },
+    "validation_cache": {
+      "mtime_ns": 1783749816848807402,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/cache/bge-msmarco4k-v1/validation.npz",
+      "size": 16763132
+    }
+  },
+  "residual": {
+    "base": {
+      "candidate_union_ratio": 0.1325900400177857,
+      "max_df_ratio": 0.012227656736327256,
+      "residual_recovery_at_100": 0.7340892499976119,
+      "residual_recovery_at_256": 0.5648916864564862,
+      "semantic_posting_read_ratio": 0.15524232992441087,
+      "unified_overlap_at_100": 0.81562,
+      "unified_overlap_at_256": 0.6648203125
+    },
+    "kind": "residual",
+    "selected": {
+      "candidate_union_ratio": 0.15013072476656292,
+      "max_df_ratio": 0.018452645620275678,
+      "residual_recovery_at_100": 0.7432342531136139,
+      "residual_recovery_at_256": 0.5924815287628402,
+      "semantic_posting_read_ratio": 0.175204535349044,
+      "unified_overlap_at_100": 0.8195399999999999,
+      "unified_overlap_at_256": 0.682296875
+    },
+    "selected_step": 700,
+    "selected_trained_checkpoint": true
+  },
+  "schema": "m1723_joint_residual_source_v1"
+}

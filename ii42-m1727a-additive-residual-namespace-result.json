@@ -1,0 +1,103 @@
+{
+  "config": {
+    "base_probes": 8,
+    "read_cap": 0.18
+  },
+  "decision": "stop_additive_same_source_unobservable",
+  "gate": {
+    "capacity_max_df": true,
+    "capacity_o100": true,
+    "capacity_o256": true,
+    "capacity_r100": true,
+    "capacity_r256": true,
+    "capacity_read": true,
+    "capture_o100": false,
+    "capture_o256": true,
+    "frozen_logit_gain_capture": {
+      "residual_recovery_at_100": 0.1833138655040727,
+      "residual_recovery_at_256": 0.2386446431220614,
+      "unified_overlap_at_100": 0.17913043478260948,
+      "unified_overlap_at_256": 0.23791509037410713
+    },
+    "frozen_logit_gains": {
+      "residual_recovery_at_100": 0.034136797629491955,
+      "residual_recovery_at_256": 0.051678508880496854,
+      "unified_overlap_at_100": 0.0236900000000001,
+      "unified_overlap_at_256": 0.039796875000000065
+    },
+    "frozen_logit_max_df": true,
+    "frozen_logit_read": true,
+    "observable_auc": true,
+    "observable_recall": false,
+    "oracle_gains": {
+      "residual_recovery_at_100": 0.1862204887536646,
+      "residual_recovery_at_256": 0.21655004782179188,
+      "unified_overlap_at_100": 0.13224999999999998,
+      "unified_overlap_at_256": 0.1672734375
+    }
+  },
+  "inputs": {
+    "codebook_checkpoint": {
+      "mtime_ns": 1783752740050817389,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/runs/m1600a-s2b-multicode-capacity10k-seed1601/codebook-initial.pt",
+      "size": 4132225
+    },
+    "validation_cache": {
+      "mtime_ns": 1783751461584157248,
+      "path": "/home/huoju/leask/runs/ii42-m1600-balanced-discrete-v1/cache/bge-msmarco10k-v1/validation.npz",
+      "size": 33499132
+    },
+    "validation_text_data": {
+      "mtime_ns": 1783666653250452338,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/validation.jsonl",
+      "size": 3554404
+    }
+  },
+  "result": {
+    "base": {
+      "candidate_union_ratio": 0.11077047174009791,
+      "incremental_read_ratio": 0.0,
+      "max_df_ratio": 0.009457053849577214,
+      "residual_recovery_at_100": 0.8110736578480304,
+      "residual_recovery_at_256": 0.6797941169262451,
+      "selected_extra_keys_mean": 0.0,
+      "semantic_posting_read_ratio": 0.14608644859813083,
+      "unified_overlap_at_100": 0.86539,
+      "unified_overlap_at_256": 0.7457421875
+    },
+    "budget": {
+      "base_mean_read_ratio": 0.14608644859813086,
+      "fixed_incremental_posting_reads": 304,
+      "fixed_incremental_read_ratio": 0.03382287494437027
+    },
+    "frozen_logit": {
+      "candidate_union_ratio": 0.13111648865153538,
+      "incremental_read_ratio": 0.03382287494437027,
+      "max_df_ratio": 0.009457053849577214,
+      "residual_recovery_at_100": 0.8452104554775224,
+      "residual_recovery_at_256": 0.731472625806742,
+      "selected_extra_keys_mean": 17.561,
+      "semantic_posting_read_ratio": 0.1799093235425011,
+      "unified_overlap_at_100": 0.8890800000000001,
+      "unified_overlap_at_256": 0.7855390625
+    },
+    "observability": {
+      "oracle_key_auc": 0.7151404229019481,
+      "oracle_key_matched_count_recall": 0.031031950245794263,
+      "oracle_key_mean_reciprocal_rank": 0.12178996944031684,
+      "queries_with_oracle_keys": 1000
+    },
+    "oracle": {
+      "candidate_union_ratio": 0.13411737872719182,
+      "incremental_read_ratio": 0.030589118825100133,
+      "max_df_ratio": 0.009457053849577214,
+      "residual_recovery_at_100": 0.997294146601695,
+      "residual_recovery_at_256": 0.896344164748037,
+      "selected_extra_keys_mean": 28.394,
+      "semantic_posting_read_ratio": 0.17667556742323098,
+      "unified_overlap_at_100": 0.99764,
+      "unified_overlap_at_256": 0.913015625
+    }
+  },
+  "schema": "m1727_additive_residual_namespace_v1"
+}
