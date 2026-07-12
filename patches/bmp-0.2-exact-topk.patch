@@ -1,0 +1,407 @@
+diff --git a/python/src/lib.rs b/python/src/lib.rs
+index 6ecbd54..825518d 100644
+--- a/python/src/lib.rs
++++ b/python/src/lib.rs
+@@ -1,12 +1,12 @@
++use bmp::index::posting_list::PostingListIterator;
+ use bmp::query::cursors_from_queries;
+ use bmp::query::MAX_TERM_WEIGHT;
+ use bmp::search::b_search_verbose;
+ use bmp::util::to_trec;
+ use bmp::CiffToBmp;
+ use pyo3::prelude::*;
+-use std::path::PathBuf;
+ use std::collections::HashMap;
+-use bmp::index::posting_list::PostingListIterator;
++use std::path::PathBuf;
+ 
+ #[pyfunction]
+ fn ciff2bmp(ciff_file: PathBuf, output: PathBuf, bsize: usize, compress_range: bool) {
+@@ -30,11 +30,13 @@ struct Searcher {
+ 
+ #[pymethods]
+ impl Searcher {
+-
+     #[new]
+     fn py_new(path: PathBuf) -> PyResult<Self> {
+         let (index, bfwd) = bmp::index::from_file(path).expect("Index cannot be loaded.");
+-        Ok(Searcher {index: index, bfwd: bfwd})
++        Ok(Searcher {
++            index: index,
++            bfwd: bfwd,
++        })
+     }
+ 
+     fn search(
+@@ -44,9 +46,14 @@ impl Searcher {
+         alpha: f32,
+         beta: f32,
+     ) -> PyResult<(Vec<String>, Vec<f32>)> {
+-        let max_tok_weight = query.iter().map(|p| *p.1).filter(|&value| !value.is_nan()).max_by(|a, b| a.partial_cmp(b).unwrap()).unwrap();
++        let max_tok_weight = query
++            .iter()
++            .map(|p| *p.1)
++            .filter(|&value| !value.is_nan())
++            .max_by(|a, b| a.partial_cmp(b).unwrap())
++            .unwrap();
+         let mut quant_query: HashMap<String, u32> = HashMap::new();
+-        
++
+         let scale: f32 = MAX_TERM_WEIGHT as f32 / max_tok_weight;
+         for (key, value) in &query {
+             quant_query.insert(key.clone(), (value * scale).ceil() as u32);
+@@ -62,20 +69,14 @@ impl Searcher {
+         let mut scores: Vec<f32> = Vec::new();
+         for r in results[0].to_sorted_vec().iter() {
+             docnos.push(doc_lexicon[r.doc_id.0 as usize].clone());
+-            scores.push(r.score.into());
++            scores.push(r.score as f32);
+         }
+         Ok((docnos, scores))
+     }
+ }
+ 
+ #[pyfunction]
+-fn search(
+-    index: PathBuf,
+-    queries: PathBuf,
+-    k: usize,
+-    alpha: f32,
+-    beta: f32,
+-) -> PyResult<String> {
++fn search(index: PathBuf, queries: PathBuf, k: usize, alpha: f32, beta: f32) -> PyResult<String> {
+     eprintln!("Loading the index");
+     let (index, bfwd) = bmp::index::from_file(index).expect("Index cannot be loaded.");
+ 
+@@ -102,7 +103,6 @@ struct InvertedIndexer {
+ 
+ #[pymethods]
+ impl InvertedIndexer {
+-
+     #[new]
+     fn py_new(path: PathBuf, bsize: usize, compress_range: bool) -> PyResult<Self> {
+         Ok(InvertedIndexer {
+@@ -114,29 +114,22 @@ impl InvertedIndexer {
+         })
+     }
+ 
+-    fn add_document(
+-        &mut self,
+-        doc_id: String,
+-        vector: Vec<(u32, u32)>,
+-    ) -> PyResult<()> {
+-      self.inv_builder.insert_document(&doc_id);
+-      self.fwd_builder.insert_document(vector);
+-      Ok(())
++    fn add_document(&mut self, doc_id: String, vector: Vec<(u32, u32)>) -> PyResult<()> {
++        self.inv_builder.insert_document(&doc_id);
++        self.fwd_builder.insert_document(vector);
++        Ok(())
+     }
+ 
+-    fn add_term(
+-        &mut self,
+-        term: String,
+-        postings: Vec<(u32, u32)>,
+-    ) -> PyResult<()> {
+-      self.inv_builder.insert_term(&term, postings);
+-      Ok(())
++    fn add_term(&mut self, term: String, postings: Vec<(u32, u32)>) -> PyResult<()> {
++        self.inv_builder.insert_term(&term, postings);
++        Ok(())
+     }
+ 
+-    fn finish(
+-        &mut self,
+-    ) -> PyResult<()> {
+-        let builder = std::mem::replace(&mut self.inv_builder, bmp::index::inverted_index::IndexBuilder::new(0, 0));
++    fn finish(&mut self) -> PyResult<()> {
++        let builder = std::mem::replace(
++            &mut self.inv_builder,
++            bmp::index::inverted_index::IndexBuilder::new(0, 0),
++        );
+         let inverted_index = builder.build(self.compress_range);
+         let forward_index = self.fwd_builder.build();
+         let b_forward_index = bmp::index::forward_index::fwd2bfwd(&forward_index, self.bsize);
+@@ -161,7 +154,6 @@ struct Indexer {
+ 
+ #[pymethods]
+ impl Indexer {
+-
+     #[new]
+     fn py_new(path: PathBuf, bsize: usize, compress_range: bool) -> PyResult<Self> {
+         Ok(Indexer {
+@@ -174,16 +166,13 @@ impl Indexer {
+         })
+     }
+ 
+-    fn add_document(
+-        &mut self,
+-        doc_id: String,
+-        vector: HashMap<String, u32>,
+-    ) -> PyResult<()> {
++    fn add_document(&mut self, doc_id: String, vector: HashMap<String, u32>) -> PyResult<()> {
+         let doc_idx = self.inv_builder.insert_document(&doc_id);
+         let mut int_vector: Vec<(u32, u32)> = Vec::new();
+         for (term, weight) in &vector {
+             if !self.term_map.contains_key(term) {
+-                self.term_map.insert(term.clone(), self.term_map.len() as u32);
++                self.term_map
++                    .insert(term.clone(), self.term_map.len() as u32);
+                 self.inv_builder.insert_term(term, Vec::new());
+             }
+             let term_idx = self.term_map[term];
+@@ -194,10 +183,11 @@ impl Indexer {
+         Ok(())
+     }
+ 
+-    fn finish(
+-        &mut self,
+-    ) -> PyResult<()> {
+-        let builder = std::mem::replace(&mut self.inv_builder, bmp::index::inverted_index::IndexBuilder::new(0, 0));
++    fn finish(&mut self) -> PyResult<()> {
++        let builder = std::mem::replace(
++            &mut self.inv_builder,
++            bmp::index::inverted_index::IndexBuilder::new(0, 0),
++        );
+         let inverted_index = builder.build(self.compress_range);
+         let forward_index = self.fwd_builder.build();
+         let b_forward_index = bmp::index::forward_index::fwd2bfwd(&forward_index, self.bsize);
+diff --git a/src/index/forward_index.rs b/src/index/forward_index.rs
+index 29762ba..a009e7f 100644
+--- a/src/index/forward_index.rs
++++ b/src/index/forward_index.rs
+@@ -122,8 +122,8 @@ pub fn block_score(
+     query: &Vec<(u16, u8)>,
+     document: &[(u16, Vec<(u8, u8)>)],
+     bsize: usize,
+-) -> Vec<u16> {
+-    let mut doc_score = vec![0; bsize];
++) -> Vec<u32> {
++    let mut doc_score = vec![0_u32; bsize];
+ 
+     unsafe {
+         let mut term_ptr = document.as_ptr();
+@@ -139,7 +139,7 @@ pub fn block_score(
+                 let mut inner_ptr = (*term_ptr).1.as_ptr();
+                 let end_inner_ptr = inner_ptr.wrapping_offset((*term_ptr).1.len() as isize);
+                 while inner_ptr != end_inner_ptr {
+-                    doc_score[(*inner_ptr).0 as usize] += (value as u16) * ((*inner_ptr).1 as u16);
++                    doc_score[(*inner_ptr).0 as usize] += (value as u32) * ((*inner_ptr).1 as u32);
+                     inner_ptr = inner_ptr.add(1);
+                 }
+             }
+@@ -148,3 +148,20 @@ pub fn block_score(
+ 
+     doc_score
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::block_score;
++
++    #[test]
++    fn block_score_accumulates_above_u16() {
++        let query = (0_u16..9).map(|term| (term, 32_u8)).collect();
++        let document = (0_u16..9)
++            .map(|term| (term, vec![(0_u8, 255_u8)]))
++            .collect::<Vec<_>>();
++
++        let scores = block_score(&query, &document, 1);
++
++        assert_eq!(scores, vec![73_440_u32]);
++    }
++}
+diff --git a/src/query/live_block.rs b/src/query/live_block.rs
+index 2e18508..712da95 100644
+--- a/src/query/live_block.rs
++++ b/src/query/live_block.rs
+@@ -3,14 +3,14 @@ pub fn compute_upper_bounds_raw(
+     query_ranges: &[&[u8]],
+     query_weights: &[u8],
+     vector_len: usize,
+-) -> Vec<u16> {
++) -> Vec<u32> {
+     // let vector_len: usize = query_ranges[0].len();
+-    let mut upper_bounds: Vec<u16> = vec![0; vector_len];
++    let mut upper_bounds: Vec<u32> = vec![0; vector_len];
+ 
+     // Iterate over each vector in scores and add its elements to the result
+     for (&vec, &weight) in query_ranges.iter().zip(query_weights.iter()) {
+         for (i, &score) in vec.iter().enumerate() {
+-            let multiplied = score as u16 * weight as u16;
++            let multiplied = score as u32 * weight as u32;
+             upper_bounds[i] = upper_bounds[i].saturating_add(multiplied);
+         }
+     }
+@@ -22,15 +22,15 @@ pub fn compute_upper_bounds(
+     query_ranges: &[&[crate::index::posting_list::CompressedBlock]],
+     query_weights: &[u8],
+     vector_len: usize,
+-) -> Vec<u16> {
++) -> Vec<u32> {
+     // let vector_len: usize = query_ranges[0].len();
+-    let mut upper_bounds: Vec<u16> = vec![0; vector_len];
++    let mut upper_bounds: Vec<u32> = vec![0; vector_len];
+ 
+     // Iterate over each vector in scores and add its elements to the result
+     for (&vec, &weight) in query_ranges.iter().zip(query_weights.iter()) {
+         for (bid, block) in vec.iter().enumerate() {
+             for &(offset, score) in &block.max_scores {
+-                let multiplied = score as u16 * weight as u16;
++                let multiplied = score as u32 * weight as u32;
+                 upper_bounds[bid * 256 + offset] =
+                     upper_bounds[bid * 256 + offset].saturating_add(multiplied);
+             }
+@@ -38,3 +38,19 @@ pub fn compute_upper_bounds(
+     }
+     upper_bounds
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::compute_upper_bounds_raw;
++
++    #[test]
++    fn raw_upper_bound_accumulates_above_u16() {
++        let ranges = vec![255_u8];
++        let query_ranges = vec![ranges.as_slice(); 9];
++        let query_weights = vec![32_u8; 9];
++
++        let bounds = compute_upper_bounds_raw(&query_ranges, &query_weights, 1);
++
++        assert_eq!(bounds, vec![73_440_u32]);
++    }
++}
+diff --git a/src/search.rs b/src/search.rs
+index 24b26b0..d01d1a7 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -14,7 +14,6 @@ use std::arch::aarch64::{_prefetch, _PREFETCH_LOCALITY0, _PREFETCH_READ};
+ #[cfg(target_arch = "x86_64")]
+ use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+ 
+-
+ #[cfg(target_arch = "x86_64")]
+ fn prefetch_block(forward_index: &BlockForwardIndex, block: u32) {
+     unsafe {
+@@ -36,14 +35,13 @@ fn prefetch_block(forward_index: &BlockForwardIndex, block: u32) {
+     }
+ }
+ 
+-
+ pub fn b_search(
+     queries: Vec<Vec<PostingListIterator>>,
+     forward_index: &BlockForwardIndex,
+     k: usize,
+     alpha: f32,
+     terms_r: f32,
+-) -> Vec<TopKHeap<u16>> {
++) -> Vec<TopKHeap<u32>> {
+     b_search_verbose(queries, forward_index, k, alpha, terms_r, true)
+ }
+ 
+@@ -54,8 +52,8 @@ pub fn b_search_verbose(
+     alpha: f32,
+     terms_r: f32,
+     verbose: bool,
+-) -> Vec<TopKHeap<u16>> {
+-    let mut results: Vec<TopKHeap<u16>> = Vec::new();
++) -> Vec<TopKHeap<u32>> {
++    let mut results: Vec<TopKHeap<u32>> = Vec::new();
+ 
+     let progress = if verbose {
+         Some(progress_bar("Forward index-based search", queries.len()))
+@@ -92,7 +90,7 @@ pub fn b_search_verbose(
+         query_vec.sort_by_key(|e| e.0);
+         let threshold = query
+             .iter()
+-            .map(|&pl| pl.kth(k) as u16 * pl.term_weight() as u16)
++            .map(|&pl| pl.kth(k) as u32 * pl.term_weight() as u32)
+             .max()
+             .unwrap_or(0);
+ 
+@@ -111,28 +109,41 @@ pub fn b_search_verbose(
+             ),
+         };
+ 
+-        let mut topk = TopKHeap::with_threshold(k, threshold as u16);
++        // Scores and upper bounds can exceed u16 when a query activates many
++        // postings. Keep the stored impacts at u8, but accumulate in u32 so
++        // exact search cannot wrap a high-scoring document below the heap.
++        let initial_threshold = threshold.saturating_sub(1);
++        let mut topk = TopKHeap::with_threshold(k, initial_threshold);
+         buckets.iter_mut().for_each(std::vec::Vec::clear);
++        let max_upper_bound = upper_bounds.iter().copied().max().unwrap_or(0);
++        if buckets.len() <= max_upper_bound as usize {
++            buckets.resize_with(max_upper_bound as usize + 1, Vec::new);
++        }
+         upper_bounds.iter().enumerate().for_each(|(range_id, &ub)| {
+-            if ub > threshold {
++            if ub > initial_threshold {
+                 buckets[ub as usize].push(range_id as u32);
+             }
+         });
+ 
+-        let mut ub_iter =
+-            buckets
+-                .iter_mut()
+-                .enumerate()
+-                .rev()
+-                .flat_map(|(outer_idx, inner_vec)| {
+-                    inner_vec.iter_mut().map(move |val| (outer_idx, val))
+-                });
+-
+-        let (mut current_ub, mut current_block) = ub_iter.next().unwrap();
+-        prefetch_block(forward_index, *current_block);
+-
+-        for (next_ub, next_block) in ub_iter {
+-            prefetch_block(forward_index, *next_block);
++        let mut ub_iter = buckets
++            .iter_mut()
++            .enumerate()
++            .rev()
++            .flat_map(|(outer_idx, inner_vec)| {
++                inner_vec.iter_mut().map(move |val| (outer_idx, val))
++            })
++            .peekable();
++
++        if let Some((_, first_block)) = ub_iter.peek() {
++            prefetch_block(forward_index, **first_block);
++        }
++        while let Some((current_ub, current_block)) = ub_iter.next() {
++            if topk.threshold() as f32 > current_ub as f32 * alpha {
++                break;
++            }
++            if let Some((_, next_block)) = ub_iter.peek() {
++                prefetch_block(forward_index, **next_block);
++            }
+             let offset = *current_block as usize * forward_index.block_size;
+ 
+             let res = block_score(
+@@ -144,12 +155,6 @@ pub fn b_search_verbose(
+             for (doc_id, &score) in res.iter().enumerate() {
+                 topk.insert(DocId(doc_id as u32 + offset as u32), score);
+             }
+-
+-            if topk.threshold() as f32 > current_ub as f32 * alpha {
+-                break;
+-            }
+-            current_block = next_block;
+-            current_ub = next_ub;
+         }
+         search_elapsed += start_search.elapsed().as_micros();
+         results.push(topk.clone());
+diff --git a/src/util.rs b/src/util.rs
+index c23dd5a..b500eba 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -12,7 +12,7 @@ pub fn progress_bar(name: &str, limit: usize) -> indicatif::ProgressBar {
+ // Function to convert query results to TREC format and print to stdout
+ pub fn to_trec(
+     query_ids: &[String],
+-    mut results: Vec<TopKHeap<u16>>,
++    mut results: Vec<TopKHeap<u32>>,
+     doc_lexicon: &[String],
+ ) -> String {
+     let mut output = String::new();
