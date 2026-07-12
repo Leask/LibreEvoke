@@ -1,0 +1,2343 @@
+{
+  "best_compact": {
+    "candidates_mean": 732.936,
+    "decoded_entries_mean": 8988.42,
+    "decoded_payload_bytes_mean": 665143.08,
+    "direct_vs_maxsim": {
+      "overlap_at_10": 0.6307999999999999,
+      "overlap_at_100": 0.55992,
+      "overlap_at_256": 0.570828125
+    },
+    "document_equivalent_reads": 3.9948533333333334,
+    "document_route_topk": 1,
+    "index_bytes_per_document": 3959.032888888889,
+    "maxsim_candidate_upper": {
+      "overlap_at_10": 0.994,
+      "overlap_at_100": 0.90592,
+      "overlap_at_256": 0.780640625
+    },
+    "payload": "rp-int8-64",
+    "payload_dimension": 64,
+    "positive": {
+      "positive_mrr_at_100": 0.6098170714530955,
+      "positive_recall_at_100": 0.972,
+      "positive_top1": 0.488
+    },
+    "query_route_topk": 16,
+    "read_budget_ratio": 4.0,
+    "score_retention_at_100": 0.6180678205581067
+  },
+  "config": {
+    "document_route_topk": [
+      1,
+      2
+    ],
+    "keys": 4096,
+    "kmeans_samples": 50000,
+    "kmeans_steps": 5,
+    "projection_dims": [
+      128,
+      64
+    ],
+    "query_route_topk": [
+      1,
+      2,
+      4,
+      8,
+      16
+    ],
+    "read_budgets": [
+      1.0,
+      2.0,
+      4.0,
+      8.0
+    ],
+    "seed": 1810
+  },
+  "control": {
+    "positive_mrr_at_100": 0.7611702147525677,
+    "positive_recall_at_100": 1.0,
+    "positive_top1": 0.632
+  },
+  "counts": {
+    "train_documents": 8988,
+    "validation_document_tokens": 120376,
+    "validation_documents": 2250,
+    "validation_queries": 250
+  },
+  "decision": "stop_static_colbert_token_route",
+  "elapsed_seconds": 57.138992014108226,
+  "gate": {
+    "candidate_capacity": true,
+    "index_payload_cost": true,
+    "maxsim_positive": false,
+    "positive_floor": false,
+    "query_payload_cost": true,
+    "score_retention": false
+  },
+  "inputs": {
+    "model_config": {
+      "mtime_ns": 1783854643947039698,
+      "path": "/home/huoju/leask/runs/ii42-m1800-token-routed-v1/models/colbertv2.0/config.json",
+      "size": 743
+    },
+    "model_weights": {
+      "mtime_ns": 1783854654145058535,
+      "path": "/home/huoju/leask/runs/ii42-m1800-token-routed-v1/models/colbertv2.0/model.safetensors",
+      "size": 438349816
+    },
+    "train_data": {
+      "mtime_ns": 1783666653227972164,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/train.jsonl",
+      "size": 35453734
+    },
+    "validation_data": {
+      "mtime_ns": 1783666653250452338,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/validation.jsonl",
+      "size": 3554404
+    }
+  },
+  "rows": [
+    {
+      "candidates_mean": 172.62,
+      "decoded_entries_mean": 1547.688,
+      "decoded_payload_bytes_mean": 408589.63200000004,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6127999999999999,
+        "overlap_at_100": 0.44332,
+        "overlap_at_256": 0.330390625
+      },
+      "document_equivalent_reads": 0.6878613333333333,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9436,
+        "overlap_at_100": 0.5237999999999999,
+        "overlap_at_256": 0.334171875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5644984681774393,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.432
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.8463535700649104
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1693.8,
+      "decoded_payload_bytes_mean": 447163.2,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6136,
+        "overlap_at_100": 0.44488,
+        "overlap_at_256": 0.33178125
+      },
+      "document_equivalent_reads": 0.7528,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5658104281123914,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.436
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.8452010031157382
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1711.964,
+      "decoded_payload_bytes_mean": 451958.496,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6136,
+        "overlap_at_100": 0.44488,
+        "overlap_at_256": 0.33178125
+      },
+      "document_equivalent_reads": 0.7608728888888888,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5658089266108899,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.436
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.8452010031157382
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1711.964,
+      "decoded_payload_bytes_mean": 451958.496,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6136,
+        "overlap_at_100": 0.44488,
+        "overlap_at_256": 0.33178125
+      },
+      "document_equivalent_reads": 0.7608728888888888,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5658089266108899,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.436
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.8452010031157382
+    },
+    {
+      "candidates_mean": 256.464,
+      "decoded_entries_mean": 2123.108,
+      "decoded_payload_bytes_mean": 560500.5120000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6184,
+        "overlap_at_100": 0.48275999999999997,
+        "overlap_at_256": 0.415765625
+      },
+      "document_equivalent_reads": 0.9436035555555556,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9692000000000001,
+        "overlap_at_100": 0.63552,
+        "overlap_at_256": 0.439890625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5837809785432467,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.424
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7596299093655589
+    },
+    {
+      "candidates_mean": 276.744,
+      "decoded_entries_mean": 3016.196,
+      "decoded_payload_bytes_mean": 796275.744,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6467999999999999,
+        "overlap_at_100": 0.50072,
+        "overlap_at_256": 0.434390625
+      },
+      "document_equivalent_reads": 1.3405315555555555,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.66388,
+        "overlap_at_256": 0.46571875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6142247460138789,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.476
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.7542326926552992
+    },
+    {
+      "candidates_mean": 277.172,
+      "decoded_entries_mean": 3240.868,
+      "decoded_payload_bytes_mean": 855589.152,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6484,
+        "overlap_at_100": 0.50192,
+        "overlap_at_256": 0.435515625
+      },
+      "document_equivalent_reads": 1.4403857777777778,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.6655599999999999,
+        "overlap_at_256": 0.466796875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6169453989692816,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.48
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.7541318588857505
+    },
+    {
+      "candidates_mean": 277.172,
+      "decoded_entries_mean": 3243.976,
+      "decoded_payload_bytes_mean": 856409.664,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6484,
+        "overlap_at_100": 0.50192,
+        "overlap_at_256": 0.435515625
+      },
+      "document_equivalent_reads": 1.4417671111111112,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.6655599999999999,
+        "overlap_at_256": 0.466796875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6169453989692816,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.48
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.7541318588857505
+    },
+    {
+      "candidates_mean": 313.828,
+      "decoded_entries_mean": 2233.868,
+      "decoded_payload_bytes_mean": 589741.152,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5876,
+        "overlap_at_100": 0.49219999999999997,
+        "overlap_at_256": 0.455828125
+      },
+      "document_equivalent_reads": 0.9928302222222222,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9703999999999999,
+        "overlap_at_100": 0.68388,
+        "overlap_at_256": 0.4978125
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.547993123700078,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.404
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7197169093993098
+    },
+    {
+      "candidates_mean": 406.252,
+      "decoded_entries_mean": 4281.532,
+      "decoded_payload_bytes_mean": 1130324.448,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6496000000000001,
+        "overlap_at_100": 0.53896,
+        "overlap_at_256": 0.5040625
+      },
+      "document_equivalent_reads": 1.9029031111111112,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9892000000000001,
+        "overlap_at_100": 0.7717200000000001,
+        "overlap_at_256": 0.586546875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6172219468596644,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.476
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6983880163789975
+    },
+    {
+      "candidates_mean": 433.608,
+      "decoded_entries_mean": 5822.612,
+      "decoded_payload_bytes_mean": 1537169.568,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6832,
+        "overlap_at_100": 0.55192,
+        "overlap_at_256": 0.52084375
+      },
+      "document_equivalent_reads": 2.5878275555555557,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.992,
+        "overlap_at_100": 0.798,
+        "overlap_at_256": 0.61496875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6382184740721428,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.5
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6916290726817041
+    },
+    {
+      "candidates_mean": 434.052,
+      "decoded_entries_mean": 6065.964,
+      "decoded_payload_bytes_mean": 1601414.496,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.686,
+        "overlap_at_100": 0.5525599999999999,
+        "overlap_at_256": 0.521328125
+      },
+      "document_equivalent_reads": 2.695984,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.992,
+        "overlap_at_100": 0.7986,
+        "overlap_at_256": 0.61540625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6373317046630819,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.5
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6919108439769597
+    },
+    {
+      "candidates_mean": 330.128,
+      "decoded_entries_mean": 2242.9,
+      "decoded_payload_bytes_mean": 592125.6,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5267999999999999,
+        "overlap_at_100": 0.47636,
+        "overlap_at_256": 0.462640625
+      },
+      "document_equivalent_reads": 0.9968444444444445,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9556,
+        "overlap_at_100": 0.68356,
+        "overlap_at_256": 0.508375
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5060633464430422,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.376
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.6968810345836504
+    },
+    {
+      "candidates_mean": 483.98,
+      "decoded_entries_mean": 4487.076,
+      "decoded_payload_bytes_mean": 1184588.064,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6096,
+        "overlap_at_100": 0.541,
+        "overlap_at_256": 0.52940625
+      },
+      "document_equivalent_reads": 1.994256,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.99,
+        "overlap_at_100": 0.81152,
+        "overlap_at_256": 0.64471875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5746005611502791,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.44
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.66665023659306
+    },
+    {
+      "candidates_mean": 638.468,
+      "decoded_entries_mean": 8532.4,
+      "decoded_payload_bytes_mean": 2252553.6,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6904,
+        "overlap_at_100": 0.588,
+        "overlap_at_256": 0.5709375
+      },
+      "document_equivalent_reads": 3.7921777777777774,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.8872000000000001,
+        "overlap_at_256": 0.74265625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.657149906388177,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.536
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6627592425608655
+    },
+    {
+      "candidates_mean": 663.08,
+      "decoded_entries_mean": 10963.428,
+      "decoded_payload_bytes_mean": 2894344.992,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.72,
+        "overlap_at_100": 0.5984400000000001,
+        "overlap_at_256": 0.581171875
+      },
+      "document_equivalent_reads": 4.8726346666666664,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9964,
+        "overlap_at_100": 0.898,
+        "overlap_at_256": 0.758890625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6702566460792068,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.548
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6664142538975502
+    },
+    {
+      "candidates_mean": 318.492,
+      "decoded_entries_mean": 2246.552,
+      "decoded_payload_bytes_mean": 593089.728,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.45039999999999997,
+        "overlap_at_100": 0.45332,
+        "overlap_at_256": 0.441046875
+      },
+      "document_equivalent_reads": 0.9984675555555557,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9156,
+        "overlap_at_100": 0.64588,
+        "overlap_at_256": 0.480671875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.44477384363631417,
+        "positive_recall_at_100": 0.96,
+        "positive_top1": 0.316
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7018641233665697
+    },
+    {
+      "candidates_mean": 499.248,
+      "decoded_entries_mean": 4494.424,
+      "decoded_payload_bytes_mean": 1186527.936,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5584,
+        "overlap_at_100": 0.51924,
+        "overlap_at_256": 0.521640625
+      },
+      "document_equivalent_reads": 1.9975217777777778,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9776,
+        "overlap_at_100": 0.79728,
+        "overlap_at_256": 0.63975
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5222983639292942,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.392
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.651264298615292
+    },
+    {
+      "candidates_mean": 732.936,
+      "decoded_entries_mean": 8988.42,
+      "decoded_payload_bytes_mean": 2372942.88,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6596000000000001,
+        "overlap_at_100": 0.5764,
+        "overlap_at_256": 0.578
+      },
+      "document_equivalent_reads": 3.9948533333333334,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.994,
+        "overlap_at_100": 0.90592,
+        "overlap_at_256": 0.780640625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6170987769010904,
+        "positive_recall_at_100": 0.976,
+        "positive_top1": 0.476
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6362592723419287
+    },
+    {
+      "candidates_mean": 962.852,
+      "decoded_entries_mean": 17019.464,
+      "decoded_payload_bytes_mean": 4493138.496,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.7348,
+        "overlap_at_100": 0.624,
+        "overlap_at_256": 0.620265625
+      },
+      "document_equivalent_reads": 7.564206222222222,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 14124.117333333334,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.95532,
+        "overlap_at_256": 0.8675625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6957401165501166,
+        "positive_recall_at_100": 0.972,
+        "positive_top1": 0.576
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.653184273332496
+    },
+    {
+      "candidates_mean": 252.588,
+      "decoded_entries_mean": 2059.568,
+      "decoded_payload_bytes_mean": 543725.952,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6364,
+        "overlap_at_100": 0.47352,
+        "overlap_at_256": 0.4073125
+      },
+      "document_equivalent_reads": 0.9153635555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9676,
+        "overlap_at_100": 0.6270800000000001,
+        "overlap_at_256": 0.43065625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6360186683792319,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.512
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7551189640875167
+    },
+    {
+      "candidates_mean": 269.516,
+      "decoded_entries_mean": 2938.592,
+      "decoded_payload_bytes_mean": 775788.2880000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6372000000000001,
+        "overlap_at_100": 0.49563999999999997,
+        "overlap_at_256": 0.42715625
+      },
+      "document_equivalent_reads": 1.306040888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65604,
+        "overlap_at_256": 0.456921875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6171723739863549,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.492
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.7555027132491922
+    },
+    {
+      "candidates_mean": 269.788,
+      "decoded_entries_mean": 3147.32,
+      "decoded_payload_bytes_mean": 830892.4800000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6396000000000001,
+        "overlap_at_100": 0.49644,
+        "overlap_at_256": 0.42775
+      },
+      "document_equivalent_reads": 1.398808888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65684,
+        "overlap_at_256": 0.457609375
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6150908516052658,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.488
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.7558004993605749
+    },
+    {
+      "candidates_mean": 269.788,
+      "decoded_entries_mean": 3148.564,
+      "decoded_payload_bytes_mean": 831220.896,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6396000000000001,
+        "overlap_at_100": 0.49644,
+        "overlap_at_256": 0.42775
+      },
+      "document_equivalent_reads": 1.3993617777777778,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65684,
+        "overlap_at_256": 0.457609375
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6150908516052658,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.488
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.7558004993605749
+    },
+    {
+      "candidates_mean": 308.196,
+      "decoded_entries_mean": 2213.3,
+      "decoded_payload_bytes_mean": 584311.2000000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6312000000000001,
+        "overlap_at_100": 0.47756,
+        "overlap_at_256": 0.443296875
+      },
+      "document_equivalent_reads": 0.983688888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9672000000000001,
+        "overlap_at_100": 0.67044,
+        "overlap_at_256": 0.48296875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6111252818516953,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.472
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7123083348248911
+    },
+    {
+      "candidates_mean": 388.244,
+      "decoded_entries_mean": 4224.5,
+      "decoded_payload_bytes_mean": 1115268.0,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6624,
+        "overlap_at_100": 0.53216,
+        "overlap_at_256": 0.4935625
+      },
+      "document_equivalent_reads": 1.8775555555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9876,
+        "overlap_at_100": 0.76152,
+        "overlap_at_256": 0.57140625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.639403429374516,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.516
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.69881290051476
+    },
+    {
+      "candidates_mean": 410.508,
+      "decoded_entries_mean": 5880.48,
+      "decoded_payload_bytes_mean": 1552446.72,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6716,
+        "overlap_at_100": 0.54892,
+        "overlap_at_256": 0.50925
+      },
+      "document_equivalent_reads": 2.6135466666666667,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9904,
+        "overlap_at_100": 0.7836799999999999,
+        "overlap_at_256": 0.596140625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6443874141723002,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.524
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.7004389546753778
+    },
+    {
+      "candidates_mean": 410.676,
+      "decoded_entries_mean": 6233.584,
+      "decoded_payload_bytes_mean": 1645666.176,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6772,
+        "overlap_at_100": 0.54884,
+        "overlap_at_256": 0.50953125
+      },
+      "document_equivalent_reads": 2.7704817777777775,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9904,
+        "overlap_at_100": 0.78396,
+        "overlap_at_256": 0.596515625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6443318718650833,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.524
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.7000867391193428
+    },
+    {
+      "candidates_mean": 326.596,
+      "decoded_entries_mean": 2234.168,
+      "decoded_payload_bytes_mean": 589820.3520000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.574,
+        "overlap_at_100": 0.46944,
+        "overlap_at_256": 0.44746875
+      },
+      "document_equivalent_reads": 0.9929635555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9604,
+        "overlap_at_100": 0.667,
+        "overlap_at_256": 0.491765625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5849570967548449,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.448
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.703808095952024
+    },
+    {
+      "candidates_mean": 469.58,
+      "decoded_entries_mean": 4468.748,
+      "decoded_payload_bytes_mean": 1179749.4719999998,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6492,
+        "overlap_at_100": 0.5307999999999999,
+        "overlap_at_256": 0.51034375
+      },
+      "document_equivalent_reads": 1.986110222222222,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9892000000000001,
+        "overlap_at_100": 0.79288,
+        "overlap_at_256": 0.6205
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6256361755928471,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.496
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.669458177782262
+    },
+    {
+      "candidates_mean": 587.348,
+      "decoded_entries_mean": 8529.216,
+      "decoded_payload_bytes_mean": 2251713.024,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6872,
+        "overlap_at_100": 0.57748,
+        "overlap_at_256": 0.556484375
+      },
+      "document_equivalent_reads": 3.7907626666666667,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.863,
+        "overlap_at_256": 0.708859375
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6450608699138506,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.524
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6691541135573581
+    },
+    {
+      "candidates_mean": 617.1,
+      "decoded_entries_mean": 11504.068,
+      "decoded_payload_bytes_mean": 3037073.9519999996,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.7112,
+        "overlap_at_100": 0.59136,
+        "overlap_at_256": 0.571453125
+      },
+      "document_equivalent_reads": 5.112919111111111,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9972000000000001,
+        "overlap_at_100": 0.88264,
+        "overlap_at_256": 0.734296875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6540541060040962,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.528
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6699900299102692
+    },
+    {
+      "candidates_mean": 330.284,
+      "decoded_entries_mean": 2241.332,
+      "decoded_payload_bytes_mean": 591711.6479999999,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5144,
+        "overlap_at_100": 0.45712,
+        "overlap_at_256": 0.4470625
+      },
+      "document_equivalent_reads": 0.9961475555555555,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.936,
+        "overlap_at_100": 0.65484,
+        "overlap_at_256": 0.48915625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5081214051715094,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.38
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.6980636491356668
+    },
+    {
+      "candidates_mean": 496.864,
+      "decoded_entries_mean": 4487.596,
+      "decoded_payload_bytes_mean": 1184725.3439999998,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.59,
+        "overlap_at_100": 0.5130399999999999,
+        "overlap_at_256": 0.514234375
+      },
+      "document_equivalent_reads": 1.9944871111111109,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9816,
+        "overlap_at_100": 0.7942400000000001,
+        "overlap_at_256": 0.63171875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5904909419413072,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.46
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6459508460918613
+    },
+    {
+      "candidates_mean": 704.416,
+      "decoded_entries_mean": 8977.596,
+      "decoded_payload_bytes_mean": 2370085.344,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6748,
+        "overlap_at_100": 0.57064,
+        "overlap_at_256": 0.568125
+      },
+      "document_equivalent_reads": 3.9900426666666666,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.89312,
+        "overlap_at_256": 0.758671875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6387657490212478,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.504
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6389286993908994
+    },
+    {
+      "candidates_mean": 883.316,
+      "decoded_entries_mean": 17005.88,
+      "decoded_payload_bytes_mean": 4489552.32,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.7303999999999999,
+        "overlap_at_100": 0.61548,
+        "overlap_at_256": 0.60703125
+      },
+      "document_equivalent_reads": 7.558168888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.94312,
+        "overlap_at_256": 0.841546875
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6772931427108856,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.564
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6525998812452286
+    },
+    {
+      "candidates_mean": 317.516,
+      "decoded_entries_mean": 2244.828,
+      "decoded_payload_bytes_mean": 592634.592,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.4764,
+        "overlap_at_100": 0.44064,
+        "overlap_at_256": 0.42778125
+      },
+      "document_equivalent_reads": 0.9977013333333333,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.91,
+        "overlap_at_100": 0.62224,
+        "overlap_at_256": 0.463890625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.47162787996027106,
+        "positive_recall_at_100": 0.952,
+        "positive_top1": 0.344
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7081511956801234
+    },
+    {
+      "candidates_mean": 497.208,
+      "decoded_entries_mean": 4492.528,
+      "decoded_payload_bytes_mean": 1186027.392,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.55,
+        "overlap_at_100": 0.49639999999999995,
+        "overlap_at_256": 0.506390625
+      },
+      "document_equivalent_reads": 1.9966791111111113,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9708,
+        "overlap_at_100": 0.7762,
+        "overlap_at_256": 0.6210625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.5689050277524981,
+        "positive_recall_at_100": 0.976,
+        "positive_top1": 0.452
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6395258953877866
+    },
+    {
+      "candidates_mean": 742.828,
+      "decoded_entries_mean": 8989.984,
+      "decoded_payload_bytes_mean": 2373355.776,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.634,
+        "overlap_at_100": 0.55008,
+        "overlap_at_256": 0.563046875
+      },
+      "document_equivalent_reads": 3.9955484444444447,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9927999999999999,
+        "overlap_at_100": 0.88964,
+        "overlap_at_256": 0.7674375
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6200138470165852,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.504
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6183175216941684
+    },
+    {
+      "candidates_mean": 1033.588,
+      "decoded_entries_mean": 17978.308,
+      "decoded_payload_bytes_mean": 4746273.312,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.7203999999999999,
+        "overlap_at_100": 0.6081599999999999,
+        "overlap_at_256": 0.608953125
+      },
+      "document_equivalent_reads": 7.990359111111111,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 28248.234666666667,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.95828,
+        "overlap_at_256": 0.87940625
+      },
+      "payload": "fp16-128",
+      "payload_dimension": 128,
+      "positive": {
+        "positive_mrr_at_100": 0.6705040117794974,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.548
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6346370580623616
+    },
+    {
+      "candidates_mean": 172.62,
+      "decoded_entries_mean": 1547.688,
+      "decoded_payload_bytes_mean": 114528.91200000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5976,
+        "overlap_at_100": 0.44112,
+        "overlap_at_256": 0.330671875
+      },
+      "document_equivalent_reads": 0.6878613333333333,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9436,
+        "overlap_at_100": 0.5237999999999999,
+        "overlap_at_256": 0.334171875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5571890760311938,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.42
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.8421534936998856
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1693.8,
+      "decoded_payload_bytes_mean": 125341.2,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5968,
+        "overlap_at_100": 0.44244,
+        "overlap_at_256": 0.332046875
+      },
+      "document_equivalent_reads": 0.7528,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5549199493119996,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.42
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.8405653925070293
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1711.964,
+      "decoded_payload_bytes_mean": 126685.336,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5968,
+        "overlap_at_100": 0.44244,
+        "overlap_at_256": 0.332046875
+      },
+      "document_equivalent_reads": 0.7608728888888888,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.554585932451667,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.42
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.8405653925070293
+    },
+    {
+      "candidates_mean": 173.056,
+      "decoded_entries_mean": 1711.964,
+      "decoded_payload_bytes_mean": 126685.336,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5968,
+        "overlap_at_100": 0.44244,
+        "overlap_at_256": 0.332046875
+      },
+      "document_equivalent_reads": 0.7608728888888888,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9444,
+        "overlap_at_100": 0.52636,
+        "overlap_at_256": 0.335765625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.554585932451667,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.42
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.8405653925070293
+    },
+    {
+      "candidates_mean": 256.464,
+      "decoded_entries_mean": 2123.108,
+      "decoded_payload_bytes_mean": 157109.99200000003,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.602,
+        "overlap_at_100": 0.4776,
+        "overlap_at_256": 0.4153125
+      },
+      "document_equivalent_reads": 0.9436035555555556,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9692000000000001,
+        "overlap_at_100": 0.63552,
+        "overlap_at_256": 0.439890625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.576637953704621,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.432
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7515105740181269
+    },
+    {
+      "candidates_mean": 276.744,
+      "decoded_entries_mean": 3016.196,
+      "decoded_payload_bytes_mean": 223198.504,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6307999999999999,
+        "overlap_at_100": 0.4948,
+        "overlap_at_256": 0.433265625
+      },
+      "document_equivalent_reads": 1.3405315555555555,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.66388,
+        "overlap_at_256": 0.46571875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5963797857762196,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.448
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.7453154184491173
+    },
+    {
+      "candidates_mean": 277.172,
+      "decoded_entries_mean": 3240.868,
+      "decoded_payload_bytes_mean": 239824.232,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6292000000000001,
+        "overlap_at_100": 0.4962,
+        "overlap_at_256": 0.434390625
+      },
+      "document_equivalent_reads": 1.4403857777777778,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.6655599999999999,
+        "overlap_at_256": 0.466796875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5943609534257179,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.444
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.7455375924033897
+    },
+    {
+      "candidates_mean": 277.172,
+      "decoded_entries_mean": 3243.976,
+      "decoded_payload_bytes_mean": 240054.22400000002,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6292000000000001,
+        "overlap_at_100": 0.4962,
+        "overlap_at_256": 0.434390625
+      },
+      "document_equivalent_reads": 1.4417671111111112,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9772000000000001,
+        "overlap_at_100": 0.6655599999999999,
+        "overlap_at_256": 0.466796875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5943609534257179,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.444
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.7455375924033897
+    },
+    {
+      "candidates_mean": 313.828,
+      "decoded_entries_mean": 2233.868,
+      "decoded_payload_bytes_mean": 165306.232,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5716,
+        "overlap_at_100": 0.48712,
+        "overlap_at_256": 0.455421875
+      },
+      "document_equivalent_reads": 0.9928302222222222,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9703999999999999,
+        "overlap_at_100": 0.68388,
+        "overlap_at_256": 0.4978125
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.535080985823678,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.4
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7122887056208691
+    },
+    {
+      "candidates_mean": 406.252,
+      "decoded_entries_mean": 4281.532,
+      "decoded_payload_bytes_mean": 316833.368,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6247999999999999,
+        "overlap_at_100": 0.53304,
+        "overlap_at_256": 0.502484375
+      },
+      "document_equivalent_reads": 1.9029031111111112,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9892000000000001,
+        "overlap_at_100": 0.7717200000000001,
+        "overlap_at_256": 0.586546875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5964522455290666,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.456
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6907168403047736
+    },
+    {
+      "candidates_mean": 433.608,
+      "decoded_entries_mean": 5822.612,
+      "decoded_payload_bytes_mean": 430873.288,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6496000000000001,
+        "overlap_at_100": 0.54692,
+        "overlap_at_256": 0.518796875
+      },
+      "document_equivalent_reads": 2.5878275555555557,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.992,
+        "overlap_at_100": 0.798,
+        "overlap_at_256": 0.61496875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6055612914881844,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.46
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6853634085213032
+    },
+    {
+      "candidates_mean": 434.052,
+      "decoded_entries_mean": 6065.964,
+      "decoded_payload_bytes_mean": 448881.336,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.652,
+        "overlap_at_100": 0.54744,
+        "overlap_at_256": 0.519265625
+      },
+      "document_equivalent_reads": 2.695984,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.992,
+        "overlap_at_100": 0.7986,
+        "overlap_at_256": 0.61540625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6085328361225518,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.464
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6854996243425996
+    },
+    {
+      "candidates_mean": 330.128,
+      "decoded_entries_mean": 2242.9,
+      "decoded_payload_bytes_mean": 165974.6,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5104,
+        "overlap_at_100": 0.47152,
+        "overlap_at_256": 0.460984375
+      },
+      "document_equivalent_reads": 0.9968444444444445,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9556,
+        "overlap_at_100": 0.68356,
+        "overlap_at_256": 0.508375
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5008810208241175,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.376
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.6898004564339634
+    },
+    {
+      "candidates_mean": 483.98,
+      "decoded_entries_mean": 4487.076,
+      "decoded_payload_bytes_mean": 332043.624,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5896,
+        "overlap_at_100": 0.5314800000000001,
+        "overlap_at_256": 0.526671875
+      },
+      "document_equivalent_reads": 1.994256,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.99,
+        "overlap_at_100": 0.81152,
+        "overlap_at_256": 0.64471875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5641383808482453,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.432
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.654919164037855
+    },
+    {
+      "candidates_mean": 638.468,
+      "decoded_entries_mean": 8532.4,
+      "decoded_payload_bytes_mean": 631397.6,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6592,
+        "overlap_at_100": 0.5756,
+        "overlap_at_256": 0.5665625
+      },
+      "document_equivalent_reads": 3.7921777777777774,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.8872000000000001,
+        "overlap_at_256": 0.74265625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6272743525624559,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.5
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6487826871055004
+    },
+    {
+      "candidates_mean": 663.08,
+      "decoded_entries_mean": 10963.428,
+      "decoded_payload_bytes_mean": 811293.672,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6804,
+        "overlap_at_100": 0.58672,
+        "overlap_at_256": 0.576109375
+      },
+      "document_equivalent_reads": 4.8726346666666664,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9964,
+        "overlap_at_100": 0.898,
+        "overlap_at_256": 0.758890625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6369488064289862,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.508
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6533630289532294
+    },
+    {
+      "candidates_mean": 318.492,
+      "decoded_entries_mean": 2246.552,
+      "decoded_payload_bytes_mean": 166244.848,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.4372,
+        "overlap_at_100": 0.44832,
+        "overlap_at_256": 0.439234375
+      },
+      "document_equivalent_reads": 0.9984675555555557,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9156,
+        "overlap_at_100": 0.64588,
+        "overlap_at_256": 0.480671875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.42800172826645433,
+        "positive_recall_at_100": 0.956,
+        "positive_top1": 0.296
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.6941227472595528
+    },
+    {
+      "candidates_mean": 499.248,
+      "decoded_entries_mean": 4494.424,
+      "decoded_payload_bytes_mean": 332587.376,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5344,
+        "overlap_at_100": 0.51024,
+        "overlap_at_256": 0.51734375
+      },
+      "document_equivalent_reads": 1.9975217777777778,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9776,
+        "overlap_at_100": 0.79728,
+        "overlap_at_256": 0.63975
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5268592080671567,
+        "positive_recall_at_100": 0.976,
+        "positive_top1": 0.412
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6399759181216135
+    },
+    {
+      "candidates_mean": 732.936,
+      "decoded_entries_mean": 8988.42,
+      "decoded_payload_bytes_mean": 665143.08,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6307999999999999,
+        "overlap_at_100": 0.55992,
+        "overlap_at_256": 0.570828125
+      },
+      "document_equivalent_reads": 3.9948533333333334,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.994,
+        "overlap_at_100": 0.90592,
+        "overlap_at_256": 0.780640625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6098170714530955,
+        "positive_recall_at_100": 0.972,
+        "positive_top1": 0.488
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6180678205581067
+    },
+    {
+      "candidates_mean": 962.852,
+      "decoded_entries_mean": 17019.464,
+      "decoded_payload_bytes_mean": 1259440.336,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6928,
+        "overlap_at_100": 0.60364,
+        "overlap_at_256": 0.6086875
+      },
+      "document_equivalent_reads": 7.564206222222222,
+      "document_route_topk": 1,
+      "index_bytes_per_document": 3959.032888888889,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.95532,
+        "overlap_at_256": 0.8675625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6658575841230604,
+        "positive_recall_at_100": 0.968,
+        "positive_top1": 0.548
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6318720428756857
+    },
+    {
+      "candidates_mean": 252.588,
+      "decoded_entries_mean": 2059.568,
+      "decoded_payload_bytes_mean": 152408.032,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6252000000000001,
+        "overlap_at_100": 0.46676,
+        "overlap_at_256": 0.406515625
+      },
+      "document_equivalent_reads": 0.9153635555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9676,
+        "overlap_at_100": 0.6270800000000001,
+        "overlap_at_256": 0.43065625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.615733265232646,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.484
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7443388403393506
+    },
+    {
+      "candidates_mean": 269.516,
+      "decoded_entries_mean": 2938.592,
+      "decoded_payload_bytes_mean": 217455.80800000002,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6207999999999999,
+        "overlap_at_100": 0.48812,
+        "overlap_at_256": 0.42596875
+      },
+      "document_equivalent_reads": 1.306040888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65604,
+        "overlap_at_256": 0.456921875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5944025348879712,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.46
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.7440399975611244
+    },
+    {
+      "candidates_mean": 269.788,
+      "decoded_entries_mean": 3147.32,
+      "decoded_payload_bytes_mean": 232901.68000000002,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.62,
+        "overlap_at_100": 0.48884,
+        "overlap_at_256": 0.426578125
+      },
+      "document_equivalent_reads": 1.398808888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65684,
+        "overlap_at_256": 0.457609375
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5966393526117816,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.464
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.7442299494549662
+    },
+    {
+      "candidates_mean": 269.788,
+      "decoded_entries_mean": 3148.564,
+      "decoded_payload_bytes_mean": 232993.73599999998,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.62,
+        "overlap_at_100": 0.48884,
+        "overlap_at_256": 0.426578125
+      },
+      "document_equivalent_reads": 1.3993617777777778,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9756,
+        "overlap_at_100": 0.65684,
+        "overlap_at_256": 0.457609375
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5966393526117816,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.464
+      },
+      "query_route_topk": 1,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.7442299494549662
+    },
+    {
+      "candidates_mean": 308.196,
+      "decoded_entries_mean": 2213.3,
+      "decoded_payload_bytes_mean": 163784.2,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.622,
+        "overlap_at_100": 0.47164,
+        "overlap_at_256": 0.441921875
+      },
+      "document_equivalent_reads": 0.983688888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9672000000000001,
+        "overlap_at_100": 0.67044,
+        "overlap_at_256": 0.48296875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5947203503956523,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.444
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7034783127498359
+    },
+    {
+      "candidates_mean": 388.244,
+      "decoded_entries_mean": 4224.5,
+      "decoded_payload_bytes_mean": 312613.0,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6436000000000001,
+        "overlap_at_100": 0.5232,
+        "overlap_at_256": 0.491078125
+      },
+      "document_equivalent_reads": 1.8775555555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9876,
+        "overlap_at_100": 0.76152,
+        "overlap_at_256": 0.57140625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6181788563616505,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.488
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6870469587141507
+    },
+    {
+      "candidates_mean": 410.508,
+      "decoded_entries_mean": 5880.48,
+      "decoded_payload_bytes_mean": 435155.51999999996,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6496000000000001,
+        "overlap_at_100": 0.53992,
+        "overlap_at_256": 0.50665625
+      },
+      "document_equivalent_reads": 2.6135466666666667,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9904,
+        "overlap_at_100": 0.7836799999999999,
+        "overlap_at_256": 0.596140625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6232709057220347,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.5
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6889546753777052
+    },
+    {
+      "candidates_mean": 410.676,
+      "decoded_entries_mean": 6233.584,
+      "decoded_payload_bytes_mean": 461285.216,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6532,
+        "overlap_at_100": 0.53984,
+        "overlap_at_256": 0.50703125
+      },
+      "document_equivalent_reads": 2.7704817777777775,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9904,
+        "overlap_at_100": 0.78396,
+        "overlap_at_256": 0.596515625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.623179362807282,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.5
+      },
+      "query_route_topk": 2,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6886065615592633
+    },
+    {
+      "candidates_mean": 326.596,
+      "decoded_entries_mean": 2234.168,
+      "decoded_payload_bytes_mean": 165328.432,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5704,
+        "overlap_at_100": 0.46548,
+        "overlap_at_256": 0.445625
+      },
+      "document_equivalent_reads": 0.9929635555555556,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9604,
+        "overlap_at_100": 0.667,
+        "overlap_at_256": 0.491765625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5766266576830428,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.436
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.697871064467766
+    },
+    {
+      "candidates_mean": 469.58,
+      "decoded_entries_mean": 4468.748,
+      "decoded_payload_bytes_mean": 330687.35199999996,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6407999999999999,
+        "overlap_at_100": 0.52452,
+        "overlap_at_256": 0.50796875
+      },
+      "document_equivalent_reads": 1.986110222222222,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9892000000000001,
+        "overlap_at_100": 0.79288,
+        "overlap_at_256": 0.6205
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6074383059120484,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.468
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6615376854000605
+    },
+    {
+      "candidates_mean": 587.348,
+      "decoded_entries_mean": 8529.216,
+      "decoded_payload_bytes_mean": 631161.984,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6668,
+        "overlap_at_100": 0.56388,
+        "overlap_at_256": 0.5515
+      },
+      "document_equivalent_reads": 3.7907626666666667,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.863,
+        "overlap_at_256": 0.708859375
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6262300757355778,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.496
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6533951332560834
+    },
+    {
+      "candidates_mean": 617.1,
+      "decoded_entries_mean": 11504.068,
+      "decoded_payload_bytes_mean": 851301.0319999999,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6812,
+        "overlap_at_100": 0.57852,
+        "overlap_at_256": 0.56621875
+      },
+      "document_equivalent_reads": 5.112919111111111,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9972000000000001,
+        "overlap_at_100": 0.88264,
+        "overlap_at_256": 0.734296875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6293670009595327,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.504
+      },
+      "query_route_topk": 4,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6554427626212272
+    },
+    {
+      "candidates_mean": 330.284,
+      "decoded_entries_mean": 2241.332,
+      "decoded_payload_bytes_mean": 165858.568,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5008,
+        "overlap_at_100": 0.4522,
+        "overlap_at_256": 0.44521875
+      },
+      "document_equivalent_reads": 0.9961475555555555,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.936,
+        "overlap_at_100": 0.65484,
+        "overlap_at_256": 0.48915625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5010844777011584,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.372
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.6905503634475597
+    },
+    {
+      "candidates_mean": 496.864,
+      "decoded_entries_mean": 4487.596,
+      "decoded_payload_bytes_mean": 332082.104,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5752,
+        "overlap_at_100": 0.50596,
+        "overlap_at_256": 0.510640625
+      },
+      "document_equivalent_reads": 1.9944871111111109,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9816,
+        "overlap_at_100": 0.7942400000000001,
+        "overlap_at_256": 0.63171875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5699003788887252,
+        "positive_recall_at_100": 0.996,
+        "positive_top1": 0.432
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6370366639806607
+    },
+    {
+      "candidates_mean": 704.416,
+      "decoded_entries_mean": 8977.596,
+      "decoded_payload_bytes_mean": 664342.1039999999,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6532,
+        "overlap_at_100": 0.55648,
+        "overlap_at_256": 0.56078125
+      },
+      "document_equivalent_reads": 3.9900426666666666,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9956,
+        "overlap_at_100": 0.89312,
+        "overlap_at_256": 0.758671875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6311940280486575,
+        "positive_recall_at_100": 0.992,
+        "positive_top1": 0.508
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6230741669652454
+    },
+    {
+      "candidates_mean": 883.316,
+      "decoded_entries_mean": 17005.88,
+      "decoded_payload_bytes_mean": 1258435.12,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6944,
+        "overlap_at_100": 0.5943200000000001,
+        "overlap_at_256": 0.59784375
+      },
+      "document_equivalent_reads": 7.558168888888889,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.94312,
+        "overlap_at_256": 0.841546875
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6449692677808023,
+        "positive_recall_at_100": 0.98,
+        "positive_top1": 0.524
+      },
+      "query_route_topk": 8,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6301637119348547
+    },
+    {
+      "candidates_mean": 317.516,
+      "decoded_entries_mean": 2244.828,
+      "decoded_payload_bytes_mean": 166117.272,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.45239999999999997,
+        "overlap_at_100": 0.43572000000000005,
+        "overlap_at_256": 0.42559375
+      },
+      "document_equivalent_reads": 0.9977013333333333,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.91,
+        "overlap_at_100": 0.62224,
+        "overlap_at_256": 0.463890625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.45197733520667405,
+        "positive_recall_at_100": 0.952,
+        "positive_top1": 0.32
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 1.0,
+      "score_retention_at_100": 0.7002442787348934
+    },
+    {
+      "candidates_mean": 497.208,
+      "decoded_entries_mean": 4492.528,
+      "decoded_payload_bytes_mean": 332447.07200000004,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.5284,
+        "overlap_at_100": 0.48796,
+        "overlap_at_256": 0.502140625
+      },
+      "document_equivalent_reads": 1.9966791111111113,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9708,
+        "overlap_at_100": 0.7762,
+        "overlap_at_256": 0.6210625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.549547156891774,
+        "positive_recall_at_100": 0.976,
+        "positive_top1": 0.424
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 2.0,
+      "score_retention_at_100": 0.6286524091728936
+    },
+    {
+      "candidates_mean": 742.828,
+      "decoded_entries_mean": 8989.984,
+      "decoded_payload_bytes_mean": 665258.816,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.6068,
+        "overlap_at_100": 0.5373600000000001,
+        "overlap_at_256": 0.554640625
+      },
+      "document_equivalent_reads": 3.9955484444444447,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9927999999999999,
+        "overlap_at_100": 0.88964,
+        "overlap_at_256": 0.7674375
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.5962019734778976,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.476
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 4.0,
+      "score_retention_at_100": 0.6040196034350974
+    },
+    {
+      "candidates_mean": 1033.588,
+      "decoded_entries_mean": 17978.308,
+      "decoded_payload_bytes_mean": 1330394.7920000001,
+      "direct_vs_maxsim": {
+        "overlap_at_10": 0.676,
+        "overlap_at_100": 0.58292,
+        "overlap_at_256": 0.597484375
+      },
+      "document_equivalent_reads": 7.990359111111111,
+      "document_route_topk": 2,
+      "index_bytes_per_document": 7918.065777777778,
+      "maxsim_candidate_upper": {
+        "overlap_at_10": 0.9984,
+        "overlap_at_100": 0.95828,
+        "overlap_at_256": 0.87940625
+      },
+      "payload": "rp-int8-64",
+      "payload_dimension": 64,
+      "positive": {
+        "positive_mrr_at_100": 0.6607761186460748,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.544
+      },
+      "query_route_topk": 16,
+      "read_budget_ratio": 8.0,
+      "score_retention_at_100": 0.6082982009433568
+    }
+  ],
+  "schema": "m1810_colbert_token_routing_v1"
+}

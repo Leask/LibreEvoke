@@ -1,0 +1,404 @@
+{
+  "clearml_task_id": "346e595b1f9b499c8c8abd64533f4725",
+  "config": {
+    "assignment_temperature": 0.1,
+    "batch_size": 4,
+    "document_topk": 5,
+    "lambda_balance": 0.0,
+    "lambda_global_load": 0.0,
+    "lambda_rank": 0.25,
+    "lambda_score": 0.25,
+    "learning_rate": 0.0002,
+    "max_df_target": 0.05,
+    "milestones": [
+      10,
+      25,
+      50,
+      100,
+      200,
+      400
+    ],
+    "payload_dims": 32,
+    "phase": "signal",
+    "query_topk": 1,
+    "rank_margin": 0.05,
+    "router_keys": 4096,
+    "seed": 1820,
+    "steps": 400,
+    "student_temperature": 0.1,
+    "teacher_temperature": 0.05,
+    "weight_decay": 0.01
+  },
+  "counts": {
+    "train_documents": 4607,
+    "train_queries": 512,
+    "validation_documents": 1152,
+    "validation_queries": 128
+  },
+  "decision": "stop_m1820_joint_router_signal",
+  "elapsed_seconds": 110.75269776210189,
+  "evaluations": [
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 290.3984375,
+          "decoded_entries_mean": 1423.453125,
+          "decoded_payload_bytes_mean": 102488.625,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.5616319179534912,
+          "p99_unique_document_df_ratio": 0.15203993022441864
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.9453125,
+          "overlap_at_100": 0.6,
+          "overlap_at_256": 0.42535400390625
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6393233725781979,
+          "positive_recall_at_100": 0.9765625,
+          "positive_top1": 0.46875
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.66171875,
+          "overlap_at_100": 0.37546875,
+          "overlap_at_256": 0.35400390625
+        },
+        "score_pearson": 0.5878038195415556
+      },
+      "global_load": null,
+      "step": 0,
+      "training": {}
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 292.125,
+          "decoded_entries_mean": 1422.15625,
+          "decoded_payload_bytes_mean": 102395.25,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.5546875,
+          "p99_unique_document_df_ratio": 0.15026040375232697
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.94375,
+          "overlap_at_100": 0.60078125,
+          "overlap_at_256": 0.425872802734375
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6433496365820283,
+          "positive_recall_at_100": 0.9765625,
+          "positive_top1": 0.46875
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.6640625,
+          "overlap_at_100": 0.376796875,
+          "overlap_at_256": 0.353057861328125
+        },
+        "score_pearson": 0.5889007157661406
+      },
+      "global_load": null,
+      "step": 10,
+      "training": {
+        "balance": 34.80015563964844,
+        "global_load": 0.0,
+        "listwise": 5.561175346374512,
+        "loss": 5.842516899108887,
+        "rank": 0.4917106032371521,
+        "score": 0.633655846118927,
+        "student_mean": 0.8107845783233643,
+        "teacher_mean": 0.3373993933200836
+      }
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 288.9765625,
+          "decoded_entries_mean": 1410.90625,
+          "decoded_payload_bytes_mean": 101585.25,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.5607638955116272,
+          "p99_unique_document_df_ratio": 0.15282118320465088
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.94765625,
+          "overlap_at_100": 0.597421875,
+          "overlap_at_256": 0.423187255859375
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6482606020719907,
+          "positive_recall_at_100": 0.9765625,
+          "positive_top1": 0.4765625
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.66640625,
+          "overlap_at_100": 0.384453125,
+          "overlap_at_256": 0.35357666015625
+        },
+        "score_pearson": 0.5932403719093515
+      },
+      "global_load": null,
+      "step": 25,
+      "training": {
+        "balance": 37.28107452392578,
+        "global_load": 0.0,
+        "listwise": 3.1631827354431152,
+        "loss": 3.465754985809326,
+        "rank": 0.7206823825836182,
+        "score": 0.48960694670677185,
+        "student_mean": 0.9769085049629211,
+        "teacher_mean": 0.33601683378219604
+      }
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 287.6875,
+          "decoded_entries_mean": 1402.9375,
+          "decoded_payload_bytes_mean": 101011.5,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.5668402910232544,
+          "p99_unique_document_df_ratio": 0.1501736044883728
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.94375,
+          "overlap_at_100": 0.596328125,
+          "overlap_at_256": 0.4232177734375
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6781609656609354,
+          "positive_recall_at_100": 0.9765625,
+          "positive_top1": 0.53125
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.66875,
+          "overlap_at_100": 0.388515625,
+          "overlap_at_256": 0.3560791015625
+        },
+        "score_pearson": 0.5921357796234978
+      },
+      "global_load": null,
+      "step": 50,
+      "training": {
+        "balance": 56.521419525146484,
+        "global_load": 0.0,
+        "listwise": 2.0405433177948,
+        "loss": 2.2647721767425537,
+        "rank": 0.5221723914146423,
+        "score": 0.37474364042282104,
+        "student_mean": 1.023363471031189,
+        "teacher_mean": 0.33605265617370605
+      }
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4096,
+          "candidates_mean": 281.8359375,
+          "decoded_entries_mean": 1402.0859375,
+          "decoded_payload_bytes_mean": 100950.1875,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.5434027910232544,
+          "p99_unique_document_df_ratio": 0.14500868320465088
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.9484375,
+          "overlap_at_100": 0.595859375,
+          "overlap_at_256": 0.4210205078125
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6605859368785401,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.515625
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.67421875,
+          "overlap_at_100": 0.395078125,
+          "overlap_at_256": 0.362091064453125
+        },
+        "score_pearson": 0.593312139608756
+      },
+      "global_load": null,
+      "step": 100,
+      "training": {
+        "balance": 32.09800720214844,
+        "global_load": 0.0,
+        "listwise": 0.34828999638557434,
+        "loss": 0.5642295479774475,
+        "rank": 0.49845919013023376,
+        "score": 0.36529889702796936,
+        "student_mean": 1.0564851760864258,
+        "teacher_mean": 0.34787726402282715
+      }
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 282.390625,
+          "decoded_entries_mean": 1384.0390625,
+          "decoded_payload_bytes_mean": 99650.8125,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.4730902910232544,
+          "p99_unique_document_df_ratio": 0.14600694179534912
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.9484375,
+          "overlap_at_100": 0.59515625,
+          "overlap_at_256": 0.421539306640625
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6652461547926993,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.53125
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.66640625,
+          "overlap_at_100": 0.40515625,
+          "overlap_at_256": 0.36529541015625
+        },
+        "score_pearson": 0.597387965189749
+      },
+      "global_load": null,
+      "step": 200,
+      "training": {
+        "balance": 33.65311813354492,
+        "global_load": 0.0,
+        "listwise": 0.515974760055542,
+        "loss": 0.7732518911361694,
+        "rank": 0.6501829624176025,
+        "score": 0.3789254426956177,
+        "student_mean": 1.1562399864196777,
+        "teacher_mean": 0.32743147015571594
+      }
+    },
+    {
+      "evaluation": {
+        "cost": {
+          "active_keys": 4095,
+          "candidates_mean": 290.390625,
+          "decoded_entries_mean": 1388.609375,
+          "decoded_payload_bytes_mean": 99979.875,
+          "index_bytes_per_document": 22070.3125,
+          "index_entries": 353125,
+          "max_unique_document_df_ratio": 0.4513888955116272,
+          "p99_unique_document_df_ratio": 0.15373262763023376
+        },
+        "dense_candidate_upper": {
+          "overlap_at_10": 0.95390625,
+          "overlap_at_100": 0.596484375,
+          "overlap_at_256": 0.426513671875
+        },
+        "dense_positive": {
+          "positive_mrr_at_100": 0.8102399553571429,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.7109375
+        },
+        "direct_positive": {
+          "positive_mrr_at_100": 0.6767510488276185,
+          "positive_recall_at_100": 1.0,
+          "positive_top1": 0.5390625
+        },
+        "direct_vs_dense": {
+          "overlap_at_10": 0.67578125,
+          "overlap_at_100": 0.3996875,
+          "overlap_at_256": 0.365234375
+        },
+        "score_pearson": 0.5967699013257616
+      },
+      "global_load": null,
+      "step": 400,
+      "training": {
+        "balance": 42.99170684814453,
+        "global_load": 0.0,
+        "listwise": 1.5120506286621094,
+        "loss": 1.7935497760772705,
+        "rank": 0.7557927370071411,
+        "score": 0.3702038526535034,
+        "student_mean": 0.776253342628479,
+        "teacher_mean": 0.3358902037143707
+      }
+    }
+  ],
+  "gate": {
+    "candidate_upper": false,
+    "direct_gain": false,
+    "non_initial": true
+  },
+  "inputs": {
+    "model": {
+      "mtime_ns": 1782139234323069208,
+      "path": "/home/huoju/leask/hf_cache/hub/models--perplexity-ai--pplx-embed-v1-0.6B/blobs/2c8d2f64f8268ccd5383b7f9bea8e660349aa6a151bd68a5a47f4c129f2a4974",
+      "size": 2384233112
+    },
+    "train_data": {
+      "mtime_ns": 1783666653227972164,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/train.jsonl",
+      "size": 35453734
+    },
+    "validation_data": {
+      "mtime_ns": 1783666653250452338,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/validation.jsonl",
+      "size": 3554404
+    }
+  },
+  "pooling_parity": {
+    "train": {
+      "document_cosine": 1.0,
+      "document_coverage_mean": 0.7796358466148376,
+      "document_rows": 4607,
+      "query_cosine": 1.0,
+      "query_coverage_mean": 0.9990267157554626,
+      "query_rows": 512
+    },
+    "validation": {
+      "document_cosine": 1.0,
+      "document_coverage_mean": 0.7756696343421936,
+      "document_rows": 1152,
+      "query_cosine": 1.0,
+      "query_coverage_mean": 0.9975141882896423,
+      "query_rows": 128
+    }
+  },
+  "schema": "m1820_pplx_joint_token_router_v1",
+  "selected_step": 200
+}

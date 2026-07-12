@@ -1,0 +1,123 @@
+{
+  "counts": {
+    "documents": 2250,
+    "queries": 250
+  },
+  "decision": "authorize_token_alignment_router_canary",
+  "elapsed_seconds": 2.1864436839241534,
+  "gate": {
+    "aligned_cosine": true,
+    "median_rank": true,
+    "oracle_cost": true,
+    "oracle_positive_mrr": true,
+    "target_recall_at_64": true
+  },
+  "inputs": {
+    "dense_cache": {
+      "mtime_ns": 1783755547197484808,
+      "path": "/home/huoju/leask/runs/ii42-m1610-retrieval-source-v1/cache/bge-msmarco1k-v1/validation.npz",
+      "size": 8385532
+    },
+    "router_checkpoint": {
+      "mtime_ns": 1783756070962121114,
+      "path": "/home/huoju/leask/runs/ii42-m1610-retrieval-source-v1/runs/m1610b-s2-capacity8192-seed1611/checkpoint-initial.pt",
+      "size": 50367748
+    },
+    "token_cache": {
+      "mtime_ns": 1783755945090804348,
+      "path": "/home/huoju/leask/runs/ii42-m1610-retrieval-source-v1/cache/bge-token-msmarco1k-v1/validation.npz",
+      "size": 117117580
+    },
+    "validation_data": {
+      "mtime_ns": 1783666653250452338,
+      "path": "/home/huoju/leask/runs/ii42-m1518-df-flops-paired-smoke-v1/data/en-msmarco/validation.jsonl",
+      "size": 3554404
+    }
+  },
+  "maxsim_positive": {
+    "positive_mrr_at_100": 0.8153142857142857,
+    "positive_recall_at_100": 1.0,
+    "positive_top1": 0.708
+  },
+  "schema": "m1802_token_witness_observability_v1",
+  "surfaces": {
+    "maxsim_top1": {
+      "observability": {
+        "aligned_cosine_mean": 0.8343930381751243,
+        "aligned_cosine_p10": 0.7565242052078247,
+        "query_target_coverage_at_64": 0.987347619047619,
+        "target_margin_mean": 0.0332553573986939,
+        "target_mrr": 0.6455857117094245,
+        "target_rank_median": 1.0,
+        "target_rank_p90": 12.799999999999955,
+        "target_recall_at_1": 0.5268753691671589,
+        "target_recall_at_16": 0.9297105729474306,
+        "target_recall_at_256": 0.9970466627288836,
+        "target_recall_at_4": 0.7631423508564678,
+        "target_recall_at_64": 0.9875959834613113,
+        "token_count": 1693.0,
+        "unique_target_keys_mean": 4.552
+      },
+      "oracle": {
+        "budget_fill": 0.11706733333333333,
+        "candidates_mean": 43.752,
+        "document_equivalent_reads": 0.9365386666666666,
+        "positive_mrr_at_100": 0.7907402457564223,
+        "positive_recall_at_100": 0.984,
+        "positive_top1": 0.708
+      }
+    },
+    "pooled_dense_top1": {
+      "observability": {
+        "aligned_cosine_mean": 0.8332596362798931,
+        "aligned_cosine_p10": 0.7559442281723022,
+        "query_target_coverage_at_64": 0.9872904761904762,
+        "target_margin_mean": 0.027150441399003654,
+        "target_mrr": 0.6407809703363431,
+        "target_rank_median": 1.0,
+        "target_rank_p90": 13.0,
+        "target_recall_at_1": 0.522740696987596,
+        "target_recall_at_16": 0.9238038984051978,
+        "target_recall_at_256": 0.9982279976373302,
+        "target_recall_at_4": 0.7554636739515652,
+        "target_recall_at_64": 0.9881866509155346,
+        "token_count": 1693.0,
+        "unique_target_keys_mean": 4.568
+      },
+      "oracle": {
+        "budget_fill": 0.11594066666666665,
+        "candidates_mean": 44.356,
+        "document_equivalent_reads": 0.9275253333333332,
+        "positive_mrr_at_100": 0.7952964423376189,
+        "positive_recall_at_100": 0.988,
+        "positive_top1": 0.704
+      }
+    },
+    "weak_pair_positive": {
+      "observability": {
+        "aligned_cosine_mean": 0.8247287336778725,
+        "aligned_cosine_p10": 0.7440051794052124,
+        "query_target_coverage_at_64": 0.9875238095238095,
+        "target_margin_mean": 0.012053282952350903,
+        "target_mrr": 0.6219235390105117,
+        "target_rank_median": 2.0,
+        "target_rank_p90": 13.0,
+        "target_recall_at_1": 0.49379799173065564,
+        "target_recall_at_16": 0.9273479031305375,
+        "target_recall_at_256": 0.9982279976373302,
+        "target_recall_at_4": 0.7536916715888955,
+        "target_recall_at_64": 0.9875959834613113,
+        "token_count": 1693.0,
+        "unique_target_keys_mean": 4.544
+      },
+      "oracle": {
+        "budget_fill": 0.11599155555555556,
+        "candidates_mean": 43.764,
+        "document_equivalent_reads": 0.9279324444444444,
+        "positive_mrr_at_100": 0.8851476190476191,
+        "positive_recall_at_100": 1.0,
+        "positive_top1": 0.812
+      }
+    }
+  }
+}
