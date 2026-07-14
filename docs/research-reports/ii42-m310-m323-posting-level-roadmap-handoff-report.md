@@ -19,11 +19,11 @@ posting-level scoring has clear signal.
 
 Primary local reports:
 
-- `ii42-m310-dense-gap-full15-current.md`
-- `ii42-m310-surface-taxonomy-and-policy-report.md`
-- `ii42-m310-latent-terms-bm25-canary-report.md`
-- `ii42-m320-dense-assisted-posting-native-plan.md`
-- `ii42-m320-dense-assisted-posting-native-report.md`
+- `docs/research-reports/m0300-m0399/ii42-m310-dense-gap-full15-current.md`
+- `docs/research-reports/m0300-m0399/ii42-m310-surface-taxonomy-and-policy-report.md`
+- `docs/research-reports/m0300-m0399/ii42-m310-latent-terms-bm25-canary-report.md`
+- `docs/research-reports/m0300-m0399/ii42-m320-dense-assisted-posting-native-plan.md`
+- `docs/research-reports/m0300-m0399/ii42-m320-dense-assisted-posting-native-report.md`
 
 Primary scripts:
 

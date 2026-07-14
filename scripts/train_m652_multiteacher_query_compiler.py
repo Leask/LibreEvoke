@@ -453,7 +453,7 @@ def render_reports(
         '',
         _conclusion(payload),
     ]
-    (report_root / 'ii42-m652-p1p16-multiteacher-query-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m652-p1p16-multiteacher-query-report.md').write_text(
         '\n'.join(report) + '\n',
         encoding='utf-8',
     )

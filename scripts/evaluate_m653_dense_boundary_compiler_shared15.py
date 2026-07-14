@@ -602,7 +602,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     write_json(json_path, payload)
     render_report(md_path, payload=payload)
     render_report(
-        args.report_root / 'ii42-m653-dense-preserving-shared15-replay-report.md',
+        args.report_root / 'docs/research-reports/m0600-m0699/ii42-m653-dense-preserving-shared15-replay-report.md',
         payload=payload,
     )
     return payload

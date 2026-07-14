@@ -387,7 +387,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
     rows_path = output_dir / f'{args.run_name}_positive_rows.jsonl'
     json_path = output_dir / f'{args.run_name}.json'
-    report_path = args.report_root / 'ii42-m666-per-positive-rank-audit-report.md'
+    report_path = args.report_root / 'docs/research-reports/m0600-m0699/ii42-m666-per-positive-rank-audit-report.md'
     with rows_path.open('w', encoding='utf-8') as handle:
         for row in rows:
             handle.write(json.dumps(row, sort_keys=True) + '\n')

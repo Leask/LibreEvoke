@@ -31,7 +31,7 @@ DEFAULT_INPUT_ROWS = Path(
     'runs/m734a_teacher_interface_audit_v1/m734a_rows.jsonl',
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m734b_safe_delta_separability_v1')
-DEFAULT_ROOT_REPORT = Path('ii42-m734b-safe-delta-separability-report.md')
+DEFAULT_ROOT_REPORT = Path('docs/research-reports/m0700-m0799/ii42-m734b-safe-delta-separability-report.md')
 DEFAULT_ROOT_JSON = Path('ii42-m734b-safe-delta-separability.json')
 MIN_HOLDOUT_AUC = 0.75
 MIN_HOLDOUT_POSITIVES = 3

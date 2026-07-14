@@ -30,7 +30,7 @@ DEFAULT_INPUT_ROWS = Path(
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m737_damage_witness_selector_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m737-damage-witness-selector.json')
-DEFAULT_ROOT_MD = Path('ii42-m737-damage-witness-selector-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m737-damage-witness-selector-report.md')
 DEFAULT_ROOT_ROWS = Path('ii42-m737-selected-bundle-rows.jsonl')
 
 FEATURE_PREFIXES = (

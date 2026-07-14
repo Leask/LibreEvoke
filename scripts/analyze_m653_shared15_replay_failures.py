@@ -16,7 +16,7 @@ DEFAULT_REPLAY_ROOT = Path(
     'runs/m653_dense_boundary_compiler_shared15_replay_v1/'
     'm653_dense_boundary_compiler_id432_shared15_replay',
 )
-DEFAULT_REPORT = Path('ii42-m653-shared15-replay-failure-analysis.md')
+DEFAULT_REPORT = Path('docs/research-reports/m0600-m0699/ii42-m653-shared15-replay-failure-analysis.md')
 
 
 METRICS = (

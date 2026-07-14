@@ -420,7 +420,7 @@ def main() -> int:
     )
     render_report(md_path, data=data)
     render_report(
-        Path('ii42-m729-direct-boundary-transfer-audit-report.md'),
+        Path('docs/research-reports/m0700-m0799/ii42-m729-direct-boundary-transfer-audit-report.md'),
         data=data,
     )
     print(f'wrote {json_path}')

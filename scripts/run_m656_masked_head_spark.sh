@@ -58,7 +58,7 @@ export PAIRWISE_MARGIN="${PAIRWISE_MARGIN:-0.01}"
 export PROTECTED_MARGIN="${PROTECTED_MARGIN:-0.0}"
 export HARD_NEGATIVES="${HARD_NEGATIVES:-64}"
 export PROJECT_BATCH_SIZE="${PROJECT_BATCH_SIZE:-256}"
-export REPORT_NAME="${REPORT_NAME:-ii42-m656-masked-head-report.md}"
+export REPORT_NAME="${REPORT_NAME:-docs/research-reports/m0600-m0699/ii42-m656-masked-head-report.md}"
 export STAGE_LABEL="${STAGE_LABEL:-M656 / Retrieval-Constrained Masked Head}"
 
 mkdir -p "$RUN_DIR"

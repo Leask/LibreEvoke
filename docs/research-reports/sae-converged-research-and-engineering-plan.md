@@ -6,7 +6,7 @@ Last updated: 2026-05-17
 Current canonical status report:
 
 ```text
-sae-current-status-and-engineering-readiness-report.md
+docs/research-reports/milestones/sae-current-status-and-engineering-readiness-report.md
 sae-milestone26-softsae-adaptive-sparsity-report.md
 sae-m21-runtime-evidence-atom-mainline-report.md
 sae-m20-real-corpus-pilot-report.md

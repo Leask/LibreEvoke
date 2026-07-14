@@ -31,7 +31,7 @@ import train_m733c_atom_head_risk_selection_canary as m733c
 
 DEFAULT_OUTPUT_ROOT = Path('runs/m735a_causal_atom_replay_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m735a-causal-atom-replay.json')
-DEFAULT_ROOT_MD = Path('ii42-m735a-causal-atom-replay-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m735a-causal-atom-replay-report.md')
 DEFAULT_ROOT_ROWS = Path('ii42-m735a-causal-atom-replay-rows.jsonl')
 DEFAULT_DELTA_SCALES = '0.005'
 DEFAULT_LIMIT_QUERIES = 20

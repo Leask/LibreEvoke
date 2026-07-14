@@ -121,4 +121,4 @@ done
     --candidate-root "${RESULT_ROOT}" \
     --datasets "${DATASETS_CSV}" \
     --output-json ii42-m1918-opensearch-checkpoint-native.json \
-    --output-md ii42-m1918-opensearch-checkpoint-native-report.md
+    --output-md docs/research-reports/m1900-m1999/ii42-m1918-opensearch-checkpoint-native-report.md

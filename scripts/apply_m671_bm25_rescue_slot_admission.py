@@ -50,7 +50,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--output-md',
         type=Path,
-        default=Path('ii42-m671-bm25-rescue-fixed-replay-report.md'),
+        default=Path('docs/research-reports/m0600-m0699/ii42-m671-bm25-rescue-fixed-replay-report.md'),
     )
     return parser.parse_args()
 

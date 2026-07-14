@@ -11,7 +11,7 @@ export SEED="${SEED:-6571}"
 export SUPPORT_RANK_WEIGHT="${SUPPORT_RANK_WEIGHT:-5.0}"
 export SUPPORT_RANK_MARGIN="${SUPPORT_RANK_MARGIN:-0.01}"
 export SUPPORT_RANK_NEGATIVES="${SUPPORT_RANK_NEGATIVES:-128}"
-export REPORT_NAME="${REPORT_NAME:-ii42-m657-support-rank-barrier-report.md}"
+export REPORT_NAME="${REPORT_NAME:-docs/research-reports/m0600-m0699/ii42-m657-support-rank-barrier-report.md}"
 export STAGE_LABEL="${STAGE_LABEL:-M657 / Support-Rank Barrier}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

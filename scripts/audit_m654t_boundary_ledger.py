@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-json', type=Path)
     parser.add_argument('--output-md', type=Path)
     parser.add_argument('--root-report', type=Path,
-                        default=Path('ii42-m654t-boundary-ledger-report.md'))
+                        default=Path('docs/research-reports/m0600-m0699/ii42-m654t-boundary-ledger-report.md'))
     parser.add_argument('--candidate-source', default='m654s_ridge_teacher')
     parser.add_argument('--baseline-source', default='p1_native')
     parser.add_argument('--report-title', default='M654T Boundary Ledger')

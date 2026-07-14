@@ -31,7 +31,7 @@ DEFAULT_QUERY_ROWS = Path(
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m742_scale_coordinate_selector_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m742-scale-coordinate-selector.json')
-DEFAULT_ROOT_MD = Path('ii42-m742-scale-coordinate-selector-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m742-scale-coordinate-selector-report.md')
 
 METRICS = (
     'candidate_upper_bound',

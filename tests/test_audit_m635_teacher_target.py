@@ -105,5 +105,5 @@ def test_run_writes_teacher_target_audit(tmp_path) -> None:
     )
     assert (tmp_path / 'out/m635_teacher_target_audit.json').exists()
     assert (
-        tmp_path / 'ii42-m635-p1p9-teacher-target-audit-report.md'
+        tmp_path / 'docs/research-reports/m0600-m0699/ii42-m635-p1p9-teacher-target-audit-report.md'
     ).exists()

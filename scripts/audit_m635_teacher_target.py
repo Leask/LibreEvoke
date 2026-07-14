@@ -394,7 +394,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     args.output_root.mkdir(parents=True, exist_ok=True)
     json_path = args.output_root / 'm635_teacher_target_audit.json'
     report_path = (
-        args.report_root / 'ii42-m635-p1p9-teacher-target-audit-report.md'
+        args.report_root / 'docs/research-reports/m0600-m0699/ii42-m635-p1p9-teacher-target-audit-report.md'
     )
     write_json(json_path, payload)
     render_markdown(report_path, payload)

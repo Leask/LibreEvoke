@@ -119,4 +119,4 @@ def test_run_writes_m634_outputs(tmp_path) -> None:
     assert payload['decision']['status'] == 'smoke_gate_passed'
     assert (tmp_path / 'out/m634_artifact_audit.json').exists()
     assert (tmp_path / 'out/m634_compiler_basis_repair_config.json').exists()
-    assert (tmp_path / 'ii42-m634-p1p8-artifact-audit-report.md').exists()
+    assert (tmp_path / 'docs/research-reports/m0600-m0699/ii42-m634-p1p8-artifact-audit-report.md').exists()

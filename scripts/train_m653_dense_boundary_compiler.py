@@ -1161,7 +1161,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         title='M653-E Dense-Boundary Compiler Canary',
     )
     render_report(
-        args.report_root / 'ii42-m653-dense-preserving-compiler-report.md',
+        args.report_root / 'docs/research-reports/m0600-m0699/ii42-m653-dense-preserving-compiler-report.md',
         payload=payload,
         title='M653 Dense-Preserving Compiler Report',
     )

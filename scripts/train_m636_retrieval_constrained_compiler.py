@@ -1137,7 +1137,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         'Dense faithfulness remains a guard through support cosine, KL, active',
         'membership, and dense overlap metrics.',
     ]
-    (report_root / 'ii42-m636-p1p10-objective-design-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m636-p1p10-objective-design-report.md').write_text(
         '\n'.join(design) + '\n',
         encoding='utf-8',
     )
@@ -1161,7 +1161,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload['trace'], indent=2, sort_keys=True),
         '```',
     ]
-    (report_root / 'ii42-m636-p1p10-smoke-training-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m636-p1p10-smoke-training-report.md').write_text(
         '\n'.join(training) + '\n',
         encoding='utf-8',
     )
@@ -1190,7 +1190,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload['decision'], indent=2, sort_keys=True),
         '```',
     ])
-    (report_root / 'ii42-m636-p1p10-smoke-gate-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m636-p1p10-smoke-gate-report.md').write_text(
         '\n'.join(gate) + '\n',
         encoding='utf-8',
     )

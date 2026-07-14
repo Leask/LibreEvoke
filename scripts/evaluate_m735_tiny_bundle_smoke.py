@@ -25,7 +25,7 @@ DEFAULT_UTILITY_JSON = Path(
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m735d_tiny_bundle_native_smoke_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m735d-tiny-bundle-native-smoke.json')
-DEFAULT_ROOT_MD = Path('ii42-m735d-tiny-bundle-native-smoke-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m735d-tiny-bundle-native-smoke-report.md')
 
 
 def parse_args() -> argparse.Namespace:

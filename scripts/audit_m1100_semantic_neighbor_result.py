@@ -47,7 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--output-md',
         type=Path,
-        default=Path('ii42-m1100-semantic-neighbor-posting-result-report.md'),
+        default=Path('docs/research-reports/m1100-m1199/ii42-m1100-semantic-neighbor-posting-result-report.md'),
     )
     return parser.parse_args()
 

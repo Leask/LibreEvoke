@@ -32,9 +32,9 @@ DEFAULT_SELECTOR_JSON = Path(
     'runs/m734b_safe_delta_separability_v1/m734b_summary.json',
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m734c_constrained_delta_smoke_v1')
-DEFAULT_ROOT_REPORT = Path('ii42-m734c-constrained-delta-smoke-report.md')
+DEFAULT_ROOT_REPORT = Path('docs/research-reports/m0700-m0799/ii42-m734c-constrained-delta-smoke-report.md')
 DEFAULT_ROOT_JSON = Path('ii42-m734c-constrained-delta-smoke.json')
-DEFAULT_FINAL_REPORT = Path('ii42-m734-final-native-eval-report.md')
+DEFAULT_FINAL_REPORT = Path('docs/research-reports/m0700-m0799/ii42-m734-final-native-eval-report.md')
 DEFAULT_FINAL_JSON = Path('ii42-m734-final-native-eval.json')
 
 

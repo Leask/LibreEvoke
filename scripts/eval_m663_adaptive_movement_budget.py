@@ -74,7 +74,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-md',
                         default='m663_adaptive_movement_budget.md')
     parser.add_argument('--root-report',
-                        default='ii42-m663-adaptive-movement-budget-report.md')
+                        default='docs/research-reports/m0600-m0699/ii42-m663-adaptive-movement-budget-report.md')
     parser.add_argument('--device', default='cpu')
     return parser.parse_args()
 

@@ -17,7 +17,7 @@ from typing import Any
 
 
 DEFAULT_OUTPUT_JSON = Path('ii42-m793-route-evidence-and-next-stage.json')
-DEFAULT_OUTPUT_MD = Path('ii42-m793-route-evidence-and-next-stage-report.md')
+DEFAULT_OUTPUT_MD = Path('docs/research-reports/m0700-m0799/ii42-m793-route-evidence-and-next-stage-report.md')
 
 METRICS = (
     'map_at_100',

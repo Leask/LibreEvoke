@@ -32,7 +32,7 @@ import train_m733c_atom_head_risk_selection_canary as m733c
 
 
 DEFAULT_OUTPUT_ROOT = Path('runs/m734a_teacher_interface_audit_v1')
-DEFAULT_ROOT_REPORT = Path('ii42-m734a-teacher-interface-audit-report.md')
+DEFAULT_ROOT_REPORT = Path('docs/research-reports/m0700-m0799/ii42-m734a-teacher-interface-audit-report.md')
 DEFAULT_ROOT_JSON = Path('ii42-m734a-teacher-interface-audit.json')
 DEFAULT_ROOT_ROWS = Path('ii42-m734a-teacher-interface-rows.jsonl')
 POLICIES = ('source_atoms', 'head_risk_atoms')

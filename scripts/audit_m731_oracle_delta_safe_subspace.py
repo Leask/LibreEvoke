@@ -749,7 +749,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             handle.write(json.dumps(row, sort_keys=True) + '\n')
     render_report(report_path, payload=payload)
     render_report(
-        args.report_root / 'ii42-m731-oracle-delta-safe-subspace-report.md',
+        args.report_root / 'docs/research-reports/m0700-m0799/ii42-m731-oracle-delta-safe-subspace-report.md',
         payload=payload,
     )
     return payload

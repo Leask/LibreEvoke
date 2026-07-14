@@ -44,7 +44,7 @@ DEFAULT_SELECTOR_JSON = Path(
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m738_query_internal_atom_ranker_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m738-query-internal-atom-ranker.json')
-DEFAULT_ROOT_MD = Path('ii42-m738-query-internal-atom-ranker-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m738-query-internal-atom-ranker-report.md')
 DEFAULT_ROOT_ROWS = Path('ii42-m738-query-internal-atom-ranker-rows.jsonl')
 
 POLICIES = (

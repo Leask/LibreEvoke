@@ -67,7 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-json', type=Path)
     parser.add_argument('--output-md', type=Path)
     parser.add_argument('--root-report', type=Path,
-                        default=Path('ii42-m654x-doc-swap-audit-report.md'))
+                        default=Path('docs/research-reports/m0600-m0699/ii42-m654x-doc-swap-audit-report.md'))
     parser.add_argument('--detail-limit', type=int, default=8)
     parser.add_argument('--split', default='test')
     return parser.parse_args()

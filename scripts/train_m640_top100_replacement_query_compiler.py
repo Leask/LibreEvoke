@@ -288,7 +288,7 @@ def render_reports(
         json.dumps(payload['decision'], indent=2, sort_keys=True),
         '```',
     ]
-    (report_root / 'ii42-m640-p1p14-top100-replacement-query-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m640-p1p14-top100-replacement-query-report.md').write_text(
         '\n'.join(report) + '\n',
         encoding='utf-8',
     )

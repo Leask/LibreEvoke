@@ -30,7 +30,7 @@ DEFAULT_M80_DIR = (
 )
 DEFAULT_M360_JSON = Path('/tmp/ii42-m360-dense-faithfulness-audit.json')
 DEFAULT_OUTPUT_JSON = Path('/tmp/ii42-m361-literature-signal-audit.json')
-DEFAULT_OUTPUT_MD = REPO_ROOT / 'ii42-m361-literature-signal-audit-report.md'
+DEFAULT_OUTPUT_MD = REPO_ROOT / 'docs/research-reports/m0300-m0399/ii42-m361-literature-signal-audit-report.md'
 
 
 PAPER_SIGNALS = [
@@ -687,7 +687,7 @@ def write_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         '## M361A Atom-vs-Dense Current Checkpoint Summary',
         '',
-        'Report: `ii42-m361-atom-dense-overlap-report.md`',
+        'Report: `docs/research-reports/m0300-m0399/ii42-m361-atom-dense-overlap-report.md`',
         '',
         '| Dataset | Score | Overlap@10 | Overlap@20 | Overlap@100 | '
         'NDCG@10 vs dense100 | MRR vs dense100 |',
@@ -707,7 +707,7 @@ def write_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         '## M361 Dense-kNN Canary Summary',
         '',
-        'Report: `ii42-m361-dense-knn-canary-report.md`',
+        'Report: `docs/research-reports/m0300-m0399/ii42-m361-dense-knn-canary-report.md`',
         '',
         '| Variant | Top10 overlap | Top20 overlap | Sparse NDCG@10 | '
         'Dense NDCG@10 | NDCG tax | MRR tax | Recall tax |',
@@ -739,7 +739,7 @@ def write_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         '## M362 Loss Redesign Follow-Up',
         '',
-        'Report: `ii42-m362-dense-loss-redesign-report.md`',
+        'Report: `docs/research-reports/m0300-m0399/ii42-m362-dense-loss-redesign-report.md`',
         '',
         'M362 changes the interpretation: reconstruction loss is not '
         'inherently the wrong foundation. On dense embeddings, hard-TopK '

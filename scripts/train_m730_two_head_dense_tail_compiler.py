@@ -855,7 +855,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     report_path = output_root / f'{args.run_name}.md'
     render_report(report_path, payload=payload)
     render_report(
-        args.report_root / 'ii42-m730-two-head-dense-tail-report.md',
+        args.report_root / 'docs/research-reports/m0700-m0799/ii42-m730-two-head-dense-tail-report.md',
         payload=payload,
     )
     return payload

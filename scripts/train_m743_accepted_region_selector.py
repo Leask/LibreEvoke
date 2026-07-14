@@ -32,7 +32,7 @@ DEFAULT_QUERY_ROWS = Path(
 )
 DEFAULT_OUTPUT_ROOT = Path('runs/m743_accepted_region_selector_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m743-accepted-region-selector.json')
-DEFAULT_ROOT_MD = Path('ii42-m743-accepted-region-selector-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m743-accepted-region-selector-report.md')
 
 METRICS = (
     'candidate_upper_bound',

@@ -973,7 +973,7 @@ def main() -> None:
         output_root / 'm653_dense_equivalence_query_rows.jsonl'
     )
     output_md = args.output_md or Path(
-        'ii42-m653-dense-equivalence-audit-report.md',
+        'docs/research-reports/m0600-m0699/ii42-m653-dense-equivalence-audit-report.md',
     )
 
     payload = analyze(args, top_ks)

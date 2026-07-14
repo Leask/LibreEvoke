@@ -401,7 +401,7 @@ def main() -> int:
     )
     render_report(md_path, payload=payload)
     render_report(
-        Path('ii42-m728-training-depth-vs-gate-audit-report.md'),
+        Path('docs/research-reports/m0700-m0799/ii42-m728-training-depth-vs-gate-audit-report.md'),
         payload=payload,
     )
     print(f'wrote {json_path}')

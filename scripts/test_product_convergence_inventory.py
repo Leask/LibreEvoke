@@ -11,8 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 ACTIVE_DOCS = [
     'README.md',
-    'ii42-sae-productization-plan.md',
-    'ii42-mutable-hybrid-index-plan.md',
+    'docs/research-reports/designs/ii42-sae-productization-plan.md',
+    'docs/research-reports/designs/ii42-mutable-hybrid-index-plan.md',
     'docs/api-reference.md',
     'docs/connection-memory.md',
     'docs/functions.md',
@@ -108,13 +108,13 @@ def active_paths() -> list[Path]:
 
 def allowed_retired_milestone(path: str, line: str) -> bool:
     return (
-        path == 'ii42-mutable-hybrid-index-plan.md'
+        path == 'docs/research-reports/designs/ii42-mutable-hybrid-index-plan.md'
         and 'ii42-mutable-hybrid-index-a200-a211-research-archive.md' in line
     )
 
 
 def allowed_native_semantic(path: str, line: str) -> bool:
-    if path == 'ii42-mutable-hybrid-index-plan.md':
+    if path == 'docs/research-reports/designs/ii42-mutable-hybrid-index-plan.md':
         return (
             'no native semantic lifecycle' in line
             or 'native-semantic' in line

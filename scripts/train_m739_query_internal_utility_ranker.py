@@ -39,7 +39,10 @@ import train_m738_query_internal_atom_ranker as m738
 DEFAULT_INPUT_ROWS = Path('runs/m738b_shared8_atom_replay_v1/m735a_rows.jsonl')
 DEFAULT_OUTPUT_ROOT = Path('runs/m739_query_internal_utility_ranker_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m739-query-internal-utility-ranker.json')
-DEFAULT_ROOT_MD = Path('ii42-m739-query-internal-utility-ranker-report.md')
+DEFAULT_ROOT_MD = Path(
+    'docs/research-reports/m0700-m0799/'
+    'ii42-m739-query-internal-utility-ranker-report.md'
+)
 DEFAULT_ROOT_ROWS = Path('ii42-m739-query-internal-utility-ranker-rows.jsonl')
 
 POLICIES = (

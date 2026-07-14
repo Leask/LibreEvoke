@@ -173,7 +173,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--candidate-source-name',
                         default='m654r_ridge_teacher')
     parser.add_argument('--report-name',
-                        default='ii42-m654r-ridge-teacher-compiler-report.md')
+                        default='docs/research-reports/m0600-m0699/ii42-m654r-ridge-teacher-compiler-report.md')
     parser.add_argument('--report-title',
                         default='M654R Ridge-Teacher Query Compiler')
     parser.add_argument('--schema-name',

@@ -235,7 +235,7 @@ Allowed now:
   retrieval-aware atom allocation, active-budget-aware support learning, and a
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
-- M130: use `sae-m130-bm25-sae-super-recall-plan.md` as the single canonical
+- M130: use `docs/research-reports/m0100-m0199/sae-m130-bm25-sae-super-recall-plan.md` as the single canonical
   `bm25sae` training plan. Same-surface PPLX baselines and miss taxonomy are
   complete enough to promote PPLX as the main teacher/control. The next active
   line is no longer the bridge `m130-pplx-diffsae-*` candidate-surface route:
@@ -1875,7 +1875,7 @@ Remaining root markdown files:
 | File | Why it remains at root |
 | --- | --- |
 | `README.md` | project entrypoint, not a research planning/report artifact |
-| `sae-current-status-and-engineering-readiness-report.md` | active status entrypoint and current decision summary |
+| `docs/research-reports/milestones/sae-current-status-and-engineering-readiness-report.md` | active status entrypoint and current decision summary |
 | `sae-m27-exploration-closure-report.md` | latest closure report for current review |
 | `sae-m28-post-m27-next-phase-plan.md` | retained M28 plan input |
 | `sae-m28-post-m27-results-report.md` | retained M28 implementation result and blocker decision |

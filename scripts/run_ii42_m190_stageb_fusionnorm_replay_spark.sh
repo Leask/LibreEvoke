@@ -44,7 +44,7 @@ fi
 
 rsync -az scripts/ "$REMOTE_HOST:$REMOTE_REPO/scripts/"
 rsync -az \
-    ii42-m190-canonical-m150-replay-plan.md \
+    docs/research-reports/m0100-m0199/ii42-m190-canonical-m150-replay-plan.md \
     "$REMOTE_HOST:$REMOTE_REPO/ii42-m190-canonical-m150-replay-plan.md"
 
 ssh "$REMOTE_HOST" \

@@ -46,7 +46,7 @@ DEFAULT_ROOT_JSON = Path(
     'ii42-m736a-positive-enriched-bundle-replay.json',
 )
 DEFAULT_ROOT_MD = Path(
-    'ii42-m736a-positive-enriched-bundle-replay-report.md',
+    'docs/research-reports/m0700-m0799/ii42-m736a-positive-enriched-bundle-replay-report.md',
 )
 DEFAULT_ROOT_ROWS = Path(
     'ii42-m736a-positive-enriched-bundle-replay-rows.jsonl',

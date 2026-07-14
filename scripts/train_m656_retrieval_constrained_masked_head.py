@@ -131,7 +131,7 @@ def parse_args() -> argparse.Namespace:
                         default=0.001)
     parser.add_argument('--seed', type=int, default=6561)
     parser.add_argument('--run-name', default=DEFAULT_RUN_NAME)
-    parser.add_argument('--report-name', default='ii42-m656-masked-head-report.md')
+    parser.add_argument('--report-name', default='docs/research-reports/m0600-m0699/ii42-m656-masked-head-report.md')
     parser.add_argument('--stage-label',
                         default='M656 / Retrieval-Constrained Masked Head')
     return parser.parse_args()
@@ -935,7 +935,7 @@ def render_reports(
     ]
     report_name = str(payload['config'].get(
         'report_name',
-        'ii42-m656-masked-head-report.md',
+        'docs/research-reports/m0600-m0699/ii42-m656-masked-head-report.md',
     ))
     (report_root / report_name).write_text(
         '\n'.join(report) + '\n',

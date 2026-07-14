@@ -5,7 +5,7 @@ Date: 2026-05-13
 Current status has been consolidated in:
 
 ```text
-sae-current-status-and-engineering-readiness-report.md
+docs/research-reports/milestones/sae-current-status-and-engineering-readiness-report.md
 ```
 
 Use that report as the current readiness snapshot. This file records the

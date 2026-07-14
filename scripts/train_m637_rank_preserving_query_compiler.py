@@ -650,7 +650,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         'This is a first-stage posting objective.  It uses no BM25, fixed',
         'alpha, learned gate, document id, query id, or post-hoc reranker.',
     ]
-    (report_root / 'ii42-m637-p1p11-objective-design-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m637-p1p11-objective-design-report.md').write_text(
         '\n'.join(design) + '\n',
         encoding='utf-8',
     )
@@ -674,7 +674,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload['trace'], indent=2, sort_keys=True),
         '```',
     ]
-    (report_root / 'ii42-m637-p1p11-smoke-training-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m637-p1p11-smoke-training-report.md').write_text(
         '\n'.join(training) + '\n',
         encoding='utf-8',
     )
@@ -703,7 +703,7 @@ def write_repo_reports(report_root: Path, payload: dict[str, Any]) -> None:
         json.dumps(payload['decision'], indent=2, sort_keys=True),
         '```',
     ])
-    (report_root / 'ii42-m637-p1p11-smoke-gate-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m637-p1p11-smoke-gate-report.md').write_text(
         '\n'.join(gate) + '\n',
         encoding='utf-8',
     )

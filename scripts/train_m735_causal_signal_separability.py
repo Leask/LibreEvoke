@@ -24,7 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 DEFAULT_INPUT_ROWS = Path('runs/m735a_causal_atom_replay_v1/m735a_rows.jsonl')
 DEFAULT_OUTPUT_ROOT = Path('runs/m735b_causal_signal_separability_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m735b-causal-signal-separability.json')
-DEFAULT_ROOT_MD = Path('ii42-m735b-causal-signal-separability-report.md')
+DEFAULT_ROOT_MD = Path('docs/research-reports/m0700-m0799/ii42-m735b-causal-signal-separability-report.md')
 LABEL_NAMES = ('safe_atom', 'productive_atom', 'danger_atom')
 
 

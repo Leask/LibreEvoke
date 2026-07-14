@@ -530,7 +530,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / f'{args.run_name}.json'
     report_path = args.report_root / (
-        'ii42-m665-candidate-upper-bound-shape-audit-report.md'
+        'docs/research-reports/m0600-m0699/ii42-m665-candidate-upper-bound-shape-audit-report.md'
     )
     payload = {
         'artifacts': {

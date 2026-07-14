@@ -750,7 +750,7 @@ def render_reports(
         '',
         conclusion(payload),
     ]
-    (report_root / 'ii42-m654-coordinate-feasibility-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m654-coordinate-feasibility-report.md').write_text(
         '\n'.join(report) + '\n',
         encoding='utf-8',
     )

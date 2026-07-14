@@ -529,7 +529,7 @@ def render_reports(report_root: Path, run_md_path: Path, payload: dict[str, Any]
         json.dumps(payload['decision'], indent=2, sort_keys=True),
         '```',
     ]
-    (report_root / 'ii42-m638-p1p12-boundary-positive-query-report.md').write_text(
+    (report_root / 'docs/research-reports/m0600-m0699/ii42-m638-p1p12-boundary-positive-query-report.md').write_text(
         '\n'.join(report) + '\n',
         encoding='utf-8',
     )

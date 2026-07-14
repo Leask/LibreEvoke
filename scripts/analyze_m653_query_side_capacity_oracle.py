@@ -365,7 +365,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     write_json(output_root / f'{args.run_name}.json', payload)
     render_report(output_root / f'{args.run_name}.md', payload=payload)
     render_report(
-        args.report_root / 'ii42-m653g-query-side-capacity-oracle-report.md',
+        args.report_root / 'docs/research-reports/m0600-m0699/ii42-m653g-query-side-capacity-oracle-report.md',
         payload=payload,
     )
     return payload

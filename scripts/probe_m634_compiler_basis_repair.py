@@ -897,10 +897,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         encoding='utf-8',
     )
     render_gap_delta_md(gap_md, gap_payload)
-    root_audit = args.report_root / 'ii42-m634-p1p8-artifact-audit-report.md'
-    root_smoke = (
-        args.report_root / 'ii42-m634-p1p8-compiler-basis-repair-smoke-report.md'
+    root_audit = args.report_root / (
+        'docs/research-reports/m0600-m0699/'
+        'ii42-m634-p1p8-artifact-audit-report.md'
     )
+    root_smoke = (
+        args.report_root
+        / 'docs/research-reports/m0600-m0699/'
+        'ii42-m634-p1p8-compiler-basis-repair-smoke-report.md'
+    )
+    root_audit.parent.mkdir(parents=True, exist_ok=True)
     render_artifact_audit_md(root_audit, audit_payload)
     render_smoke_md(root_smoke, payload)
     return {

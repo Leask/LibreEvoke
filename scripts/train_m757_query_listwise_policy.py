@@ -24,7 +24,10 @@ from sklearn.preprocessing import StandardScaler
 
 DEFAULT_OUTPUT_ROOT = Path('runs/m757_query_listwise_policy_v1')
 DEFAULT_ROOT_JSON = Path('ii42-m757-query-listwise-policy.json')
-DEFAULT_ROOT_MD = Path('ii42-m757-query-listwise-policy-report.md')
+DEFAULT_ROOT_MD = Path(
+    'docs/research-reports/m0700-m0799/'
+    'ii42-m757-query-listwise-policy-report.md'
+)
 
 METRICS = (
     'candidate_upper_bound',

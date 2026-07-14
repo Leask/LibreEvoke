@@ -538,7 +538,7 @@ def main() -> None:
         output_root / 'm653_dense_boundary_oracle_query_rows.jsonl'
     )
     output_md = args.output_md or Path(
-        'ii42-m653-dense-boundary-oracle-report.md',
+        'docs/research-reports/m0600-m0699/ii42-m653-dense-boundary-oracle-report.md',
     )
     payload, query_rows = analyze(args)
     payload['output_query_jsonl'] = str(output_query_jsonl)

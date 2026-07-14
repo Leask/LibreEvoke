@@ -443,7 +443,7 @@ def main() -> None:
         output_root / 'm653_dense_boundary_training_rows_summary.json'
     )
     output_md = args.output_md or Path(
-        'ii42-m653-dense-boundary-training-rows-report.md',
+        'docs/research-reports/m0600-m0699/ii42-m653-dense-boundary-training-rows-report.md',
     )
     rows = build_rows(args)
     payload = {

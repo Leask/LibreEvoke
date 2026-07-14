@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--output-md',
         type=Path,
-        default=Path('ii42-m825-route-scorecard-report.md'),
+        default=Path('docs/research-reports/m0800-m0899/ii42-m825-route-scorecard-report.md'),
     )
     return parser.parse_args()
 
@@ -196,28 +196,28 @@ def frontier_rows() -> dict[str, Any]:
             'mrr_at_20': 0.2992,
             'ndcg_at_10': 0.2251,
             'map_at_100': 0.1504,
-            'source': 'ii42-m1000-runtime-milestone-and-recall-mainline-status.md',
+            'source': 'docs/research-reports/m1000-m1099/ii42-m1000-runtime-milestone-and-recall-mainline-status.md',
         },
         'b12_checkpoint_bm25_sae': {
             'recall_at_100': 0.3344,
             'mrr_at_20': 0.3017,
             'ndcg_at_10': 0.2225,
             'map_at_100': 0.1526,
-            'source': 'ii42-m160-b12-named-scoring-profile-report.md',
+            'source': 'docs/research-reports/m0100-m0199/ii42-m160-b12-named-scoring-profile-report.md',
         },
         'b12_residual': {
             'recall_at_100': 0.3322,
             'mrr_at_20': 0.2945,
             'ndcg_at_10': 0.2278,
             'map_at_100': 0.1586,
-            'source': 'ii42-m160-b12-named-scoring-profile-report.md',
+            'source': 'docs/research-reports/m0100-m0199/ii42-m160-b12-named-scoring-profile-report.md',
         },
         'm150_a1_c6_historical_frontier': {
             'recall_at_100': 0.3841,
             'mrr_at_20': 0.4271,
             'ndcg_at_10': 0.3010,
             'map_at_100': 0.2008,
-            'source': 'ii42-m130-m170-recall-comparison-report.md',
+            'source': 'docs/research-reports/m0100-m0199/ii42-m130-m170-recall-comparison-report.md',
         },
     }
 
