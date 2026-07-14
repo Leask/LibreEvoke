@@ -1,0 +1,268 @@
+{
+  "best_setting": {
+    "dense_score_correlation": 0.7525521300847684,
+    "dense_top1_agreement": 0.6953125,
+    "document_cost": {
+      "max_df_ratio": 0.17288801571709234,
+      "mean_input_token_fraction": 0.051832637524557953,
+      "mean_nonzero": 256.0
+    },
+    "document_top_k": 256,
+    "label": {
+      "pairwise_accuracy": 0.8666945684523809,
+      "positive_mrr": 0.8056733630952381,
+      "positive_top1": 0.6953125
+    },
+    "parent_top1_agreement": 0.65625,
+    "query_cost": {
+      "max_df_ratio": 0.0859375,
+      "mean_input_token_fraction": 0.0621337890625,
+      "mean_nonzero": 64.0
+    },
+    "query_top_k": 64
+  },
+  "config": {
+    "batch_size": 4,
+    "candidate_count": 8,
+    "device": "cuda",
+    "document_max_length": 256,
+    "document_top_k": "64,128,256",
+    "model_path": "/home/huoju/leask/runs/ii42-m1918-parent-continuation-v1/models/pplx-embed-v1-0.6B",
+    "output_json": "/home/huoju/leask/runs/ii42-m1919-pplx-tied-vocab-v1/canary128-seed1919.json",
+    "query_max_length": 128,
+    "query_top_k": "16,32,64",
+    "row_limit": 128,
+    "teacher_data": "/home/huoju/leask/runs/ii42-m1918-parent-continuation-v1/teacher-observability-s1b-scaled/heldout.teacher.jsonl"
+  },
+  "data": {
+    "queries": 128,
+    "rows": 128,
+    "subsets": {
+      "fever": 43,
+      "hotpotqa": 43,
+      "nq": 42
+    },
+    "unique_documents": 1018
+  },
+  "decision": "reject_pplx_tied_vocabulary_posting_surface",
+  "gate": {
+    "authorize_pplx_lora_canary": false,
+    "posting_shape_pass": false,
+    "root_parity_pass": true
+  },
+  "root_parity": {
+    "cached_label": {
+      "pairwise_accuracy": 0.9535528273809524,
+      "positive_mrr": 0.94296875,
+      "positive_top1": 0.90625
+    },
+    "candidate_score_correlation": 0.998540114247518,
+    "candidate_top1_agreement": 0.984375,
+    "computed_label": {
+      "pairwise_accuracy": 0.9570684523809524,
+      "positive_mrr": 0.9481770833333334,
+      "positive_top1": 0.9140625
+    }
+  },
+  "schema": "m1919_pplx_tied_vocabulary_posting_v1",
+  "settings": [
+    {
+      "dense_score_correlation": 0.6553449330096232,
+      "dense_top1_agreement": 0.5859375,
+      "document_cost": {
+        "max_df_ratio": 0.13850687622789784,
+        "mean_input_token_fraction": 0.12484651277013753,
+        "mean_nonzero": 64.0
+      },
+      "document_top_k": 64,
+      "label": {
+        "pairwise_accuracy": 0.8168759300595237,
+        "positive_mrr": 0.7199962797619047,
+        "positive_top1": 0.5625
+      },
+      "parent_top1_agreement": 0.53125,
+      "query_cost": {
+        "max_df_ratio": 0.0390625,
+        "mean_input_token_fraction": 0.15673828125,
+        "mean_nonzero": 16.0
+      },
+      "query_top_k": 16
+    },
+    {
+      "dense_score_correlation": 0.6662292858898912,
+      "dense_top1_agreement": 0.5390625,
+      "document_cost": {
+        "max_df_ratio": 0.15717092337917485,
+        "mean_input_token_fraction": 0.08153241650294696,
+        "mean_nonzero": 128.0
+      },
+      "document_top_k": 128,
+      "label": {
+        "pairwise_accuracy": 0.8113281250000001,
+        "positive_mrr": 0.703125,
+        "positive_top1": 0.53125
+      },
+      "parent_top1_agreement": 0.5,
+      "query_cost": {
+        "max_df_ratio": 0.0390625,
+        "mean_input_token_fraction": 0.15673828125,
+        "mean_nonzero": 16.0
+      },
+      "query_top_k": 16
+    },
+    {
+      "dense_score_correlation": 0.6712454257720707,
+      "dense_top1_agreement": 0.5625,
+      "document_cost": {
+        "max_df_ratio": 0.17288801571709234,
+        "mean_input_token_fraction": 0.051832637524557953,
+        "mean_nonzero": 256.0
+      },
+      "document_top_k": 256,
+      "label": {
+        "pairwise_accuracy": 0.8102027529761905,
+        "positive_mrr": 0.7119233630952381,
+        "positive_top1": 0.546875
+      },
+      "parent_top1_agreement": 0.5234375,
+      "query_cost": {
+        "max_df_ratio": 0.0390625,
+        "mean_input_token_fraction": 0.15673828125,
+        "mean_nonzero": 16.0
+      },
+      "query_top_k": 16
+    },
+    {
+      "dense_score_correlation": 0.6984655389069796,
+      "dense_top1_agreement": 0.6328125,
+      "document_cost": {
+        "max_df_ratio": 0.13850687622789784,
+        "mean_input_token_fraction": 0.12484651277013753,
+        "mean_nonzero": 64.0
+      },
+      "document_top_k": 64,
+      "label": {
+        "pairwise_accuracy": 0.8440615699404762,
+        "positive_mrr": 0.7688244047619047,
+        "positive_top1": 0.6328125
+      },
+      "parent_top1_agreement": 0.578125,
+      "query_cost": {
+        "max_df_ratio": 0.0625,
+        "mean_input_token_fraction": 0.100830078125,
+        "mean_nonzero": 32.0
+      },
+      "query_top_k": 32
+    },
+    {
+      "dense_score_correlation": 0.7023861197940652,
+      "dense_top1_agreement": 0.59375,
+      "document_cost": {
+        "max_df_ratio": 0.15717092337917485,
+        "mean_input_token_fraction": 0.08153241650294696,
+        "mean_nonzero": 128.0
+      },
+      "document_top_k": 128,
+      "label": {
+        "pairwise_accuracy": 0.8376302083333333,
+        "positive_mrr": 0.759765625,
+        "positive_top1": 0.6171875
+      },
+      "parent_top1_agreement": 0.5703125,
+      "query_cost": {
+        "max_df_ratio": 0.0625,
+        "mean_input_token_fraction": 0.100830078125,
+        "mean_nonzero": 32.0
+      },
+      "query_top_k": 32
+    },
+    {
+      "dense_score_correlation": 0.7120613201096893,
+      "dense_top1_agreement": 0.5859375,
+      "document_cost": {
+        "max_df_ratio": 0.17288801571709234,
+        "mean_input_token_fraction": 0.051832637524557953,
+        "mean_nonzero": 256.0
+      },
+      "document_top_k": 256,
+      "label": {
+        "pairwise_accuracy": 0.8299851190476191,
+        "positive_mrr": 0.7409598214285713,
+        "positive_top1": 0.5859375
+      },
+      "parent_top1_agreement": 0.5703125,
+      "query_cost": {
+        "max_df_ratio": 0.0625,
+        "mean_input_token_fraction": 0.100830078125,
+        "mean_nonzero": 32.0
+      },
+      "query_top_k": 32
+    },
+    {
+      "dense_score_correlation": 0.7230616309649204,
+      "dense_top1_agreement": 0.640625,
+      "document_cost": {
+        "max_df_ratio": 0.13850687622789784,
+        "mean_input_token_fraction": 0.12484651277013753,
+        "mean_nonzero": 64.0
+      },
+      "document_top_k": 64,
+      "label": {
+        "pairwise_accuracy": 0.8656808035714285,
+        "positive_mrr": 0.7878255208333333,
+        "positive_top1": 0.6484375
+      },
+      "parent_top1_agreement": 0.609375,
+      "query_cost": {
+        "max_df_ratio": 0.0859375,
+        "mean_input_token_fraction": 0.0621337890625,
+        "mean_nonzero": 64.0
+      },
+      "query_top_k": 64
+    },
+    {
+      "dense_score_correlation": 0.7392638505295313,
+      "dense_top1_agreement": 0.671875,
+      "document_cost": {
+        "max_df_ratio": 0.15717092337917485,
+        "mean_input_token_fraction": 0.08153241650294696,
+        "mean_nonzero": 128.0
+      },
+      "document_top_k": 128,
+      "label": {
+        "pairwise_accuracy": 0.8650018601190477,
+        "positive_mrr": 0.8000744047619048,
+        "positive_top1": 0.6796875
+      },
+      "parent_top1_agreement": 0.6171875,
+      "query_cost": {
+        "max_df_ratio": 0.0859375,
+        "mean_input_token_fraction": 0.0621337890625,
+        "mean_nonzero": 64.0
+      },
+      "query_top_k": 64
+    },
+    {
+      "dense_score_correlation": 0.7525521300847684,
+      "dense_top1_agreement": 0.6953125,
+      "document_cost": {
+        "max_df_ratio": 0.17288801571709234,
+        "mean_input_token_fraction": 0.051832637524557953,
+        "mean_nonzero": 256.0
+      },
+      "document_top_k": 256,
+      "label": {
+        "pairwise_accuracy": 0.8666945684523809,
+        "positive_mrr": 0.8056733630952381,
+        "positive_top1": 0.6953125
+      },
+      "parent_top1_agreement": 0.65625,
+      "query_cost": {
+        "max_df_ratio": 0.0859375,
+        "mean_input_token_fraction": 0.0621337890625,
+        "mean_nonzero": 64.0
+      },
+      "query_top_k": 64
+    }
+  ]
+}

@@ -40,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-ids', type=Path, required=True)
     parser.add_argument('--qrels', type=Path, required=True)
     parser.add_argument('--float-reference', type=Path, required=True)
+    parser.add_argument('--dataset', default='fiqa')
     parser.add_argument('--engine-patch', type=Path, required=True)
     parser.add_argument('--index', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, required=True)
@@ -307,15 +308,15 @@ def build_index(
     }
 
 
-def float_reference(path: Path) -> dict[str, float]:
+def float_reference(path: Path, dataset: str = 'fiqa') -> dict[str, float]:
     payload = json.loads(path.read_text(encoding='utf-8'))
     for row in payload.get('datasets', []):
-        if row.get('dataset') == 'fiqa':
+        if row.get('dataset') == dataset:
             return {
                 key: float(value)
                 for key, value in row['splade']['quality'].items()
             }
-    raise ValueError(f'FiQA float reference missing: {path}')
+    raise ValueError(f'{dataset} float reference missing: {path}')
 
 
 def summarize_audits(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -533,7 +534,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     exactness = summarize_audits(audits)
     exhaustive_quality = mean_fields(exhaustive_rows)
     bmp_quality = mean_fields(bmp_rows)
-    reference_quality = float_reference(args.float_reference)
+    reference_quality = float_reference(args.float_reference, args.dataset)
     recall_retention = (
         exhaustive_quality['recall_at_100']
         / reference_quality['recall_at_100']

@@ -26,8 +26,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from ii42_plain_query import plain_text_to_raw_terms
-from load_p1_atom_jsonl_to_pg import normalize_atom_row
+from ii42_plain_query import plain_text_to_raw_terms  # noqa: E402
+from load_p1_atom_jsonl_to_pg import normalize_atom_row  # noqa: E402
 
 
 DEFAULT_DSN = 'dbname=postgres'
@@ -91,6 +91,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--query-ids-file', type=Path)
     parser.add_argument('--dense-ranking-jsonl', type=Path)
+    parser.add_argument('--relevance-trace-output-jsonl', type=Path)
     parser.add_argument('--output-json', type=Path)
     parser.add_argument('--output-md', type=Path)
     return parser.parse_args()
@@ -1526,6 +1527,66 @@ def mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
+def percentile(values: list[float], quantile: float) -> float:
+    if not values:
+        raise ValueError('percentile requires at least one value')
+    if not 0.0 <= quantile <= 1.0:
+        raise ValueError('quantile must be in [0, 1]')
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * quantile
+    lower = int(math.floor(position))
+    upper = int(math.ceil(position))
+    if lower == upper:
+        return float(ordered[lower])
+    fraction = position - lower
+    return float(
+        ordered[lower] * (1.0 - fraction)
+        + ordered[upper] * fraction
+    )
+
+
+def latency_summary_ms(values: list[float]) -> dict[str, float]:
+    if not values:
+        return {
+            'mean': 0.0,
+            'p50': 0.0,
+            'p95': 0.0,
+            'p99': 0.0,
+            'minimum': 0.0,
+            'maximum': 0.0,
+        }
+    return {
+        'mean': mean(values),
+        'p50': percentile(values, 0.50),
+        'p95': percentile(values, 0.95),
+        'p99': percentile(values, 0.99),
+        'minimum': min(values),
+        'maximum': max(values),
+    }
+
+
+def relation_storage(
+    conn: psycopg.Connection[Any],
+    relation: str,
+) -> dict[str, int]:
+    row = conn.execute(
+        """
+        SELECT
+            pg_relation_size(%s::regclass),
+            pg_indexes_size(%s::regclass),
+            pg_total_relation_size(%s::regclass)
+        """,
+        (relation, relation, relation),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f'missing relation storage row: {relation}')
+    return {
+        'heap_bytes': int(row[0]),
+        'index_bytes': int(row[1]),
+        'total_bytes': int(row[2]),
+    }
+
+
 def query_set_identity(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
     query_ids = sorted(str(row['query_id']) for row in query_rows)
     digest = hashlib.sha256()
@@ -1536,6 +1597,40 @@ def query_set_identity(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
         'query_count': len(query_ids),
         'query_ids_sha256': digest.hexdigest(),
     }
+
+
+def relevance_trace_row(
+    *,
+    query_id: str,
+    ranked_docs: list[str],
+    qrels: dict[str, float],
+) -> dict[str, Any]:
+    ranks = {
+        doc_id: rank
+        for rank, doc_id in enumerate(ranked_docs, start=1)
+        if doc_id in qrels
+    }
+    return {
+        'candidate_count': len(ranked_docs),
+        'query_id': query_id,
+        'relevant_docs': [
+            {
+                'doc_id': doc_id,
+                'grade': float(grade),
+                'rank': ranks.get(doc_id),
+            }
+            for doc_id, grade in sorted(qrels.items())
+        ],
+    }
+
+
+def write_jsonl_atomic(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    with temporary.open('w', encoding='utf-8') as handle:
+        for row in rows:
+            handle.write(json.dumps(row, sort_keys=True) + '\n')
+    temporary.replace(path)
 
 
 def render_markdown(path: Path, payload: dict[str, Any]) -> None:
@@ -1564,6 +1659,17 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
             lines.append(f'| `{key}` | - |')
         else:
             lines.append(f'| `{key}` | {float(value):.6f} |')
+    latency = summary.get('query_latency_ms')
+    if isinstance(latency, dict):
+        lines.extend([
+            '',
+            '## Indexed Query Latency',
+            '',
+            f"- Mean: `{float(latency['mean']):.3f} ms`",
+            f"- p50: `{float(latency['p50']):.3f} ms`",
+            f"- p95: `{float(latency['p95']):.3f} ms`",
+            f"- p99: `{float(latency['p99']):.3f} ms`",
+        ])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
@@ -1602,6 +1708,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     )
 
     query_rows: list[dict[str, Any]] = []
+    relevance_trace_rows: list[dict[str, Any]] = []
+    query_latencies_ms: list[float] = []
+    native_storage: dict[str, Any] | None = None
     with psycopg.connect(args.dsn) as conn:
         if args.semantic_backend == 'generation_shards':
             if not generation_ids:
@@ -1681,6 +1790,18 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     '--ensure-atom-postings-head-table or an existing head '
                     f'table: {postings_head_relation}'
                 )
+        if args.semantic_backend in {'postings', 'postings_head'}:
+            docs_relation = default_postings_doc_relation(postings_relation)
+            postings_storage = relation_storage(conn, postings_relation)
+            docs_storage = relation_storage(conn, docs_relation)
+            native_storage = {
+                'documents': docs_storage,
+                'postings': postings_storage,
+                'total_bytes': (
+                    docs_storage['total_bytes']
+                    + postings_storage['total_bytes']
+                ),
+            }
         hybrid_doc_ord_map = (
             prepare_hybrid_doc_ord_map(conn, args=args)
             if (
@@ -1703,6 +1824,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         for query in queries:
             if query.query_id not in qrels:
                 continue
+            query_started_ns = time.perf_counter_ns()
             if (
                 args.semantic_backend == 'generation_shards'
                 and args.query_mode == 'hybrid'
@@ -1791,6 +1913,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     for doc_ord, _score in native_rows
                     if 0 <= doc_ord < len(doc_ord_map)
                 ]
+            query_elapsed_ms = (
+                time.perf_counter_ns() - query_started_ns
+            ) / 1.0e6
+            query_latencies_ms.append(query_elapsed_ms)
             metrics = metrics_for_query(
                 ranked_docs,
                 qrels[query.query_id],
@@ -1802,9 +1928,18 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 query.query_id,
             )
             metrics['dense_overlap_at_100'] = dense_overlap
+            if args.relevance_trace_output_jsonl is not None:
+                relevance_trace_rows.append(
+                    relevance_trace_row(
+                        query_id=query.query_id,
+                        ranked_docs=ranked_docs,
+                        qrels=qrels[query.query_id],
+                    ),
+                )
             query_rows.append({
                 'candidate_count': len(ranked_docs),
                 'metrics': metrics,
+                'query_latency_ms': query_elapsed_ms,
                 'query_id': query.query_id,
             })
 
@@ -1831,11 +1966,17 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         mean([float(value) for value in overlap_values])
         if overlap_values else None
     )
+    summary['query_latency_ms'] = latency_summary_ms(query_latencies_ms)
     summary['elapsed_s'] = time.monotonic() - started
     summary['query_count'] = len(query_rows)
     summary['query_ids_sha256'] = query_set_identity(
         query_rows,
     )['query_ids_sha256']
+    if args.relevance_trace_output_jsonl is not None:
+        write_jsonl_atomic(
+            args.relevance_trace_output_jsonl,
+            relevance_trace_rows,
+        )
 
     return {
         'base_schema': args.base_schema,
@@ -1863,6 +2004,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'query_ids_file': (
             str(args.query_ids_file) if args.query_ids_file else None
         ),
+        'relevance_trace_output_jsonl': (
+            str(args.relevance_trace_output_jsonl)
+            if args.relevance_trace_output_jsonl else None
+        ),
         'query_set': query_set_identity(query_rows),
         'query_rows': query_rows,
         'semantic_backend': args.semantic_backend,
@@ -1879,6 +2024,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             args.postings_head_size
             if args.semantic_backend == 'postings_head' else None
         ),
+        'native_storage': native_storage,
         'summary': summary,
     }
 

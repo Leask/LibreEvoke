@@ -1,0 +1,454 @@
+{
+  "config": {
+    "data_dir": "/runs/data/rlhn_nq_hotpot_fever",
+    "device": "cuda",
+    "granite_model": "/runs/models/granite-embedding-30m-sparse",
+    "heldout_limit": 512,
+    "m1917_complementarity_json": "/workspace/ii42-m1917-parent-complementarity.json",
+    "model_summary": "/runs/models/summary.json",
+    "opensearch_model": "/runs/models/opensearch-sparse-v2-distill",
+    "output_dir": "/runs/teacher-observability-s1b-scaled",
+    "pplx_document_batch_size": 4,
+    "pplx_model": "/runs/models/pplx-embed-v1-0.6B",
+    "pplx_query_batch_size": 16,
+    "retrieval_k": 32,
+    "sample_seed": 1918,
+    "sparse_document_batch_size": 4,
+    "sparse_query_batch_size": 16,
+    "train_limit": 2048,
+    "union_k_per_route": 8
+  },
+  "data": {
+    "audit": {
+      "path": "/runs/data/rlhn_nq_hotpot_fever/audit.json",
+      "sha256": "0658f09bd0aa46921fe6f9e5a2fc40f48b9c45d564d2dbc2a83f4718cf71a421",
+      "size": 1992
+    },
+    "m1917_gate": {
+      "path": {
+        "path": "/workspace/ii42-m1917-parent-complementarity.json",
+        "sha256": "c68c3ec9e4fab8ef92ee94fb5062c2a9c5e1eceda8f6394650679071f3cb9f8a",
+        "size": 10313
+      },
+      "pplx_unique_share_floor": 0.06926489226869455,
+      "pure_pplx_imitation_rejected": true,
+      "sparse_unique_share_floor": 0.062167300380228135
+    },
+    "manifest": {
+      "path": "/runs/data/rlhn_nq_hotpot_fever/manifest.json",
+      "sha256": "ddeb97eb50cad88bf5dd0ebecb2ef8e04aa7046a58c58feeb83f95d41f5989ec",
+      "size": 1399
+    },
+    "sample_counts": {
+      "heldout": 512,
+      "train": 2048
+    },
+    "shared_document_count": 40659
+  },
+  "gates": {
+    "all_subsets_represented_in_heldout": true,
+    "authorize_paired_parent_response_canary": true,
+    "authorize_scaled_observability": true,
+    "m1917_pplx_unique_signal_at_least_0_005": true,
+    "m1917_sparse_unique_signal_at_least_0_005": true,
+    "pplx_heldout_ranking_gain_at_least_0_005": true,
+    "pplx_unique_retrieval_signal_at_least_0_005": true,
+    "query_disjoint_public_data": true,
+    "shared_union_candidate_universe": true,
+    "sparse_unique_retrieval_signal_at_least_0_005": false
+  },
+  "models": {
+    "artifact_summary": {
+      "path": "/runs/models/summary.json",
+      "sha256": "f893f9e6ae47cc58872ea6b6f118724e8f44ba2a09a5fa7f3695291b0758a11b",
+      "size": 10033
+    },
+    "m1914": {
+      "document_power": 0.562796,
+      "id": "ibm-granite/granite-embedding-30m-sparse",
+      "query_power": 1.851864,
+      "revision": "ad82b1fd09541c998c8d45045d601c51fdb8a9b7",
+      "score_scale": 0.696368
+    },
+    "opensearch": {
+      "id": "opensearch-project/opensearch-neural-sparse-encoding-v2-distill",
+      "revision": "269e6638b2c4f648996691f6d751495285d8f330"
+    },
+    "pplx": {
+      "id": "perplexity-ai/pplx-embed-v1-0.6B",
+      "revision": "2c4d510dd4a732063c31a0f70193e35067b51fd8"
+    }
+  },
+  "observed_unique_retrieval_signal": {
+    "pplx": 0.0078125,
+    "sparse_parent": 0.00390625
+  },
+  "pplx_heldout_ranking_gain_floor": 0.02316736937830688,
+  "schema": "m1918_teacher_observability_v1",
+  "summaries": {
+    "heldout": {
+      "complementarity": {
+        "m1914_vs_pplx": {
+          "both": {
+            "count": 504,
+            "rate": 0.984375
+          },
+          "left_only": {
+            "count": 2,
+            "rate": 0.00390625
+          },
+          "neither": {
+            "count": 2,
+            "rate": 0.00390625
+          },
+          "right_only": {
+            "count": 4,
+            "rate": 0.0078125
+          }
+        },
+        "opensearch_vs_m1914": {
+          "both": {
+            "count": 503,
+            "rate": 0.982421875
+          },
+          "left_only": {
+            "count": 3,
+            "rate": 0.005859375
+          },
+          "neither": {
+            "count": 3,
+            "rate": 0.005859375
+          },
+          "right_only": {
+            "count": 3,
+            "rate": 0.005859375
+          }
+        },
+        "opensearch_vs_pplx": {
+          "both": {
+            "count": 504,
+            "rate": 0.984375
+          },
+          "left_only": {
+            "count": 2,
+            "rate": 0.00390625
+          },
+          "neither": {
+            "count": 2,
+            "rate": 0.00390625
+          },
+          "right_only": {
+            "count": 4,
+            "rate": 0.0078125
+          }
+        }
+      },
+      "routes": {
+        "m1914": {
+          "pairwise_accuracy": 0.9057610987103175,
+          "positive_mrr": 0.8670667018698845,
+          "positive_recall_at_10": 0.9010881696428572,
+          "positive_recall_at_5": 0.8308872767857143,
+          "positive_top1": 0.796875,
+          "retrieval_positive_query_rate": 0.98828125
+        },
+        "opensearch": {
+          "pairwise_accuracy": 0.9003146701388889,
+          "positive_mrr": 0.863022211349848,
+          "positive_recall_at_10": 0.8759254092261904,
+          "positive_recall_at_5": 0.796324714781746,
+          "positive_top1": 0.80078125,
+          "retrieval_positive_query_rate": 0.98828125
+        },
+        "pplx": {
+          "pairwise_accuracy": 0.9289284680886244,
+          "positive_mrr": 0.9065482851407426,
+          "positive_recall_at_10": 0.920955791170635,
+          "positive_recall_at_5": 0.8531172495039683,
+          "positive_top1": 0.865234375,
+          "retrieval_positive_query_rate": 0.9921875
+        }
+      },
+      "rows": 512,
+      "subsets": {
+        "fever": {
+          "m1914": {
+            "pairwise_accuracy": 0.9745014245014246,
+            "positive_mrr": 0.9256410256410257,
+            "positive_recall_at_10": 0.9334554334554335,
+            "positive_recall_at_5": 0.9133089133089134,
+            "positive_top1": 0.8717948717948718
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.9744810744810743,
+            "positive_mrr": 0.9252136752136751,
+            "positive_recall_at_10": 0.9642857142857144,
+            "positive_recall_at_5": 0.9386446886446888,
+            "positive_top1": 0.8589743589743589
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9809523809523808,
+            "positive_mrr": 0.9871794871794872,
+            "positive_recall_at_10": 0.9725274725274726,
+            "positive_recall_at_5": 0.9536019536019535,
+            "positive_top1": 0.9743589743589743
+          }
+        },
+        "hotpotqa": {
+          "m1914": {
+            "pairwise_accuracy": 0.904463040446304,
+            "positive_mrr": 0.964783821478382,
+            "positive_recall_at_10": 0.877664873480773,
+            "positive_recall_at_5": 0.8311416616855947,
+            "positive_top1": 0.9414225941422594
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.8917447034601846,
+            "positive_mrr": 0.949014653407959,
+            "positive_recall_at_10": 0.8282526399681212,
+            "positive_recall_at_5": 0.7661884837617055,
+            "positive_top1": 0.9330543933054394
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9352825928139736,
+            "positive_mrr": 0.9666957229195723,
+            "positive_recall_at_10": 0.9135784020721258,
+            "positive_recall_at_5": 0.8690476190476191,
+            "positive_top1": 0.9497907949790795
+          }
+        },
+        "nq": {
+          "m1914": {
+            "pairwise_accuracy": 0.8798559218559219,
+            "positive_mrr": 0.7238708616617824,
+            "positive_recall_at_10": 0.9168498168498168,
+            "positive_recall_at_5": 0.7976068376068376,
+            "positive_top1": 0.5897435897435898
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.8811518111518111,
+            "positive_mrr": 0.7327497609228378,
+            "positive_recall_at_10": 0.8990109890109891,
+            "positive_recall_at_5": 0.7763329263329265,
+            "positive_top1": 0.6153846153846154
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9003310269976936,
+            "positive_mrr": 0.8005766369963202,
+            "positive_recall_at_10": 0.9093691493691495,
+            "positive_recall_at_5": 0.7933984533984534,
+            "positive_top1": 0.717948717948718
+          }
+        }
+      }
+    },
+    "train": {
+      "complementarity": {
+        "m1914_vs_pplx": {
+          "both": {
+            "count": 2033,
+            "rate": 0.99267578125
+          },
+          "left_only": {
+            "count": 1,
+            "rate": 0.00048828125
+          },
+          "neither": {
+            "count": 8,
+            "rate": 0.00390625
+          },
+          "right_only": {
+            "count": 6,
+            "rate": 0.0029296875
+          }
+        },
+        "opensearch_vs_m1914": {
+          "both": {
+            "count": 2025,
+            "rate": 0.98876953125
+          },
+          "left_only": {
+            "count": 4,
+            "rate": 0.001953125
+          },
+          "neither": {
+            "count": 10,
+            "rate": 0.0048828125
+          },
+          "right_only": {
+            "count": 9,
+            "rate": 0.00439453125
+          }
+        },
+        "opensearch_vs_pplx": {
+          "both": {
+            "count": 2027,
+            "rate": 0.98974609375
+          },
+          "left_only": {
+            "count": 2,
+            "rate": 0.0009765625
+          },
+          "neither": {
+            "count": 7,
+            "rate": 0.00341796875
+          },
+          "right_only": {
+            "count": 12,
+            "rate": 0.005859375
+          }
+        }
+      },
+      "routes": {
+        "m1914": {
+          "pairwise_accuracy": 0.9142721121651787,
+          "positive_mrr": 0.8910824275664422,
+          "positive_recall_at_10": 0.9056155473758013,
+          "positive_recall_at_5": 0.8360154670091193,
+          "positive_top1": 0.8369140625,
+          "retrieval_positive_query_rate": 0.9931640625
+        },
+        "opensearch": {
+          "pairwise_accuracy": 0.9067465226107805,
+          "positive_mrr": 0.8819772187251962,
+          "positive_recall_at_10": 0.883408438620841,
+          "positive_recall_at_5": 0.8162803789634844,
+          "positive_top1": 0.8271484375,
+          "retrieval_positive_query_rate": 0.99072265625
+        },
+        "pplx": {
+          "pairwise_accuracy": 0.9405871388268849,
+          "positive_mrr": 0.9240259738280863,
+          "positive_recall_at_10": 0.9301759004884005,
+          "positive_recall_at_5": 0.8744131384023962,
+          "positive_top1": 0.8828125,
+          "retrieval_positive_query_rate": 0.99560546875
+        }
+      },
+      "rows": 2048,
+      "subsets": {
+        "fever": {
+          "m1914": {
+            "pairwise_accuracy": 0.9723133879402102,
+            "positive_mrr": 0.9420588643620713,
+            "positive_recall_at_10": 0.9490011284471926,
+            "positive_recall_at_5": 0.9165062990135877,
+            "positive_top1": 0.9008746355685131
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.973219183364956,
+            "positive_mrr": 0.9454324586977647,
+            "positive_recall_at_10": 0.9557992218342073,
+            "positive_recall_at_5": 0.9334436862133656,
+            "positive_top1": 0.9037900874635568
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9883165964798618,
+            "positive_mrr": 0.9956268221574344,
+            "positive_recall_at_10": 0.9721234385957418,
+            "positive_recall_at_5": 0.955314025139098,
+            "positive_top1": 0.9912536443148688
+          }
+        },
+        "hotpotqa": {
+          "m1914": {
+            "pairwise_accuracy": 0.913844508608705,
+            "positive_mrr": 0.9737759139587822,
+            "positive_recall_at_10": 0.8907763875521334,
+            "positive_recall_at_5": 0.8283285210137953,
+            "positive_top1": 0.9566891241578441
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.9037557480483371,
+            "positive_mrr": 0.9535030150044587,
+            "positive_recall_at_10": 0.8535290343278793,
+            "positive_recall_at_5": 0.7893487327558548,
+            "positive_top1": 0.9307025986525506
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9407175703133355,
+            "positive_mrr": 0.9773393219976473,
+            "positive_recall_at_10": 0.9157683670195701,
+            "positive_recall_at_5": 0.8735322425409048,
+            "positive_top1": 0.9595765158806545
+          }
+        },
+        "nq": {
+          "m1914": {
+            "pairwise_accuracy": 0.8850470708804044,
+            "positive_mrr": 0.7358219918569194,
+            "positive_recall_at_10": 0.9064213022546357,
+            "positive_recall_at_5": 0.8065535773869109,
+            "positive_top1": 0.6171171171171171
+          },
+          "opensearch": {
+            "pairwise_accuracy": 0.8771778921778922,
+            "positive_mrr": 0.7377122793186722,
+            "positive_recall_at_10": 0.8927397635730968,
+            "positive_recall_at_5": 0.7979545021211688,
+            "positive_top1": 0.6261261261261262
+          },
+          "pplx": {
+            "pairwise_accuracy": 0.9158022705244926,
+            "positive_mrr": 0.8039784367032509,
+            "positive_recall_at_10": 0.931048906048906,
+            "positive_recall_at_5": 0.8341222174555509,
+            "positive_top1": 0.7072072072072072
+          }
+        }
+      }
+    }
+  },
+  "surface_statistics": {
+    "m1914": {
+      "documents": {
+        "active_vocabulary": 30086,
+        "max_df_ratio": 0.22917435254187266,
+        "mean_nonzero": 174.74583732998843,
+        "nonzeros": 7104991,
+        "p95_nonzero": 192.0,
+        "rows": 40659,
+        "vocabulary": 50265
+      },
+      "queries": {
+        "active_vocabulary": 13624,
+        "max_df_ratio": 0.14296875,
+        "mean_nonzero": 40.662890625,
+        "nonzeros": 104097,
+        "p95_nonzero": 50.0,
+        "rows": 2560,
+        "vocabulary": 50265
+      }
+    },
+    "opensearch": {
+      "documents": {
+        "active_vocabulary": 27975,
+        "max_df_ratio": 0.35662460955753955,
+        "mean_nonzero": 211.3753658476598,
+        "nonzeros": 8594311,
+        "p95_nonzero": 299.0,
+        "rows": 40659,
+        "vocabulary": 30522
+      },
+      "queries": {
+        "active_vocabulary": 20698,
+        "max_df_ratio": 0.255859375,
+        "mean_nonzero": 128.28203125,
+        "nonzeros": 328402,
+        "p95_nonzero": 197.0,
+        "rows": 2560,
+        "vocabulary": 30522
+      }
+    },
+    "pplx": {
+      "documents": {
+        "dimensions": 1024,
+        "rows": 40659
+      },
+      "queries": {
+        "dimensions": 1024,
+        "rows": 2560
+      }
+    }
+  }
+}

@@ -1,0 +1,381 @@
+{
+  "clearml_task_id": "6a34f2b51d0249cb9ad08f39a5f5674c",
+  "config": {
+    "batch_size": 1,
+    "candidate_count": 8,
+    "clearml_project": "II42/M1918",
+    "clearml_task": "m1918-opensearch-response-seed1918",
+    "device": "cuda",
+    "df_probe_documents": 256,
+    "df_refresh_steps": 25,
+    "df_weight": 0.01,
+    "eval_batch_size": 2,
+    "eval_steps": "0,25,50,100",
+    "heldout_data": "/runs/teacher-observability-s1b-scaled/heldout.teacher.jsonl",
+    "learning_rate": 1e-05,
+    "max_grad_norm": 1.0,
+    "model_path": "/runs/models/opensearch-sparse-v2-distill",
+    "output_dir": "/runs/parent-response-opensearch-seed1918",
+    "pairwise_margin": 0.2,
+    "pairwise_weight": 0.1,
+    "parent": "opensearch",
+    "parent_weight": 1.0,
+    "pplx_weight": 0.25,
+    "seed": 1918,
+    "steps": 100,
+    "support_weight": 0.25,
+    "train_data": "/runs/teacher-observability-s1b-scaled/train.teacher.jsonl",
+    "weight_decay": 0.01
+  },
+  "data": {
+    "df_probe_documents": 256,
+    "heldout_rows": 512,
+    "train_rows": 2048
+  },
+  "decision": "reject_parent_response_canary",
+  "evaluations": [
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 1.0,
+        "finite_pass": true,
+        "pairwise_gain": 0.0,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": 0.0,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": 0.0,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.0,
+        "trained_checkpoint": false
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.3706769943237305,
+            "max_df_ratio": 0.392333984375,
+            "mean_nonzero": 217.652099609375
+          },
+          "queries": {
+            "flops": 1.0310137271881104,
+            "max_df_ratio": 0.25,
+            "mean_nonzero": 129.1953125
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9147600446428572,
+          "positive_mrr": 0.8759021577380952,
+          "positive_top1": 0.81640625
+        },
+        "parent_kl": 3.0543153116013855e-05,
+        "parent_label": {
+          "pairwise_accuracy": 0.9146786644345238,
+          "positive_mrr": 0.875937034970238,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 1.0,
+        "pplx_kl": 0.15729133784770966,
+        "pplx_label": {
+          "pairwise_accuracy": 0.939204334077381,
+          "positive_mrr": 0.925102306547619,
+          "positive_top1": 0.8828125
+        },
+        "pplx_top1_agreement": 0.81640625,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9842948717948719,
+            "positive_mrr": 0.9615384615384616,
+            "positive_top1": 0.9230769230769231
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9665620641562064,
+            "positive_mrr": 0.9496214385335724,
+            "positive_top1": 0.9288702928870293
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8234554334554335,
+            "positive_mrr": 0.7512942612942614,
+            "positive_top1": 0.6358974358974359
+          }
+        },
+        "support_cosine": 0.9999999926658347
+      },
+      "pass": false,
+      "step": 0
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 0.9748009821615855,
+        "finite_pass": true,
+        "pairwise_gain": -0.0014160156250000444,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": -0.0032739834039480116,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0020920502092049986,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.001953125,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.00507170396624133,
+        "pairwise": 0.20492406576871872,
+        "parent": 0.020716314613819124,
+        "pplx": 0.1643001279234886,
+        "support": 0.019946643114089967,
+        "total": 0.08732113301753998
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.301241397857666,
+            "max_df_ratio": 0.38671875,
+            "mean_nonzero": 212.16748046875
+          },
+          "queries": {
+            "flops": 0.9834163188934326,
+            "max_df_ratio": 0.24609375,
+            "mean_nonzero": 122.83984375
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9133440290178572,
+          "positive_mrr": 0.8764229910714285,
+          "positive_top1": 0.818359375
+        },
+        "parent_kl": 0.0005037931259721518,
+        "parent_label": {
+          "pairwise_accuracy": 0.9146786644345238,
+          "positive_mrr": 0.875937034970238,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 0.990234375,
+        "pplx_kl": 0.15780630707740784,
+        "pplx_label": {
+          "pairwise_accuracy": 0.939204334077381,
+          "positive_mrr": 0.925102306547619,
+          "positive_top1": 0.8828125
+        },
+        "pplx_top1_agreement": 0.818359375,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.985897435897436,
+            "positive_mrr": 0.9615384615384616,
+            "positive_top1": 0.9230769230769231
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9644700139470014,
+            "positive_mrr": 0.9493424985056784,
+            "positive_top1": 0.9288702928870293
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8216605616605617,
+            "positive_mrr": 0.7530036630036631,
+            "positive_top1": 0.6410256410256411
+          }
+        },
+        "support_cosine": 0.9990583792096004
+      },
+      "pass": false,
+      "step": 25
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 0.9480517732413688,
+        "finite_pass": true,
+        "pairwise_gain": -0.0005940755208333481,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": -0.005254061737404344,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0014644351464434546,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.001953125,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.005808622328331694,
+        "pairwise": 0.21877669379115106,
+        "parent": 0.014117190688848496,
+        "pplx": 0.14891726166009903,
+        "support": 0.02137093961238861,
+        "total": 0.07862499814480543
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.1560120582580566,
+            "max_df_ratio": 0.3759765625,
+            "mean_nonzero": 206.345458984375
+          },
+          "queries": {
+            "flops": 0.910804271697998,
+            "max_df_ratio": 0.23828125,
+            "mean_nonzero": 117.943359375
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9141659691220239,
+          "positive_mrr": 0.8764927455357143,
+          "positive_top1": 0.818359375
+        },
+        "parent_kl": 0.0011484037386253476,
+        "parent_label": {
+          "pairwise_accuracy": 0.9146786644345238,
+          "positive_mrr": 0.875937034970238,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 0.990234375,
+        "pplx_kl": 0.15811775624752045,
+        "pplx_label": {
+          "pairwise_accuracy": 0.939204334077381,
+          "positive_mrr": 0.925102306547619,
+          "positive_top1": 0.8828125
+        },
+        "pplx_top1_agreement": 0.818359375,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.985897435897436,
+            "positive_mrr": 0.9615384615384616,
+            "positive_top1": 0.9230769230769231
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9650976290097629,
+            "positive_mrr": 0.9494172145845786,
+            "positive_top1": 0.9288702928870293
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8230494505494506,
+            "positive_mrr": 0.753095238095238,
+            "positive_top1": 0.6410256410256411
+          }
+        },
+        "support_cosine": 0.9981117142597213
+      },
+      "pass": false,
+      "step": 50
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 1.0030992604623876,
+        "finite_pass": true,
+        "pairwise_gain": 0.000606863839285654,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": 0.012589000973223517,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0014644351464434546,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.005859375,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.005605818329786416,
+        "pairwise": 0.23451677843928337,
+        "parent": 0.011612051166594028,
+        "pplx": 0.14886938087642193,
+        "support": 0.021180262863636015,
+        "total": 0.07763219835236669
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.2406086921691895,
+            "max_df_ratio": 0.37158203125,
+            "mean_nonzero": 218.32666015625
+          },
+          "queries": {
+            "flops": 0.9302442073822021,
+            "max_df_ratio": 0.2421875,
+            "mean_nonzero": 123.6796875
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9153669084821429,
+          "positive_mrr": 0.8789992559523809,
+          "positive_top1": 0.822265625
+        },
+        "parent_kl": 0.00112570368219167,
+        "parent_label": {
+          "pairwise_accuracy": 0.9146786644345238,
+          "positive_mrr": 0.875937034970238,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 0.986328125,
+        "pplx_kl": 0.1553111970424652,
+        "pplx_label": {
+          "pairwise_accuracy": 0.939204334077381,
+          "positive_mrr": 0.925102306547619,
+          "positive_top1": 0.8828125
+        },
+        "pplx_top1_agreement": 0.8203125,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9884615384615384,
+            "positive_mrr": 0.967948717948718,
+            "positive_top1": 0.9358974358974359
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9650976290097629,
+            "positive_mrr": 0.9494172145845786,
+            "positive_top1": 0.9288702928870293
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8251770451770453,
+            "positive_mrr": 0.7571123321123321,
+            "positive_top1": 0.6461538461538462
+          }
+        },
+        "support_cosine": 0.9981545571936294
+      },
+      "pass": false,
+      "step": 100
+    }
+  ],
+  "parent": "opensearch",
+  "schema": "m1918_parent_response_canary_v1",
+  "selected_step": null,
+  "trainable": {
+    "fraction": 0.11510727764638123,
+    "names": [
+      "distilbert.transformer.layer.5.attention.q_lin.weight",
+      "distilbert.transformer.layer.5.attention.q_lin.bias",
+      "distilbert.transformer.layer.5.attention.k_lin.weight",
+      "distilbert.transformer.layer.5.attention.k_lin.bias",
+      "distilbert.transformer.layer.5.attention.v_lin.weight",
+      "distilbert.transformer.layer.5.attention.v_lin.bias",
+      "distilbert.transformer.layer.5.attention.out_lin.weight",
+      "distilbert.transformer.layer.5.attention.out_lin.bias",
+      "distilbert.transformer.layer.5.sa_layer_norm.weight",
+      "distilbert.transformer.layer.5.sa_layer_norm.bias",
+      "distilbert.transformer.layer.5.ffn.lin1.weight",
+      "distilbert.transformer.layer.5.ffn.lin1.bias",
+      "distilbert.transformer.layer.5.ffn.lin2.weight",
+      "distilbert.transformer.layer.5.ffn.lin2.bias",
+      "distilbert.transformer.layer.5.output_layer_norm.weight",
+      "distilbert.transformer.layer.5.output_layer_norm.bias",
+      "vocab_transform.weight",
+      "vocab_transform.bias",
+      "vocab_layer_norm.weight",
+      "vocab_layer_norm.bias",
+      "vocab_projector.bias"
+    ],
+    "parameter_count": 7710522,
+    "total_parameter_count": 66985530
+  }
+}

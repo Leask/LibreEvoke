@@ -1,0 +1,381 @@
+{
+  "clearml_task_id": "05874ce34d854b4ba9ee7c81e4b469d6",
+  "config": {
+    "batch_size": 1,
+    "candidate_count": 8,
+    "clearml_project": "II42/M1918",
+    "clearml_task": "m1918-m1914-response-seed1918",
+    "device": "cuda",
+    "df_probe_documents": 256,
+    "df_refresh_steps": 25,
+    "df_weight": 0.01,
+    "eval_batch_size": 2,
+    "eval_steps": "0,25,50,100",
+    "heldout_data": "/runs/teacher-observability-s1b-scaled/heldout.teacher.jsonl",
+    "learning_rate": 1e-05,
+    "max_grad_norm": 1.0,
+    "model_path": "/runs/models/granite-embedding-30m-sparse",
+    "output_dir": "/runs/parent-response-m1914-seed1918",
+    "pairwise_margin": 0.2,
+    "pairwise_weight": 0.1,
+    "parent": "m1914",
+    "parent_weight": 1.0,
+    "pplx_weight": 0.25,
+    "seed": 1918,
+    "steps": 100,
+    "support_weight": 0.25,
+    "train_data": "/runs/teacher-observability-s1b-scaled/train.teacher.jsonl",
+    "weight_decay": 0.01
+  },
+  "data": {
+    "df_probe_documents": 256,
+    "heldout_rows": 512,
+    "train_rows": 2048
+  },
+  "decision": "reject_parent_response_canary",
+  "evaluations": [
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 1.0,
+        "finite_pass": true,
+        "pairwise_gain": 0.0,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": 0.0,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": 0.0,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.0,
+        "trained_checkpoint": false
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.8493289947509766,
+            "max_df_ratio": 0.2412109375,
+            "mean_nonzero": 177.508056640625
+          },
+          "queries": {
+            "flops": 0.11846745759248734,
+            "max_df_ratio": 0.138671875,
+            "mean_nonzero": 40.9375
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.920365978422619,
+          "positive_mrr": 0.8788341703869047,
+          "positive_top1": 0.81640625
+        },
+        "parent_kl": 0.00016035395674407482,
+        "parent_label": {
+          "pairwise_accuracy": 0.9200869605654762,
+          "positive_mrr": 0.8788806733630953,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 0.998046875,
+        "pplx_kl": 0.17740055918693542,
+        "pplx_label": {
+          "pairwise_accuracy": 0.9401436941964285,
+          "positive_mrr": 0.9265485491071428,
+          "positive_top1": 0.88671875
+        },
+        "pplx_top1_agreement": 0.802734375,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9814102564102564,
+            "positive_mrr": 0.9577991452991454,
+            "positive_top1": 0.9358974358974359
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9782626021119745,
+            "positive_mrr": 0.9666317991631799,
+            "positive_top1": 0.9497907949790795
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8249877899877902,
+            "positive_mrr": 0.7396398046398047,
+            "positive_top1": 0.6051282051282051
+          }
+        },
+        "support_cosine": 0.9999999911524355
+      },
+      "pass": false,
+      "step": 0
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 0.978473963412202,
+        "finite_pass": true,
+        "pairwise_gain": -0.00042085193452390257,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": -0.0030195335632058396,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0008119658119659645,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.005859375,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.0044634840451180935,
+        "pairwise": 0.2056700773537159,
+        "parent": 0.01216229349374771,
+        "pplx": 0.1370353963971138,
+        "support": 0.036325362920761106,
+        "total": 0.07611412674188614
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.7091405391693115,
+            "max_df_ratio": 0.2421875,
+            "mean_nonzero": 173.68701171875
+          },
+          "queries": {
+            "flops": 0.11506763100624084,
+            "max_df_ratio": 0.13671875,
+            "mean_nonzero": 40.287109375
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9199451264880951,
+          "positive_mrr": 0.8814383370535713,
+          "positive_top1": 0.822265625
+        },
+        "parent_kl": 0.00034229937591589987,
+        "parent_label": {
+          "pairwise_accuracy": 0.9200869605654762,
+          "positive_mrr": 0.8788806733630953,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 1.0,
+        "parent_top1_agreement": 0.9921875,
+        "pplx_kl": 0.17793622612953186,
+        "pplx_label": {
+          "pairwise_accuracy": 0.9401436941964285,
+          "positive_mrr": 0.9265485491071428,
+          "positive_top1": 0.88671875
+        },
+        "pplx_top1_agreement": 0.8046875,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9814102564102564,
+            "positive_mrr": 0.9610042735042734,
+            "positive_top1": 0.9358974358974359
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.978023510659494,
+            "positive_mrr": 0.9680264993026498,
+            "positive_top1": 0.9539748953974896
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8241758241758242,
+            "positive_mrr": 0.7434859584859586,
+            "positive_top1": 0.6153846153846154
+          }
+        },
+        "support_cosine": 0.9984240133780986
+      },
+      "pass": false,
+      "step": 25
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 0.9636941545071815,
+        "finite_pass": true,
+        "pairwise_gain": -0.00011160714285707307,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": -0.004387008983507137,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0010256410256412885,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": 0.001953125,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.00492419287096709,
+        "pairwise": 0.19479125149548054,
+        "parent": 0.010546900555491448,
+        "pplx": 0.14328227192163467,
+        "support": 0.036460210680961606,
+        "total": 0.07501088872551918
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.59503173828125,
+            "max_df_ratio": 0.2431640625,
+            "mean_nonzero": 171.0634765625
+          },
+          "queries": {
+            "flops": 0.11340957880020142,
+            "max_df_ratio": 0.1328125,
+            "mean_nonzero": 40.0
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.920254371279762,
+          "positive_mrr": 0.8790759858630952,
+          "positive_top1": 0.818359375
+        },
+        "parent_kl": 0.0008194725960493088,
+        "parent_label": {
+          "pairwise_accuracy": 0.9200869605654762,
+          "positive_mrr": 0.8788806733630953,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 0.9952153110047847,
+        "parent_top1_agreement": 0.982421875,
+        "pplx_kl": 0.1781788170337677,
+        "pplx_label": {
+          "pairwise_accuracy": 0.9401436941964285,
+          "positive_mrr": 0.9265485491071428,
+          "positive_top1": 0.88671875
+        },
+        "pplx_top1_agreement": 0.806640625,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9814102564102564,
+            "positive_mrr": 0.9588675213675213,
+            "positive_top1": 0.9358974358974359
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.978860330743176,
+            "positive_mrr": 0.9682357043235703,
+            "positive_top1": 0.9539748953974896
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8239621489621489,
+            "positive_mrr": 0.7378815628815628,
+            "positive_top1": 0.6051282051282051
+          }
+        },
+        "support_cosine": 0.9972032259684056
+      },
+      "pass": false,
+      "step": 50
+    },
+    {
+      "gate": {
+        "cost_pass": true,
+        "document_cost_ratio": 0.9798713471687162,
+        "finite_pass": true,
+        "pairwise_gain": -0.0017438616071427937,
+        "parent_retention_pass": true,
+        "pplx_fit_pass": false,
+        "pplx_kl_gain": 0.0002796268841635763,
+        "ranking_pass": false,
+        "subset_pairwise_delta_floor": -0.0050549450549453034,
+        "subset_pass": true,
+        "support_pass": true,
+        "top1_gain": -0.001953125,
+        "trained_checkpoint": true
+      },
+      "mean_training_losses": {
+        "df": 0.004808342108735815,
+        "pairwise": 0.22999888360500337,
+        "parent": 0.012834338657557964,
+        "pplx": 0.15376892760396005,
+        "support": 0.03543231695890427,
+        "total": 0.08318262211978436
+      },
+      "metrics": {
+        "cost": {
+          "documents": {
+            "flops": 2.6902427673339844,
+            "max_df_ratio": 0.244384765625,
+            "mean_nonzero": 173.93505859375
+          },
+          "queries": {
+            "flops": 0.11753854155540466,
+            "max_df_ratio": 0.13671875,
+            "mean_nonzero": 40.6640625
+          }
+        },
+        "finite": true,
+        "label": {
+          "pairwise_accuracy": 0.9186221168154762,
+          "positive_mrr": 0.8773042224702381,
+          "positive_top1": 0.814453125
+        },
+        "parent_kl": 0.0009452038211748004,
+        "parent_label": {
+          "pairwise_accuracy": 0.9200869605654762,
+          "positive_mrr": 0.8788806733630953,
+          "positive_top1": 0.81640625
+        },
+        "parent_positive_top1_retention": 0.9904306220095693,
+        "parent_top1_agreement": 0.978515625,
+        "pplx_kl": 0.1773509532213211,
+        "pplx_label": {
+          "pairwise_accuracy": 0.9401436941964285,
+          "positive_mrr": 0.9265485491071428,
+          "positive_top1": 0.88671875
+        },
+        "pplx_top1_agreement": 0.806640625,
+        "subsets": {
+          "fever": {
+            "pairwise_accuracy": 0.9814102564102564,
+            "positive_mrr": 0.9588675213675213,
+            "positive_top1": 0.9358974358974359
+          },
+          "hotpotqa": {
+            "pairwise_accuracy": 0.9786511257222554,
+            "positive_mrr": 0.9687935843793584,
+            "positive_top1": 0.9539748953974896
+          },
+          "nq": {
+            "pairwise_accuracy": 0.8199328449328449,
+            "positive_mrr": 0.7325457875457876,
+            "positive_top1": 0.5948717948717949
+          }
+        },
+        "support_cosine": 0.9972398888785392
+      },
+      "pass": false,
+      "step": 100
+    }
+  ],
+  "parent": "m1914",
+  "schema": "m1918_parent_response_canary_v1",
+  "selected_step": null,
+  "trainable": {
+    "fraction": 0.06502720642091503,
+    "names": [
+      "roberta.encoder.layer.5.attention.self.query.weight",
+      "roberta.encoder.layer.5.attention.self.query.bias",
+      "roberta.encoder.layer.5.attention.self.key.weight",
+      "roberta.encoder.layer.5.attention.self.key.bias",
+      "roberta.encoder.layer.5.attention.self.value.weight",
+      "roberta.encoder.layer.5.attention.self.value.bias",
+      "roberta.encoder.layer.5.attention.output.dense.weight",
+      "roberta.encoder.layer.5.attention.output.dense.bias",
+      "roberta.encoder.layer.5.attention.output.LayerNorm.weight",
+      "roberta.encoder.layer.5.attention.output.LayerNorm.bias",
+      "roberta.encoder.layer.5.intermediate.dense.weight",
+      "roberta.encoder.layer.5.intermediate.dense.bias",
+      "roberta.encoder.layer.5.output.dense.weight",
+      "roberta.encoder.layer.5.output.dense.bias",
+      "roberta.encoder.layer.5.output.LayerNorm.weight",
+      "roberta.encoder.layer.5.output.LayerNorm.bias",
+      "lm_head.bias",
+      "lm_head.dense.weight",
+      "lm_head.dense.bias",
+      "lm_head.layer_norm.weight",
+      "lm_head.layer_norm.bias"
+    ],
+    "parameter_count": 1973337,
+    "total_parameter_count": 30346329
+  }
+}

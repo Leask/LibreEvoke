@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -85,3 +86,23 @@ def test_topk_audit_rejects_missing_strictly_better_document() -> None:
 def test_bmp_query_keeps_float_weights_for_binding_normalization() -> None:
     query = sparse.csr_matrix(np.asarray([[0.0, 0.5, 2.0]]))
     assert MODULE.bmp_query(query) == {'t1': 0.5, 't2': 2.0}
+
+
+def test_float_reference_selects_requested_dataset(tmp_path: Path) -> None:
+    path = tmp_path / 'reference.json'
+    path.write_text(
+        json.dumps(
+            {
+                'datasets': [
+                    {'dataset': 'fiqa', 'splade': {'quality': {'recall': 0.6}}},
+                    {
+                        'dataset': 'arguana',
+                        'splade': {'quality': {'recall': 0.7}},
+                    },
+                ]
+            }
+        ),
+        encoding='utf-8',
+    )
+    assert MODULE.float_reference(path)['recall'] == 0.6
+    assert MODULE.float_reference(path, 'arguana')['recall'] == 0.7

@@ -129,11 +129,48 @@ def load_splade(
             map_location='cpu',
             weights_only=False,
         )
-        state_dict = payload.get('state_dict')
-        if not isinstance(state_dict, dict):
-            raise ValueError(f'checkpoint lacks state_dict: {checkpoint}')
-        model.load_state_dict(state_dict, strict=True)
+        load_checkpoint_payload(model, payload, checkpoint)
     return tokenizer, model
+
+
+def load_checkpoint_payload(
+    model: Any,
+    payload: Mapping[str, Any],
+    checkpoint: Path,
+) -> str:
+    """Load either a full model or an audited partial adapter checkpoint."""
+    state_dict = payload.get('state_dict')
+    if isinstance(state_dict, dict):
+        model.load_state_dict(state_dict, strict=True)
+        return 'full'
+
+    partial_state = payload.get('trainable_state_dict')
+    if not isinstance(partial_state, dict) or not partial_state:
+        raise ValueError(
+            f'checkpoint lacks state_dict or trainable_state_dict: {checkpoint}'
+        )
+    model_state = model.state_dict()
+    unexpected = sorted(set(partial_state) - set(model_state))
+    if unexpected:
+        raise ValueError(
+            f'partial checkpoint has unexpected keys: {unexpected[:5]}'
+        )
+    mismatched = sorted(
+        name
+        for name, value in partial_state.items()
+        if tuple(value.shape) != tuple(model_state[name].shape)
+    )
+    if mismatched:
+        raise ValueError(
+            f'partial checkpoint has shape mismatches: {mismatched[:5]}'
+        )
+    incompatible = model.load_state_dict(partial_state, strict=False)
+    if incompatible.unexpected_keys:
+        raise ValueError(
+            'partial checkpoint load returned unexpected keys: '
+            f'{incompatible.unexpected_keys[:5]}'
+        )
+    return 'partial'
 
 
 def encode_sparse_rows(

@@ -1,0 +1,284 @@
+{
+  "contract": {
+    "boundary_k": 256,
+    "candidate_k": 1000,
+    "datasets": [
+      "fiqa",
+      "scifact"
+    ],
+    "maximum_queries": 0,
+    "oracle_target_k": 8,
+    "proposal_k": 64,
+    "protected_k": 95,
+    "source_k": 32
+  },
+  "datasets": {
+    "fiqa": {
+      "candidate_k": 1000,
+      "counters": {
+        "missed_relevant_candidates": 385,
+        "no_candidate_present_miss": 397,
+        "residual_queries": 250,
+        "residual_without_target": 1,
+        "top100_relevant_before": 408
+      },
+      "dataset": "fiqa",
+      "documents": 57638,
+      "lexical_document_postings": 4804317,
+      "proposal_any_target_hit_rate": 0.112,
+      "proposal_max_latent_query_share": 0.152,
+      "proposal_target_recall": 0.019095477386934675,
+      "proposal_visibility": {
+        "assignments": 1990,
+        "positive_score": 0.4487437185929648,
+        "positive_score_rank_p50": 884,
+        "positive_score_rank_p95": 2505.0,
+        "proposal": 0.019095477386934675,
+        "source_bm25": 0.18341708542713567,
+        "source_boundary": 0.4814070351758794,
+        "source_full_tail": 1.0,
+        "source_semantic": 0.1577889447236181,
+        "source_union": 0.6035175879396985
+      },
+      "queries": 648,
+      "residual_positive_rank_p50": 301.5,
+      "residual_positive_rank_p95": 863.0,
+      "semantic_b1_postings": 4804317,
+      "source_manifest": {
+        "document_ids": {
+          "mtime_ns": 1783908726542299427,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/fiqa/fiqa.document_ids.txt",
+          "sha256": "9fab200b8f9fe7593d03882b76d9aec1b978fc759c4de75654e6b6514cefa5ca",
+          "size": 392714
+        },
+        "lexical_documents": {
+          "mtime_ns": 1783944755702039494,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1930_lexical_posting_cache_v1/fiqa/fiqa.lexical.documents.npz",
+          "sha256": "09ae1cfaa5dc5c9a6ac71f5c52e05dd372134ff83a852d9c3971daa103360f57",
+          "size": 25053179
+        },
+        "lexical_queries": {
+          "mtime_ns": 1783944755705415192,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1930_lexical_posting_cache_v1/fiqa/fiqa.lexical.queries.npz",
+          "sha256": "e4ef1e7096082f4ddab35bb91b0a5f888b3c7984127327710658f1718ba3a586",
+          "size": 14528
+        },
+        "qrels": {
+          "mtime_ns": 1783908726543527106,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/fiqa/fiqa.quality_qrels.json",
+          "sha256": "3884893cb19c0ea6b0ade96787cb74e54e07428cd18316c5fd9f474f9ba1e7fd",
+          "size": 42431
+        },
+        "query_ids": {
+          "mtime_ns": 1783908726542379410,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/fiqa/fiqa.query_ids.txt",
+          "sha256": "4032ed58d78a80b202acfed609d5d905c6fbec664072dd4574b7aa2f2f46a95b",
+          "size": 3203
+        },
+        "semantic_documents": {
+          "mtime_ns": 1783908726530044894,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/fiqa/fiqa.documents.npz",
+          "sha256": "385d09de32f708e60a2771461b8610a92371edb272af9f82d5d0efa0aac79d66",
+          "size": 39322368
+        },
+        "semantic_queries": {
+          "mtime_ns": 1783908726541044740,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/fiqa/fiqa.queries.npz",
+          "sha256": "b54614bcccbcf981be70d57e5e031d4318f2e25afeb7c6ceb872b6f8e5634f51",
+          "size": 115440
+        }
+      },
+      "target_entropy": {
+        "distinct_latents": 1802,
+        "document_df_ratio_max": 0.19620736319789028,
+        "document_df_ratio_median": 0.0028713695825670566,
+        "document_df_ratio_p95": 0.023359589159929178,
+        "max_query_share": 0.012,
+        "normalized_entropy": 0.9952414621476464,
+        "target_assignments": 1990,
+        "target_queries": 250
+      }
+    },
+    "scifact": {
+      "candidate_k": 1000,
+      "counters": {
+        "missed_relevant_candidates": 14,
+        "no_candidate_present_miss": 286,
+        "residual_queries": 14,
+        "top100_relevant_before": 5
+      },
+      "dataset": "scifact",
+      "documents": 5183,
+      "lexical_document_postings": 631654,
+      "proposal_any_target_hit_rate": 0.0,
+      "proposal_max_latent_query_share": 0.35714285714285715,
+      "proposal_target_recall": 0.0,
+      "proposal_visibility": {
+        "assignments": 112,
+        "positive_score": 0.5803571428571429,
+        "positive_score_rank_p50": 1253,
+        "positive_score_rank_p95": 3750.3999999999996,
+        "proposal": 0.0,
+        "source_bm25": 0.23214285714285715,
+        "source_boundary": 0.7410714285714286,
+        "source_full_tail": 1.0,
+        "source_semantic": 0.22321428571428573,
+        "source_union": 0.8214285714285714
+      },
+      "queries": 300,
+      "residual_positive_rank_p50": 190.5,
+      "residual_positive_rank_p95": 682.3,
+      "semantic_b1_postings": 631654,
+      "source_manifest": {
+        "document_ids": {
+          "mtime_ns": 1783909248938265114,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/scifact/scifact.document_ids.txt",
+          "sha256": "bcb266241b6c749fe993de0353d1ce95cc3b9fbd47b86d356ba54acab09ccfd4",
+          "size": 44759
+        },
+        "lexical_documents": {
+          "mtime_ns": 1783944758861382293,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1930_lexical_posting_cache_v1/scifact/scifact.lexical.documents.npz",
+          "sha256": "b22e7dfbbd490e26db82e6fda41978d4681a6417111557c8b0493e5255ecb397",
+          "size": 3264914
+        },
+        "lexical_queries": {
+          "mtime_ns": 1783944758862894164,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1930_lexical_posting_cache_v1/scifact/scifact.lexical.queries.npz",
+          "sha256": "ad62f091af9baa4c453ace1dcb44048ba34fc66e22e6eeebdbf8e5d63603aae5",
+          "size": 8643
+        },
+        "qrels": {
+          "mtime_ns": 1783909248938743943,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/scifact/scifact.quality_qrels.json",
+          "sha256": "16f7de47e0f8f5382a4d30b855ddf8d2cec954c02ee47eaf0ab023591681e6d8",
+          "size": 11554
+        },
+        "query_ids": {
+          "mtime_ns": 1783909248938309290,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/scifact/scifact.query_ids.txt",
+          "sha256": "f454ba3f4706f9623699bdf722a170c1b97f28b74c325c927d428a2d81279b92",
+          "size": 1264
+        },
+        "semantic_documents": {
+          "mtime_ns": 1783909248933416899,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/scifact/scifact.documents.npz",
+          "sha256": "207c521d49f8045f97db9cb717aa2902baed94956e75bc34146c9a3cd85baf89",
+          "size": 3207117
+        },
+        "semantic_queries": {
+          "mtime_ns": 1783909248937416878,
+          "path": "/home/huoju/leask/dev/ii42-m327-work/runs/m1916_p1_m1914_common_native_v1/m1914_surfaces/scifact/scifact.queries.npz",
+          "sha256": "e8b759a928cb26d8c0ed5930f949b24d7d626ebeb8319d1c3f02427548057cab",
+          "size": 43424
+        }
+      },
+      "target_entropy": {
+        "distinct_latents": 106,
+        "document_df_ratio_max": 0.05788153579008296,
+        "document_df_ratio_median": 0.004244645957939417,
+        "document_df_ratio_p95": 0.027783137179239824,
+        "max_query_share": 0.14285714285714285,
+        "normalized_entropy": 0.99588158185942,
+        "target_assignments": 112,
+        "target_queries": 14
+      }
+    }
+  },
+  "decision": "stop_bounded_query_residual_family",
+  "gates": {
+    "authorize_residual_training": false,
+    "checks": {
+      "dataset_count": false,
+      "lodo_fold_count": false,
+      "lodo_min_fold_auc": false,
+      "lodo_pooled_auc": false,
+      "proposal_any_target_hit_rate": false,
+      "proposal_any_target_hit_rate_per_dataset": false,
+      "proposal_target_recall": false,
+      "proposal_target_recall_per_dataset": false,
+      "residual_queries_per_dataset": true,
+      "target_entropy": true,
+      "target_max_query_share": true,
+      "target_query_count": true
+    },
+    "observed": {
+      "lodo_min_fold_auc": null,
+      "lodo_pooled_auc": null,
+      "proposal_any_target_hit_rate": 0.10606060606060606,
+      "proposal_target_recall": 0.01807802093244529,
+      "residual_queries_per_dataset": {
+        "fiqa": 250,
+        "scifact": 14
+      },
+      "target_entropy": 0.9950029621947071,
+      "target_max_query_share": 0.011363636363636364,
+      "target_queries": 264,
+      "valid_lodo_folds": 0
+    },
+    "structural_canary_passed": false
+  },
+  "interpretation": "Target diversity or qrels-free proposal visibility is insufficient. More residual-head training is not justified.",
+  "lodo": {
+    "feature_names": [
+      "boundary_max",
+      "boundary_mean",
+      "boundary_presence",
+      "boundary_minus_head",
+      "bm25_max",
+      "bm25_mean",
+      "bm25_presence",
+      "bm25_minus_head",
+      "combined_gap_95_100",
+      "combined_gap_100_101",
+      "document_df_ratio",
+      "document_idf_like",
+      "head_max",
+      "head_mean",
+      "head_presence",
+      "proposal_score",
+      "semantic_max",
+      "semantic_mean",
+      "semantic_presence",
+      "semantic_minus_head",
+      "source_group_count",
+      "source_max"
+    ],
+    "folds": [
+      {
+        "auc": null,
+        "heldout_dataset": "fiqa",
+        "reason": "insufficient_target_harm_classes",
+        "test_records": 632,
+        "train_records": 23
+      },
+      {
+        "auc": null,
+        "heldout_dataset": "scifact",
+        "reason": "insufficient_target_harm_classes",
+        "test_records": 23,
+        "train_records": 632
+      }
+    ],
+    "pooled_auc": null,
+    "records": 0
+  },
+  "m1931": {
+    "mtime_ns": 1783946136766097072,
+    "path": "/home/huoju/leask/runs/ii42-m1931-query-local-calibration-v2/matrix.json",
+    "sha256": "0f3e5a7a0f11a3d199e05ff09a3ba7f38a468892be8d7511cb22d73e5ceed591",
+    "size": 127434
+  },
+  "schema": "m1943_cross_corpus_latent_observability_v1",
+  "target_entropy": {
+    "distinct_latents": 1894,
+    "max_query_share": 0.011363636363636364,
+    "normalized_entropy": 0.9950029621947071,
+    "per_dataset_target_queries": {
+      "fiqa": 250,
+      "scifact": 14
+    },
+    "target_assignments": 2102,
+    "target_queries": 264
+  }
+}

@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
+import torch
 from scipy import sparse
 
 
@@ -20,6 +22,12 @@ assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
+
+
+class TinyModel(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.projection = torch.nn.Linear(2, 3)
 
 
 def test_exact_block_query_matches_full_sparse_topk() -> None:
@@ -126,3 +134,28 @@ def test_cache_manifest_tracks_optional_checkpoint(tmp_path) -> None:
         max_length=256,
     )
     assert manifest['checkpoint']['size'] == len(b'checkpoint')
+
+
+def test_load_checkpoint_payload_accepts_partial_state() -> None:
+    model = TinyModel()
+    original_bias = model.projection.bias.detach().clone()
+    replacement = torch.full_like(model.projection.weight, 2.0)
+
+    kind = MODULE.load_checkpoint_payload(
+        model,
+        {'trainable_state_dict': {'projection.weight': replacement}},
+        Path('partial.pt'),
+    )
+
+    assert kind == 'partial'
+    torch.testing.assert_close(model.projection.weight, replacement)
+    torch.testing.assert_close(model.projection.bias, original_bias)
+
+
+def test_load_checkpoint_payload_rejects_unknown_partial_key() -> None:
+    with pytest.raises(ValueError, match='unexpected keys'):
+        MODULE.load_checkpoint_payload(
+            TinyModel(),
+            {'trainable_state_dict': {'unknown.weight': torch.ones(1)}},
+            Path('partial.pt'),
+        )

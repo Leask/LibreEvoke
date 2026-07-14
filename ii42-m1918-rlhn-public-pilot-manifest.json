@@ -1,0 +1,63 @@
+{
+  "counters": {
+    "duplicate_query_text": 554,
+    "excluded_subset": 219372,
+    "retained_rows": 170249,
+    "source_rows": 390175
+  },
+  "dataset": {
+    "allowed_subsets": [
+      "fever",
+      "hotpotqa",
+      "nq"
+    ],
+    "id": "rlhn/rlhn-400K",
+    "revision": "6286889b5d2c389e466a1b7bb922d28dbd2ade5a"
+  },
+  "distribution": {
+    "negative_passages": {
+      "maximum": 15,
+      "p50": 15.0,
+      "p95": 15.0
+    },
+    "positive_passages": {
+      "maximum": 20,
+      "p50": 2.0,
+      "p95": 4.0
+    },
+    "query_characters": {
+      "maximum": 654,
+      "p50": 60.0,
+      "p95": 169.0
+    }
+  },
+  "max_negatives": 15,
+  "outputs": {
+    "heldout": {
+      "path": "/runs/data/rlhn_nq_hotpot_fever/heldout.jsonl",
+      "sha256": "afc264b6b981f6618f7af27498cd7493c55b8d29a3bc0350935f36735e8b39e7",
+      "size": 199511065
+    },
+    "train": {
+      "path": "/runs/data/rlhn_nq_hotpot_fever/train.jsonl",
+      "sha256": "e7d45efbbd88343516e7f76424e0ccea265f66ce51e2e0c1e13e035ee2315411",
+      "size": 1801468811
+    }
+  },
+  "schema": "m1918_rlhn_public_pilot_v1",
+  "split": {
+    "cross_split_query_hash_overlap": 0,
+    "heldout_fraction": 0.1,
+    "method": "sha256_normalized_query_text",
+    "seed": 1918
+  },
+  "split_counts": {
+    "heldout": 16998,
+    "train": 153251
+  },
+  "subset_counts": {
+    "fever": 28325,
+    "hotpotqa": 84389,
+    "nq": 57535
+  }
+}
