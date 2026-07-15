@@ -2305,7 +2305,7 @@
     "json": "runs/m734b_safe_delta_separability_v1/m734b_summary.json",
     "markdown": "runs/m734b_safe_delta_separability_v1/m734b_report.md",
     "root_json": "ii42-m734b-safe-delta-separability.json",
-    "root_markdown": "ii42-m734b-safe-delta-separability-report.md"
+    "root_markdown": "docs/research-reports/m0700-m0799/ii42-m734b-safe-delta-separability-report.md"
   },
   "schema": "m734b_safe_delta_separability_v1"
 }

@@ -13,9 +13,11 @@ merge BM25, dense, M549U, and fixed-alpha P1 rows consistently.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ from ii42_plain_query import plain_text_to_raw_terms
 
 DEFAULT_DSN = 'dbname=postgres'
 DEFAULT_SCHEMA = 'ii42_beir15'
+PREPARE_THRESHOLD = 0
 METRIC_KEYS = (
     'candidate_upper_bound',
     'map_at_100',
@@ -53,6 +56,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--query-ids-file', type=Path)
     parser.add_argument('--progress-every', type=int, default=0)
+    parser.add_argument('--workers', type=int, default=1)
     parser.add_argument('--dense-ranking-jsonl', type=Path)
     parser.add_argument('--dense-ranking-k', type=int, default=100)
     parser.add_argument('--output-json', type=Path)
@@ -193,13 +197,71 @@ def query_dense(
     rows = conn.execute(
         sql.SQL("""
             SELECT doc_id
-            FROM {}.{}
-            ORDER BY embedding <=> %s::halfvec, doc_id
-            LIMIT %s
+            FROM (
+                SELECT
+                    doc_id,
+                    embedding <=> %s::halfvec AS distance
+                FROM {}.{}
+                WHERE vector_norm(embedding::vector) > 0
+                ORDER BY distance
+                LIMIT %s
+            ) AS nearest
+            ORDER BY distance, doc_id
         """).format(qident(schema), qident(doc_table)),
         (query_embedding, k),
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+_WORKER_LOCAL = threading.local()
+
+
+def worker_connection(
+    dsn: str,
+    *,
+    vector_probes: int | None,
+) -> psycopg.Connection[Any]:
+    conn = getattr(_WORKER_LOCAL, 'connection', None)
+    if conn is None or conn.closed:
+        conn = psycopg.connect(dsn, prepare_threshold=PREPARE_THRESHOLD)
+        conn.execute(
+            'SELECT set_config(%s, %s, false)',
+            ('statement_timeout', '0'),
+        )
+        if vector_probes is not None:
+            conn.execute(
+                'SELECT set_config(%s, %s, false)',
+                ('vchordrq.probes', str(vector_probes)),
+            )
+        _WORKER_LOCAL.connection = conn
+    return conn
+
+
+def query_source_worker(
+    args: argparse.Namespace,
+    *,
+    source: str,
+    schema: str,
+    doc_table: str,
+    query: dict[str, Any],
+    vector_probes: int | None,
+) -> list[str]:
+    conn = worker_connection(args.dsn, vector_probes=vector_probes)
+    if source == 'bm25':
+        return query_bm25(
+            conn,
+            schema=schema,
+            doc_table=doc_table,
+            query_text=plain_text_to_raw_terms(query['text']),
+            k=args.k,
+        )
+    return query_dense(
+        conn,
+        schema=schema,
+        doc_table=doc_table,
+        query_embedding=query['embedding'],
+        k=args.k,
+    )
 
 
 def dcg(relevance: list[float]) -> float:
@@ -263,6 +325,8 @@ def mean(values: list[float]) -> float:
 def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     if args.k <= 0:
         raise ValueError('--k must be positive')
+    if args.workers <= 0:
+        raise ValueError('--workers must be positive')
     started = time.monotonic()
     sources = parse_csv(args.sources)
     unsupported = sorted(set(sources) - {'bm25', 'dense'})
@@ -271,7 +335,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
 
     rows: list[dict[str, Any]] = []
     dense_rankings: list[dict[str, Any]] = []
-    with psycopg.connect(args.dsn) as conn:
+    with psycopg.connect(
+        args.dsn,
+        prepare_threshold=PREPARE_THRESHOLD,
+    ) as conn:
         conn.execute('SELECT set_config(%s, %s, false)', ('statement_timeout', '0'))
         dataset_info = fetch_dataset_info(
             conn,
@@ -295,61 +362,92 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
 
         for source in sources:
             query_rows: list[dict[str, Any]] = []
-            for query in queries:
-                if query['query_id'] not in qrels:
-                    continue
+            source_queries = [
+                query for query in queries
+                if query['query_id'] in qrels
+            ]
+            vector_probes = dataset_info['vector_probes']
+            if source == 'dense' and args.workers == 1:
+                if vector_probes is None:
+                    conn.execute('RESET vchordrq.probes')
+                else:
+                    conn.execute(
+                        'SELECT set_config(%s, %s, false)',
+                        ('vchordrq.probes', str(vector_probes)),
+                    )
+
+            def run_query(query: dict[str, Any]) -> list[str]:
+                if args.workers > 1:
+                    return query_source_worker(
+                        args,
+                        source=source,
+                        schema=args.schema,
+                        doc_table=doc_table,
+                        query=query,
+                        vector_probes=vector_probes,
+                    )
                 if source == 'bm25':
-                    ranked_docs = query_bm25(
+                    return query_bm25(
                         conn,
                         schema=args.schema,
                         doc_table=doc_table,
                         query_text=plain_text_to_raw_terms(query['text']),
                         k=args.k,
                     )
-                else:
-                    vector_probes = dataset_info['vector_probes']
-                    if vector_probes is None:
-                        conn.execute('RESET vchordrq.probes')
-                    else:
-                        conn.execute(
-                            'SELECT set_config(%s, %s, false)',
-                            ('vchordrq.probes', str(vector_probes)),
-                        )
-                    ranked_docs = query_dense(
-                        conn,
-                        schema=args.schema,
-                        doc_table=doc_table,
-                        query_embedding=query['embedding'],
-                        k=args.k,
-                    )
-                metrics = metrics_for_query(
-                    ranked_docs,
-                    qrels[query['query_id']],
-                    candidate_k=args.k,
+                return query_dense(
+                    conn,
+                    schema=args.schema,
+                    doc_table=doc_table,
+                    query_embedding=query['embedding'],
+                    k=args.k,
                 )
-                if source == 'dense' and args.dense_ranking_jsonl is not None:
-                    dense_rankings.append({
-                        'doc_ids': ranked_docs[:args.dense_ranking_k],
+
+            def consume_results(
+                ranked_results: Any,
+            ) -> None:
+                for query, ranked_docs in zip(
+                    source_queries,
+                    ranked_results,
+                ):
+                    metrics = metrics_for_query(
+                        ranked_docs,
+                        qrels[query['query_id']],
+                        candidate_k=args.k,
+                    )
+                    if (
+                        source == 'dense'
+                        and args.dense_ranking_jsonl is not None
+                    ):
+                        dense_rankings.append({
+                            'doc_ids': ranked_docs[:args.dense_ranking_k],
+                            'query_id': query['query_id'],
+                        })
+                    query_rows.append({
+                        'candidate_count': len(ranked_docs),
+                        'metrics': metrics,
                         'query_id': query['query_id'],
                     })
-                query_rows.append({
-                    'candidate_count': len(ranked_docs),
-                    'metrics': metrics,
-                    'query_id': query['query_id'],
-                })
-                if (
-                    args.progress_every > 0
-                    and len(query_rows) % args.progress_every == 0
-                ):
-                    elapsed = time.monotonic() - started
-                    print(
-                        '[native-baseline] '
-                        f'{args.dataset} {source} '
-                        f'{len(query_rows)}/{len(queries)} '
-                        f'elapsed_s={elapsed:.1f}',
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    if (
+                        args.progress_every > 0
+                        and len(query_rows) % args.progress_every == 0
+                    ):
+                        elapsed = time.monotonic() - started
+                        print(
+                            '[native-baseline] '
+                            f'{args.dataset} {source} '
+                            f'{len(query_rows)}/{len(source_queries)} '
+                            f'elapsed_s={elapsed:.1f}',
+                            file=sys.stderr,
+                            flush=True,
+                        )
+
+            if args.workers == 1:
+                consume_results(map(run_query, source_queries))
+            else:
+                with ThreadPoolExecutor(
+                    max_workers=args.workers,
+                ) as executor:
+                    consume_results(executor.map(run_query, source_queries))
             summary = {
                 key: mean([
                     float(row['metrics'][key])
@@ -369,9 +467,11 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'elapsed_seconds': round(time.monotonic() - started, 3),
         'k': args.k,
         'query_limit': args.limit_queries,
+        'prepare_threshold': PREPARE_THRESHOLD,
         'query_ids_file': (
             str(args.query_ids_file) if args.query_ids_file else None
         ),
+        'workers': args.workers,
         'dense_rankings': dense_rankings,
         'rows': rows,
         'schema': args.schema,

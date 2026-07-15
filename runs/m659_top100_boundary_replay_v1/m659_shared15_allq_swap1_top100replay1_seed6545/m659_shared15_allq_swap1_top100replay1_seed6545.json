@@ -60,7 +60,7 @@
     "protected_demotion_weight": 0.0,
     "recall_regression_tolerance": 0.0,
     "relative_support_gate": false,
-    "report_name": "ii42-m659-top100-boundary-replay-report.md",
+    "report_name": "docs/research-reports/m0600-m0699/ii42-m659-top100-boundary-replay-report.md",
     "report_root": ".",
     "report_title": "M659 Top100 Boundary Replay Shared15",
     "ridge": 0.1,

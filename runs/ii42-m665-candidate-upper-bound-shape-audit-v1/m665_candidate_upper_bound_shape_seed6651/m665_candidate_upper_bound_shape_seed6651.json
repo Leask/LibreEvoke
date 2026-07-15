@@ -1,7 +1,7 @@
 {
   "artifacts": {
     "json": "runs/ii42-m665-candidate-upper-bound-shape-audit-v1/m665_candidate_upper_bound_shape_seed6651/m665_candidate_upper_bound_shape_seed6651.json",
-    "report": "ii42-m665-candidate-upper-bound-shape-audit-report.md"
+    "report": "docs/research-reports/m0600-m0699/ii42-m665-candidate-upper-bound-shape-audit-report.md"
   },
   "baseline_source": "m635_baseline",
   "candidate_source": "m636_compiler",

@@ -100,20 +100,18 @@ def safe_name(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', '_', value.lower()).strip('_')
 
 
-def vector_lists(row_count: int) -> int:
-    """Return VectorChord vchordrq list count for product eval.
-
-    The local BEIR15 database is used to compare product retrieval paths, so
-    every dataset needs a real VectorChord KNN plan.  We therefore extrapolate
-    the N/500 list rule below 100k rows instead of using a no-list small-table
-    index; exact dense teacher exports still disable ANN paths separately.
-    """
+def vector_lists(row_count: int) -> int | None:
+    """Return the VectorChord partition count for product evaluation."""
+    if row_count < 100_000:
+        return None
     if row_count < 2_000_000:
         return max(1, round(row_count / 500))
     return max(1, math.ceil(4.0 * math.sqrt(row_count)))
 
 
-def vector_probes(list_count: int) -> int:
+def vector_probes(list_count: int | None) -> int | None:
+    if list_count is None:
+        return None
     return max(1, round(math.sqrt(list_count)))
 
 
@@ -557,15 +555,21 @@ def create_indexes(
         """).format(qident(bm25_idx), table))
     print(f'{dataset}: bm25 index ready in {time.monotonic() - start:.1f}s')
     start = time.monotonic()
+    vector_options = sql.SQL('')
+    if plan.vector_lists is not None:
+        vector_options = sql.SQL(' WITH (options = {})').format(
+            sql.Literal(vchord_options(plan)),
+        )
     with conn.transaction():
         conn.execute(sql.SQL("""
             CREATE INDEX IF NOT EXISTS {}
             ON {} USING vchordrq (embedding halfvec_cosine_ops)
-            WITH (options = {})
+            {}
+            WHERE vector_norm(embedding::vector) > 0
         """).format(
             qident(vector_idx),
             table,
-            sql.Literal(vchord_options(plan)),
+            vector_options,
         ))
     print(
         f'{dataset}: vector index ready in {time.monotonic() - start:.1f}s '
@@ -650,6 +654,7 @@ def verify_dataset(
             EXPLAIN (COSTS OFF)
             SELECT doc_id
             FROM {}
+            WHERE vector_norm(embedding::vector) > 0
             ORDER BY embedding <=> %s::halfvec
             LIMIT 5
         """).format(table), (str(query_embedding),))

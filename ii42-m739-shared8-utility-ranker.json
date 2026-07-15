@@ -17,7 +17,7 @@
     "json": "runs/m739_shared8_utility_ranker_v1/m739_summary.json",
     "markdown": "runs/m739_shared8_utility_ranker_v1/m739_report.md",
     "root_json": "ii42-m739-shared8-utility-ranker.json",
-    "root_markdown": "ii42-m739-shared8-utility-ranker-report.md",
+    "root_markdown": "docs/research-reports/m0700-m0799/ii42-m739-shared8-utility-ranker-report.md",
     "root_rows": "ii42-m739-shared8-utility-ranker-rows.jsonl",
     "rows": "runs/m739_shared8_utility_ranker_v1/m739_rows.jsonl"
   },

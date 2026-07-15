@@ -52,6 +52,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--dsn', default=DEFAULT_DSN)
     parser.add_argument('--progress-every', type=int, default=5000)
     parser.add_argument('--reuse', action='store_true')
+    parser.add_argument(
+        '--replace-empty',
+        action='store_true',
+        help='Drop an entirely empty interrupted surface before rebuilding.',
+    )
     return parser.parse_args()
 
 
@@ -134,6 +139,58 @@ def relation_exists(
         (relation,),
     ).fetchone()
     return row is not None and bool(row[0])
+
+
+def relation_row_count(
+    conn: psycopg.Connection[Any],
+    relation: str,
+) -> int:
+    schema, table = parse_relation(relation)
+    row = conn.execute(
+        sql.SQL('SELECT count(*) FROM {}.{}').format(
+            sql.Identifier(schema),
+            sql.Identifier(table),
+        ),
+    ).fetchone()
+    if row is None:
+        raise ValueError(f'cannot count relation: {relation}')
+    return int(row[0])
+
+
+def drop_empty_surface(
+    conn: psycopg.Connection[Any],
+    *,
+    atom_relation: str,
+    postings_relation: str,
+) -> bool:
+    relations = (
+        atom_relation,
+        postings_relation,
+        default_postings_doc_relation(postings_relation),
+    )
+    existing = [
+        relation
+        for relation in relations
+        if relation_exists(conn, relation)
+    ]
+    if not existing:
+        return False
+    counts = {
+        relation: relation_row_count(conn, relation)
+        for relation in existing
+    }
+    if any(count != 0 for count in counts.values()):
+        return False
+    with conn.transaction():
+        for relation in reversed(existing):
+            schema, table = parse_relation(relation)
+            conn.execute(
+                sql.SQL('DROP TABLE {}.{}').format(
+                    sql.Identifier(schema),
+                    sql.Identifier(table),
+                ),
+            )
+    return True
 
 
 def create_atom_table(
@@ -387,6 +444,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError('--progress-every must be positive')
     contract = expected_contract(args)
     with psycopg.connect(args.dsn) as conn:
+        if args.replace_empty:
+            drop_empty_surface(
+                conn,
+                atom_relation=args.atom_relation,
+                postings_relation=args.postings_relation,
+            )
         reused = reuse_payload(conn, args=args, contract=contract)
         if reused is not None:
             return reused

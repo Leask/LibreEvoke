@@ -548,6 +548,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
         encoding='utf-8',
     )
+    report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(render_report(payload) + '\n', encoding='utf-8')
     return payload
 

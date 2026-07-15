@@ -6,6 +6,7 @@ from scripts.build_ii42_beir15_pg import (
     dataset_plan,
     dataset_plan_from_files,
     selected_datasets,
+    vector_lists,
 )
 
 
@@ -34,6 +35,13 @@ def test_dataset_plan_from_files_supports_custom_dataset(tmp_path: Path) -> None
     assert plan.name == 'ArguAna'
     assert plan.table_name == 'docs_arguana'
     assert plan.expected_docs == 3
+    assert plan.vector_lists is None
+    assert plan.vector_probes is None
+
+
+def test_vector_lists_keeps_small_corpora_unpartitioned() -> None:
+    assert vector_lists(99_999) is None
+    assert vector_lists(100_000) == 200
 
 
 def test_selected_datasets_keeps_beir_guard_by_default() -> None:

@@ -164,7 +164,7 @@
     "json": "runs/m752_full_query_o128p99_filter_shared15_v1/m743_summary.json",
     "markdown": "runs/m752_full_query_o128p99_filter_shared15_v1/m743_report.md",
     "root_json": "ii42-m752-full-query-o128p99-filter-shared15.json",
-    "root_markdown": "ii42-m752-full-query-o128p99-filter-shared15-report.md"
+    "root_markdown": "docs/research-reports/m0700-m0799/ii42-m752-full-query-o128p99-filter-shared15-report.md"
   },
   "schema": "m752_full_query_o128p99_filter_shared15_v1",
   "test": {

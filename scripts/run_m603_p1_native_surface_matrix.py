@@ -521,6 +521,7 @@ def eval_args(
         query_atoms_jsonl=query_atoms_jsonl,
         query_id_field=args.query_id_field,
         query_ids_file=args.query_ids_file,
+        relevance_trace_output_jsonl=None,
         postings_head_atom_batch_size=args.postings_head_atom_batch_size,
         postings_head_size=args.postings_head_size,
         rrf_k=args.rrf_k,

@@ -42,7 +42,7 @@
     "project_batch_size": 512,
     "recall_regression_tolerance": 0.0,
     "relative_support_gate": true,
-    "report_name": "ii42-m654s-ridge-teacher-transfer-canary-s0001-report.md",
+    "report_name": "docs/research-reports/m0600-m0699/ii42-m654s-ridge-teacher-transfer-canary-s0001-report.md",
     "report_root": ".",
     "report_title": "M654S Ridge-Teacher Transfer Canary S0001",
     "ridge": 0.1,

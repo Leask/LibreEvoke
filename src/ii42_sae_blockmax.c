@@ -39,6 +39,7 @@
 #include "utils/tuplestore.h"
 
 #include "ii42_runtime_service.h"
+#include "ii42_p2_runtime.h"
 #include "ii42_shared_resident.h"
 
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -74,6 +75,10 @@
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
+
+static MemoryContext ii42_model_validation_cache_context = NULL;
+static char *ii42_model_validated_path = NULL;
+static char *ii42_model_validated_manifest = NULL;
 
 /*
  * The workspace path removes full-size per-query zeroing, but epoch marks add
@@ -4981,8 +4986,22 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         "SELECT key, value->>'path', value->>'sha256' "
         "FROM jsonb_each(COALESCE($1->'artifacts', '{}'::jsonb)) "
         "ORDER BY key";
+    char *canonical_manifest;
 
     if (model_path == NULL)
+    {
+        return;
+    }
+    canonical_manifest = DatumGetCString(DirectFunctionCall1(
+        jsonb_out,
+        manifest
+    ));
+    if (
+        ii42_model_validated_path != NULL &&
+        ii42_model_validated_manifest != NULL &&
+        strcmp(ii42_model_validated_path, model_path) == 0 &&
+        strcmp(ii42_model_validated_manifest, canonical_manifest) == 0
+    )
     {
         return;
     }
@@ -5072,6 +5091,36 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
             expected_sha256);
     }
     SPI_finish();
+
+    if (ii42_model_validation_cache_context != NULL)
+    {
+        MemoryContextDelete(ii42_model_validation_cache_context);
+    }
+    ii42_model_validation_cache_context = AllocSetContextCreate(
+        TopMemoryContext,
+        "ii42 model validation cache",
+        ALLOCSET_SMALL_SIZES
+    );
+    ii42_model_validated_path = MemoryContextStrdup(
+        ii42_model_validation_cache_context,
+        model_path
+    );
+    ii42_model_validated_manifest = MemoryContextStrdup(
+        ii42_model_validation_cache_context,
+        canonical_manifest
+    );
+}
+
+static void
+ii42_model_validation_cache_clear(void)
+{
+    if (ii42_model_validation_cache_context != NULL)
+    {
+        MemoryContextDelete(ii42_model_validation_cache_context);
+    }
+    ii42_model_validation_cache_context = NULL;
+    ii42_model_validated_path = NULL;
+    ii42_model_validated_manifest = NULL;
 }
 
 static char *
@@ -5379,6 +5428,72 @@ ii42_model_jsonb_int_path(
         max_value);
 }
 
+static double
+ii42_model_parse_double_setting(
+    const char *value,
+    const char *setting,
+    double min_value,
+    double max_value)
+{
+    char *endptr;
+    double parsed;
+
+    if (value == NULL)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("missing II-42 runtime setting"),
+                errdetail("%s is required.", setting)
+            )
+        );
+    }
+    errno = 0;
+    parsed = strtod(value, &endptr);
+    if (errno != 0 || endptr == value || *endptr != '\0' ||
+        !isfinite(parsed) || parsed < min_value || parsed > max_value)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid II-42 runtime setting"),
+                errdetail(
+                    "%s must be a finite number between %.9g and %.9g.",
+                    setting,
+                    min_value,
+                    max_value
+                )
+            )
+        );
+    }
+    return parsed;
+}
+
+static double
+ii42_model_jsonb_double_path(
+    Datum jsonb_value,
+    const char *path0,
+    const char *path1,
+    double min_value,
+    double max_value)
+{
+    char *value = ii42_model_jsonb_text_path(
+        jsonb_value,
+        path0,
+        path1,
+        NULL
+    );
+    char setting[128];
+
+    snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
+    return ii42_model_parse_double_setting(
+        value,
+        setting,
+        min_value,
+        max_value
+    );
+}
+
 static Datum
 ii42_model_artifact_jsonb(
     Datum manifest,
@@ -5555,20 +5670,35 @@ ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_p
         "OR (NULLIF($1->>'runtime_abi', '') IS NOT NULL "
         "AND NULLIF($1->>'model_format', '') IS NOT NULL "
         "AND $1->>'runtime' = 'onnxruntime' "
-        "AND $1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
         "AND $1->>'model_format' = 'onnx' "
         "AND jsonb_typeof($1->'runtime_io') = 'object' "
         "AND NULLIF($1#>>'{runtime_io,input_ids}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'runtime_output') = 'object' "
         "AND $1#>>'{runtime_output,atom_id_dtype}' = 'int64' "
         "AND $1#>>'{runtime_output,atom_weight_dtype}' = 'float32' "
         "AND NULLIF($1#>>'{runtime_output,max_atoms}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'artifacts') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object')) "
+        "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object' "
+        "AND (("
+        "$1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
+        "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object') "
+        "OR ("
+        "$1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v1' "
+        "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer_vocabulary}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer_merges}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,lexical_vocabulary}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,query_calibration_runtime}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,atom_space}') = 'object')))) "
         "AND NULLIF("
         "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
         "AND NULLIF("
@@ -5618,11 +5748,11 @@ ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_p
                     "api_version, encoder_type, runtime, latent_dims, and "
                     "index_compatibility.atom_space/scoring. ONNX-backed "
                     "manifests must use runtime=onnxruntime, "
-                    "runtime_abi=ii42_onnx_text_atoms_v1, "
-                    "model_format=onnx, provide runtime_io.input_ids/"
-                    "atom_ids/atom_weights, runtime_output int64/float32 "
-                    "decoder metadata, and provide encoder, tokenizer, "
-                    "and scoring_profile artifacts. Registered model_id "
+                    "runtime_abi=ii42_onnx_text_atoms_v1 or "
+                    "ii42_p2_unified_text_atoms_v1, model_format=onnx, "
+                    "provide the ABI-specific runtime IO and tokenizer/"
+                    "compiler artifacts, and provide encoder and "
+                    "scoring_profile artifacts. Registered model_id "
                     "must match manifest model_id.")
             )
         );
@@ -7151,6 +7281,20 @@ ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
     };
     const char *last_error = NULL;
 
+#ifdef II42_ENABLE_ONNXRUNTIME
+    const OrtApiBase *linked_api_base = OrtGetApiBase();
+
+    if (linked_api_base != NULL && linked_api_base->GetVersionString != NULL)
+    {
+        const char *version = linked_api_base->GetVersionString();
+
+        PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+            "available:linked:version=%s",
+            version == NULL ? "unknown" : version
+        )));
+    }
+#endif
+
     if (env_path != NULL && env_path[0] != '\0')
     {
         void *handle;
@@ -7943,6 +8087,489 @@ ii42_ort_cache_session(
 
 #ifdef II42_ENABLE_ONNXRUNTIME
 static char *
+ii42_p2_onnxruntime_query_atoms_json(
+    const char *model_path,
+    char *query_text,
+    Datum manifest,
+    const char *encoder_path
+)
+{
+    char *tokenizer_vocabulary_relpath;
+    char *tokenizer_merges_relpath;
+    char *lexical_vocabulary_relpath;
+    char *calibration_relpath;
+    char *tokenizer_vocabulary_path;
+    char *tokenizer_merges_path;
+    char *lexical_vocabulary_path;
+    char *calibration_path;
+    Datum scoring;
+    Datum atom_space;
+    Datum semantic_runtime;
+    const OrtApi *ort;
+    OrtEnv *transient_env = NULL;
+    OrtSessionOptions *transient_session_options = NULL;
+    OrtSession *session = NULL;
+    OrtMemoryInfo *memory_info = NULL;
+    OrtValue *input_tensors[2] = {NULL, NULL};
+    OrtValue *outputs[2] = {NULL, NULL};
+    Ii42P2TokenizedInput tokenized;
+    Ii42P2CompiledAtoms compiled;
+    char *input_ids_name;
+    char *attention_mask_name;
+    char *semantic_ids_name;
+    char *semantic_weights_name;
+    char *requested_provider;
+    char *active_provider;
+    const char *input_names[2];
+    const char *output_names[2];
+    OrtTensorTypeAndShapeInfo *atom_shape = NULL;
+    OrtTensorTypeAndShapeInfo *weight_shape = NULL;
+    enum ONNXTensorElementDataType atom_element_type;
+    enum ONNXTensorElementDataType weight_element_type;
+    size_t atom_count = 0;
+    size_t weight_count = 0;
+    int64 *atom_data = NULL;
+    float *weight_data = NULL;
+    int32 max_length;
+    int32 max_output_atoms;
+    int32 semantic_max_atoms;
+    int32 lexical_dims;
+    int32 total_dims;
+    int32 manifest_dims;
+    double global_scale;
+    double multiplier;
+    double clip_min;
+    double clip_max;
+    StringInfoData json;
+    double started_ms;
+    double elapsed_ms;
+    double load_ms;
+    bool cache_hit;
+
+    tokenizer_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "tokenizer_vocabulary"
+    );
+    tokenizer_merges_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "tokenizer_merges"
+    );
+    lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "lexical_vocabulary"
+    );
+    calibration_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "query_calibration_runtime"
+    );
+    tokenizer_vocabulary_path = ii42_model_artifact_path(
+        model_path,
+        "tokenizer_vocabulary",
+        tokenizer_vocabulary_relpath
+    );
+    tokenizer_merges_path = ii42_model_artifact_path(
+        model_path,
+        "tokenizer_merges",
+        tokenizer_merges_relpath
+    );
+    lexical_vocabulary_path = ii42_model_artifact_path(
+        model_path,
+        "lexical_vocabulary",
+        lexical_vocabulary_relpath
+    );
+    calibration_path = ii42_model_artifact_path(
+        model_path,
+        "query_calibration_runtime",
+        calibration_relpath
+    );
+    scoring = ii42_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "scoring_profile"
+    );
+    atom_space = ii42_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "atom_space"
+    );
+    semantic_runtime = ii42_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "semantic_runtime"
+    );
+    max_length = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "max_length",
+        512,
+        3,
+        4096
+    );
+    max_output_atoms = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "max_atoms",
+        512,
+        1,
+        65536
+    );
+    semantic_max_atoms = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "semantic_max_atoms",
+        50,
+        1,
+        65536
+    );
+    lexical_dims = ii42_model_jsonb_int_path(
+        atom_space,
+        "lexical",
+        "end_exclusive",
+        0,
+        1,
+        PG_INT32_MAX
+    );
+    total_dims = ii42_model_jsonb_int_key(
+        atom_space,
+        "latent_dims",
+        0,
+        lexical_dims + 1,
+        PG_INT32_MAX
+    );
+    manifest_dims = ii42_model_jsonb_int_key(
+        manifest,
+        "latent_dims",
+        0,
+        lexical_dims + 1,
+        PG_INT32_MAX
+    );
+    if (manifest_dims != total_dims)
+    {
+        ereport(ERROR, (errmsg("P2 atom-space dimensions do not match")));
+    }
+    global_scale = ii42_model_jsonb_double_path(
+        scoring,
+        "query_compiler",
+        "global_scale",
+        0.0,
+        1.0e12
+    );
+    multiplier = ii42_model_jsonb_double_path(
+        scoring,
+        "query_compiler",
+        "multiplier",
+        0.0,
+        1.0e12
+    );
+    clip_min = ii42_model_jsonb_double_path(
+        scoring,
+        "query_compiler",
+        "clip_min",
+        0.0,
+        1.0e12
+    );
+    clip_max = ii42_model_jsonb_double_path(
+        scoring,
+        "query_compiler",
+        "clip_max",
+        clip_min,
+        1.0e12
+    );
+
+    input_ids_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "input_ids",
+        "input_ids"
+    );
+    attention_mask_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "attention_mask",
+        "attention_mask"
+    );
+    semantic_ids_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "semantic_ids",
+        "semantic_ids"
+    );
+    semantic_weights_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "semantic_weights",
+        "semantic_weights"
+    );
+    input_names[0] = input_ids_name;
+    input_names[1] = attention_mask_name;
+    output_names[0] = semantic_ids_name;
+    output_names[1] = semantic_weights_name;
+
+    ort = ii42_ort_api();
+    requested_provider = ii42_ort_requested_provider(manifest);
+    active_provider = ii42_ort_active_provider(ort, requested_provider);
+    ii42_ort_record_provider(requested_provider, active_provider);
+    session = ii42_ort_cache_session(
+        ort,
+        manifest,
+        model_path,
+        encoder_path,
+        requested_provider,
+        active_provider,
+        &transient_env,
+        &transient_session_options,
+        &cache_hit,
+        &load_ms
+    );
+
+    started_ms = ii42_monotonic_ms();
+    ii42_p2_tokenize_roberta(
+        tokenizer_vocabulary_path,
+        tokenizer_merges_path,
+        query_text,
+        max_length,
+        &tokenized
+    );
+    ii42_ort_check(
+        ort,
+        ort->CreateCpuMemoryInfo(
+            OrtArenaAllocator,
+            OrtMemTypeDefault,
+            &memory_info
+        ),
+        "CreateCpuMemoryInfo"
+    );
+    ii42_ort_check(
+        ort,
+        ort->CreateTensorWithDataAsOrtValue(
+            memory_info,
+            tokenized.input_ids,
+            sizeof(int64) * (size_t) tokenized.token_count,
+            tokenized.shape,
+            2,
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+            &input_tensors[0]
+        ),
+        "CreateTensorWithDataAsOrtValue(input_ids)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->CreateTensorWithDataAsOrtValue(
+            memory_info,
+            tokenized.attention_mask,
+            sizeof(int64) * (size_t) tokenized.token_count,
+            tokenized.shape,
+            2,
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+            &input_tensors[1]
+        ),
+        "CreateTensorWithDataAsOrtValue(attention_mask)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->Run(
+            session,
+            NULL,
+            input_names,
+            (const OrtValue *const *) input_tensors,
+            2,
+            output_names,
+            2,
+            outputs
+        ),
+        "Run"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorTypeAndShape(outputs[0], &atom_shape),
+        "GetTensorTypeAndShape(semantic_ids)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorShapeElementCount(atom_shape, &atom_count),
+        "GetTensorShapeElementCount(semantic_ids)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorElementType(atom_shape, &atom_element_type),
+        "GetTensorElementType(semantic_ids)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorTypeAndShape(outputs[1], &weight_shape),
+        "GetTensorTypeAndShape(semantic_weights)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorShapeElementCount(weight_shape, &weight_count),
+        "GetTensorShapeElementCount(semantic_weights)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorElementType(weight_shape, &weight_element_type),
+        "GetTensorElementType(semantic_weights)"
+    );
+    if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 ||
+        weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid P2 ONNX semantic output data types"))
+        );
+    }
+    if (atom_count == 0 || atom_count != weight_count ||
+        atom_count > (size_t) semantic_max_atoms)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid P2 ONNX semantic output shape"),
+                errdetail(
+                    "semantic_ids=%zu semantic_weights=%zu max=%d",
+                    atom_count,
+                    weight_count,
+                    semantic_max_atoms
+                )
+            )
+        );
+    }
+    ii42_ort_check(
+        ort,
+        ort->GetTensorMutableData(outputs[0], (void **) &atom_data),
+        "GetTensorMutableData(semantic_ids)"
+    );
+    ii42_ort_check(
+        ort,
+        ort->GetTensorMutableData(outputs[1], (void **) &weight_data),
+        "GetTensorMutableData(semantic_weights)"
+    );
+    ii42_p2_compile_unified_atoms(
+        lexical_vocabulary_path,
+        calibration_path,
+        query_text,
+        atom_data,
+        weight_data,
+        (int32) atom_count,
+        lexical_dims,
+        total_dims,
+        global_scale,
+        multiplier,
+        clip_min,
+        clip_max,
+        &compiled
+    );
+    if (compiled.atom_count > max_output_atoms)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("P2 compiler output exceeds runtime atom limit"),
+                errdetail(
+                    "atoms=%d max_atoms=%d",
+                    compiled.atom_count,
+                    max_output_atoms
+                )
+            )
+        );
+    }
+    elapsed_ms = ii42_monotonic_ms() - started_ms;
+    ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
+    ii42_ort_session_cache.last_atom_count = (size_t) compiled.atom_count;
+    ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+    {
+        if (ii42_ort_session_cache.entries[i].session == session)
+        {
+            ii42_ort_session_cache.entries[i].last_run_ms =
+                ii42_ort_session_cache.last_run_ms;
+            ii42_ort_session_cache.entries[i].last_atom_count =
+                (size_t) compiled.atom_count;
+            ii42_ort_session_cache.entries[i].last_used_at =
+                ii42_ort_session_cache.last_used_at;
+            break;
+        }
+    }
+
+    initStringInfo(&json);
+    appendStringInfoString(&json, "{\"atoms\":[");
+    for (int32 i = 0; i < compiled.atom_count; i++)
+    {
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfo(&json, "%d", compiled.atom_ids[i]);
+    }
+    appendStringInfoString(&json, "],\"weights\":[");
+    for (int32 i = 0; i < compiled.atom_count; i++)
+    {
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfo(
+            &json,
+            "%.9g",
+            (double) compiled.atom_weights[i]
+        );
+    }
+    appendStringInfoString(
+        &json,
+        "],\"runtime\":\"onnxruntime\","
+        "\"runtime_abi\":\"ii42_p2_unified_text_atoms_v1\","
+        "\"runtime_io\":{\"input_ids\":"
+    );
+    ii42_append_json_string(&json, input_ids_name);
+    appendStringInfoString(&json, ",\"attention_mask\":");
+    ii42_append_json_string(&json, attention_mask_name);
+    appendStringInfoString(&json, ",\"semantic_ids\":");
+    ii42_append_json_string(&json, semantic_ids_name);
+    appendStringInfoString(&json, ",\"semantic_weights\":");
+    ii42_append_json_string(&json, semantic_weights_name);
+    appendStringInfoString(&json, "},\"provider\":{\"requested\":");
+    ii42_append_json_string(&json, requested_provider);
+    appendStringInfoString(&json, ",\"active\":");
+    ii42_append_json_string(&json, active_provider);
+    appendStringInfoString(&json, ",\"available\":");
+    ii42_ort_append_available_providers_json(ort, &json);
+    appendStringInfo(
+        &json,
+        "},\"tokenizer\":{\"type\":\"roberta_byte_bpe\","
+        "\"max_length\":%d,\"token_count\":%d},"
+        "\"compiler\":{\"lexical_atoms\":%d,"
+        "\"semantic_atoms\":%d,\"lexical_proxy\":%.9g,"
+        "\"semantic_proxy\":%.9g,\"query_scale\":%.9g},"
+        "\"atom_count\":%d,\"latency_ms\":%.3f,"
+        "\"session_cache_hit\":%s,\"session_load_ms\":%.3f}",
+        max_length,
+        tokenized.token_count,
+        compiled.lexical_atom_count,
+        compiled.semantic_atom_count,
+        compiled.lexical_proxy,
+        compiled.semantic_proxy,
+        compiled.query_scale,
+        compiled.atom_count,
+        elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
+        cache_hit ? "true" : "false",
+        load_ms < 0.0 ? 0.0 : load_ms
+    );
+
+    ort->ReleaseTensorTypeAndShapeInfo(atom_shape);
+    ort->ReleaseTensorTypeAndShapeInfo(weight_shape);
+    ort->ReleaseValue(outputs[0]);
+    ort->ReleaseValue(outputs[1]);
+    ort->ReleaseValue(input_tensors[0]);
+    ort->ReleaseValue(input_tensors[1]);
+    ort->ReleaseMemoryInfo(memory_info);
+    if (transient_env != NULL)
+    {
+        ort->ReleaseSession(session);
+        ort->ReleaseSessionOptions(transient_session_options);
+        ort->ReleaseEnv(transient_env);
+    }
+    return json.data;
+}
+
+static char *
 ii42_onnxruntime_query_atoms_json(
     const char *model_path,
     char *query_text
@@ -7950,6 +8577,7 @@ ii42_onnxruntime_query_atoms_json(
 {
     char *manifest_text;
     Datum manifest;
+    char *runtime_abi;
     char *encoder_relpath;
     char *encoder_path;
     const OrtApi *ort;
@@ -7996,6 +8624,30 @@ ii42_onnxruntime_query_atoms_json(
     ii42_model_validate_manifest(manifest, NULL, model_path);
     encoder_relpath = ii42_model_manifest_artifact_relpath(manifest, "encoder");
     encoder_path = ii42_model_artifact_path(model_path, "encoder", encoder_relpath);
+    runtime_abi = ii42_model_jsonb_text_key(
+        manifest,
+        "runtime_abi",
+        ""
+    );
+    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0)
+    {
+        return ii42_p2_onnxruntime_query_atoms_json(
+            model_path,
+            query_text,
+            manifest,
+            encoder_path
+        );
+    }
+    if (strcmp(runtime_abi, "ii42_onnx_text_atoms_v1") != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported II-42 ONNX runtime ABI"),
+                errdetail("runtime_abi=%s", runtime_abi)
+            )
+        );
+    }
     input_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
@@ -9151,6 +9803,9 @@ ii42_onnxruntime_cache_clear(PG_FUNCTION_ARGS)
 
     ort = ii42_ort_api();
     ii42_ort_cache_release_all(ort);
+    ii42_model_validation_cache_clear();
+    ii42_p2_tokenizer_cache_clear();
+    ii42_p2_compiler_cache_clear();
     PG_RETURN_BOOL(true);
 #endif
 }

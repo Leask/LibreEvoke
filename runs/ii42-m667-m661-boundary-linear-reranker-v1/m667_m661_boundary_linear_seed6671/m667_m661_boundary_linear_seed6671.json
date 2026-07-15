@@ -2,7 +2,7 @@
   "artifacts": {
     "json": "runs/ii42-m667-m661-boundary-linear-reranker-v1/m667_m661_boundary_linear_seed6671/m667_m661_boundary_linear_seed6671.json",
     "model": "runs/ii42-m667-m661-boundary-linear-reranker-v1/m667_m661_boundary_linear_seed6671/m667_m661_boundary_linear_seed6671_model.json",
-    "report": "ii42-m667-m661-boundary-linear-reranker-report.md"
+    "report": "docs/research-reports/m0600-m0699/ii42-m667-m661-boundary-linear-reranker-report.md"
   },
   "config": {
     "alpha_grid": "0.0,0.05,0.10,0.20,0.35,0.50,0.75,1.0",

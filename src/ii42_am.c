@@ -267,6 +267,7 @@ typedef struct ii42_am_build_state
     uint64 spill_entry_count;
     ii42_am_rebuild_builder rebuild_builder;
     uint32_t max_token_id;
+    bool model_only;
     bool has_terms;
     bool zero_present;
     double index_tuples;
@@ -291,6 +292,7 @@ typedef struct ii42_am_options
     double b;
     double delta;
     bool create_empty_token;
+    bool model_only;
     bool auto_rebuild_threshold_is_set;
     bool text_lowercase;
     bool text_stem_english;
@@ -1379,6 +1381,11 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "create_empty_token",
         RELOPT_TYPE_BOOL,
         offsetof(ii42_am_options, create_empty_token)
+    },
+    {
+        "model_only",
+        RELOPT_TYPE_BOOL,
+        offsetof(ii42_am_options, model_only)
     },
     {
         "text_lowercase",
@@ -8762,6 +8769,14 @@ ii42_init_reloptions(void)
     );
     add_bool_reloption(
         ii42_relopt_kind,
+        "model_only",
+        "Keep only the heap tuple map in the base index; model generation "
+        "contains the searchable postings",
+        false,
+        AccessExclusiveLock
+    );
+    add_bool_reloption(
+        ii42_relopt_kind,
         "text_lowercase",
         "Lowercase raw text/varchar inputs before token indexing",
         true,
@@ -9588,6 +9603,20 @@ ii42_am_field_aware_enabled(Relation indexRelation)
     }
 
     return options->field_aware;
+}
+
+static bool
+ii42_am_model_only_enabled(Relation indexRelation)
+{
+    ii42_am_options *options;
+
+    options = (ii42_am_options *) indexRelation->rd_options;
+    if (options == NULL)
+    {
+        return false;
+    }
+
+    return options->model_only;
 }
 
 static bool
@@ -10521,6 +10550,31 @@ ii42_am_build_callback(
 
     if (!tupleIsAlive)
     {
+        return;
+    }
+
+    if (build_state->model_only)
+    {
+        if (build_state->rebuild_builder ==
+                II42_AM_REBUILD_BUILDER_COMPACT ||
+            build_state->rebuild_builder ==
+                II42_AM_REBUILD_BUILDER_SPILL)
+        {
+            ii42_am_append_compact_doc_from_tokens(
+                build_state,
+                tid,
+                &doc
+            );
+        }
+        else
+        {
+            ii42_am_append_tid(&build_state->tids, tid);
+            ii42_am_append_owned_token_doc(
+                &build_state->token_docs,
+                &doc
+            );
+            build_state->index_tuples += 1.0;
+        }
         return;
     }
 
@@ -17432,6 +17486,17 @@ ii42_am_build_replacement(
     source_type = ii42_am_source_type(indexRelation);
     ii42_am_validate_source_type(source_type);
     build_state.source_type = source_type;
+    build_state.model_only = ii42_am_model_only_enabled(indexRelation);
+    if (build_state.model_only &&
+        !ii42_am_source_type_is_textlike(source_type))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 model_only indexes require text-like columns")
+            )
+        );
+    }
     build_state.rebuild_builder = builder;
     build_state.natts = ii42_am_index_natts(indexRelation);
     build_state.build_mode = ii42_am_build_mode_from_source_type(
@@ -18443,6 +18508,7 @@ ii42_aminsert(
         int delta_bytes_threshold;
         int natts;
         bool has_index_values;
+        bool model_only;
         bool skipped_delta_payload = false;
 
         rebuild_threshold = ii42_am_rebuild_threshold(indexRelation);
@@ -18450,6 +18516,7 @@ ii42_aminsert(
             ii42_am_rebuild_delta_bytes_threshold(indexRelation);
         natts = ii42_am_index_natts(indexRelation);
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
+        model_only = ii42_am_model_only_enabled(indexRelation);
 
         if (indexUnchanged &&
             has_index_values &&
@@ -18497,7 +18564,8 @@ ii42_aminsert(
             );
         }
 
-        if ((rebuild_threshold > 0 || delta_bytes_threshold > 0) &&
+        if (!model_only &&
+            (rebuild_threshold > 0 || delta_bytes_threshold > 0) &&
             has_index_values)
         {
             if (ii42_am_is_multicol_index(indexRelation))

@@ -65,7 +65,7 @@
     "protected_demotion_weight": 0.0,
     "recall_regression_tolerance": 0.0,
     "relative_support_gate": true,
-    "report_name": "ii42-m672-broad50-m671-guard-seed6545-report.md",
+    "report_name": "docs/research-reports/m0600-m0699/ii42-m672-broad50-m671-guard-seed6545-report.md",
     "report_root": ".",
     "report_title": "M672 Broad50 M671 Guard Seed 6545",
     "ridge": 0.1,

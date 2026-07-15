@@ -2,7 +2,7 @@
   "artifacts": {
     "json": "runs/ii42-m666-per-positive-rank-audit-v1/m666_per_positive_rank_audit_seed6661/m666_per_positive_rank_audit_seed6661.json",
     "positive_rows": "runs/ii42-m666-per-positive-rank-audit-v1/m666_per_positive_rank_audit_seed6661/m666_per_positive_rank_audit_seed6661_positive_rows.jsonl",
-    "report": "ii42-m666-per-positive-rank-audit-report.md"
+    "report": "docs/research-reports/m0600-m0699/ii42-m666-per-positive-rank-audit-report.md"
   },
   "config": {
     "dev_fraction": 0.2,

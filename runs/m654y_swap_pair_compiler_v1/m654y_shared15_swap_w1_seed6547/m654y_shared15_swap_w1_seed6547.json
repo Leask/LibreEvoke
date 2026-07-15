@@ -48,7 +48,7 @@
     "project_batch_size": 512,
     "recall_regression_tolerance": 0.0,
     "relative_support_gate": true,
-    "report_name": "ii42-m654y-swap-pair-shared15-w1-seed6547-report.md",
+    "report_name": "docs/research-reports/m0600-m0699/ii42-m654y-swap-pair-shared15-w1-seed6547-report.md",
     "report_root": ".",
     "report_title": "M654Y Swap-Pair Preservation Shared15 W1 Seed6547",
     "ridge": 0.1,

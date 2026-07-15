@@ -957,7 +957,7 @@
     "json": "runs/m749_native_context_selector_shared15_v1/m743_summary.json",
     "markdown": "runs/m749_native_context_selector_shared15_v1/m743_report.md",
     "root_json": "ii42-m749-native-context-selector-shared15.json",
-    "root_markdown": "ii42-m749-native-context-selector-shared15-report.md"
+    "root_markdown": "docs/research-reports/m0700-m0799/ii42-m749-native-context-selector-shared15-report.md"
   },
   "schema": "m749_native_context_selector_shared15_v1",
   "test": {

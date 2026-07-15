@@ -89,7 +89,7 @@ def test_simulate_coordinate_updates_accepts_safe_recall_gain() -> None:
         'unit_gain': 1.0,
     }]
 
-    _, best = simulate_coordinate_updates(
+    _, best, attempts = simulate_coordinate_updates(
         args=args,
         baseline_metrics=baseline_metrics,
         baseline_scores=baseline_scores,
@@ -103,3 +103,4 @@ def test_simulate_coordinate_updates_accepts_safe_recall_gain() -> None:
 
     assert best['accepted'] is True
     assert best['dim'] == 1
+    assert attempts[0]['accepted'] is True

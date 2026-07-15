@@ -3030,6 +3030,19 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_cache_state() IS
 'Inspect ONNX Runtime session cache diagnostics for the current direct-debug backend or runtime worker process.';
 
+CREATE FUNCTION ii42_p2_tokenize_debug(
+    vocabulary_path text,
+    merges_path text,
+    query_text text,
+    max_length int4 DEFAULT 512
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_p2_tokenize_debug'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_p2_tokenize_debug(text, text, text, int4) IS
+'Tokenize text with the native P2 Roberta byte-level BPE implementation for runtime parity diagnostics.';
+
 CREATE FUNCTION ii42_runtime_service_status()
 RETURNS jsonb
 AS 'MODULE_PATHNAME', 'ii42_runtime_service_status'
@@ -3110,7 +3123,8 @@ LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     SELECT jsonb_build_object(
         'api_version', 'ii42_model_v1',
-        'runtime_execution_linked', false,
+        'runtime_execution_linked',
+            ii42_onnxruntime_build_info() LIKE 'enabled:%',
         'supported_runtimes', jsonb_build_array(
             jsonb_build_object(
                 'runtime', 'mock',
@@ -3123,7 +3137,8 @@ AS $$
                 'runtime', 'onnxruntime',
                 'runtime_abi', 'ii42_onnx_text_atoms_v1',
                 'model_format', 'onnx',
-                'execution_linked', false,
+                'execution_linked',
+                    ii42_onnxruntime_build_info() LIKE 'enabled:%',
                 'required_artifacts', jsonb_build_array(
                     'encoder',
                     'tokenizer',
@@ -3144,9 +3159,40 @@ AS $$
                     'output_decoder', 'atom_ids/atom_weights arrays',
                     'batch_control', 'runtime_parameters.max_batch_size'
                 )
+            ),
+            jsonb_build_object(
+                'runtime', 'onnxruntime',
+                'runtime_abi', 'ii42_p2_unified_text_atoms_v1',
+                'model_format', 'onnx',
+                'execution_linked',
+                    ii42_onnxruntime_build_info() LIKE 'enabled:%',
+                'required_artifacts', jsonb_build_array(
+                    'encoder',
+                    'tokenizer_vocabulary',
+                    'tokenizer_merges',
+                    'lexical_vocabulary',
+                    'query_calibration_runtime',
+                    'atom_space',
+                    'scoring_profile'
+                ),
+                'query_output', jsonb_build_object(
+                    'atoms', 'int4[]',
+                    'weights', 'real[]',
+                    'physical_index', 'one unified posting generation'
+                ),
+                'decode_contract', jsonb_build_object(
+                    'tokenizer', 'native Roberta byte-level BPE',
+                    'semantic_runtime', 'dual-input ONNX',
+                    'host_compiler',
+                        'lexical TF plus RMS-calibrated semantic postings',
+                    'output_decoder', 'one merged atom/weight map'
+                )
             )
         ),
-        'supported_scoring_profiles', jsonb_build_array('bm25sae_v1')
+        'supported_scoring_profiles', jsonb_build_array(
+            'bm25sae_v1',
+            'p2_unified_sparse_dot_v1'
+        )
     )
 $$;
 
@@ -3211,6 +3257,44 @@ AS $$
                 'source contribution'
             )
         )
+        WHEN scoring_profile = 'p2_unified_sparse_dot_v1' THEN
+            jsonb_build_object(
+                'profile', scoring_profile,
+                'is_supported', true,
+                'artifact_schema', jsonb_build_object(
+                    'required_fields', jsonb_build_array(
+                        'profile',
+                        'version',
+                        'score_inputs',
+                        'dense_runtime_dependency',
+                        'score',
+                        'document_compiler',
+                        'query_compiler'
+                    ),
+                    'score_inputs', jsonb_build_array(
+                        'lexical_postings',
+                        'semantic_postings'
+                    )
+                ),
+                'score_inputs', jsonb_build_array(
+                    'lexical_postings',
+                    'semantic_postings'
+                ),
+                'score', 'sum(query_impact * document_impact)',
+                'physical_index', 'one unified posting generation',
+                'dense_runtime_dependency', false,
+                'tie_break', jsonb_build_array(
+                    'score desc',
+                    'document_id asc'
+                ),
+                'diagnostics', jsonb_build_array(
+                    'candidate_docs',
+                    'candidate_postings',
+                    'generator_entry_visits',
+                    'generator_decoded_postings',
+                    'rerank_doc_terms'
+                )
+            )
         ELSE jsonb_build_object(
             'profile', scoring_profile,
             'is_supported', false,
@@ -4989,6 +5073,11 @@ AS $$
                 AS atom_space,
             (SELECT value FROM kv WHERE key = 'scoring_profile' LIMIT 1)
                 AS scoring_profile,
+            COALESCE(
+                (SELECT value::boolean FROM kv
+                 WHERE key = 'model_only' LIMIT 1),
+                false
+            ) AS model_only,
             (SELECT value FROM kv
              WHERE key = 'semantic_overlay_table' LIMIT 1)
                 AS semantic_overlay_table,
@@ -5019,6 +5108,7 @@ AS $$
         'generation_id', (SELECT generation_id FROM resolved),
         'atom_space', (SELECT atom_space FROM resolved),
         'scoring_profile', (SELECT scoring_profile FROM resolved),
+        'model_only', (SELECT model_only FROM resolved),
         'semantic_overlay_table',
             (SELECT semantic_overlay_table FROM resolved),
         'semantic_debt_table',
@@ -5050,6 +5140,7 @@ AS $$
                     'generation_id',
                     'atom_space',
                     'scoring_profile',
+                    'model_only',
                     'semantic_overlay_table',
                     'semantic_debt_table',
                     'semantic_maintenance_max_rows',
@@ -5667,7 +5758,29 @@ BEGIN
             END;
         END IF;
 
-        IF scoring_artifact IS NOT NULL THEN
+        IF scoring_artifact IS NOT NULL
+           AND scoring_profile = 'p2_unified_sparse_dot_v1' THEN
+            scoring_config := jsonb_build_object(
+                'api_version', 'ii42_model_v1',
+                'profile', scoring_artifact->>'profile',
+                'version', scoring_artifact->'version',
+                'score_inputs', scoring_artifact->'score_inputs',
+                'score', scoring_artifact->'score',
+                'document_compiler',
+                    scoring_artifact->'document_compiler',
+                'query_compiler', scoring_artifact->'query_compiler',
+                'tie_break', COALESCE(
+                    scoring_artifact->'tie_break',
+                    jsonb_build_array('score desc', 'document_id asc')
+                ),
+                'diagnostics', COALESCE(
+                    scoring_artifact->'diagnostics',
+                    '[]'::jsonb
+                ),
+                'dense_runtime_dependency',
+                    scoring_artifact->'dense_runtime_dependency'
+            );
+        ELSIF scoring_artifact IS NOT NULL THEN
             scoring_config := jsonb_build_object(
                 'api_version', 'ii42_model_v1',
                 'profile', scoring_artifact->>'profile',
@@ -5725,13 +5838,39 @@ BEGIN
             AND scoring_artifact->>'profile' = scoring_profile
             AND jsonb_typeof(scoring_artifact->'version') = 'number'
             AND jsonb_typeof(scoring_artifact->'score_inputs') = 'array'
-            AND scoring_artifact->'score_inputs' ? 'bm25'
-            AND scoring_artifact->'score_inputs' ? 'sae'
             AND scoring_artifact->>'dense_runtime_dependency' = 'false'
-            AND jsonb_typeof(scoring_artifact->'normalization') = 'object'
-            AND jsonb_typeof(scoring_artifact->'weights') = 'object'
-            AND jsonb_typeof(scoring_artifact->'admission_policy') = 'object'
-            AND jsonb_typeof(scoring_artifact->'fanout_policy') = 'object',
+            AND (
+                (
+                    scoring_profile = 'bm25sae_v1'
+                    AND scoring_artifact->'score_inputs' ? 'bm25'
+                    AND scoring_artifact->'score_inputs' ? 'sae'
+                    AND jsonb_typeof(
+                        scoring_artifact->'normalization'
+                    ) = 'object'
+                    AND jsonb_typeof(scoring_artifact->'weights') = 'object'
+                    AND jsonb_typeof(
+                        scoring_artifact->'admission_policy'
+                    ) = 'object'
+                    AND jsonb_typeof(
+                        scoring_artifact->'fanout_policy'
+                    ) = 'object'
+                )
+                OR (
+                    scoring_profile = 'p2_unified_sparse_dot_v1'
+                    AND scoring_artifact->'score_inputs'
+                        ? 'lexical_postings'
+                    AND scoring_artifact->'score_inputs'
+                        ? 'semantic_postings'
+                    AND scoring_artifact->>'score'
+                        = 'sum(query_impact * document_impact)'
+                    AND jsonb_typeof(
+                        scoring_artifact->'document_compiler'
+                    ) = 'object'
+                    AND jsonb_typeof(
+                        scoring_artifact->'query_compiler'
+                    ) = 'object'
+                )
+            ),
         'has_query_calibration',
             jsonb_typeof(scoring_artifact->'query_scale') = 'object',
         'has_fanout_policy',
@@ -5769,7 +5908,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_scoring_config(regclass) IS
-'Return the scoring profile deployable BM25+SAE scoring configuration for an II-42 model-backed index.';
+'Return the deployable scoring-profile configuration for an II-42 model-backed index.';
 
 CREATE FUNCTION ii42_model_generation_build_plan(
     index_name regclass,
@@ -10522,6 +10661,7 @@ AS $$
 DECLARE
     runtime_options jsonb;
     tokenizer_artifact jsonb;
+    tokenizer_artifact_name text;
     tokenizer_error text;
     runtime_name text;
     max_batch_size int4;
@@ -10529,6 +10669,12 @@ DECLARE
 BEGIN
     runtime_options := ii42_model_runtime_options(index_name);
     runtime_name := runtime_options->>'runtime';
+    tokenizer_artifact_name := CASE
+        WHEN runtime_options->>'runtime_abi' =
+            'ii42_p2_unified_text_atoms_v1'
+            THEN 'tokenizer_config'
+        ELSE 'tokenizer'
+    END;
     max_batch_size := COALESCE(
         NULLIF(
             runtime_options#>>'{runtime_parameters,max_batch_size}',
@@ -10546,7 +10692,7 @@ BEGIN
     BEGIN
         tokenizer_artifact := ii42_model_artifact_json(
             runtime_options->>'model_path',
-            'tokenizer'
+            tokenizer_artifact_name
         );
     EXCEPTION WHEN others THEN
         tokenizer_error := SQLERRM;
@@ -10563,13 +10709,16 @@ BEGIN
         'runtime_output', runtime_options->'runtime_output',
         'tokenizer', jsonb_build_object(
             'artifact_declared',
-                runtime_options#>'{manifest,artifacts,tokenizer}' IS NOT NULL,
+                runtime_options->'manifest'->'artifacts'
+                    ? tokenizer_artifact_name,
+            'artifact_name', tokenizer_artifact_name,
             'artifact_loaded', tokenizer_artifact IS NOT NULL,
             'artifact_error', tokenizer_error,
             'config', tokenizer_artifact,
             'supported_builtin_types', jsonb_build_array(
                 'ii42_token_hash_v1',
-                'ii42_fixture_tokenizer'
+                'ii42_fixture_tokenizer',
+                'roberta_byte_bpe'
             ),
             'production_tokenizer_required', runtime_name <> 'mock'
         ),
@@ -10748,6 +10897,104 @@ COMMENT ON FUNCTION ii42_model_query_atoms(
     tid[]
 ) IS
 'Atom-query helper for model-backed ii42 indexes. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation.';
+
+CREATE FUNCTION ii42_model_query_atoms_with_ids(
+    index_name regclass,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_id text,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    config jsonb;
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 model query k must be positive';
+    END IF;
+    IF query_atoms IS NULL OR query_weights IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model query atoms and weights must not be null';
+    END IF;
+    IF cardinality(query_atoms) = 0 THEN
+        RAISE EXCEPTION 'ii42 model query must contain at least one atom';
+    END IF;
+    IF cardinality(query_atoms) <> cardinality(query_weights) THEN
+        RAISE EXCEPTION
+            'ii42 model query atom/weight length mismatch: % atoms, % weights',
+            cardinality(query_atoms),
+            cardinality(query_weights);
+    END IF;
+    IF EXISTS (SELECT 1 FROM unnest(query_atoms) AS atom WHERE atom IS NULL) THEN
+        RAISE EXCEPTION 'ii42 model query atoms must not contain nulls';
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM unnest(query_weights) AS weight
+        WHERE weight IS NULL
+    ) THEN
+        RAISE EXCEPTION 'ii42 model query weights must not contain nulls';
+    END IF;
+
+    config := ii42_model_generation_options(index_name);
+
+    RETURN QUERY
+    SELECT
+        q.rank,
+        q.ctid,
+        q.doc_ord,
+        q.doc_id,
+        q.score,
+        q.selected_terms,
+        q.candidate_docs,
+        q.scored_docs,
+        q.generator_entry_visits,
+        q.generator_decoded_postings,
+        q.candidate_postings,
+        q.rerank_binary_steps,
+        q.rerank_slice_hits,
+        q.rerank_score_terms,
+        q.rerank_doc_terms,
+        q.memory_bytes
+    FROM ii42_evidence_atom_query_by_id_with_ids(
+        (config->>'generation_table')::regclass,
+        config->>'generation_id',
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    ) AS q;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_query_atoms_with_ids(
+    regclass,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Atom-query helper for model-backed ii42 indexes that also returns document ids carried by the active generation.';
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
     index_name regclass,
@@ -11994,6 +12241,77 @@ Current builds validate runtime metadata and support deterministic mock
 fixtures; ONNX Runtime execution uses this contract when the runtime-enabled
 build and shared runtime worker are available.
 $ii42_comment$;
+
+CREATE FUNCTION ii42_model_query_text_with_ids(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_id text,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    encoded jsonb;
+    query_atoms int4[];
+    query_weights real[];
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 model query k must be positive';
+    END IF;
+    IF NULLIF(query_text, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model query text must not be empty';
+    END IF;
+
+    encoded := ii42_model_encode_text_c(index_name, query_text);
+
+    SELECT array_agg(value::int4 ORDER BY ordinality)
+    INTO query_atoms
+    FROM jsonb_array_elements_text(encoded->'atoms')
+        WITH ORDINALITY AS atom(value, ordinality);
+
+    SELECT array_agg(value::real ORDER BY ordinality)
+    INTO query_weights
+    FROM jsonb_array_elements_text(encoded->'weights')
+        WITH ORDINALITY AS weight(value, ordinality);
+
+    RETURN QUERY
+    SELECT *
+    FROM ii42_model_query_atoms_with_ids(
+        index_name,
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_query_text_with_ids(
+    regclass,
+    text,
+    int4,
+    tid[]
+) IS
+'Product evaluation string-to-atoms query boundary that also returns document ids carried by the active generation.';
 
 CREATE FUNCTION ii42_model_search(
     index_name regclass,

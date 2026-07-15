@@ -740,7 +740,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     model_path = output_dir / f'{args.run_name}_model.json'
     report_path = args.report_root / (
         'docs/research-reports/m0600-m0699/'
-        'ii42-m667-m661-boundary-linear-reranker-report.md'
+        'docs/research-reports/m0600-m0699/ii42-m667-m661-boundary-linear-reranker-report.md'
     )
     model = model_payload['model']
     model_data = {
