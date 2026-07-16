@@ -171,6 +171,68 @@ LANGUAGE C IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_bytea_sha256(bytea) IS
 'Return a lowercase SHA-256 hex digest for payload integrity checks.';
 
+CREATE FUNCTION ii42_index_model_delta_status(index_name regclass)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_index_model_delta_status'
+LANGUAGE C STABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION ii42_index_model_delta_store(
+    index_name regclass,
+    payload bytea,
+    record_count int4,
+    overlay_signature text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_index_model_delta_store'
+LANGUAGE C VOLATILE PARALLEL UNSAFE STRICT;
+
+CREATE FUNCTION ii42_index_model_delta_load(index_name regclass)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_model_delta_load'
+LANGUAGE C STABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION ii42_index_model_delta_load(
+    index_name regclass,
+    expected_overlay_signature text
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_model_delta_load'
+LANGUAGE C STABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION ii42_index_model_delta_clear(index_name regclass)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_index_model_delta_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE STRICT;
+
+COMMENT ON FUNCTION ii42_index_model_delta_status(regclass) IS
+$ii42_comment$
+Inspect the relation-owned P2 model-delta payload. This payload shares the
+index relation, maintenance lock, WAL, and rebuild lifecycle with ordinary
+ii42 postings; it is not an independent semantic sidecar.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_index_model_delta_store(
+    regclass,
+    bytea,
+    int4,
+    text
+) IS
+$ii42_comment$
+Publish a signature-bound EATMH model delta into the ii42 index relation.
+Mutable semantic maintenance dual-writes the legacy generation row during the
+product migration, but relation storage is the preferred scoring authority.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_index_model_delta_load(regclass, text) IS
+$ii42_comment$
+Load the relation-owned P2 model delta only when its overlay signature matches
+the caller's expected snapshot. The signature fence prevents relation page
+updates from being paired with a different SQL identity mapping.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_index_model_delta_clear(regclass) IS
+'Remove the relation-owned P2 model-delta payload under the ii42 maintenance lifecycle.';
+
 CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
 RETURNS jsonb
 LANGUAGE sql STABLE PARALLEL SAFE
@@ -5084,6 +5146,12 @@ AS $$
             (SELECT value FROM kv
              WHERE key = 'semantic_debt_table' LIMIT 1)
                 AS semantic_debt_table,
+            (SELECT value FROM kv
+             WHERE key = 'document_id_column' LIMIT 1)
+                AS document_id_column,
+            (SELECT value FROM kv
+             WHERE key = 'document_identity_table' LIMIT 1)
+                AS document_identity_table,
             (SELECT value::int4 FROM kv
              WHERE key = 'semantic_maintenance_max_rows' LIMIT 1)
                 AS semantic_maintenance_max_rows,
@@ -5113,6 +5181,10 @@ AS $$
             (SELECT semantic_overlay_table FROM resolved),
         'semantic_debt_table',
             (SELECT semantic_debt_table FROM resolved),
+        'document_id_column',
+            (SELECT document_id_column FROM resolved),
+        'document_identity_table',
+            (SELECT document_identity_table FROM resolved),
         'semantic_maintenance_max_rows',
             (SELECT semantic_maintenance_max_rows FROM resolved),
         'auto_rebuild_semantic_pending_docs',
@@ -5143,6 +5215,8 @@ AS $$
                     'model_only',
                     'semantic_overlay_table',
                     'semantic_debt_table',
+                    'document_id_column',
+                    'document_identity_table',
                     'semantic_maintenance_max_rows',
                     'auto_rebuild_semantic_pending_docs',
                     'auto_rebuild_semantic_delta_bytes'
@@ -5299,6 +5373,8 @@ DECLARE
     target_generation_id text;
     semantic_delta_generation_id text;
     publish_metadata jsonb;
+    indexed_table regclass;
+    identity_sync jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
 
@@ -5347,7 +5423,31 @@ BEGIN
         publish_metadata
     );
 
+    IF NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        IF NULLIF(options->>'document_id_column', '') IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 mutable identity table requires document_id_column';
+        END IF;
+        SELECT indrelid::regclass
+        INTO indexed_table
+        FROM pg_catalog.pg_index
+        WHERE indexrelid = index_name::oid;
+        IF indexed_table IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 indexed relation could not be resolved for %',
+                index_name;
+        END IF;
+        EXECUTE
+            'SELECT ii42_model_mutable_identity_sync($1, $2, $3)'
+        INTO identity_sync
+        USING
+            index_name,
+            indexed_table,
+            (options->>'document_id_column')::name;
+    END IF;
+
     IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        PERFORM ii42_index_model_delta_clear(index_name);
         semantic_delta_generation_id :=
             ii42_model_mutable_semantic_delta_generation_id(index_name);
         PERFORM ii42_sae_generation_delete(
@@ -5368,7 +5468,9 @@ Publish a model-backed generation payload using compatibility metadata from
 an ii42 index. Replacing the base generation invalidates any materialized
 semantic delta generation. Semantic atoms are maintained through the same shared
 sparse-posting lifecycle as lexical debt, so base replacement only updates the
-base generation and clears derived semantic delta materialization.
+base generation and clears derived semantic delta materialization. When a
+mutable identity ledger is configured, publication atomically refreshes it from
+the indexed source relation.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_upsert_file(
@@ -5493,6 +5595,13 @@ BEGIN
         RAISE EXCEPTION 'ii42 impact_head_size must be positive';
     END IF;
 
+    -- Keep the encoded payload and identity snapshot on one source version.
+    -- SELECT remains available while source DML waits for this transaction.
+    EXECUTE format(
+        'LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE',
+        source_table
+    );
+
     EXECUTE format(
         'SELECT count(*) FROM %s WHERE %I IS NOT NULL',
         source_table,
@@ -5593,7 +5702,12 @@ COMMENT ON FUNCTION ii42_model_generation_build_from_text_table(
     int4,
     jsonb
 ) IS
-'Encode a text table through the configured model runtime and publish a model-backed generation.';
+$ii42_comment$
+Encode a text table through the configured model runtime and publish a
+model-backed generation. The function holds SHARE ROW EXCLUSIVE on the source
+table through transaction commit so the payload and mutable identity snapshot
+cannot diverge. Readers continue while source DML waits.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_delete(
     index_name regclass
@@ -5623,6 +5737,7 @@ BEGIN
     generation_id := options->>'generation_id';
 
     IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        PERFORM ii42_index_model_delta_clear(index_name);
         semantic_delta_generation_id :=
             ii42_model_mutable_semantic_delta_generation_id(index_name);
         PERFORM ii42_sae_generation_delete(
@@ -7073,11 +7188,11 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
 $ii42_comment$
-Return the mutable lifecycle mutable BM25+SAE maintenance contract. SAE atoms are treated as
+Return the mutable BM25+model-posting maintenance contract. Model atoms are
 weighted sparse postings that share the same ii42 maintenance lifecycle as BM25
-tokens. The only SAE-specific lifecycle boundary is the shared-holder encoder
-queue, because only the shared holder may own model sessions for product query
-and maintenance paths.
+tokens. The only model-specific asynchronous boundary is the shared-holder
+encoder queue, because only the shared holder may own model sessions for product
+query and maintenance paths.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -7366,6 +7481,7 @@ AS $$
 DECLARE
     options jsonb;
     generation_id text;
+    relation_model_delta_status jsonb;
     stats record;
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -7375,6 +7491,8 @@ BEGIN
             'ii42 model index % is missing generation_id option',
             index_name;
     END IF;
+
+    relation_model_delta_status := ii42_index_model_delta_status(index_name);
 
     EXECUTE format(
         'SELECT '
@@ -7398,25 +7516,36 @@ BEGIN
         'overlay_table', overlay_table::text,
         'generation_id', generation_id,
         'semantic_delta_overlay_attached', true,
-        'physical_index_am_delta_attached', false,
+        'physical_index_am_delta_attached',
+            COALESCE(
+                (relation_model_delta_status->>'present')::boolean,
+                false
+            )
+            AND COALESCE(
+                (relation_model_delta_status->>'valid')::boolean,
+                false
+            ),
+        'relation_model_delta_status', relation_model_delta_status,
         'single_sparse_posting_lifecycle', true,
         'semantic_ingestion_source',
-            'sql_overlay_to_generation_table_or_shared_resident',
+            'sql_overlay_to_relation_model_delta_with_generation_fallback',
         'delta_rows', COALESCE(stats.delta_rows, 0),
         'tombstone_rows', COALESCE(stats.tombstone_rows, 0),
         'delta_postings', COALESCE(stats.delta_postings, 0),
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'lifecycle_status', 'shared_sparse_lifecycle_active'
+        'lifecycle_status', 'relation_owned_sparse_lifecycle_active'
     );
 END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
-Return mutable lifecycle overlay counters for a model-backed ii42 index. These counters
-represent the SQL overlay feeding the shared sparse posting lifecycle.
+Return mutable lifecycle overlay counters for a model-backed ii42 index. These
+counters represent the SQL identity/tombstone map feeding the relation-owned
+model-delta payload. A generation-table copy remains available during the
+migration and rebuild fallback window.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_generation_id(
@@ -7541,6 +7670,8 @@ DECLARE
     delta_generation_id text;
     effective_head_size int4;
     overlay_signature jsonb;
+    model_delta_signature text;
+    model_delta_status jsonb := '{}'::jsonb;
     delta_rows int8;
     generation bytea;
     deleted_old boolean := false;
@@ -7570,13 +7701,19 @@ BEGIN
         RAISE EXCEPTION 'ii42 semantic delta impact_head_size must be positive';
     END IF;
 
+    -- Bind the payload and its doc-ordinal mapping to one overlay snapshot.
+    -- Readers continue while overlay writers wait for this short publish.
+    EXECUTE format('LOCK TABLE %s IN SHARE MODE', overlay_table);
+
     overlay_signature := ii42_model_mutable_overlay_signature(
         overlay_table,
         index_name
     );
+    model_delta_signature := md5(overlay_signature::text);
     delta_rows := (overlay_signature->>'delta_rows')::int8;
 
     IF delta_rows = 0 THEN
+        model_delta_status := ii42_index_model_delta_clear(index_name);
         deleted_old := ii42_sae_generation_delete(
             generation_table,
             delta_generation_id
@@ -7591,7 +7728,8 @@ BEGIN
             'generation_table', generation_table::text,
             'base_generation_id', generation_id,
             'delta_generation_id', delta_generation_id,
-            'overlay_signature', overlay_signature
+            'overlay_signature', overlay_signature,
+            'relation_model_delta', model_delta_status
         );
     END IF;
 
@@ -7628,6 +7766,7 @@ BEGIN
     GET DIAGNOSTICS delta_rows = ROW_COUNT;
 
     IF delta_rows = 0 THEN
+        model_delta_status := ii42_index_model_delta_clear(index_name);
         deleted_old := ii42_sae_generation_delete(
             generation_table,
             delta_generation_id
@@ -7642,7 +7781,8 @@ BEGIN
             'generation_table', generation_table::text,
             'base_generation_id', generation_id,
             'delta_generation_id', delta_generation_id,
-            'overlay_signature', overlay_signature
+            'overlay_signature', overlay_signature,
+            'relation_model_delta', model_delta_status
         );
     END IF;
 
@@ -7667,7 +7807,15 @@ BEGIN
         'delta_generation_id', delta_generation_id,
         'impact_head_size', effective_head_size,
         'generation_bytes', octet_length(generation),
-        'overlay_signature', overlay_signature
+        'overlay_signature', overlay_signature,
+        'model_delta_signature', model_delta_signature
+    );
+
+    model_delta_status := ii42_index_model_delta_store(
+        index_name,
+        generation,
+        delta_rows::int4,
+        model_delta_signature
     );
 
     PERFORM ii42_sae_generation_upsert(
@@ -7693,8 +7841,8 @@ BEGIN
             AND ii42_index_shared_preload_resident(index_name),
         'shared_resident_published', shared_resident_published,
         'query_prefers_materialized_semantic_delta',
-            shared_resident_published
-            OR NOT shared_resident_holder_available
+            COALESCE((model_delta_status->>'valid')::boolean, false),
+        'relation_model_delta', model_delta_status
     );
 
     RETURN jsonb_build_object(
@@ -7702,7 +7850,7 @@ BEGIN
         'operation', 'semantic_delta_publish',
         'published', true,
         'shared_resident_published', shared_resident_published,
-        'reason', 'semantic_delta_generation_published',
+        'reason', 'relation_model_delta_and_fallback_published',
         'index_name', index_name::text,
         'generation_table', generation_table::text,
         'base_generation_id', generation_id,
@@ -7710,6 +7858,8 @@ BEGIN
         'delta_rows', delta_rows,
         'generation_bytes', octet_length(generation),
         'overlay_signature', overlay_signature,
+        'model_delta_signature', model_delta_signature,
+        'relation_model_delta', model_delta_status,
         'metadata', publish_metadata
     );
 END;
@@ -7720,10 +7870,11 @@ COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish(
     int4
 ) IS
 $ii42_comment$
-Materialize the current mutable lifecycle SQL semantic overlay into a reusable mutable lifecycle semantic
-delta generation. The resulting EATMH payload follows the same sparse-posting
-lifecycle as lexical debt and may be published into the shared resident holder
-for hot indexes.
+Materialize the current mutable lifecycle SQL semantic overlay into a
+relation-owned model delta. The resulting EATMH payload shares the ii42 index
+relation, WAL, maintenance lock, and rebuild lifecycle with lexical postings.
+During migration, the function also writes the generation-table/shared-holder
+fallback so an older query route remains safe.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_status(
@@ -7744,6 +7895,14 @@ DECLARE
     delta_metadata jsonb;
     delta_generation bytea;
     generation_bytes int8;
+    model_delta_status jsonb := '{}'::jsonb;
+    model_delta_signature text;
+    model_delta_exists boolean := false;
+    model_delta_structurally_valid boolean := false;
+    model_delta_payload_valid boolean := false;
+    model_delta_payload_validation text;
+    model_delta_payload_error text;
+    model_delta_current boolean := false;
     materialized_exists boolean := false;
     materialized_current boolean := false;
     generation_table_materialized_exists boolean := false;
@@ -7760,6 +7919,7 @@ DECLARE
     foreground_query_offloads_semantic_delta boolean := false;
     foreground_avoids_backend_local_semantic_delta_rebuild boolean := true;
     foreground_semantic_delta_query_source text;
+    generation_table_query_usable boolean := false;
     consistency_policy text := 'realtime';
     realtime_semantic_delta_ready boolean := true;
     realtime_semantic_delta_blocker text := 'none';
@@ -7796,6 +7956,15 @@ BEGIN
     USING index_name::oid, generation_id;
     overlay_delta_rows := COALESCE(overlay_delta_rows, 0);
     overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
+    model_delta_status := ii42_index_model_delta_status(index_name);
+    model_delta_exists := COALESCE(
+        (model_delta_status->>'present')::boolean,
+        false
+    );
+    model_delta_structurally_valid := COALESCE(
+        (model_delta_status->>'valid')::boolean,
+        false
+    );
 
     EXECUTE format(
         'SELECT metadata, generation, '
@@ -7823,7 +7992,8 @@ BEGIN
             generation_table_payload_error := SQLERRM;
         END;
     END IF;
-    materialized_exists := generation_table_materialized_exists;
+    materialized_exists :=
+        model_delta_exists OR generation_table_materialized_exists;
     IF materialized_exists AND overlay_delta_rows > 0 THEN
         /*
          * The full overlay signature serializes atom arrays. Status callers
@@ -7834,6 +8004,7 @@ BEGIN
             overlay_table,
             index_name
         );
+        model_delta_signature := md5(overlay_signature::text);
         overlay_signature_complete := true;
     ELSE
         overlay_signature := jsonb_build_object(
@@ -7860,17 +8031,35 @@ BEGIN
         AND delta_metadata->>'role' = 'semantic_delta'
         AND delta_metadata->>'base_generation_id' = generation_id
         AND delta_metadata->'overlay_signature' = overlay_signature;
-    materialized_current := generation_table_materialized_current;
-    realtime_semantic_delta_ready :=
-        consistency_policy IS DISTINCT FROM 'realtime'
-        OR overlay_delta_rows = 0
-        OR materialized_current;
-    realtime_semantic_delta_blocker := CASE
-        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
-        WHEN overlay_delta_rows = 0 THEN 'none'
-        WHEN materialized_current THEN 'none'
-        ELSE 'semantic_delta_generation_not_materialized_for_realtime'
-    END;
+    model_delta_current :=
+        model_delta_exists
+        AND model_delta_structurally_valid
+        AND overlay_signature_complete
+        AND model_delta_status->>'signature' = model_delta_signature
+        AND COALESCE(
+            (model_delta_status->>'record_count')::int8 = overlay_delta_rows,
+            false
+        );
+    IF model_delta_current THEN
+        BEGIN
+            model_delta_payload_validation := ii42_evidence_atom_validate(
+                ii42_index_model_delta_load(
+                    index_name,
+                    model_delta_signature
+                )
+            );
+            model_delta_payload_valid :=
+                model_delta_payload_validation LIKE '%valid=true%';
+        EXCEPTION WHEN others THEN
+            model_delta_payload_validation := NULL;
+            model_delta_payload_valid := false;
+            model_delta_payload_error := SQLERRM;
+        END;
+        model_delta_current :=
+            model_delta_current AND model_delta_payload_valid;
+    END IF;
+    materialized_current :=
+        model_delta_current OR generation_table_materialized_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
     IF generation_table_materialized_current THEN
@@ -7880,38 +8069,45 @@ BEGIN
             'evidence_atom'
         );
     END IF;
+    generation_table_query_usable :=
+        generation_table_materialized_current
+        AND (
+            NOT shared_preload_resident
+            OR NOT shared_resident_holder_available
+            OR shared_resident_current
+        );
     foreground_query_semantic_delta_complete :=
         overlay_delta_rows = 0
-        OR (
-            materialized_current
-            AND (
-                NOT shared_preload_resident
-                OR NOT shared_resident_holder_available
-                OR shared_resident_current
-            )
-        );
+        OR model_delta_current
+        OR generation_table_query_usable;
     foreground_query_offloads_semantic_delta :=
         overlay_delta_rows > 0
-        AND (
-            NOT materialized_current
-            OR (
-                shared_resident_holder_available
-                AND NOT shared_resident_current
-            )
-        );
+        AND NOT foreground_query_semantic_delta_complete;
     foreground_avoids_backend_local_semantic_delta_rebuild :=
         overlay_delta_rows = 0
+        OR model_delta_current
+        OR generation_table_query_usable
         OR shared_resident_current
         OR foreground_query_offloads_semantic_delta;
+    realtime_semantic_delta_ready :=
+        consistency_policy IS DISTINCT FROM 'realtime'
+        OR foreground_query_semantic_delta_complete;
+    realtime_semantic_delta_blocker := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
+        WHEN foreground_query_semantic_delta_complete THEN 'none'
+        ELSE 'semantic_delta_generation_not_materialized_for_realtime'
+    END;
     foreground_semantic_delta_query_source := CASE
         WHEN overlay_delta_rows = 0 THEN
             'base_only_no_semantic_delta'
-        WHEN materialized_current
+        WHEN model_delta_current THEN
+            'relation_model_delta'
+        WHEN generation_table_materialized_current
             AND shared_preload_resident
             AND shared_resident_holder_available
             AND shared_resident_current THEN
             'shared_resident_semantic_delta'
-        WHEN materialized_current AND NOT shared_preload_resident THEN
+        WHEN generation_table_query_usable THEN
             'generation_table_semantic_delta'
         WHEN NOT materialized_current THEN
             'base_eventual_worker_wakeup'
@@ -7934,7 +8130,11 @@ BEGIN
             generation_table_materialized_exists,
         'generation_table_materialized_current',
             generation_table_materialized_current,
-        'semantic_product_query_route', 'generation_table_or_shared_resident'
+        'semantic_product_query_route',
+            'relation_model_delta_with_generation_fallback',
+        'relation_model_delta_exists', model_delta_exists,
+        'relation_model_delta_current', model_delta_current,
+        'relation_model_delta_status', model_delta_status
     )
     || jsonb_build_object(
         'shared_preload_resident', shared_preload_resident,
@@ -7954,15 +8154,18 @@ BEGIN
             AND NOT shared_resident_current,
         'needs_publish',
             ((overlay_signature->>'delta_rows')::int8 > 0)
-            AND (
-                NOT materialized_current
-            ),
+            AND NOT model_delta_current,
         'safe_to_delete_materialized_delta',
             ((overlay_signature->>'delta_rows')::int8 = 0)
             AND (
                 materialized_exists
             ),
         'generation_bytes', COALESCE(generation_bytes, 0),
+        'relation_model_delta_bytes', COALESCE(
+            (model_delta_status->>'bytes')::int8,
+            0
+        ),
+        'model_delta_signature', model_delta_signature,
         'payload_format', COALESCE(
             delta_metadata->>'payload_format',
             'unknown'
@@ -7983,12 +8186,17 @@ BEGIN
         'foreground_avoids_backend_local_semantic_delta_rebuild',
             foreground_avoids_backend_local_semantic_delta_rebuild,
         'query_prefers_materialized_semantic_delta',
-            materialized_current
-            AND (
-                NOT shared_resident_holder_available
-                OR shared_resident_current
+            model_delta_current
+            OR (
+                generation_table_materialized_current
+                AND (
+                    NOT shared_resident_holder_available
+                    OR shared_resident_current
+                )
             ),
         'foreground_query_offloads_until_shared_resident',
+            NOT model_delta_current
+            AND
             generation_table_materialized_current
             AND shared_preload_resident
             AND shared_resident_holder_available
@@ -8000,24 +8208,26 @@ BEGIN
         'generation_table_payload_validation',
             generation_table_payload_validation,
         'generation_table_payload_error',
-            generation_table_payload_error
+            generation_table_payload_error,
+        'relation_model_delta_structurally_valid',
+            model_delta_structurally_valid,
+        'relation_model_delta_payload_valid', model_delta_payload_valid,
+        'relation_model_delta_payload_validation',
+            model_delta_payload_validation,
+        'relation_model_delta_payload_error', model_delta_payload_error
     );
 END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_status(regclass) IS
 $ii42_comment$
-Report whether the mutable lifecycle reusable semantic delta generation exists and still
-matches the current SQL overlay signature. Operators and maintenance workers
-use this to decide whether to publish/delete or republish a materialized
-semantic delta. When a shared resident holder is available,
-`query_prefers_materialized_semantic_delta` only becomes true after the current
-semantic delta is resident too; otherwise product foreground queries prefer
-base eventual reads plus worker wakeup over backend-local payload parsing.
-Generation-table semantic payloads must parse as evidence-atom
-payloads before they count as current. The status path is counts-first: it
-computes the full atom-array overlay signature only when an existing
-materialized generation needs an exact currentness comparison.
+Report whether the relation-owned mutable model delta and its migration
+fallback match the current SQL overlay signature. The relation payload is the
+preferred product query source and does not depend on shared-holder residency.
+Both relation and generation-table payloads must parse as evidence-atom
+payloads before they count as current. The status path remains counts-first:
+it computes the full atom-array overlay signature only when an existing
+materialization needs an exact identity comparison.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_realtime_readiness(
@@ -8251,6 +8461,301 @@ when the durable generation table is current but shared memory lost or evicted
 its resident copy. The index base generation must already be shared-resident;
 otherwise explicit SQL publish stays durable-only so cold indexes cannot bypass
 the hot-holder policy and consume shared memory.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_identity_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    qualified_name text;
+BEGIN
+    IF NULLIF(schema_name, '') IS NULL
+        OR NULLIF(table_name, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable identity schema and table names must not be empty';
+    END IF;
+
+    qualified_name := format('%I.%I', schema_name, table_name);
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS %s ('
+        || 'identity_id bigserial PRIMARY KEY, '
+        || 'index_oid oid NOT NULL, '
+        || 'index_name text NOT NULL, '
+        || 'doc_key text NOT NULL, '
+        || 'heap_tid tid NOT NULL, '
+        || 'base_doc_ord int4, '
+        || 'state text NOT NULL CHECK '
+        || '(state IN (''current'', ''superseded'', ''deleted'')), '
+        || 'metadata jsonb NOT NULL DEFAULT ''{}''::jsonb, '
+        || 'created_at timestamptz NOT NULL DEFAULT now(), '
+        || 'updated_at timestamptz NOT NULL DEFAULT now(), '
+        || 'UNIQUE (index_oid, heap_tid))',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE UNIQUE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, doc_key) WHERE state = ''current''',
+        table_name || '_current_doc_key_idx',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, state, updated_at)',
+        table_name || '_state_idx',
+        qualified_name
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_identity_create_table(text, text) IS
+$ii42_comment$
+Create the relation-owned mutable identity ledger. The ledger preserves stable
+document ids across PostgreSQL heap TID changes so UPDATE and DELETE can drive
+the semantic delta/tombstone lifecycle without relying on dead heap tuples.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_identity_track(
+    index_name regclass,
+    doc_key text,
+    doc_ctid tid,
+    base_doc_ord int4 DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    identity_table regclass;
+    superseded_rows int8 := 0;
+    tracked_rows int8 := 0;
+BEGIN
+    IF NULLIF(doc_key, '') IS NULL OR doc_ctid IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable identity requires doc_key and heap TID';
+    END IF;
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'document_identity_table', '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_identity_track',
+            'configured', false,
+            'tracked', false
+        );
+    END IF;
+    identity_table :=
+        (options->>'document_identity_table')::regclass;
+
+    PERFORM pg_advisory_xact_lock_shared(
+        hashtextextended(format('ii42_identity_sync:%s', index_name::oid), 0)
+    );
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(
+            format('ii42_identity:%s:%s', index_name::oid, doc_key),
+            0
+        )
+    );
+    EXECUTE format(
+        'UPDATE %s SET state = ''superseded'', updated_at = now() '
+        || 'WHERE index_oid = $1 AND doc_key = $2 '
+        || 'AND state = ''current'' AND heap_tid <> $3',
+        identity_table
+    )
+    USING index_name::oid, doc_key, doc_ctid;
+    GET DIAGNOSTICS superseded_rows = ROW_COUNT;
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        || 'index_oid, index_name, doc_key, heap_tid, base_doc_ord, '
+        || 'state, metadata, updated_at'
+        || ') VALUES ($1, $2, $3, $4, $5, ''current'', $6, now()) '
+        || 'ON CONFLICT (index_oid, heap_tid) DO UPDATE SET '
+        || 'index_name = EXCLUDED.index_name, '
+        || 'doc_key = EXCLUDED.doc_key, '
+        || 'base_doc_ord = EXCLUDED.base_doc_ord, '
+        || 'state = ''current'', '
+        || 'metadata = EXCLUDED.metadata, '
+        || 'updated_at = now()',
+        identity_table
+    )
+    USING
+        index_name::oid,
+        index_name::text,
+        doc_key,
+        doc_ctid,
+        base_doc_ord,
+        COALESCE(metadata, '{}'::jsonb);
+    GET DIAGNOSTICS tracked_rows = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'ii42_model_v1',
+        'operation', 'mutable_identity_track',
+        'configured', true,
+        'identity_table', identity_table::text,
+        'doc_key', doc_key,
+        'heap_tid', doc_ctid::text,
+        'superseded_rows', superseded_rows,
+        'tracked_rows', tracked_rows
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_identity_track(
+    regclass,
+    text,
+    tid,
+    int4,
+    jsonb
+) IS
+'Track a current logical document identity and supersede its prior heap TID.';
+
+CREATE FUNCTION ii42_model_mutable_identity_lookup(
+    index_name regclass,
+    doc_ctid tid
+)
+RETURNS TABLE(doc_key text, state text)
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    identity_table regclass;
+    overlay_table regclass;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'document_identity_table', '') IS NULL THEN
+        RETURN;
+    END IF;
+    identity_table :=
+        (options->>'document_identity_table')::regclass;
+    RETURN QUERY EXECUTE format(
+        'SELECT identity.doc_key, identity.state FROM %s AS identity '
+        || 'WHERE identity.index_oid = $1 AND identity.heap_tid = $2',
+        identity_table
+    )
+    USING index_name::oid, doc_ctid;
+    IF FOUND THEN
+        RETURN;
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table :=
+            (options->>'semantic_overlay_table')::regclass;
+        RETURN QUERY EXECUTE format(
+            'SELECT overlay.doc_key, ''orphan_overlay''::text '
+            || 'FROM %s AS overlay '
+            || 'WHERE overlay.index_oid = $1 '
+            || 'AND overlay.generation_id = $2 '
+            || 'AND overlay.heap_tid = $3 '
+            || 'LIMIT 1',
+            overlay_table
+        )
+        USING index_name::oid, options->>'generation_id', doc_ctid;
+    END IF;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_identity_lookup(regclass, tid) IS
+'Resolve one heap TID through the stable identity ledger and detect orphan overlay state.';
+
+CREATE FUNCTION ii42_model_mutable_identity_sync(
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    identity_table regclass;
+    indexed_table regclass;
+    deleted_rows int8 := 0;
+    inserted_rows int8 := 0;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'document_identity_table', '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_identity_sync',
+            'configured', false,
+            'synced', false
+        );
+    END IF;
+    identity_table :=
+        (options->>'document_identity_table')::regclass;
+    SELECT indrelid::regclass
+    INTO indexed_table
+    FROM pg_catalog.pg_index
+    WHERE indexrelid = index_name::oid;
+    IF indexed_table IS DISTINCT FROM source_table THEN
+        RAISE EXCEPTION
+            'ii42 identity source % does not match indexed table %',
+            source_table,
+            indexed_table;
+    END IF;
+    IF NULLIF(options->>'document_id_column', '') IS NOT NULL
+        AND options->>'document_id_column' <> doc_id_column::text THEN
+        RAISE EXCEPTION
+            'ii42 identity column mismatch: index expects %, build uses %',
+            options->>'document_id_column',
+            doc_id_column;
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(format('ii42_identity_sync:%s', index_name::oid), 0)
+    );
+    EXECUTE format(
+        'DELETE FROM %s WHERE index_oid = $1',
+        identity_table
+    ) USING index_name::oid;
+    GET DIAGNOSTICS deleted_rows = ROW_COUNT;
+
+    EXECUTE format(
+        'INSERT INTO %1$s ('
+        || 'index_oid, index_name, doc_key, heap_tid, base_doc_ord, '
+        || 'state, metadata'
+        || ') SELECT $1, $2, source.%2$I::text, source.ctid, '
+        || '(row_number() OVER (ORDER BY source.%2$I::text) - 1)::int4, '
+        || '''current'', jsonb_build_object(''source'', ''base_sync'') '
+        || 'FROM %3$s AS source '
+        || 'WHERE source.%2$I IS NOT NULL',
+        identity_table,
+        doc_id_column,
+        source_table
+    ) USING index_name::oid, index_name::text;
+    GET DIAGNOSTICS inserted_rows = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'ii42_model_v1',
+        'operation', 'mutable_identity_sync',
+        'configured', true,
+        'synced', true,
+        'identity_table', identity_table::text,
+        'source_table', source_table::text,
+        'doc_id_column', doc_id_column::text,
+        'deleted_rows', deleted_rows,
+        'inserted_rows', inserted_rows
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_identity_sync(
+    regclass,
+    regclass,
+    name
+) IS
+$ii42_comment$
+Replace an index's mutable identity ledger from its authoritative source table.
+Generation rebuild and rotation use this to bind logical document ids to the
+new live heap TIDs before retired overlay state is removed.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_create_table(
@@ -8975,6 +9480,9 @@ AS $$
 DECLARE
     options jsonb;
     debt_table regclass;
+    identity_table regclass;
+    identity_result jsonb := '{}'::jsonb;
+    identity_deleted_rows int8 := 0;
     result jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -8985,6 +9493,43 @@ BEGIN
     END IF;
 
     debt_table := (options->>'semantic_debt_table')::regclass;
+    IF operation IN ('encode', 'replace')
+        AND doc_ctid IS NOT NULL
+        AND NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        identity_result := ii42_model_mutable_identity_track(
+            index_name,
+            doc_key,
+            doc_ctid,
+            base_doc_ord,
+            jsonb_build_object(
+                'recorded_by',
+                'ii42_model_semantic_debt_record_index'
+            )
+        );
+    ELSIF operation = 'delete'
+        AND doc_ctid IS NOT NULL
+        AND NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        identity_table :=
+            (options->>'document_identity_table')::regclass;
+        PERFORM pg_advisory_xact_lock_shared(
+            hashtextextended(
+                format('ii42_identity_sync:%s', index_name::oid),
+                0
+            )
+        );
+        EXECUTE format(
+            'UPDATE %s SET state = ''deleted'', updated_at = now() '
+            || 'WHERE index_oid = $1 AND heap_tid = $2 '
+            || 'AND state = ''current''',
+            identity_table
+        ) USING index_name::oid, doc_ctid;
+        GET DIAGNOSTICS identity_deleted_rows = ROW_COUNT;
+        identity_result := jsonb_build_object(
+            'configured', true,
+            'operation', 'mutable_identity_delete',
+            'deleted_rows', identity_deleted_rows
+        );
+    END IF;
     result := ii42_model_semantic_debt_record(
         debt_table,
         index_name,
@@ -9003,7 +9548,8 @@ BEGIN
     RETURN result || jsonb_build_object(
         'api_version', 'ii42_model_v1',
         'configured_debt_table', debt_table::text,
-        'foreground_dml_bridge', true
+        'foreground_dml_bridge', true,
+        'mutable_identity', identity_result
     );
 END;
 $$;
@@ -9039,9 +9585,11 @@ AS $$
 DECLARE
     options jsonb;
     debt_table regclass;
+    identity_table regclass;
     generation_id text;
     requested_rows int4 := 0;
     row_count int8 := 0;
+    identity_deleted_rows int8 := 0;
     semantic_debt_sync jsonb;
 BEGIN
     requested_rows := COALESCE(cardinality(doc_keys), 0);
@@ -9174,6 +9722,26 @@ BEGIN
         metadata;
     GET DIAGNOSTICS row_count = ROW_COUNT;
 
+    IF operation = 'delete'
+        AND doc_ctids IS NOT NULL
+        AND NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        identity_table :=
+            (options->>'document_identity_table')::regclass;
+        PERFORM pg_advisory_xact_lock_shared(
+            hashtextextended(
+                format('ii42_identity_sync:%s', index_name::oid),
+                0
+            )
+        );
+        EXECUTE format(
+            'UPDATE %s SET state = ''deleted'', updated_at = now() '
+            || 'WHERE index_oid = $1 AND heap_tid = ANY($2) '
+            || 'AND state = ''current''',
+            identity_table
+        ) USING index_name::oid, doc_ctids;
+        GET DIAGNOSTICS identity_deleted_rows = ROW_COUNT;
+    END IF;
+
     semantic_debt_sync := jsonb_build_object(
         'api_version', 'ii42_model_v1',
         'operation', 'semantic_debt_record_deferred_maintenance',
@@ -9195,6 +9763,7 @@ BEGIN
         'state', 'pending',
         'requested_rows', requested_rows,
         'rows_affected', row_count,
+        'identity_deleted_rows', identity_deleted_rows,
         'foreground_dml_bridge', true,
         'semantic_debt_sync', semantic_debt_sync
     );
@@ -9301,12 +9870,18 @@ DECLARE
     options jsonb;
     overlay_table regclass;
     debt_table regclass;
+    generation_table regclass;
+    indexed_table regclass;
     active_generation_id text;
     overlay_deleted int8 := 0;
     debt_deleted int8 := 0;
+    stale_delta_generation_id text;
+    stale_delta_generations_deleted int8 := 0;
+    stale_delta_generation_ids text[] := ARRAY[]::text[];
     semantic_delta_status jsonb := '{}'::jsonb;
     semantic_delta_finalize jsonb := '{}'::jsonb;
     semantic_delta_finalize_error text;
+    identity_sync jsonb := '{}'::jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
     active_generation_id := options->>'generation_id';
@@ -9322,6 +9897,32 @@ BEGIN
             index_name
             USING HINT =
                 'Publish or select a new active generation before finalizing old overlay rows.';
+    END IF;
+
+    SELECT indrelid::regclass
+    INTO indexed_table
+    FROM pg_catalog.pg_index
+    WHERE indexrelid = index_name::oid;
+    IF indexed_table IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 indexed relation could not be resolved for %',
+            index_name;
+    END IF;
+    EXECUTE format(
+        'LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE',
+        indexed_table
+    );
+
+    IF NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        IF NULLIF(options->>'document_id_column', '') IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 mutable identity table requires document_id_column';
+        END IF;
+        identity_sync := ii42_model_mutable_identity_sync(
+            index_name,
+            indexed_table,
+            (options->>'document_id_column')::name
+        );
     END IF;
 
     IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
@@ -9348,6 +9949,28 @@ BEGIN
         )
         USING index_name::oid, retired_generation_id, active_generation_id;
         GET DIAGNOSTICS debt_deleted = ROW_COUNT;
+    END IF;
+
+    IF NULLIF(options->>'generation_table', '') IS NOT NULL THEN
+        generation_table := (options->>'generation_table')::regclass;
+        FOR stale_delta_generation_id IN EXECUTE format(
+            'SELECT generation_id FROM %s '
+            || 'WHERE metadata->>''role'' = ''semantic_delta'' '
+            || 'AND metadata->>''base_generation_id'' IS DISTINCT FROM $1',
+            generation_table
+        ) USING active_generation_id LOOP
+            IF ii42_sae_generation_delete(
+                generation_table,
+                stale_delta_generation_id
+            ) THEN
+                stale_delta_generations_deleted :=
+                    stale_delta_generations_deleted + 1;
+                stale_delta_generation_ids := array_append(
+                    stale_delta_generation_ids,
+                    stale_delta_generation_id
+                );
+            END IF;
+        END LOOP;
     END IF;
 
     IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
@@ -9386,9 +10009,14 @@ BEGIN
         'debt_table', debt_table::text,
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
+        'stale_delta_generations_deleted',
+            stale_delta_generations_deleted,
+        'stale_delta_generation_ids', stale_delta_generation_ids,
+        'mutable_identity_sync', identity_sync,
         'semantic_delta_finalize', semantic_delta_finalize,
         'semantic_delta_finalize_error', semantic_delta_finalize_error,
         'metadata', COALESCE(metadata, '{}'::jsonb),
+        'source_write_lock', 'share_row_exclusive',
         'active_generation_preserved', true
     );
 END;
@@ -9757,14 +10385,30 @@ BEGIN
         'semantic_delta_materialization_source',
             CASE
                 WHEN COALESCE(
+                    (
+                        semantic_delta_publish
+                        ->'relation_model_delta'
+                        ->>'present'
+                    )::boolean,
+                    false
+                )
+                AND COALESCE(
+                    (
+                        semantic_delta_publish
+                        ->'relation_model_delta'
+                        ->>'valid'
+                    )::boolean,
+                    false
+                ) THEN 'relation_model_delta'
+                WHEN COALESCE(
                     (semantic_delta_publish->>'shared_resident_published')
                         ::boolean,
                     false
-                ) THEN 'shared_resident_generation'
+                ) THEN 'shared_generation_fallback'
                 WHEN COALESCE(
                     (semantic_delta_publish->>'published')::boolean,
                     false
-                ) THEN 'generation_table'
+                ) THEN 'generation_table_fallback'
                 WHEN COALESCE(
                     (
                         semantic_delta_publish
@@ -10460,11 +11104,10 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
 $ii42_comment$
-Return mutable lifecycle mutable BM25+SAE maintenance status for an ii42 index. Lexical and
-semantic atoms share one sparse posting lifecycle; SAE only adds the
-shared-holder encoder queue before semantic posting materialization. This status
-intentionally exposes only the shared sparse-posting lifecycle as a product
-route.
+Return mutable BM25+model-posting maintenance status for an ii42 index. Lexical
+and semantic atoms share one sparse posting lifecycle; the model adds only the
+shared-holder encoder queue before relation-owned posting materialization. This
+status intentionally exposes only that unified lifecycle as a product route.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(
@@ -11036,6 +11679,12 @@ DECLARE
     delta_generation bytea;
     delta_metadata jsonb;
     overlay_signature jsonb;
+    model_delta_status jsonb := '{}'::jsonb;
+    model_delta_signature text;
+    model_delta_exists boolean := false;
+    model_delta_current boolean := false;
+    model_delta_payload bytea;
+    use_relation_model_delta boolean := false;
     use_materialized_delta boolean := false;
     shared_preload_resident boolean := false;
     shared_resident_holder_available boolean := false;
@@ -11132,6 +11781,11 @@ BEGIN
     USING index_name::oid, generation_id;
     overlay_delta_rows := COALESCE(overlay_delta_rows, 0);
     overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
+    model_delta_status := ii42_index_model_delta_status(index_name);
+    model_delta_exists := COALESCE(
+        (model_delta_status->>'present')::boolean,
+        false
+    );
 
     DROP TABLE IF EXISTS pg_temp.ii42_mutable_tombstones;
     CREATE TEMP TABLE ii42_mutable_tombstones (
@@ -11149,6 +11803,23 @@ BEGIN
             || 'WHERE index_oid = $1 '
             || 'AND generation_id = $2 '
             || 'AND operation = ''tombstone''',
+            overlay_table
+        )
+        USING index_name::oid, generation_id;
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_keys;
+    CREATE TEMP TABLE ii42_mutable_delta_keys (
+        doc_key text PRIMARY KEY
+    ) ON COMMIT DROP;
+
+    IF overlay_delta_rows > 0 THEN
+        EXECUTE format(
+            'INSERT INTO pg_temp.ii42_mutable_delta_keys (doc_key) '
+            || 'SELECT doc_key FROM %s '
+            || 'WHERE index_oid = $1 '
+            || 'AND generation_id = $2 '
+            || 'AND operation = ''delta''',
             overlay_table
         )
         USING index_name::oid, generation_id;
@@ -11176,7 +11847,8 @@ BEGIN
         END;
     END IF;
 
-    IF overlay_delta_rows > 0 AND delta_metadata IS NOT NULL THEN
+    IF overlay_delta_rows > 0
+        AND (delta_metadata IS NOT NULL OR model_delta_exists) THEN
         /*
          * The full overlay signature serializes atom arrays. Keep it off the
          * common unpublished/shared-holder-miss path; only verify it when a
@@ -11186,6 +11858,7 @@ BEGIN
             overlay_table,
             index_name
         );
+        model_delta_signature := md5(overlay_signature::text);
     END IF;
 
     generation_table_delta_current :=
@@ -11198,11 +11871,37 @@ BEGIN
         )
         AND COALESCE(delta_metadata->'overlay_signature' = overlay_signature,
             false);
-    use_materialized_delta := generation_table_delta_current;
+    model_delta_current :=
+        overlay_delta_rows > 0
+        AND model_delta_exists
+        AND COALESCE((model_delta_status->>'valid')::boolean, false)
+        AND model_delta_status->>'signature' = model_delta_signature
+        AND COALESCE(
+            (model_delta_status->>'record_count')::int8 = overlay_delta_rows,
+            false
+        );
+    IF model_delta_current THEN
+        BEGIN
+            model_delta_payload := ii42_index_model_delta_load(
+                index_name,
+                model_delta_signature
+            );
+            model_delta_current :=
+                ii42_evidence_atom_validate(
+                    model_delta_payload
+                ) LIKE '%valid=true%';
+        EXCEPTION WHEN others THEN
+            model_delta_current := false;
+        END;
+    END IF;
+    use_relation_model_delta := model_delta_current;
+    use_materialized_delta :=
+        model_delta_current OR generation_table_delta_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
 
     IF use_materialized_delta
+        AND NOT use_relation_model_delta
         AND shared_resident_holder_available
         AND generation_table_delta_current THEN
         materialized_delta_shared_resident :=
@@ -11213,6 +11912,7 @@ BEGIN
             );
     END IF;
     IF use_materialized_delta
+        AND NOT use_relation_model_delta
         AND NOT materialized_delta_shared_resident THEN
         use_materialized_delta := false;
     END IF;
@@ -11291,39 +11991,74 @@ BEGIN
             )
             USING index_name::oid, generation_id;
 
-            INSERT INTO pg_temp.ii42_mutable_delta_hits (
-                hit_ctid,
-                doc_ord,
-                doc_key,
-                score,
-                selected_terms,
-                candidate_docs,
-                scored_docs,
-                candidate_postings,
-                rerank_doc_terms,
-                memory_bytes
-            )
-            SELECT
-                m.heap_tid AS ctid,
-                d.doc_ord,
-                m.doc_key,
-                d.score,
-                d.selected_terms,
-                d.candidate_docs,
-                d.scored_docs,
-                d.candidate_postings,
-                d.rerank_doc_terms,
-                d.memory_bytes
-            FROM ii42_evidence_atom_query_by_id(
-                generation_table,
-                delta_generation_id,
-                input_query_atoms,
-                input_query_weights,
-                query_limit,
-                NULL
-            ) AS d
-            JOIN pg_temp.ii42_mutable_delta_map AS m
-                ON m.delta_doc_ord = d.doc_ord;
+            IF use_relation_model_delta THEN
+                INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                    hit_ctid,
+                    doc_ord,
+                    doc_key,
+                    score,
+                    selected_terms,
+                    candidate_docs,
+                    scored_docs,
+                    candidate_postings,
+                    rerank_doc_terms,
+                    memory_bytes
+                )
+                SELECT
+                    m.heap_tid AS ctid,
+                    d.doc_ord,
+                    m.doc_key,
+                    d.score,
+                    d.selected_terms,
+                    d.candidate_docs,
+                    d.scored_docs,
+                    d.candidate_postings,
+                    d.rerank_doc_terms,
+                    d.memory_bytes
+                FROM ii42_evidence_atom_query(
+                    model_delta_payload,
+                    input_query_atoms,
+                    input_query_weights,
+                    query_limit,
+                    NULL
+                ) AS d
+                JOIN pg_temp.ii42_mutable_delta_map AS m
+                    ON m.delta_doc_ord = d.doc_ord;
+            ELSE
+                INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                    hit_ctid,
+                    doc_ord,
+                    doc_key,
+                    score,
+                    selected_terms,
+                    candidate_docs,
+                    scored_docs,
+                    candidate_postings,
+                    rerank_doc_terms,
+                    memory_bytes
+                )
+                SELECT
+                    m.heap_tid AS ctid,
+                    d.doc_ord,
+                    m.doc_key,
+                    d.score,
+                    d.selected_terms,
+                    d.candidate_docs,
+                    d.scored_docs,
+                    d.candidate_postings,
+                    d.rerank_doc_terms,
+                    d.memory_bytes
+                FROM ii42_evidence_atom_query_by_id(
+                    generation_table,
+                    delta_generation_id,
+                    input_query_atoms,
+                    input_query_weights,
+                    query_limit,
+                    NULL
+                ) AS d
+                JOIN pg_temp.ii42_mutable_delta_map AS m
+                    ON m.delta_doc_ord = d.doc_ord;
+            END IF;
         ELSE
             /*
              * Shared-holder production mode: avoid foreground backend-local
@@ -11364,13 +12099,30 @@ BEGIN
             WHERE NOT EXISTS (
                 SELECT 1
                 FROM pg_temp.ii42_mutable_tombstones AS tomb
-                WHERE tomb.doc_key = format('base_doc_ord:%s', b.doc_ord)
+                WHERE tomb.doc_key = CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END
                    OR tomb.base_doc_ord = b.doc_ord
                    OR (
                         b.ctid IS NOT NULL
                         AND tomb.heap_tid IS NOT NULL
                         AND tomb.heap_tid = b.ctid
                    )
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pg_temp.ii42_mutable_delta_keys AS delta_key
+                WHERE delta_key.doc_key = CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END
             )
         ),
         delta_rows AS MATERIALIZED (
@@ -11508,13 +12260,30 @@ BEGIN
             WHERE NOT EXISTS (
                 SELECT 1
                 FROM pg_temp.ii42_mutable_tombstones AS tomb
-                WHERE tomb.doc_key = format('base_doc_ord:%s', b.doc_ord)
+                WHERE tomb.doc_key = CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END
                    OR tomb.base_doc_ord = b.doc_ord
                    OR (
                         b.ctid IS NOT NULL
                         AND tomb.heap_tid IS NOT NULL
                         AND tomb.heap_tid = b.ctid
                    )
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM pg_temp.ii42_mutable_delta_keys AS delta_key
+                WHERE delta_key.doc_key = CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END
             )
         ),
         ranked AS (
@@ -11563,8 +12332,9 @@ $ii42_comment$
 mutable lifecycle base+delta+tombstone atom query. It reads the immutable model-backed base
 generation and relation-owned overlay rows through one ranking surface. The
 product path never builds a caller-backend semantic delta generation; it uses a
-materialized/shared semantic delta when current, otherwise it performs a
-base-only eventual read and wakes the shared sparse lifecycle worker.
+validated relation-owned model delta when current. A validated generation row
+is retained only as a migration and rebuild fallback; otherwise eventual mode
+performs a base-only read and wakes the shared sparse lifecycle worker.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
@@ -11630,9 +12400,9 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
 $ii42_comment$
 mutable lifecycle configured mutable atom query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the base+delta+tombstone query. It
-never materializes semantic delta rows in the caller backend. Realtime
-model-backed indexes fail fast when pending semantic debt or unpublished
-overlay rows would require an eventual base-only semantic freshness downgrade.
+never builds semantic delta rows in the caller backend. Realtime model-backed
+indexes fail fast when pending semantic debt or unpublished overlay rows would
+require an eventual base-only semantic freshness downgrade.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_encode_text(
@@ -12094,8 +12864,9 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
 $ii42_comment$
 mutable lifecycle string-to-atoms mutable query. It uses the configured model runtime and
 then queries immutable base generation plus SQL delta/tombstone overlay through
-the same ranking surface. Semantic delta scoring uses only current
-materialized/shared generations; otherwise the query performs a base-only
+the same ranking surface. Semantic delta scoring prefers the current
+relation-owned model delta and uses a validated generation row only as a
+migration or rebuild fallback. Otherwise the query performs a base-only
 eventual read and wakes the worker.
 $ii42_comment$;
 
@@ -12159,12 +12930,12 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
 $ii42_comment$
 mutable lifecycle configured mutable text query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the base+delta+tombstone text query.
-It prefers current materialized/shared semantic delta generations and otherwise
-uses base-only eventual reads plus worker wakeup. Realtime model-backed text
-queries run a semantic freshness preflight before runtime encoding, then
-inherit the same guard as atom queries. They refuse pending semantic debt
-instead of spending shared runtime/model work on a query that cannot satisfy
-realtime semantics.
+It prefers the current relation-owned model delta, uses the validated generation
+row only as a migration or rebuild fallback, and otherwise uses base-only
+eventual reads plus worker wakeup. Realtime model-backed text queries run a
+semantic freshness preflight before runtime encoding, then inherit the same
+guard as atom queries. They refuse pending semantic debt instead of spending
+shared runtime/model work on a query that cannot satisfy realtime semantics.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

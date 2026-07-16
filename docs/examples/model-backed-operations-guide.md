@@ -1,8 +1,7 @@
 # Model-Backed Operations Guide
 
-This guide covers the current operations path for II-42 BM25+SAE model-backed
-indexes, including generation publish/query and the mutable lifecycle eventual mutable
-lifecycle.
+This guide covers the current operations path for II-42 model-backed indexes,
+including generation publication, native query, and the mutable lifecycle.
 
 Current scope:
 
@@ -10,7 +9,7 @@ Current scope:
 - precomputed document atom table validation;
 - generation publish/delete;
 - deployment readiness checks;
-- mutable overlay/debt relation setup;
+- mutable overlay/debt/identity relation setup;
 - cache inspection;
 - model upgrade and rollback by generation publish.
 
@@ -22,11 +21,18 @@ Eventual model-backed DML records authoritative SQL semantic debt. Maintenance
 then consumes that debt through the normal ii42 sparse-posting lifecycle and
 routes model execution through the shared runtime service.
 
-mutable lifecycle mutable maintenance helpers are available. They expose the shared
-BM25+SAE lifecycle contract, include relation-owned delta/tombstone overlay
-tables, provide semantic debt processing through the existing maintenance
-due-helper and background worker path, and keep the shared-holder encoder queue
-as the only SAE-specific lifecycle boundary.
+Mutable maintenance uses the ordinary ii42/BM25 index lifecycle. The shared
+runtime encoder queue is the only model-specific asynchronous boundary. Once
+encoded, mutable semantic postings are published as WAL-backed model-delta
+pages owned by the ii42 index relation and maintained under its existing
+maintenance lock. The SQL overlay remains the authoritative logical-identity
+and tombstone map. A generation-table copy is retained temporarily as a safe
+rebuild and migration fallback.
+
+This is a lifecycle convergence step, not a claim that every model byte has
+already moved into the index relation. The immutable base semantic generation
+still uses the generation-table/cache path; the mutable scoring delta is now
+relation-owned.
 
 ## Register A Model
 
@@ -60,6 +66,11 @@ SELECT ii42_model_semantic_debt_create_table(
     'docs_body_ii42_debt'
 );
 
+SELECT ii42_model_mutable_identity_create_table(
+    'public',
+    'docs_body_ii42_identity'
+);
+
 CREATE INDEX docs_body_ii42_idx
 ON docs
 USING ii42 (body)
@@ -72,6 +83,8 @@ WITH (
     scoring_profile = 'bm25sae_v1',
     semantic_overlay_table = 'public.docs_body_ii42_overlay',
     semantic_debt_table = 'public.docs_body_ii42_debt',
+    document_id_column = 'id',
+    document_identity_table = 'public.docs_body_ii42_identity',
     consistency = 'eventual',
     auto_preload = 1
 );
@@ -143,7 +156,7 @@ Use:
 
 ## Check Mutable Maintenance Status
 
-Inspect the mutable lifecycle mutable hybrid maintenance contract:
+Inspect the mutable hybrid maintenance contract:
 
 ```sql
 SELECT ii42_model_mutable_maintenance_contract();
@@ -159,7 +172,8 @@ SELECT ii42_model_mutable_maintenance_status(
 
 Current mutable lifecycle status is intentionally conservative:
 
-- it confirms that BM25+SAE uses one whole-index consistency policy;
+- it confirms that lexical and model-generated postings use one whole-index
+  consistency policy;
 - it confirms that lexical and semantic debt use the same ii42 maintenance
   scheduler;
 - it reports lexical debt from `ii42_index_details(...)`;
@@ -172,7 +186,27 @@ Current mutable lifecycle status is intentionally conservative:
   compaction pressure through `ii42_model_semantic_maintenance_plan(...)`;
 - configured foreground semantic-debt recording and retired-generation cleanup
   are available;
-- semantic convergence stays on the shared sparse-posting generation path.
+- encoded semantic deltas publish into relation-owned EATMH pages under the
+  normal ii42 maintenance lock and WAL lifecycle;
+- the generation-table copy is a rebuild/migration fallback, not the normal
+  foreground scoring authority.
+
+Inspect the relation-owned payload and the full mutable route:
+
+```sql
+SELECT ii42_index_model_delta_status(
+    'docs_body_ii42_idx'::regclass
+);
+
+SELECT ii42_model_mutable_semantic_delta_status(
+    'docs_body_ii42_idx'::regclass
+);
+```
+
+For a healthy current delta, `relation_model_delta_current` is true and
+`foreground_semantic_delta_query_source` is `relation_model_delta`. The status
+also carries the overlay-derived signature used to prevent a payload from being
+combined with the wrong logical document map.
 
 Record one document that needs semantic encoding:
 
@@ -297,9 +331,10 @@ FROM ii42_model_search(
 ```
 
 When the index declares `semantic_overlay_table`, `ii42_model_search(...)`
-automatically uses the configured base+delta+tombstone path and returns the
-stable product result shape. Use the lower-level mutable helper only when
-debugging overlay details such as `doc_key`, `source_kind`, or delta scores:
+automatically uses the configured base plus relation-owned model-delta and
+tombstone path, and returns the stable product result shape. Use the lower-level
+mutable helper only when debugging details such as `doc_key`, `source_kind`, or
+delta scores:
 
 ```sql
 SELECT *
@@ -310,10 +345,45 @@ FROM ii42_model_mutable_query_text(
 );
 ```
 
-Eventual foreground DML records authoritative SQL debt first, then maintenance
-encodes text through the shared holder and publishes ordinary semantic delta
-postings. Realtime mode intentionally fails fast until synchronous semantic
+Eventual foreground DML records authoritative SQL debt first. Maintenance then
+encodes text through the shared holder and publishes the resulting EATMH002
+delta both to the index relation and to the compatibility generation row. A
+query uses the relation only when its signature exactly matches the current SQL
+overlay. Realtime mode intentionally fails fast until synchronous semantic
 posting ownership can satisfy SQL freshness semantics.
+
+`document_id_column` is the durable posting identity. It must be unique,
+non-null, and stable across an in-place content update. Change a document ID as
+a `DELETE` plus `INSERT`, rather than mutating the identity column in place.
+Base generation publication atomically synchronizes the configured identity
+ledger with live heap TIDs. Content `UPDATE` operations supersede earlier TIDs;
+VACUUM-generated delete callbacks only tombstone the current logical version.
+The runtime text-table builder holds `SHARE ROW EXCLUSIVE` on the source table
+from before its scan through transaction commit, so readers continue but source
+INSERT, UPDATE, and DELETE wait until the generation and identity snapshot are
+published together.
+
+Model-only indexes store a tiny empty-value TID marker in the physical ii42
+delta segment. The marker contributes no P2 score; it exists so VACUUM can
+observe and delete documents that otherwise live only in the semantic overlay.
+For deterministic operator-driven convergence after deletes, run:
+
+```sql
+VACUUM docs;
+SELECT ii42_model_semantic_debt_maintain(
+    'docs_body_ii42_idx'::regclass
+);
+```
+
+Normal deployments may delegate the same steps to autovacuum and the ii42
+maintenance worker.
+
+Online ii42 maintenance preserves a current relation-owned model delta. A
+blocking PostgreSQL `REINDEX` constructs a fresh relation, so the query path
+temporarily uses the validated generation-table fallback. The normal ii42
+maintenance or preload path observes `needs_publish = true` and republishes the
+same signed payload into the new relation. Query results remain stable across
+that boundary.
 
 Inspect compaction readiness:
 
@@ -324,7 +394,9 @@ SELECT ii42_model_mutable_compaction_plan(
 ```
 
 After an offline rebuild publishes a new active generation, clear old overlay
-and debt rows for a retired generation:
+and debt rows for a retired generation. Finalization also refreshes the stable
+identity ledger and removes semantic-delta generations derived from retired
+base generations:
 
 ```sql
 SELECT ii42_model_mutable_compaction_finalize(
@@ -333,6 +405,11 @@ SELECT ii42_model_mutable_compaction_finalize(
     '{"operator": "post-rebuild-cleanup"}'::jsonb
 );
 ```
+
+For a precomputed atom-table or binary generation, the operator must provide
+the equivalent source-snapshot boundary: hold `SHARE ROW EXCLUSIVE` on the
+indexed source relation while switching `generation_id` and calling the
+finalizer. The runtime text-table builder applies this lock automatically.
 
 ## Cache And Preload
 
@@ -343,12 +420,13 @@ SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
 SELECT * FROM ii42_sae_generation_cache_state();
 ```
 
-Model-backed generations use the same generation-cache tiers as ordinary II-42
-payloads. In a shared-preload deployment, compact EATMH payload bytes can be
-published to or attached from the shared resident holder; otherwise the backend
-uses the ordinary DSM/backend-local generation-cache fallback for payload bytes.
-Runtime model/session ownership is separate and belongs only to the shared
-runtime worker.
+Immutable model-backed generations and compatibility fallback copies use the
+same generation-cache tiers as ordinary II-42 payloads. Mutable model-delta
+scoring does not require shared-resident admission when the relation payload is
+current. In a shared-preload deployment, the compatibility copy may still be
+published to or attached from the shared holder; otherwise the backend uses the
+ordinary DSM/backend-local fallback. Runtime model/session ownership is
+separate and belongs only to the shared runtime worker.
 
 ## Upgrade And Rollback
 
