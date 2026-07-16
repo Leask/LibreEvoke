@@ -353,6 +353,7 @@ ii42_p2_tokenizer_cache_clear(void)
 static Ii42P2TokenizerCache *
 ii42_p2_get_tokenizer(const char *vocabulary_path, const char *merges_path)
 {
+    Ii42P2TokenizerCache *volatile candidate = NULL;
     MemoryContext context;
     MemoryContext old_context;
     UErrorCode status = U_ZERO_ERROR;
@@ -375,40 +376,55 @@ ii42_p2_get_tokenizer(const char *vocabulary_path, const char *merges_path)
         ALLOCSET_DEFAULT_SIZES
     );
     old_context = MemoryContextSwitchTo(context);
-    ii42_p2_tokenizer_cache = palloc0(sizeof(*ii42_p2_tokenizer_cache));
-    ii42_p2_tokenizer_cache->context = context;
-    strlcpy(
-        ii42_p2_tokenizer_cache->vocabulary_path,
-        vocabulary_path,
-        sizeof(ii42_p2_tokenizer_cache->vocabulary_path)
-    );
-    strlcpy(
-        ii42_p2_tokenizer_cache->merges_path,
-        merges_path,
-        sizeof(ii42_p2_tokenizer_cache->merges_path)
-    );
-    ii42_p2_tokenizer_cache->vocabulary =
-        ii42_p2_create_vocabulary_hash(context);
-    ii42_p2_tokenizer_cache->merges = ii42_p2_create_merge_hash(context);
-    ii42_p2_load_vocabulary(ii42_p2_tokenizer_cache, vocabulary_path);
-    ii42_p2_load_merges(ii42_p2_tokenizer_cache, merges_path);
-    ii42_p2_tokenizer_cache->pattern = uregex_openC(
-        II42_P2_BPE_PATTERN,
-        0,
-        NULL,
-        &status
-    );
-    if (U_FAILURE(status) || ii42_p2_tokenizer_cache->pattern == NULL)
+    PG_TRY();
     {
-        ereport(
-            ERROR,
-            (
-                errmsg("could not compile P2 byte-level BPE pattern"),
-                errdetail("ICU error=%s", u_errorName(status))
-            )
+        candidate = palloc0(sizeof(*candidate));
+        candidate->context = context;
+        strlcpy(
+            candidate->vocabulary_path,
+            vocabulary_path,
+            sizeof(candidate->vocabulary_path)
         );
+        strlcpy(
+            candidate->merges_path,
+            merges_path,
+            sizeof(candidate->merges_path)
+        );
+        candidate->vocabulary = ii42_p2_create_vocabulary_hash(context);
+        candidate->merges = ii42_p2_create_merge_hash(context);
+        ii42_p2_load_vocabulary(candidate, vocabulary_path);
+        ii42_p2_load_merges(candidate, merges_path);
+        candidate->pattern = uregex_openC(
+            II42_P2_BPE_PATTERN,
+            0,
+            NULL,
+            &status
+        );
+        if (U_FAILURE(status) || candidate->pattern == NULL)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("could not compile P2 byte-level BPE pattern"),
+                    errdetail("ICU error=%s", u_errorName(status))
+                )
+            );
+        }
+        MemoryContextSwitchTo(old_context);
     }
-    MemoryContextSwitchTo(old_context);
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        if (candidate != NULL && candidate->pattern != NULL)
+        {
+            uregex_close(candidate->pattern);
+        }
+        MemoryContextDelete(context);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    ii42_p2_tokenizer_cache = (Ii42P2TokenizerCache *) candidate;
     return ii42_p2_tokenizer_cache;
 }
 
@@ -948,6 +964,7 @@ ii42_p2_get_compiler(
     int32 total_dims
 )
 {
+    Ii42P2CompilerCache *volatile candidate = NULL;
     MemoryContext context;
     MemoryContext old_context;
     UErrorCode status = U_ZERO_ERROR;
@@ -975,46 +992,59 @@ ii42_p2_get_compiler(
         ALLOCSET_DEFAULT_SIZES
     );
     old_context = MemoryContextSwitchTo(context);
-    ii42_p2_compiler_cache = palloc0(sizeof(*ii42_p2_compiler_cache));
-    ii42_p2_compiler_cache->context = context;
-    ii42_p2_compiler_cache->lexical_dims = lexical_dims;
-    ii42_p2_compiler_cache->total_dims = total_dims;
-    strlcpy(
-        ii42_p2_compiler_cache->vocabulary_path,
-        vocabulary_path,
-        sizeof(ii42_p2_compiler_cache->vocabulary_path)
-    );
-    strlcpy(
-        ii42_p2_compiler_cache->calibration_path,
-        calibration_path,
-        sizeof(ii42_p2_compiler_cache->calibration_path)
-    );
-    ii42_p2_compiler_cache->vocabulary = ii42_p2_create_lexical_hash(
-        context,
-        lexical_dims
-    );
-    ii42_p2_load_lexical_vocabulary(
-        ii42_p2_compiler_cache,
-        vocabulary_path
-    );
-    ii42_p2_load_calibration(ii42_p2_compiler_cache, calibration_path);
-    ii42_p2_compiler_cache->term_pattern = uregex_openC(
-        "[\\p{L}\\p{N}]+",
-        0,
-        NULL,
-        &status
-    );
-    if (U_FAILURE(status) || ii42_p2_compiler_cache->term_pattern == NULL)
+    PG_TRY();
     {
-        ereport(
-            ERROR,
-            (
-                errmsg("could not compile P2 lexical term pattern"),
-                errdetail("ICU error=%s", u_errorName(status))
-            )
+        candidate = palloc0(sizeof(*candidate));
+        candidate->context = context;
+        candidate->lexical_dims = lexical_dims;
+        candidate->total_dims = total_dims;
+        strlcpy(
+            candidate->vocabulary_path,
+            vocabulary_path,
+            sizeof(candidate->vocabulary_path)
         );
+        strlcpy(
+            candidate->calibration_path,
+            calibration_path,
+            sizeof(candidate->calibration_path)
+        );
+        candidate->vocabulary = ii42_p2_create_lexical_hash(
+            context,
+            lexical_dims
+        );
+        ii42_p2_load_lexical_vocabulary(candidate, vocabulary_path);
+        ii42_p2_load_calibration(candidate, calibration_path);
+        candidate->term_pattern = uregex_openC(
+            "[\\p{L}\\p{N}]+",
+            0,
+            NULL,
+            &status
+        );
+        if (U_FAILURE(status) || candidate->term_pattern == NULL)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("could not compile P2 lexical term pattern"),
+                    errdetail("ICU error=%s", u_errorName(status))
+                )
+            );
+        }
+        MemoryContextSwitchTo(old_context);
     }
-    MemoryContextSwitchTo(old_context);
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        if (candidate != NULL && candidate->term_pattern != NULL)
+        {
+            uregex_close(candidate->term_pattern);
+        }
+        MemoryContextDelete(context);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    ii42_p2_compiler_cache = (Ii42P2CompilerCache *) candidate;
     return ii42_p2_compiler_cache;
 }
 

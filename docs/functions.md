@@ -226,19 +226,19 @@ the product query path; production-facing model-backed search should use the
 | `ii42_model_semantic_debt_record` | `(debt_table regclass, index_name regclass, doc_key text, operation text = 'encode', doc_ctid tid = NULL, input_text text = NULL, base_doc_ord int4 = NULL, metadata jsonb = '{}')` | `jsonb` | Record semantic encode/delete debt directly. | ops |
 | `ii42_model_semantic_debt_record_index` | `(index_name regclass, doc_key text, operation text = 'encode', doc_ctid tid = NULL, input_text text = NULL, base_doc_ord int4 = NULL, metadata jsonb = '{}')` | `jsonb` | Record semantic debt through index reloptions. | ops |
 | `ii42_model_semantic_debt_record_index_batch` | `(index_name regclass, doc_keys text[], operation text = 'encode', doc_ctids tid[] = NULL, input_texts text[] = NULL, base_doc_ords int4[] = NULL, metadata jsonb = '{}')` | `jsonb` | Batch record semantic debt through index reloptions. | ops |
-| `ii42_model_semantic_debt_status` | `(debt_table regclass, index_name regclass)` | `jsonb` | Inspect pending/failed semantic debt. | ops |
+| `ii42_model_semantic_debt_status` | `(debt_table regclass, index_name regclass)` | `jsonb` | Inspect ready, delayed-retry, failed, and next-retry semantic debt state. | ops |
 | `ii42_model_semantic_debt_resolve` | `(debt_table regclass, index_name regclass, doc_key text = NULL, new_state text = 'encoded', error_message text = NULL, metadata jsonb = '{}')` | `jsonb` | Resolve a semantic debt row after encode/delete processing. | ops |
 | `ii42_model_semantic_debt_resolve_c` | `(debt_table regclass, index_name regclass, generation_id text, doc_key text, new_state text, error_message text, metadata jsonb)` | `jsonb` | C/SPI helper for resolving semantic debt. | support |
 | `ii42_model_semantic_maintenance_plan` | `(index_name regclass)` | `jsonb` | Derive semantic debt, relation model-delta, fold, and fallback maintenance plan. | ops |
-| `ii42_model_semantic_debt_maintain` | `(index_name regclass, max_rows int4 = NULL)` | `jsonb` | Process pending semantic debt through the unified index lifecycle. | ops |
+| `ii42_model_semantic_debt_maintain` | `(index_name regclass, max_rows int4 = NULL)` | `jsonb` | Process due semantic debt with bounded attempts and deferred retry backoff. | ops |
 | `ii42_model_semantic_debt_maintain_internal` | `(index_name regclass, max_rows int4 = NULL)` | `jsonb` | Internal implementation used by worker-facing wrappers. | support |
 | `ii42_model_mutable_semantic_delta_publish` | `(index_name regclass, impact_head_size int4 = NULL)` | `jsonb` | Materialize overlay rows into relation-owned EATMH pages plus a rebuild fallback copy. | ops |
 | `ii42_model_mutable_semantic_delta_publish_shared` | `(index_name regclass)` | `jsonb` | Preload the compatibility semantic-delta copy when available. | ops |
 | `ii42_model_mutable_semantic_delta_status` | `(index_name regclass)` | `jsonb` | Inspect relation authority, overlay signature, and fallback state. | ops |
 | `ii42_model_mutable_semantic_delta_generation_id` | `(index_name regclass)` | `text` | Return the deterministic semantic delta generation id. | support |
-| `ii42_index_model_delta_status` | `(index_name regclass)` | `jsonb` | Validate and describe relation-owned model-delta pages. | support |
+| `ii42_index_model_delta_status` | `(index_name regclass)` | `jsonb` | Validate and describe relation-owned model-delta pages; requires table `SELECT`. | support |
 | `ii42_index_model_delta_store` | `(index_name regclass, payload bytea, record_count int4, signature text)` | `jsonb` | WAL-publish a signed EATMH model delta under the index maintenance lifecycle. | support |
-| `ii42_index_model_delta_load` | `(index_name regclass)` or `(index_name regclass, expected_signature text)` | `bytea` | Load a validated relation payload, optionally fenced by signature. | support |
+| `ii42_index_model_delta_load` | `(index_name regclass)` or `(index_name regclass, expected_signature text)` | `bytea` | Load a validated relation payload with table `SELECT`, optionally fenced by signature. | support |
 | `ii42_index_model_delta_clear` | `(index_name regclass)` | `jsonb` | Clear relation-owned model-delta metadata and reclaim a retired tail when safe. | support |
 | `ii42_model_mutable_compaction_plan` | `(index_name regclass)` | `jsonb` | Inspect whether overlay/debt/tombstones should be compacted or rebuilt. | ops |
 | `ii42_model_mutable_compaction_finalize` | `(index_name regclass, retired_generation_id text = NULL, metadata jsonb = '{}')` | `jsonb` | Clear retired-generation overlay/debt rows after rebuild. | ops |

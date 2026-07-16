@@ -114,7 +114,7 @@ def wait_for_restarted_worker(
     )
 
 
-def assert_product_query_after_restart(
+def product_query_rows(
     conn: psycopg.Connection[Any],
 ) -> list[int]:
     with conn.cursor() as cur:
@@ -123,7 +123,7 @@ def assert_product_query_after_restart(
             SELECT doc_ord
             FROM ii42_model_search(
                 'docs_body_idx'::regclass,
-                'runtime restart product query',
+                'semantic sparse atoms',
                 3
             )
             ORDER BY rank
@@ -131,8 +131,6 @@ def assert_product_query_after_restart(
         )
         rows = cur.fetchall()
     actual = [int(row[0]) for row in rows]
-    if actual != [1, 0, 2]:
-        raise AssertionError(f'product query mismatch after restart: {actual}')
     return actual
 
 
@@ -172,6 +170,12 @@ def main() -> None:
                     raise AssertionError(
                         f'runtime worker pid missing before restart: {before}',
                     )
+                query_rows_before = product_query_rows(conn)
+                if len(query_rows_before) != 3:
+                    raise AssertionError(
+                        'product query returned an incomplete baseline: '
+                        f'{query_rows_before}'
+                    )
                 if not terminate_worker(conn, old_pid):
                     raise AssertionError(
                         f'pg_terminate_backend({old_pid}) returned false',
@@ -182,7 +186,12 @@ def main() -> None:
                     old_pid,
                     args.restart_wait_seconds,
                 )
-                query_rows = assert_product_query_after_restart(conn)
+                query_rows = product_query_rows(conn)
+                if query_rows != query_rows_before:
+                    raise AssertionError(
+                        'product query changed across runtime restart: '
+                        f'before={query_rows_before}, after={query_rows}'
+                    )
                 after_query = fetch_status(conn)
                 if after_query.get('backend_model_loading_allowed') is not False:
                     raise AssertionError(

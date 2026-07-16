@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -20,6 +21,8 @@ def parse_args() -> argparse.Namespace:
         description='Run the optional direct-debug ONNX Runtime ABI smoke.',
     )
     parser.add_argument('--psql', default='psql')
+    parser.add_argument('--host')
+    parser.add_argument('--port', type=int)
     parser.add_argument('--admin-db', default='postgres')
     parser.add_argument('--db', default='ii42_onnx_smoke')
     parser.add_argument('--keep-db', action='store_true')
@@ -32,7 +35,7 @@ def validate_db_name(dbname: str) -> None:
 
 
 def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
-    return [
+    command = [
         args.psql,
         '-X',
         '-q',
@@ -43,6 +46,11 @@ def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
         '-v',
         'ON_ERROR_STOP=1',
     ]
+    if args.host is not None:
+        command.extend(['-h', args.host])
+    if args.port is not None:
+        command.extend(['-p', str(args.port)])
+    return command
 
 
 def run_psql(args: argparse.Namespace, dbname: str, sql: str) -> str:
@@ -139,14 +147,32 @@ def create_tiny_fixture(
     return output
 
 
+def create_corrupt_fixture(root: Path) -> Path:
+    output = create_tiny_fixture(root, 'ii42_corrupt_onnx')
+    manifest_path = output / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    encoder = output / manifest['artifacts']['encoder']['path']
+    encoder.write_bytes(b'not an ONNX model')
+    manifest['artifacts']['encoder']['sha256'] = hashlib.sha256(
+        encoder.read_bytes(),
+    ).hexdigest()
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    return output
+
+
 def smoke_sql(
     model_path: Path,
     second_model_path: Path,
     third_model_path: Path,
+    corrupt_model_path: Path,
 ) -> str:
     escaped_path = str(model_path).replace("'", "''")
     escaped_second_path = str(second_model_path).replace("'", "''")
     escaped_third_path = str(third_model_path).replace("'", "''")
+    escaped_corrupt_path = str(corrupt_model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
     CREATE SCHEMA model_runtime;
@@ -395,6 +421,48 @@ def smoke_sql(
             RAISE EXCEPTION 'ONNX cache GUC was not reflected: %',
                 cache_status;
         END IF;
+
+        PERFORM set_config('ii42.onnxruntime_session_cache_size', '1', true);
+        PERFORM ii42_onnxruntime_cache_clear();
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'healthy cache entry before failed replacement'
+        );
+
+        BEGIN
+            PERFORM ii42_onnxruntime_query_atoms(
+                '{escaped_corrupt_path}',
+                'corrupt session must fail atomically'
+            );
+            RAISE EXCEPTION 'corrupt ONNX fixture unexpectedly loaded';
+        EXCEPTION WHEN others THEN
+            IF position('CreateSession' IN SQLERRM) = 0 THEN
+                RAISE EXCEPTION 'unexpected corrupt-session error: %',
+                    SQLERRM;
+            END IF;
+        END;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+        IF (cache_status->>'cached_sessions')::int <> 1
+            OR cache_status#>>'{{entries,0,model_path}}' <>
+                '{escaped_path}' THEN
+            RAISE EXCEPTION
+                'failed session construction corrupted healthy cache: %',
+                cache_status;
+        END IF;
+
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'healthy cache entry after failed replacement'
+        );
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+        IF (cache_status->>'hits')::int < 1 THEN
+            RAISE EXCEPTION
+                'healthy cache was not reusable after failed replacement: %',
+                cache_status;
+        END IF;
     END;
     $$;
     '''
@@ -428,11 +496,17 @@ def main() -> None:
                 root,
                 'ii42_tiny_onnx_c',
             )
+            corrupt_model_path = create_corrupt_fixture(root)
             reset_db(args)
             run_psql(
                 args,
                 args.db,
-                smoke_sql(model_path, second_model_path, third_model_path),
+                smoke_sql(
+                    model_path,
+                    second_model_path,
+                    third_model_path,
+                    corrupt_model_path,
+                ),
             )
             print(json.dumps({
                 'status': 'passed',

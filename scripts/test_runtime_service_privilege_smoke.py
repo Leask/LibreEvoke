@@ -68,6 +68,7 @@ def privilege_sql(model_path: Path) -> str:
     return f'''
     CREATE EXTENSION ii42;
     CREATE ROLE ii42_model_app LOGIN;
+    CREATE ROLE ii42_no_table_access LOGIN;
     CREATE SCHEMA model_privilege;
 
     SELECT ii42_model_create_table('model_privilege', 'models');
@@ -121,6 +122,24 @@ def privilege_sql(model_path: Path) -> str:
         '{{"purpose": "model-runtime-privilege-smoke"}}'::jsonb
     );
 
+    SELECT ii42_index_model_delta_store(
+        'docs_body_idx'::regclass,
+        ii42_evidence_atom_build_generation(
+            1,
+            ARRAY['delta-doc']::text[],
+            ARRAY['latent:privilege']::text[],
+            ARRAY[1]::int2[],
+            ARRAY[0, 1]::int4[],
+            ARRAY[0]::int4[],
+            ARRAY[1.0]::real[],
+            ARRAY[0, 1]::int4[],
+            ARRAY[0]::int4[],
+            ARRAY[1.0]::real[]
+        ),
+        1,
+        '0123456789abcdef0123456789abcdef'
+    );
+
     GRANT USAGE ON SCHEMA model_privilege TO ii42_model_app;
     GRANT SELECT ON model_privilege.generations TO ii42_model_app;
     GRANT SELECT ON docs TO ii42_model_app;
@@ -153,7 +172,36 @@ def privilege_sql(model_path: Path) -> str:
     END;
     $$;
 
+    SET ROLE ii42_no_table_access;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_model_delta_load(
+            'docs_body_idx'::regclass,
+            '0123456789abcdef0123456789abcdef'
+        );
+        RAISE EXCEPTION
+            'model delta load should require table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    RESET ROLE;
+
     SET ROLE ii42_model_app;
+
+    DO $$
+    BEGIN
+        IF ii42_index_model_delta_load(
+            'docs_body_idx'::regclass,
+            '0123456789abcdef0123456789abcdef'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'authorized model delta load unexpectedly returned NULL';
+        END IF;
+    END;
+    $$;
 
     DO $$
     BEGIN

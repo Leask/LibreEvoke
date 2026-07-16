@@ -12,6 +12,9 @@ from pathlib import Path
 import psycopg
 
 
+MODEL_DELTA_SIGNATURE = '0123456789abcdef0123456789abcdef'
+
+
 def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
     result = subprocess.run(
         cmd,
@@ -104,6 +107,43 @@ def index_is_stale(cur: psycopg.Cursor, index_name: str) -> bool:
         (f'public.{index_name}',),
     )
     return bool(cur.fetchone()[0])
+
+
+def model_delta_digest(
+    cur: psycopg.Cursor,
+    index_name: str,
+) -> str | None:
+    cur.execute(
+        '''
+        WITH state AS (
+            SELECT public.ii42_index_model_delta_status(
+                %s::regclass
+            ) AS value
+        )
+        SELECT CASE
+            WHEN (value->>'present')::boolean
+            THEN public.ii42_bytea_sha256(
+                public.ii42_index_model_delta_load(
+                    %s::regclass,
+                    %s
+                )
+            )
+            ELSE NULL
+        END
+        FROM state
+        ''',
+        (
+            f'public.{index_name}',
+            f'public.{index_name}',
+            MODEL_DELTA_SIGNATURE,
+        ),
+    )
+    row = cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    if isinstance(row[0], bytes):
+        return row[0].decode('ascii')
+    return str(row[0])
 
 
 def wait_until(description: str, fn, timeout_s: float = 30.0):
@@ -397,6 +437,71 @@ def main() -> None:
             'before_relfilenode': before_relf,
             'after_relfilenode': after_relf,
         }
+
+        with psycopg.connect(primary_dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    '''
+                    SELECT public.ii42_index_model_delta_store(
+                        'docs_live_idx'::regclass,
+                        public.ii42_evidence_atom_build_generation(
+                            1,
+                            ARRAY['delta-doc']::text[],
+                            ARRAY['latent:replication']::text[],
+                            ARRAY[1]::int2[],
+                            ARRAY[0, 1]::int4[],
+                            ARRAY[0]::int4[],
+                            ARRAY[1.0]::real[],
+                            ARRAY[0, 1]::int4[],
+                            ARRAY[0]::int4[],
+                            ARRAY[1.0]::real[]
+                        ),
+                        1,
+                        %s
+                    )
+                    ''',
+                    (MODEL_DELTA_SIGNATURE,),
+                )
+                primary_model_delta_digest = model_delta_digest(
+                    cur,
+                    'docs_live_idx',
+                )
+            conn.commit()
+
+        def model_delta_publish_check():
+            with psycopg.connect(standby_dsn) as conn:
+                with conn.cursor() as cur:
+                    return model_delta_digest(
+                        cur,
+                        'docs_live_idx',
+                    ) == primary_model_delta_digest
+
+        wait_until(
+            'standby relation-owned model delta publish',
+            model_delta_publish_check,
+        )
+        summary['checks']['model_delta_publish'] = {
+            'sha256': primary_model_delta_digest,
+        }
+
+        with psycopg.connect(primary_dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT public.ii42_index_model_delta_clear("
+                    "'docs_live_idx'::regclass)"
+                )
+            conn.commit()
+
+        def model_delta_clear_check():
+            with psycopg.connect(standby_dsn) as conn:
+                with conn.cursor() as cur:
+                    return model_delta_digest(cur, 'docs_live_idx') is None
+
+        wait_until(
+            'standby relation-owned model delta clear',
+            model_delta_clear_check,
+        )
+        summary['checks']['model_delta_clear'] = 'ok'
 
         with psycopg.connect(primary_dsn) as conn:
             with conn.cursor() as cur:

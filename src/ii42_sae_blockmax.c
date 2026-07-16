@@ -7469,7 +7469,117 @@ typedef struct Ii42OrtSessionCache
     char last_active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
 } Ii42OrtSessionCache;
 
+typedef struct Ii42OrtSessionBuild
+{
+    OrtEnv *env;
+    OrtSessionOptions *session_options;
+    OrtSession *session;
+    char *model_path;
+    char *encoder_path;
+    char *requested_provider;
+    char *active_provider;
+} Ii42OrtSessionBuild;
+
+typedef struct Ii42OrtRunResources
+{
+    const OrtApi *ort;
+    OrtEnv *owned_env;
+    OrtSessionOptions *owned_session_options;
+    OrtSession *owned_session;
+    OrtMemoryInfo *memory_info;
+    OrtValue *inputs[2];
+    OrtValue *outputs[2];
+    OrtTensorTypeAndShapeInfo *atom_shape;
+    OrtTensorTypeAndShapeInfo *weight_shape;
+} Ii42OrtRunResources;
+
 static Ii42OrtSessionCache ii42_ort_session_cache = {0};
+
+static void
+ii42_ort_release_session_build(
+    const OrtApi *ort,
+    Ii42OrtSessionBuild *build
+)
+{
+    if (build->session != NULL)
+    {
+        ort->ReleaseSession(build->session);
+    }
+    if (build->session_options != NULL)
+    {
+        ort->ReleaseSessionOptions(build->session_options);
+    }
+    if (build->env != NULL)
+    {
+        ort->ReleaseEnv(build->env);
+    }
+    if (build->model_path != NULL)
+    {
+        pfree(build->model_path);
+    }
+    if (build->encoder_path != NULL)
+    {
+        pfree(build->encoder_path);
+    }
+    if (build->requested_provider != NULL)
+    {
+        pfree(build->requested_provider);
+    }
+    if (build->active_provider != NULL)
+    {
+        pfree(build->active_provider);
+    }
+}
+
+static void
+ii42_ort_release_run_resources(Ii42OrtRunResources *resources)
+{
+    const OrtApi *ort = resources->ort;
+
+    if (resources->atom_shape != NULL)
+    {
+        ort->ReleaseTensorTypeAndShapeInfo(resources->atom_shape);
+        resources->atom_shape = NULL;
+    }
+    if (resources->weight_shape != NULL)
+    {
+        ort->ReleaseTensorTypeAndShapeInfo(resources->weight_shape);
+        resources->weight_shape = NULL;
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        if (resources->outputs[i] != NULL)
+        {
+            ort->ReleaseValue(resources->outputs[i]);
+            resources->outputs[i] = NULL;
+        }
+        if (resources->inputs[i] != NULL)
+        {
+            ort->ReleaseValue(resources->inputs[i]);
+            resources->inputs[i] = NULL;
+        }
+    }
+    if (resources->memory_info != NULL)
+    {
+        ort->ReleaseMemoryInfo(resources->memory_info);
+        resources->memory_info = NULL;
+    }
+    if (resources->owned_session != NULL)
+    {
+        ort->ReleaseSession(resources->owned_session);
+        resources->owned_session = NULL;
+    }
+    if (resources->owned_session_options != NULL)
+    {
+        ort->ReleaseSessionOptions(resources->owned_session_options);
+        resources->owned_session_options = NULL;
+    }
+    if (resources->owned_env != NULL)
+    {
+        ort->ReleaseEnv(resources->owned_env);
+        resources->owned_env = NULL;
+    }
+}
 
 static const OrtApi *
 ii42_ort_api(void)
@@ -7960,128 +8070,148 @@ ii42_ort_cache_session(
     bool *cache_hit,
     double *load_ms)
 {
-    OrtEnv *env = NULL;
-    OrtSessionOptions *session_options = NULL;
-    OrtSession *session = NULL;
+    Ii42OrtSessionBuild *build;
     Ii42OrtSessionCacheEntry *entry;
-    MemoryContext old_context;
     double started_ms;
     int max_sessions;
 
     *transient_env = NULL;
     *transient_session_options = NULL;
+    *cache_hit = false;
+    *load_ms = 0.0;
 
     max_sessions = ii42_ort_effective_cache_size();
     ii42_ort_cache_apply_size_limit(ort, max_sessions);
 
-    if (max_sessions <= 0)
+    if (max_sessions > 0)
     {
-        ii42_ort_session_cache.misses++;
-        started_ms = ii42_monotonic_ms();
-        ii42_ort_check(
-            ort,
-            ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
-            "CreateEnv");
-        ii42_ort_check(
-            ort,
-            ort->CreateSessionOptions(&session_options),
-            "CreateSessionOptions");
-        ii42_ort_configure_provider(
-            ort,
-            session_options,
-            manifest,
-            active_provider);
-        ii42_ort_check(
-            ort,
-            ort->CreateSession(env, encoder_path, session_options, &session),
-            "CreateSession");
-
-        ii42_ort_session_cache.loads++;
-        ii42_ort_session_cache.last_load_ms =
-            ii42_monotonic_ms() - started_ms;
-        ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
-        ii42_ort_session_cache.last_used_at =
-            ii42_ort_session_cache.loaded_at;
-        ii42_ort_record_provider(requested_provider, active_provider);
-        *transient_env = env;
-        *transient_session_options = session_options;
-        *cache_hit = false;
-        *load_ms = ii42_ort_session_cache.last_load_ms;
-        return session;
-    }
-
-    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
-    {
-        entry = &ii42_ort_session_cache.entries[i];
-        if (strcmp(entry->model_path, model_path) == 0
-            && strcmp(entry->encoder_path, encoder_path) == 0
-            && strcmp(entry->requested_provider, requested_provider) == 0
-            && strcmp(entry->active_provider, active_provider) == 0)
+        for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
         {
-            ii42_ort_session_cache.hits++;
-            ii42_ort_session_cache.access_seq++;
-            ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
-            ii42_ort_record_provider(requested_provider, active_provider);
-            entry->last_used_at = ii42_ort_session_cache.last_used_at;
-            entry->access_seq = ii42_ort_session_cache.access_seq;
-            *cache_hit = true;
-            *load_ms = 0.0;
-            return entry->session;
+            entry = &ii42_ort_session_cache.entries[i];
+            if (strcmp(entry->model_path, model_path) == 0
+                && strcmp(entry->encoder_path, encoder_path) == 0
+                && strcmp(entry->requested_provider, requested_provider) == 0
+                && strcmp(entry->active_provider, active_provider) == 0)
+            {
+                ii42_ort_session_cache.hits++;
+                ii42_ort_session_cache.access_seq++;
+                ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+                ii42_ort_record_provider(requested_provider, active_provider);
+                entry->last_used_at = ii42_ort_session_cache.last_used_at;
+                entry->access_seq = ii42_ort_session_cache.access_seq;
+                *cache_hit = true;
+                return entry->session;
+            }
         }
     }
 
     ii42_ort_session_cache.misses++;
+    build = palloc0(sizeof(*build));
+    started_ms = ii42_monotonic_ms();
+    PG_TRY();
+    {
+        ii42_ort_check(
+            ort,
+            ort->CreateEnv(
+                ORT_LOGGING_LEVEL_WARNING,
+                "ii42",
+                &build->env
+            ),
+            "CreateEnv"
+        );
+        ii42_ort_check(
+            ort,
+            ort->CreateSessionOptions(&build->session_options),
+            "CreateSessionOptions"
+        );
+        ii42_ort_configure_provider(
+            ort,
+            build->session_options,
+            manifest,
+            active_provider
+        );
+        ii42_ort_check(
+            ort,
+            ort->CreateSession(
+                build->env,
+                encoder_path,
+                build->session_options,
+                &build->session
+            ),
+            "CreateSession"
+        );
+        if (max_sessions > 0)
+        {
+            build->model_path = MemoryContextStrdup(
+                TopMemoryContext,
+                model_path
+            );
+            build->encoder_path = MemoryContextStrdup(
+                TopMemoryContext,
+                encoder_path
+            );
+            build->requested_provider = MemoryContextStrdup(
+                TopMemoryContext,
+                requested_provider
+            );
+            build->active_provider = MemoryContextStrdup(
+                TopMemoryContext,
+                active_provider
+            );
+        }
+    }
+    PG_CATCH();
+    {
+        ii42_ort_release_session_build(ort, build);
+        pfree(build);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    ii42_ort_session_cache.loads++;
+    ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
+    ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
+    ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
+    ii42_ort_record_provider(requested_provider, active_provider);
+
+    if (max_sessions <= 0)
+    {
+        OrtSession *session = build->session;
+
+        *transient_env = build->env;
+        *transient_session_options = build->session_options;
+        *load_ms = ii42_ort_session_cache.last_load_ms;
+        pfree(build);
+        return session;
+    }
+
     if (ii42_ort_session_cache.entry_count >= max_sessions)
     {
         ii42_ort_session_cache.evictions++;
         ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
     }
     Assert(ii42_ort_session_cache.entry_count < max_sessions);
-    entry = &ii42_ort_session_cache.entries[ii42_ort_session_cache.entry_count];
+    entry = &ii42_ort_session_cache.entries[
+        ii42_ort_session_cache.entry_count
+    ];
+    memset(entry, 0, sizeof(*entry));
+    entry->model_path = build->model_path;
+    entry->encoder_path = build->encoder_path;
+    entry->requested_provider = build->requested_provider;
+    entry->active_provider = build->active_provider;
+    entry->env = build->env;
+    entry->session_options = build->session_options;
+    entry->session = build->session;
     ii42_ort_session_cache.entry_count++;
-
-    started_ms = ii42_monotonic_ms();
-    ii42_ort_check(
-        ort,
-        ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
-        "CreateEnv");
-    ii42_ort_check(
-        ort,
-        ort->CreateSessionOptions(&session_options),
-        "CreateSessionOptions");
-    ii42_ort_configure_provider(
-        ort,
-        session_options,
-        manifest,
-        active_provider);
-    ii42_ort_check(
-        ort,
-        ort->CreateSession(env, encoder_path, session_options, &session),
-        "CreateSession");
-
-    old_context = MemoryContextSwitchTo(TopMemoryContext);
-    entry->model_path = pstrdup(model_path);
-    entry->encoder_path = pstrdup(encoder_path);
-    entry->requested_provider = pstrdup(requested_provider);
-    entry->active_provider = pstrdup(active_provider);
-    MemoryContextSwitchTo(old_context);
-    entry->env = env;
-    entry->session_options = session_options;
-    entry->session = session;
-    ii42_ort_session_cache.loads++;
-    ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
-    ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
-    ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
-    ii42_ort_record_provider(requested_provider, active_provider);
     ii42_ort_session_cache.access_seq++;
     entry->loaded_at = ii42_ort_session_cache.loaded_at;
     entry->last_used_at = entry->loaded_at;
     entry->last_load_ms = ii42_ort_session_cache.last_load_ms;
     entry->access_seq = ii42_ort_session_cache.access_seq;
 
-    *cache_hit = false;
     *load_ms = ii42_ort_session_cache.last_load_ms;
-    return session;
+    pfree(build);
+    return entry->session;
 }
 #endif
 
@@ -8106,12 +8236,8 @@ ii42_p2_onnxruntime_query_atoms_json(
     Datum atom_space;
     Datum semantic_runtime;
     const OrtApi *ort;
-    OrtEnv *transient_env = NULL;
-    OrtSessionOptions *transient_session_options = NULL;
+    Ii42OrtRunResources *resources;
     OrtSession *session = NULL;
-    OrtMemoryInfo *memory_info = NULL;
-    OrtValue *input_tensors[2] = {NULL, NULL};
-    OrtValue *outputs[2] = {NULL, NULL};
     Ii42P2TokenizedInput tokenized;
     Ii42P2CompiledAtoms compiled;
     char *input_ids_name;
@@ -8122,8 +8248,6 @@ ii42_p2_onnxruntime_query_atoms_json(
     char *active_provider;
     const char *input_names[2];
     const char *output_names[2];
-    OrtTensorTypeAndShapeInfo *atom_shape = NULL;
-    OrtTensorTypeAndShapeInfo *weight_shape = NULL;
     enum ONNXTensorElementDataType atom_element_type;
     enum ONNXTensorElementDataType weight_element_type;
     size_t atom_count = 0;
@@ -8308,6 +8432,8 @@ ii42_p2_onnxruntime_query_atoms_json(
     requested_provider = ii42_ort_requested_provider(manifest);
     active_provider = ii42_ort_active_provider(ort, requested_provider);
     ii42_ort_record_provider(requested_provider, active_provider);
+    resources = palloc0(sizeof(*resources));
+    resources->ort = ort;
     session = ii42_ort_cache_session(
         ort,
         manifest,
@@ -8315,52 +8441,58 @@ ii42_p2_onnxruntime_query_atoms_json(
         encoder_path,
         requested_provider,
         active_provider,
-        &transient_env,
-        &transient_session_options,
+        &resources->owned_env,
+        &resources->owned_session_options,
         &cache_hit,
         &load_ms
     );
+    if (resources->owned_env != NULL)
+    {
+        resources->owned_session = session;
+    }
 
-    started_ms = ii42_monotonic_ms();
-    ii42_p2_tokenize_roberta(
+    PG_TRY();
+    {
+        started_ms = ii42_monotonic_ms();
+        ii42_p2_tokenize_roberta(
         tokenizer_vocabulary_path,
         tokenizer_merges_path,
         query_text,
         max_length,
         &tokenized
-    );
+        );
     ii42_ort_check(
         ort,
         ort->CreateCpuMemoryInfo(
             OrtArenaAllocator,
             OrtMemTypeDefault,
-            &memory_info
+            &resources->memory_info
         ),
         "CreateCpuMemoryInfo"
     );
     ii42_ort_check(
         ort,
         ort->CreateTensorWithDataAsOrtValue(
-            memory_info,
+            resources->memory_info,
             tokenized.input_ids,
             sizeof(int64) * (size_t) tokenized.token_count,
             tokenized.shape,
             2,
             ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &input_tensors[0]
+            &resources->inputs[0]
         ),
         "CreateTensorWithDataAsOrtValue(input_ids)"
     );
     ii42_ort_check(
         ort,
         ort->CreateTensorWithDataAsOrtValue(
-            memory_info,
+            resources->memory_info,
             tokenized.attention_mask,
             sizeof(int64) * (size_t) tokenized.token_count,
             tokenized.shape,
             2,
             ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &input_tensors[1]
+            &resources->inputs[1]
         ),
         "CreateTensorWithDataAsOrtValue(attention_mask)"
     );
@@ -8370,42 +8502,57 @@ ii42_p2_onnxruntime_query_atoms_json(
             session,
             NULL,
             input_names,
-            (const OrtValue *const *) input_tensors,
+            (const OrtValue *const *) resources->inputs,
             2,
             output_names,
             2,
-            outputs
+            resources->outputs
         ),
         "Run"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorTypeAndShape(outputs[0], &atom_shape),
+        ort->GetTensorTypeAndShape(
+            resources->outputs[0],
+            &resources->atom_shape
+        ),
         "GetTensorTypeAndShape(semantic_ids)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorShapeElementCount(atom_shape, &atom_count),
+        ort->GetTensorShapeElementCount(resources->atom_shape, &atom_count),
         "GetTensorShapeElementCount(semantic_ids)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorElementType(atom_shape, &atom_element_type),
+        ort->GetTensorElementType(
+            resources->atom_shape,
+            &atom_element_type
+        ),
         "GetTensorElementType(semantic_ids)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorTypeAndShape(outputs[1], &weight_shape),
+        ort->GetTensorTypeAndShape(
+            resources->outputs[1],
+            &resources->weight_shape
+        ),
         "GetTensorTypeAndShape(semantic_weights)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorShapeElementCount(weight_shape, &weight_count),
+        ort->GetTensorShapeElementCount(
+            resources->weight_shape,
+            &weight_count
+        ),
         "GetTensorShapeElementCount(semantic_weights)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorElementType(weight_shape, &weight_element_type),
+        ort->GetTensorElementType(
+            resources->weight_shape,
+            &weight_element_type
+        ),
         "GetTensorElementType(semantic_weights)"
     );
     if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 ||
@@ -8434,12 +8581,18 @@ ii42_p2_onnxruntime_query_atoms_json(
     }
     ii42_ort_check(
         ort,
-        ort->GetTensorMutableData(outputs[0], (void **) &atom_data),
+        ort->GetTensorMutableData(
+            resources->outputs[0],
+            (void **) &atom_data
+        ),
         "GetTensorMutableData(semantic_ids)"
     );
     ii42_ort_check(
         ort,
-        ort->GetTensorMutableData(outputs[1], (void **) &weight_data),
+        ort->GetTensorMutableData(
+            resources->outputs[1],
+            (void **) &weight_data
+        ),
         "GetTensorMutableData(semantic_weights)"
     );
     ii42_p2_compile_unified_atoms(
@@ -8552,20 +8705,12 @@ ii42_p2_onnxruntime_query_atoms_json(
         cache_hit ? "true" : "false",
         load_ms < 0.0 ? 0.0 : load_ms
     );
-
-    ort->ReleaseTensorTypeAndShapeInfo(atom_shape);
-    ort->ReleaseTensorTypeAndShapeInfo(weight_shape);
-    ort->ReleaseValue(outputs[0]);
-    ort->ReleaseValue(outputs[1]);
-    ort->ReleaseValue(input_tensors[0]);
-    ort->ReleaseValue(input_tensors[1]);
-    ort->ReleaseMemoryInfo(memory_info);
-    if (transient_env != NULL)
-    {
-        ort->ReleaseSession(session);
-        ort->ReleaseSessionOptions(transient_session_options);
-        ort->ReleaseEnv(transient_env);
     }
+    PG_FINALLY();
+    {
+        ii42_ort_release_run_resources(resources);
+    }
+    PG_END_TRY();
     return json.data;
 }
 
@@ -8581,12 +8726,8 @@ ii42_onnxruntime_query_atoms_json(
     char *encoder_relpath;
     char *encoder_path;
     const OrtApi *ort;
-    OrtEnv *transient_env = NULL;
-    OrtSessionOptions *transient_session_options = NULL;
+    Ii42OrtRunResources *resources;
     OrtSession *session = NULL;
-    OrtMemoryInfo *memory_info = NULL;
-    OrtValue *input_tensor = NULL;
-    OrtValue *outputs[2] = {NULL, NULL};
     Ii42OnnxTokenizedInput tokenized;
     char *input_name;
     char *atom_ids_name;
@@ -8595,8 +8736,6 @@ ii42_onnxruntime_query_atoms_json(
     char *active_provider;
     const char *input_names[1];
     const char *output_names[2];
-    OrtTensorTypeAndShapeInfo *atom_shape = NULL;
-    OrtTensorTypeAndShapeInfo *weight_shape = NULL;
     enum ONNXTensorElementDataType atom_element_type;
     enum ONNXTensorElementDataType weight_element_type;
     size_t atom_count = 0;
@@ -8678,6 +8817,8 @@ ii42_onnxruntime_query_atoms_json(
     requested_provider = ii42_ort_requested_provider(manifest);
     active_provider = ii42_ort_active_provider(ort, requested_provider);
     ii42_ort_record_provider(requested_provider, active_provider);
+    resources = palloc0(sizeof(*resources));
+    resources->ort = ort;
     session = ii42_ort_cache_session(
         ort,
         manifest,
@@ -8685,30 +8826,36 @@ ii42_onnxruntime_query_atoms_json(
         encoder_path,
         requested_provider,
         active_provider,
-        &transient_env,
-        &transient_session_options,
+        &resources->owned_env,
+        &resources->owned_session_options,
         &cache_hit,
         &load_ms);
+    if (resources->owned_env != NULL)
+    {
+        resources->owned_session = session;
+    }
 
-    started_ms = ii42_monotonic_ms();
-    tokenized = ii42_tokenize_query_text(manifest, model_path, query_text);
+    PG_TRY();
+    {
+        started_ms = ii42_monotonic_ms();
+        tokenized = ii42_tokenize_query_text(manifest, model_path, query_text);
     ii42_ort_check(
         ort,
         ort->CreateCpuMemoryInfo(
             OrtArenaAllocator,
             OrtMemTypeDefault,
-            &memory_info),
+            &resources->memory_info),
         "CreateCpuMemoryInfo");
     ii42_ort_check(
         ort,
         ort->CreateTensorWithDataAsOrtValue(
-            memory_info,
+            resources->memory_info,
             tokenized.input_ids,
             sizeof(int64) * (size_t) tokenized.max_length,
             tokenized.shape,
             2,
             ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &input_tensor),
+            &resources->inputs[0]),
         "CreateTensorWithDataAsOrtValue");
     ii42_ort_check(
         ort,
@@ -8716,36 +8863,46 @@ ii42_onnxruntime_query_atoms_json(
             session,
             NULL,
             input_names,
-            (const OrtValue *const *) &input_tensor,
+            (const OrtValue *const *) resources->inputs,
             1,
             output_names,
             2,
-            outputs),
+            resources->outputs),
         "Run");
 
     ii42_ort_check(
         ort,
-        ort->GetTensorTypeAndShape(outputs[0], &atom_shape),
+        ort->GetTensorTypeAndShape(
+            resources->outputs[0],
+            &resources->atom_shape),
         "GetTensorTypeAndShape(atom_ids)");
     ii42_ort_check(
         ort,
-        ort->GetTensorShapeElementCount(atom_shape, &atom_count),
+        ort->GetTensorShapeElementCount(resources->atom_shape, &atom_count),
         "GetTensorShapeElementCount(atom_ids)");
     ii42_ort_check(
         ort,
-        ort->GetTensorElementType(atom_shape, &atom_element_type),
+        ort->GetTensorElementType(
+            resources->atom_shape,
+            &atom_element_type),
         "GetTensorElementType(atom_ids)");
     ii42_ort_check(
         ort,
-        ort->GetTensorTypeAndShape(outputs[1], &weight_shape),
+        ort->GetTensorTypeAndShape(
+            resources->outputs[1],
+            &resources->weight_shape),
         "GetTensorTypeAndShape(atom_weights)");
     ii42_ort_check(
         ort,
-        ort->GetTensorShapeElementCount(weight_shape, &weight_count),
+        ort->GetTensorShapeElementCount(
+            resources->weight_shape,
+            &weight_count),
         "GetTensorShapeElementCount(atom_weights)");
     ii42_ort_check(
         ort,
-        ort->GetTensorElementType(weight_shape, &weight_element_type),
+        ort->GetTensorElementType(
+            resources->weight_shape,
+            &weight_element_type),
         "GetTensorElementType(atom_weights)");
     if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
         || weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
@@ -8779,11 +8936,15 @@ ii42_onnxruntime_query_atoms_json(
 
     ii42_ort_check(
         ort,
-        ort->GetTensorMutableData(outputs[0], (void **) &atom_data),
+        ort->GetTensorMutableData(
+            resources->outputs[0],
+            (void **) &atom_data),
         "GetTensorMutableData(atom_ids)");
     ii42_ort_check(
         ort,
-        ort->GetTensorMutableData(outputs[1], (void **) &weight_data),
+        ort->GetTensorMutableData(
+            resources->outputs[1],
+            (void **) &weight_data),
         "GetTensorMutableData(atom_weights)");
     elapsed_ms = ii42_monotonic_ms() - started_ms;
     ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
@@ -8869,19 +9030,12 @@ ii42_onnxruntime_query_atoms_json(
         elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
         cache_hit ? "true" : "false",
         load_ms < 0.0 ? 0.0 : load_ms);
-
-    ort->ReleaseTensorTypeAndShapeInfo(atom_shape);
-    ort->ReleaseTensorTypeAndShapeInfo(weight_shape);
-    ort->ReleaseValue(outputs[0]);
-    ort->ReleaseValue(outputs[1]);
-    ort->ReleaseValue(input_tensor);
-    ort->ReleaseMemoryInfo(memory_info);
-    if (transient_env != NULL)
-    {
-        ort->ReleaseSession(session);
-        ort->ReleaseSessionOptions(transient_session_options);
-        ort->ReleaseEnv(transient_env);
     }
+    PG_FINALLY();
+    {
+        ii42_ort_release_run_resources(resources);
+    }
+    PG_END_TRY();
 
     return json.data;
 }

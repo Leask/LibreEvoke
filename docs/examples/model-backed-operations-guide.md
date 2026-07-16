@@ -298,6 +298,11 @@ SELECT ii42_model_semantic_debt_maintain(
 Pass an explicit `max_rows` only when an operator wants to override the index
 reloption for one maintenance call.
 
+Encode failures are retried at most five times. Retryable rows use 5, 10, 20,
+and 40 second backoff intervals; the due helper will not spin on a delayed row.
+Inspect `pending_ready_tuples`, `pending_retry_tuples`, and `next_retry_at` in
+`ii42_model_semantic_debt_status(...)` when diagnosing a quiet worker.
+
 Or let the normal due-helper attempt lexical and semantic maintenance:
 
 ```sql
@@ -384,6 +389,16 @@ temporarily uses the validated generation-table fallback. The normal ii42
 maintenance or preload path observes `needs_publish = true` and republishes the
 same signed payload into the new relation. Query results remain stable across
 that boundary.
+
+Raw relation model-delta status and payload loads require `SELECT` on the
+indexed table. Payload publication and clearing require index ownership.
+Ordinary product callers should use `ii42_model_search(...)`; the raw payload
+functions are support and diagnostic APIs.
+
+Model and generation publication hot-load without restarting PostgreSQL. An
+extension dylib upgrade is different: when ii42 is configured in
+`shared_preload_libraries`, restart PostgreSQL before installing or using the
+new SQL extension version so every process runs the matching native ABI.
 
 Inspect compaction readiness:
 

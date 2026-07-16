@@ -11,10 +11,23 @@ import sys
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description=(
+            'Create a release version only when the SQL surface is unchanged. '
+            'Schema or function changes require a reviewed upgrade script.'
+        ),
+    )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--version')
     group.add_argument('--series')
+    parser.add_argument(
+        '--sql-unchanged',
+        action='store_true',
+        help=(
+            'Confirm that copying the install SQL and emitting an empty '
+            'upgrade is correct for this release.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -63,6 +76,13 @@ def replace_default_version(control_path: pathlib.Path, version: str) -> None:
 
 def main() -> int:
     args = parse_args()
+    if not args.sql_unchanged:
+        raise RuntimeError(
+            'refusing to generate an empty extension upgrade without '
+            '--sql-unchanged; create reviewed install and upgrade SQL for '
+            'any SQL surface change'
+        )
+
     root = repo_root()
     control_path = root / 'ii42.control'
     sql_dir = root / 'sql'

@@ -1181,6 +1181,7 @@ static void ii42_am_cache_load_overlay(
 );
 static void ii42_am_require_index_relation(Relation indexRelation);
 static void ii42_am_require_index_owner(Relation indexRelation);
+static void ii42_am_require_index_read(Relation indexRelation);
 static text *ii42_am_describe_relation(Relation indexRelation);
 static int ii42_am_auto_preload_priority(Relation indexRelation);
 static void ii42_am_mark_replaced_docs(
@@ -4755,6 +4756,7 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
     text *generation_id;
     text *doc_key = NULL;
     text *new_state;
+    char *new_state_name;
     text *error_message = NULL;
     Jsonb *metadata;
     Oid argtypes[7] = {
@@ -4795,11 +4797,34 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         doc_key = PG_GETARG_TEXT_PP(3);
     }
     new_state = PG_GETARG_TEXT_PP(4);
+    new_state_name = text_to_cstring(new_state);
     if (!PG_ARGISNULL(5))
     {
         error_message = PG_GETARG_TEXT_PP(5);
     }
     metadata = PG_GETARG_JSONB_P(6);
+    if (strcmp(new_state_name, "pending") != 0 &&
+        strcmp(new_state_name, "encoded") != 0 &&
+        strcmp(new_state_name, "failed") != 0 &&
+        strcmp(new_state_name, "cleared") != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported ii42 semantic debt resolved state"),
+                errdetail("state=%s", new_state_name)
+            )
+        );
+    }
+    if ((strcmp(new_state_name, "pending") == 0 ||
+         strcmp(new_state_name, "failed") == 0) &&
+        error_message == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic debt retry/failure requires an error message"))
+        );
+    }
 
     debt_table_name = ii42_am_qualified_relation_name(debt_table_oid);
     query = psprintf(
@@ -4812,21 +4837,36 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         "        NULLIF($7->>'expected_input_text_hash', '') "
         "            AS expected_input_text_hash,"
         "        NULLIF($7->>'expected_base_doc_ord', '')::int4 "
-        "            AS expected_base_doc_ord"
+        "            AS expected_base_doc_ord,"
+        "        GREATEST("
+        "            0,"
+        "            LEAST("
+        "                3600,"
+        "                COALESCE("
+        "                    NULLIF($7->>'retry_delay_seconds', '')::int4,"
+        "                    0"
+        "                )"
+        "            )"
+        "        ) AS retry_delay_seconds"
         "), updated AS ("
         "    UPDATE %s AS debt "
         "    SET "
         "        state = $5,"
         "        attempt_count = debt.attempt_count + 1,"
         "        last_error = CASE "
-        "            WHEN $5 = 'failed' THEN $6 "
+        "            WHEN $5 IN ('pending', 'failed') THEN $6 "
         "            ELSE NULL "
         "        END,"
         "        metadata = debt.metadata || COALESCE($7, '{}'::jsonb),"
-        "        updated_at = now(),"
+        "        updated_at = CASE "
+        "            WHEN $5 = 'pending' THEN now() + make_interval("
+        "                secs => expected.retry_delay_seconds"
+        "            ) "
+        "            ELSE now() "
+        "        END,"
         "        resolved_at = CASE "
-        "            WHEN $5 IN ('encoded', 'cleared') THEN now() "
-        "            ELSE debt.resolved_at "
+        "            WHEN $5 IN ('encoded', 'cleared', 'failed') THEN now() "
+        "            ELSE NULL "
         "        END "
         "    FROM expected "
         "    WHERE debt.index_oid = $2 "
@@ -4851,9 +4891,12 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         "        OR debt.base_doc_ord IS NOT DISTINCT FROM "
         "            expected.expected_base_doc_ord"
         "    ) "
-        "    RETURNING 1"
+        "    RETURNING debt.updated_at"
         "), stats AS ("
-        "    SELECT count(*)::int4 AS rows_affected FROM updated"
+        "    SELECT "
+        "        count(*)::int4 AS rows_affected,"
+        "        max(updated_at) AS next_attempt_at "
+        "    FROM updated"
         ") "
         "SELECT jsonb_build_object("
         "    'api_version', 'ii42_model_v1',"
@@ -4869,6 +4912,8 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         "    'expected_input_text_hash',"
         "        expected.expected_input_text_hash,"
         "    'expected_base_doc_ord', expected.expected_base_doc_ord,"
+        "    'retry_delay_seconds', expected.retry_delay_seconds,"
+        "    'next_attempt_at', stats.next_attempt_at,"
         "    'rows_affected', stats.rows_affected,"
         "    'semantic_debt_sync', jsonb_build_object("
         "        'source', 'sql_debt_ledger',"
@@ -17569,6 +17614,20 @@ ii42_am_require_index_owner(Relation indexRelation)
             OBJECT_INDEX,
             RelationGetRelationName(indexRelation)
         );
+    }
+}
+
+static void
+ii42_am_require_index_read(Relation indexRelation)
+{
+    Oid heap_oid;
+    AclResult acl_result;
+
+    heap_oid = IndexGetRelation(RelationGetRelid(indexRelation), false);
+    acl_result = pg_class_aclcheck(heap_oid, GetUserId(), ACL_SELECT);
+    if (acl_result != ACLCHECK_OK)
+    {
+        aclcheck_error(acl_result, OBJECT_TABLE, get_rel_name(heap_oid));
     }
 }
 
@@ -32241,6 +32300,7 @@ ii42_index_model_delta_status(PG_FUNCTION_ARGS)
     PG_TRY();
     {
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
         result = ii42_am_model_delta_status_datum(indexRelation, &meta);
     }
@@ -32449,10 +32509,16 @@ ii42_index_model_delta_load(PG_FUNCTION_ARGS)
     }
 
     ii42_init_reloptions();
-    indexRelation = index_open(index_oid, ShareLock);
+    /*
+     * Keep model-delta reads available on hot standbys. Concurrent publishers
+     * are fenced by page generation, payload length, and signature checks, so
+     * a reader can use AccessShareLock and fail closed on a mixed snapshot.
+     */
+    indexRelation = index_open(index_oid, AccessShareLock);
     PG_TRY();
     {
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
         if (meta.model_delta_data_pages == 0)
         {
@@ -32487,7 +32553,7 @@ ii42_index_model_delta_load(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        index_close(indexRelation, ShareLock);
+        index_close(indexRelation, AccessShareLock);
     }
     PG_END_TRY();
 

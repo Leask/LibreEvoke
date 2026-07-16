@@ -4652,7 +4652,9 @@ COPY (
     )
     SELECT
         status LIKE '%maintained=true%' OR
-        status LIKE '%reason=no_pending%' AS delete_byte_policy_converges
+        status LIKE '%reason=no_pending%' OR
+        status LIKE '%reason=no_lexical_rebuild_due%'
+            AS delete_byte_policy_converges
     FROM attempt
 ) TO STDOUT;
 t

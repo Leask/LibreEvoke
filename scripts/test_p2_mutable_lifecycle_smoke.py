@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,6 +44,12 @@ def parse_args() -> argparse.Namespace:
         help='P2 model checkout containing manifest.json.',
     )
     parser.add_argument('--port', type=int, default=55437)
+    parser.add_argument(
+        '--soak-queries',
+        type=int,
+        default=0,
+        help='Optional repeated product queries used to audit runtime-worker RSS.',
+    )
     parser.add_argument('--output', type=Path)
     parser.add_argument(
         '--allow-known-failures',
@@ -216,6 +223,28 @@ def timed(metrics: dict[str, float], name: str, action: Callable[[], T]) -> T:
         metrics[name] = round((time.perf_counter() - started) * 1000.0, 3)
 
 
+def process_rss_kb(pid: int) -> int:
+    result = run(['ps', '-o', 'rss=', '-p', str(pid)])
+    return int(result.stdout.strip())
+
+
+def sample_slope_kb(samples: list[dict[str, int]]) -> float:
+    tail = samples[len(samples) // 2 :]
+    if len(tail) < 2:
+        return 0.0
+    xs = [float(sample['iteration']) for sample in tail]
+    ys = [float(sample['rss_kb']) for sample in tail]
+    x_mean = sum(xs) / len(xs)
+    y_mean = sum(ys) / len(ys)
+    denominator = sum((value - x_mean) ** 2 for value in xs)
+    if denominator == 0.0:
+        return 0.0
+    return sum(
+        (x_value - x_mean) * (y_value - y_mean)
+        for x_value, y_value in zip(xs, ys, strict=True)
+    ) / denominator
+
+
 def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     return psycopg.connect(
         host=str(socket_dir),
@@ -299,11 +328,20 @@ def preload(conn: psycopg.Connection[Any]) -> str:
 
 
 def maintain(conn: psycopg.Connection[Any]) -> dict[str, Any]:
-    return fetch_json(
-        conn,
-        "SELECT ii42_model_semantic_debt_maintain("
-        "'p2_mutable.docs_idx'::regclass, 64)",
-    )
+    deadline = time.monotonic() + 10.0
+    while True:
+        result = fetch_json(
+            conn,
+            "SELECT ii42_model_semantic_debt_maintain("
+            "'p2_mutable.docs_idx'::regclass, 64)",
+        )
+        if result.get('reason') != 'maintenance_lock_busy':
+            return result
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                'semantic maintenance lock remained busy for 10 seconds'
+            )
+        time.sleep(0.05)
 
 
 def semantic_delta_status(
@@ -532,6 +570,20 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
+        tokenizer_fault_dir = root / 'tokenizer-fault-recovery'
+        tokenizer_fault_dir.mkdir()
+        vocabulary_source = (
+            args.model_path
+            / manifest['artifacts']['tokenizer_vocabulary']['path']
+        )
+        merges_source = (
+            args.model_path
+            / manifest['artifacts']['tokenizer_merges']['path']
+        )
+        vocabulary_retry_path = tokenizer_fault_dir / 'vocab.json'
+        merges_retry_path = tokenizer_fault_dir / 'merges.txt'
+        vocabulary_retry_path.write_text('{}\n', encoding='utf-8')
+        shutil.copyfile(merges_source, merges_retry_path)
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
             handle.write("\nshared_preload_libraries = 'ii42'\n")
@@ -568,11 +620,233 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
 
             with connect(socket_dir, args.port) as conn:
                 preload(conn)
+                tokenizer_failure_seen = False
+                try:
+                    fetch_json(
+                        conn,
+                        'SELECT ii42_p2_tokenize_debug(%s, %s, %s, 16)',
+                        (
+                            str(vocabulary_retry_path),
+                            str(merges_retry_path),
+                            QUERY,
+                        ),
+                    )
+                except psycopg.Error:
+                    tokenizer_failure_seen = True
+                shutil.copyfile(vocabulary_source, vocabulary_retry_path)
+                tokenizer_retry = fetch_json(
+                    conn,
+                    'SELECT ii42_p2_tokenize_debug(%s, %s, %s, 16)',
+                    (
+                        str(vocabulary_retry_path),
+                        str(merges_retry_path),
+                        QUERY,
+                    ),
+                )
+                evidence['tokenizer_failure_seen'] = tokenizer_failure_seen
+                evidence['tokenizer_retry_token_count'] = tokenizer_retry[
+                    'token_count'
+                ]
+                gates['tokenizer_cache_failure_is_retryable'] = (
+                    tokenizer_failure_seen
+                    and int(tokenizer_retry['token_count']) > 2
+                )
+                with conn.transaction():
+                    fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_semantic_debt_record(
+                            'p2_mutable.debt'::regclass,
+                            'p2_mutable.docs_idx'::regclass,
+                            'retry-probe',
+                            'encode',
+                            NULL,
+                            'transient retry probe',
+                            NULL,
+                            '{"purpose":"retry-probe"}'::jsonb
+                        )
+                        ''',
+                    )
+                    retry_debt_id = int(
+                        fetch_scalar(
+                            conn,
+                            '''
+                            SELECT debt_id
+                            FROM p2_mutable.debt
+                            WHERE doc_key = 'retry-probe'
+                            ''',
+                        )
+                    )
+                    fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_semantic_debt_resolve(
+                            'p2_mutable.debt'::regclass,
+                            'p2_mutable.docs_idx'::regclass,
+                            'retry-probe',
+                            'pending',
+                            'synthetic transient runtime failure',
+                            jsonb_build_object(
+                                'expected_debt_id', %s,
+                                'expected_operation', 'encode',
+                                'retry_delay_seconds', 60
+                            )
+                        )
+                        ''',
+                        (retry_debt_id,),
+                    )
+                retry_row = fetch_json(
+                    conn,
+                    '''
+                    SELECT jsonb_build_object(
+                        'state', state,
+                        'attempt_count', attempt_count,
+                        'last_error', last_error,
+                        'retry_delayed', updated_at > now()
+                    )
+                    FROM p2_mutable.debt
+                    WHERE debt_id = %s
+                    ''',
+                    (retry_debt_id,),
+                )
+                retry_plan = fetch_json(
+                    conn,
+                    '''
+                    SELECT ii42_model_semantic_maintenance_plan(
+                        'p2_mutable.docs_idx'::regclass
+                    )
+                    ''',
+                )
+                evidence['semantic_debt_retry_row'] = retry_row
+                evidence['semantic_debt_retry_plan'] = {
+                    'maintenance_due': retry_plan['maintenance_due'],
+                    'reason': retry_plan['reason'],
+                    'pending_ready_tuples': retry_plan['semantic_debt'][
+                        'pending_ready_tuples'
+                    ],
+                    'pending_retry_tuples': retry_plan['semantic_debt'][
+                        'pending_retry_tuples'
+                    ],
+                }
+                gates['semantic_debt_retry_is_bounded_and_deferred'] = (
+                    retry_row['state'] == 'pending'
+                    and int(retry_row['attempt_count']) == 1
+                    and bool(retry_row['retry_delayed'])
+                    and retry_plan['maintenance_due'] is False
+                    and retry_plan['reason'] == 'semantic_retry_backoff'
+                    and int(
+                        retry_plan['semantic_debt']['pending_retry_tuples']
+                    ) == 1
+                )
+                fetch_json(
+                    conn,
+                    '''
+                    SELECT ii42_model_semantic_debt_resolve(
+                        'p2_mutable.debt'::regclass,
+                        'p2_mutable.docs_idx'::regclass,
+                        'retry-probe',
+                        'cleared',
+                        NULL,
+                        jsonb_build_object(
+                            'expected_debt_id', %s,
+                            'expected_operation', 'encode'
+                        )
+                    )
+                    ''',
+                    (retry_debt_id,),
+                )
+                batch_validation_seen = False
+                try:
+                    fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_semantic_debt_record_index_batch(
+                            'p2_mutable.docs_idx'::regclass,
+                            ARRAY['invalid-batch-row']::text[],
+                            'encode',
+                            NULL,
+                            ARRAY['']::text[],
+                            NULL,
+                            '{}'::jsonb
+                        )
+                        ''',
+                    )
+                except psycopg.Error:
+                    batch_validation_seen = True
+                gates['semantic_debt_batch_rejects_empty_text'] = (
+                    batch_validation_seen
+                    and int(
+                        fetch_scalar(
+                            conn,
+                            '''
+                            SELECT count(*)
+                            FROM p2_mutable.debt
+                            WHERE doc_key = 'invalid-batch-row'
+                            ''',
+                        )
+                    ) == 0
+                )
                 base_hits = query_hits(conn)
                 evidence['base_hits'] = base_hits
                 gates['base_query_target_first'] = bool(
                     base_hits and base_hits[0]['doc_key'] == 'base-target'
                 )
+                if args.soak_queries > 0:
+                    service_status = fetch_json(
+                        conn,
+                        'SELECT ii42_runtime_service_status()',
+                    )
+                    worker_pid = int(service_status['worker_pid'])
+                    for _ in range(10):
+                        query_hits(conn)
+                    sample_every = max(1, args.soak_queries // 10)
+                    query_latencies_ms: list[float] = []
+                    rss_samples = [{
+                        'iteration': 0,
+                        'rss_kb': process_rss_kb(worker_pid),
+                    }]
+                    for iteration in range(1, args.soak_queries + 1):
+                        query_started = time.perf_counter()
+                        query_hits(conn)
+                        query_latencies_ms.append(
+                            (time.perf_counter() - query_started) * 1000.0
+                        )
+                        if (
+                            iteration % sample_every == 0
+                            or iteration == args.soak_queries
+                        ):
+                            rss_samples.append({
+                                'iteration': iteration,
+                                'rss_kb': process_rss_kb(worker_pid),
+                            })
+                    rss_growth_kb = (
+                        rss_samples[-1]['rss_kb'] - rss_samples[0]['rss_kb']
+                    )
+                    rss_slope = sample_slope_kb(rss_samples)
+                    sorted_latencies = sorted(query_latencies_ms)
+                    p95_index = max(
+                        0,
+                        (95 * len(sorted_latencies) + 99) // 100 - 1,
+                    )
+                    evidence['runtime_worker_soak'] = {
+                        'queries': args.soak_queries,
+                        'worker_pid': worker_pid,
+                        'growth_kb': rss_growth_kb,
+                        'tail_slope_kb_per_query': round(rss_slope, 4),
+                        'mean_query_ms': round(
+                            sum(query_latencies_ms)
+                            / len(query_latencies_ms),
+                            4,
+                        ),
+                        'p95_query_ms': round(
+                            sorted_latencies[p95_index],
+                            4,
+                        ),
+                        'samples': rss_samples,
+                    }
+                    gates['runtime_worker_rss_is_bounded'] = (
+                        rss_growth_kb <= 16384 and rss_slope <= 64.0
+                    )
 
                 rollback_digest_before = query_digest(base_hits)
                 rollback_debt_before = int(
