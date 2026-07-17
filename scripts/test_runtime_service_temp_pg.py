@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import json
 import subprocess
 import sys
 import tempfile
@@ -88,6 +87,10 @@ def runtime_service_sql(model_path: Path) -> str:
         'model_service',
         'semantic_debt'
     );
+    SELECT ii42_model_mutable_identity_create_table(
+        'model_service',
+        'document_identity'
+    );
     SELECT ii42_model_register(
         'model_service.models'::regclass,
         'ii42_tiny_onnx',
@@ -96,13 +99,13 @@ def runtime_service_sql(model_path: Path) -> str:
     );
 
     CREATE TABLE docs (
-        id int PRIMARY KEY,
+        id text PRIMARY KEY,
         body text NOT NULL
     );
     INSERT INTO docs (id, body) VALUES
-        (1, 'alpha cuda'),
-        (2, 'semantic gpu'),
-        (3, 'optimization graph');
+        ('doc-a', 'alpha cuda'),
+        ('doc-b', 'semantic gpu'),
+        ('doc-c', 'optimization graph');
 
     CREATE INDEX docs_body_idx
     ON docs
@@ -117,6 +120,8 @@ def runtime_service_sql(model_path: Path) -> str:
         consistency = eventual,
         semantic_overlay_table = 'model_service.mutable_overlay',
         semantic_debt_table = 'model_service.semantic_debt',
+        document_identity_table = 'model_service.document_identity',
+        document_id_column = 'id',
         semantic_maintenance_max_rows = 8,
         auto_rebuild_semantic_pending_docs = 1
     );
@@ -139,7 +144,16 @@ def runtime_service_sql(model_path: Path) -> str:
             ARRAY[1, 2, 0, 0, 1, 2]::int4[],
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
-        '{{"purpose": "model-runtime-service-smoke"}}'::jsonb
+        '{{
+            "purpose": "model-runtime-service-smoke",
+            "base_doc_ids_authoritative": true
+        }}'::jsonb
+    );
+
+    SELECT ii42_model_mutable_identity_sync(
+        'docs_body_idx'::regclass,
+        'docs'::regclass,
+        'id'
     );
 
     CREATE ROLE ii42_app_user;
@@ -148,6 +162,8 @@ def runtime_service_sql(model_path: Path) -> str:
     GRANT SELECT ON TABLE model_service.models TO ii42_app_user;
     GRANT SELECT ON TABLE model_service.generations TO ii42_app_user;
     GRANT SELECT ON TABLE model_service.mutable_overlay TO ii42_app_user;
+    GRANT SELECT ON TABLE model_service.semantic_debt TO ii42_app_user;
+    GRANT SELECT ON TABLE model_service.document_identity TO ii42_app_user;
 
     DO $$
     DECLARE
@@ -247,9 +263,9 @@ def runtime_service_sql(model_path: Path) -> str:
         PERFORM ii42_model_semantic_debt_record(
             'model_service.semantic_debt'::regclass,
             'docs_body_idx'::regclass,
-            'runtime-worker-doc',
+            'doc-b',
             'encode',
-            NULL::tid,
+            (SELECT ctid FROM docs WHERE id = 'doc-b'),
             'runtime worker shared sparse posting path',
             NULL,
             '{{"source": "model_runtime-final-shared-maintenance"}}'::jsonb

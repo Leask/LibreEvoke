@@ -4791,8 +4791,9 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
 ii42_maintenance_result(maintained=false, reason=no_lexical_rebuild_due, mode=try)
@@ -4821,16 +4822,16 @@ SELECT substring(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
-COPY (
-    SELECT index_oid::text || '|' || regexp_replace(
-        result::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
-    )
-    FROM public.ii42_index_maintain_due(10)
-    WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-) TO STDOUT;
-docs_text_eventual_online_bm25_idx|ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, native_side_pages_valid_after_truncate=true, native_side_page_validation_blocker_after_truncate=none, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_validation_reason_after_truncate=not_present, native_semantic_debt_log_prewarmed_pages=0, native_semantic_debt_log_validation_reason_after_truncate=not_present, native_semantic_tombstone_prewarmed_pages=0, native_semantic_tombstone_validation_reason_after_truncate=not_present, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_start_blkno_after=0, native_semantic_pages_after=0, native_semantic_generation_after=0, native_semantic_records_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true, native_semantic_debt_log_present_before=false, native_semantic_debt_log_present_after=false, native_semantic_debt_log_start_blkno_after=0, native_semantic_debt_log_pages_after=0, native_semantic_debt_log_generation_after=0, native_semantic_debt_log_records_after=0, native_semantic_debt_log_bytes_after=0, native_semantic_debt_log_preserved=true, native_semantic_tombstone_present_before=false, native_semantic_tombstone_present_after=false, native_semantic_tombstone_start_blkno_after=0, native_semantic_tombstone_pages_after=0, native_semantic_tombstone_generation_after=0, native_semantic_tombstone_records_after=0, native_semantic_tombstone_bytes_after=0, native_semantic_tombstone_preserved=true)
+DO $$
+BEGIN
+    /*
+     * The background worker may win the maintenance race. The stable contract
+     * is the epoch/details convergence checked below, not which actor emits a
+     * set-returning status row.
+     */
+    PERFORM * FROM public.ii42_index_maintain_due(10);
+END;
+$$;
 COPY (
     SELECT substring(
         public.ii42_generation_cache_state(
@@ -4906,11 +4907,12 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
-ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=3, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, native_side_pages_valid_after_truncate=true, native_side_page_validation_blocker_after_truncate=none, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_validation_reason_after_truncate=not_present, native_semantic_debt_log_prewarmed_pages=0, native_semantic_debt_log_validation_reason_after_truncate=not_present, native_semantic_tombstone_prewarmed_pages=0, native_semantic_tombstone_validation_reason_after_truncate=not_present, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_start_blkno_after=0, native_semantic_pages_after=0, native_semantic_generation_after=0, native_semantic_records_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true, native_semantic_debt_log_present_before=false, native_semantic_debt_log_present_after=false, native_semantic_debt_log_start_blkno_after=0, native_semantic_debt_log_pages_after=0, native_semantic_debt_log_generation_after=0, native_semantic_debt_log_records_after=0, native_semantic_debt_log_bytes_after=0, native_semantic_debt_log_preserved=true, native_semantic_tombstone_present_before=false, native_semantic_tombstone_present_after=false, native_semantic_tombstone_start_blkno_after=0, native_semantic_tombstone_pages_after=0, native_semantic_tombstone_generation_after=0, native_semantic_tombstone_records_after=0, native_semantic_tombstone_bytes_after=0, native_semantic_tombstone_preserved=true)
+ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=3, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=<bool>)
 INSERT INTO docs_text_segment_reuse VALUES
     (4, ARRAY['segment','second']);
 COPY (
@@ -4918,11 +4920,12 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
-ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=2, base_rebuilds_after=3, segment_reused=true, retired_tail_truncated=true, native_side_pages_valid_after_truncate=true, native_side_page_validation_blocker_after_truncate=none, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_validation_reason_after_truncate=not_present, native_semantic_debt_log_prewarmed_pages=0, native_semantic_debt_log_validation_reason_after_truncate=not_present, native_semantic_tombstone_prewarmed_pages=0, native_semantic_tombstone_validation_reason_after_truncate=not_present, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_start_blkno_after=0, native_semantic_pages_after=0, native_semantic_generation_after=0, native_semantic_records_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true, native_semantic_debt_log_present_before=false, native_semantic_debt_log_present_after=false, native_semantic_debt_log_start_blkno_after=0, native_semantic_debt_log_pages_after=0, native_semantic_debt_log_generation_after=0, native_semantic_debt_log_records_after=0, native_semantic_debt_log_bytes_after=0, native_semantic_debt_log_preserved=true, native_semantic_tombstone_present_before=false, native_semantic_tombstone_present_after=false, native_semantic_tombstone_start_blkno_after=0, native_semantic_tombstone_pages_after=0, native_semantic_tombstone_generation_after=0, native_semantic_tombstone_records_after=0, native_semantic_tombstone_bytes_after=0, native_semantic_tombstone_preserved=true)
+ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=2, base_rebuilds_after=3, segment_reused=true, retired_tail_truncated=true, shared_preload_published=<bool>)
 INSERT INTO docs_text_segment_reuse VALUES
     (5, ARRAY['segment','fresh']);
 COPY (

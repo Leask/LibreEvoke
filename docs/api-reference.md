@@ -433,6 +433,45 @@ interrupted temp descriptors, old lock files, and shared-preload registry
 entries. It does not modify durable index contents; later readers can rebuild
 from the index relation.
 
+## Model-Backed Unified Posting Product
+
+`ii42_model_search(index_name, query_text, k, doc_tids)` is the only public
+model-backed query entrypoint. It encodes the query through the shared runtime
+service and scores semantic and lexical atoms through one unified posting
+index. It does not invoke a separate dense ANN index or the generic
+BM25/vector fusion API.
+
+Before routing traffic, inspect:
+
+```sql
+SELECT ii42_model_mutable_contract_status('docs_body_ii42_idx'::regclass);
+SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
+```
+
+An index with no mutable-only reloptions uses the immutable generation route.
+Setting any mutable-only reloption requests the complete mutable lifecycle:
+overlay, debt, and identity sidecars; a stable source document-ID column; and
+the semantic-maintenance settings. Partial or malformed configuration fails
+closed and never silently falls back to immutable search. The stable document
+ID must be `NOT NULL`, covered by an immediate one-column unique index, and
+must not be changed in place; represent an ID change as delete plus insert.
+
+Use the lifecycle owner for teardown:
+
+```sql
+SELECT ii42_model_drop_index('docs_body_ii42_idx'::regclass);
+```
+
+This blocking operation drops the relation and atomically cleans sidecar rows
+owned by the old index OID and its derived semantic-delta generation. It keeps
+the immutable base generation because it may be shared or needed for rollback.
+Serialize this operation with other schema DDL on the same index. Plain
+`DROP INDEX` is not a complete model lifecycle operation.
+
+See [Model-Backed Query API](examples/model-backed-query-api-reference.md) and
+[Model-Backed Operations](examples/model-backed-operations-guide.md) for the
+complete contract and deployment sequence.
+
 ## Advanced Diagnostics
 
 These functions are for inspecting planner behavior and index eligibility.

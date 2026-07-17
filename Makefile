@@ -1,5 +1,6 @@
 EXTENSION = ii42
 MODULE_big = ii42
+.DEFAULT_GOAL := all
 
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
@@ -84,12 +85,14 @@ OBJS = \
     src/ii42_stem.o
 OBJS += src/ii42_text.o
 
-src/ii42_am.o src/ii42_sae_blockmax.o: src/ii42_runtime_service.h
+src/ii42_am.o src/ii42_sae_blockmax.o: \
+    src/ii42_model_delta.h \
+    src/ii42_runtime_service.h
 
 DATA = $(wildcard sql/ii42--*.sql)
 REGRESS = ii42_integration
 
-PG_CPPFLAGS = -I$(CURDIR)/src $(ICU_CPPFLAGS)
+PG_CPPFLAGS += -I$(CURDIR)/src $(ICU_CPPFLAGS)
 SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
 II42_ENABLE_ONNXRUNTIME ?= auto

@@ -188,6 +188,9 @@ paths to the runtime service.
 The runtime service exposes a bounded FIFO queue: full queues wait for the next
 slot rather than failing on a queue timeout, while worker response failures
 remain observable through runtime status counters and SQL errors.
+Queue waits call PostgreSQL interrupt checks, so deployments should use an
+appropriate `statement_timeout` or explicit cancellation policy as their
+end-to-end request deadline rather than layering another runtime-worker timer.
 Runtime status also reports cancellation, orphan-response, and worker-recovery
 counters so high-pressure deployments can distinguish ordinary FIFO waiting
 from abandoned callers or worker restart recovery.
@@ -233,6 +236,29 @@ python3 scripts/run_product_maturity_suite.py \
     --skip-benchmark
 ```
 
+Focused real-P2 mutable lifecycle and bounded mixed soak:
+
+```bash
+python3 scripts/test_p2_mutable_lifecycle_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --model-path /path/to/p2/model-checkout \
+    --soak-queries 100 \
+    --mixed-soak-cycles 20 \
+    --output /tmp/ii42_p2_mutable_lifecycle.json
+```
+
+This is the authoritative product-route closure for a promoted P2 checkout.
+It verifies the public `ii42_model_search(...)` path, least-privilege mutable
+reads, current source-CTID mapping, relation-page versus generation fallback
+score parity, stale payload rejection, CRUD/VACUUM/reinsert convergence,
+periodic cold `REINDEX` fallback and republish, clean/crash restart, concurrent
+read/write behavior, generation rotation, bounded retries, worker RSS, central
+`ii42_model_mutable_contract_status(...)` fail-closed behavior, stable-ID
+constraints, malformed sidecars, and lifecycle-aware index teardown through
+`ii42_model_drop_index(...)`.
+The mixed soak is a release gate; it does not replace a multi-day production
+fault/load soak or per-corpus latency qualification.
+
 Focused mutable lifecycle medium lifecycle/performance smoke:
 
 ```bash
@@ -243,9 +269,11 @@ python3 scripts/test_model_lifecycle_medium_perf.py \
 This script verifies the current shared lifecycle shape for model-backed
 indexes: build, publish, text query through the shared runtime service,
 semantic debt recording for insert/update/delete, maintenance convergence,
-`REINDEX INDEX`, `DROP INDEX`, and the no caller-backend semantic generation
-contract. It is lifecycle and performance evidence, not a final retrieval
-quality claim.
+`REINDEX INDEX`, lifecycle-aware `ii42_model_drop_index(...)`, sidecar cleanup,
+and the no caller-backend semantic generation contract. It is lifecycle and
+performance evidence, not a final retrieval quality claim. Plain `DROP INDEX`
+is intentionally not the product teardown because it cannot clean rows keyed
+by the old index OID in shared lifecycle relations.
 
 Focused generation build-job lifecycle smoke:
 

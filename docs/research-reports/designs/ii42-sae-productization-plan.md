@@ -177,9 +177,12 @@ until maintenance converges it into shared sparse-posting generations.
 
 ### Drop
 
-`DROP INDEX` removes the index-owned lifecycle state. Relation-owned overlay or
-debt helper tables are ordinary SQL objects and should be dropped by the
-operator or setup/teardown helpers according to deployment policy.
+`ii42_model_drop_index(...)` is the product teardown. It drops the relation and
+atomically removes rows owned by the old index OID from shared overlay, debt,
+and identity tables plus the derived semantic-delta generation. The immutable
+base generation and shared sidecar containers remain available for rollback or
+other indexes. Plain `DROP INDEX` removes relation pages but cannot provide this
+complete cleanup contract.
 
 ## Productization Tracks
 
@@ -224,7 +227,7 @@ The mutable lifecycle medium smoke verifies:
 - generation publish and search work on a 50k synthetic corpus;
 - insert/update/delete semantic debt records and converges through maintenance;
 - `REINDEX INDEX` works;
-- `DROP INDEX` works.
+- lifecycle-aware `ii42_model_drop_index(...)` cleans owned sidecar rows.
 
 This is lifecycle and performance evidence only. It is not a retrieval-quality
 claim for the final model.
@@ -374,5 +377,5 @@ Stress output:
 - Which model checkpoint should be packaged as the first engineering artifact?
 - How much document-side generation should run inside PostgreSQL workers versus
   controlled external build tools?
-- Should relation-owned overlay/debt helper tables be automatically dropped by a
-  setup-owned teardown helper, or remain operator-owned SQL tables?
+- What retention period should apply to preserved immutable base generations
+  after lifecycle-aware index teardown?

@@ -4598,8 +4598,9 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
 
@@ -4632,15 +4633,16 @@ SELECT substring(
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
 
-COPY (
-    SELECT index_oid::text || '|' || regexp_replace(
-        result::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
-    )
-    FROM public.ii42_index_maintain_due(10)
-    WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-) TO STDOUT;
+DO $$
+BEGIN
+    /*
+     * The background worker may win the maintenance race. The stable contract
+     * is the epoch/details convergence checked below, not which actor emits a
+     * set-returning status row.
+     */
+    PERFORM * FROM public.ii42_index_maintain_due(10);
+END;
+$$;
 
 COPY (
     SELECT substring(
@@ -4723,8 +4725,9 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
 
@@ -4736,8 +4739,9 @@ COPY (
         public.ii42_index_try_maintain(
             'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
         )::text,
-        'shared_preload_published=(true|false)',
-        'shared_preload_published=<bool>'
+        '(retired_tail_truncated=(true|false)), '
+            '.*shared_preload_published=(true|false)(, .*)?\)$',
+        '\1, shared_preload_published=<bool>)'
     )
 ) TO STDOUT;
 

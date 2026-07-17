@@ -2663,6 +2663,48 @@ COMMENT ON FUNCTION ii42_evidence_atom_query(
 ) IS
 'Read-only evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
 
+CREATE OR REPLACE FUNCTION ii42_evidence_atom_query_relation_delta(
+    index_name regclass,
+    expected_overlay_signature text,
+    expected_record_count int8,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_relation_delta'
+LANGUAGE C STABLE PARALLEL RESTRICTED STRICT;
+
+COMMENT ON FUNCTION ii42_evidence_atom_query_relation_delta(
+    regclass,
+    text,
+    int8,
+    int4[],
+    real[],
+    int4
+) IS
+$ii42_comment$
+Score a compact EATMH002 model delta directly from relation-owned index pages.
+The reader validates relation metadata, record count, page generation, payload
+length, and overlay signature while avoiding a backend-sized bytea copy.
+$ii42_comment$;
+
 CREATE OR REPLACE FUNCTION ii42_evidence_atom_validate(generation bytea)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_evidence_atom_validate'
@@ -7858,12 +7900,7 @@ BEGIN
         );
     END IF;
     generation_table_query_usable :=
-        generation_table_materialized_current
-        AND (
-            NOT shared_preload_resident
-            OR NOT shared_resident_holder_available
-            OR shared_resident_current
-        );
+        generation_table_materialized_current;
     foreground_query_semantic_delta_complete :=
         overlay_delta_rows = 0
         OR model_delta_current
@@ -7975,20 +8012,9 @@ BEGIN
             foreground_avoids_backend_local_semantic_delta_rebuild,
         'query_prefers_materialized_semantic_delta',
             model_delta_current
-            OR (
-                generation_table_materialized_current
-                AND (
-                    NOT shared_resident_holder_available
-                    OR shared_resident_current
-                )
-            ),
+            OR generation_table_query_usable,
         'foreground_query_offloads_until_shared_resident',
-            NOT model_delta_current
-            AND
-            generation_table_materialized_current
-            AND shared_preload_resident
-            AND shared_resident_holder_available
-            AND NOT shared_resident_current
+            false
     )
     || jsonb_build_object(
         'generation_table_payload_valid',
@@ -10966,6 +10992,383 @@ shared-holder encoder queue before relation-owned posting materialization. This
 status intentionally exposes only that unified lifecycle as a product route.
 $ii42_comment$;
 
+CREATE OR REPLACE FUNCTION ii42_model_mutable_contract_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    lifecycle_requested boolean := false;
+    product_ready boolean := false;
+    blocker text := 'none';
+    overlay_table regclass;
+    debt_table regclass;
+    identity_table regclass;
+    source_table regclass;
+    document_id_column name;
+    document_id_attnum int2;
+    document_id_not_null boolean := false;
+    document_id_unique boolean := false;
+    overlay_contract_valid boolean := false;
+    debt_contract_valid boolean := false;
+    identity_contract_valid boolean := false;
+    overlay_key_valid boolean := false;
+    debt_key_valid boolean := false;
+    identity_tid_key_valid boolean := false;
+    identity_current_key_valid boolean := false;
+BEGIN
+    BEGIN
+        options := ii42_index_model_options(index_name);
+    EXCEPTION WHEN others THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_contract_status',
+            'index_name', index_name::text,
+            'mutable_lifecycle_requested', false,
+            'mutable_product_ready', false,
+            'mutable_product_blocker', 'model_options_unavailable',
+            'status_error', SQLERRM
+        );
+    END;
+
+    lifecycle_requested :=
+        NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
+        OR NULLIF(options->>'semantic_debt_table', '') IS NOT NULL
+        OR NULLIF(options->>'document_identity_table', '') IS NOT NULL
+        OR NULLIF(options->>'document_id_column', '') IS NOT NULL
+        OR NULLIF(options->>'semantic_maintenance_max_rows', '') IS NOT NULL
+        OR NULLIF(
+            options->>'auto_rebuild_semantic_pending_docs',
+            ''
+        ) IS NOT NULL
+        OR NULLIF(
+            options->>'auto_rebuild_semantic_delta_bytes',
+            ''
+        ) IS NOT NULL;
+    IF NOT lifecycle_requested THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_contract_status',
+            'index_name', index_name::text,
+            'mutable_lifecycle_requested', false,
+            'mutable_product_ready', true,
+            'mutable_product_blocker', 'none'
+        );
+    END IF;
+
+    blocker := CASE
+        WHEN NULLIF(options->>'semantic_overlay_table', '') IS NULL
+            THEN 'semantic_overlay_table_unconfigured'
+        WHEN NULLIF(options->>'semantic_debt_table', '') IS NULL
+            THEN 'semantic_debt_table_unconfigured'
+        WHEN NULLIF(options->>'document_identity_table', '') IS NULL
+            THEN 'document_identity_table_unconfigured'
+        WHEN NULLIF(options->>'document_id_column', '') IS NULL
+            THEN 'document_id_column_unconfigured'
+        ELSE 'none'
+    END;
+    IF blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_contract_status',
+            'index_name', index_name::text,
+            'mutable_lifecycle_requested', true,
+            'mutable_product_ready', false,
+            'mutable_product_blocker', blocker
+        );
+    END IF;
+
+    BEGIN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+        debt_table := (options->>'semantic_debt_table')::regclass;
+        identity_table := (options->>'document_identity_table')::regclass;
+        document_id_column := (options->>'document_id_column')::name;
+    EXCEPTION WHEN others THEN
+        RETURN jsonb_build_object(
+            'api_version', 'ii42_model_v1',
+            'operation', 'mutable_contract_status',
+            'index_name', index_name::text,
+            'mutable_lifecycle_requested', true,
+            'mutable_product_ready', false,
+            'mutable_product_blocker',
+                'mutable_lifecycle_relation_unavailable',
+            'status_error', SQLERRM
+        );
+    END;
+
+    SELECT
+        indexed.indrelid::regclass,
+        attribute.attnum,
+        attribute.attnotnull
+    INTO source_table, document_id_attnum, document_id_not_null
+    FROM pg_catalog.pg_index AS indexed
+    JOIN pg_catalog.pg_attribute AS attribute
+      ON attribute.attrelid = indexed.indrelid
+     AND attribute.attname = document_id_column
+     AND NOT attribute.attisdropped
+    WHERE indexed.indexrelid = index_name::oid;
+    IF source_table IS NULL THEN
+        blocker := 'document_id_column_unavailable';
+    ELSIF NOT document_id_not_null THEN
+        blocker := 'document_id_column_nullable';
+    END IF;
+
+    IF blocker = 'none' THEN
+        SELECT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_index AS identity_index
+            WHERE identity_index.indrelid = source_table::oid
+              AND identity_index.indisunique
+              AND identity_index.indisvalid
+              AND identity_index.indisready
+              AND identity_index.indimmediate
+              AND identity_index.indpred IS NULL
+              AND identity_index.indexprs IS NULL
+              AND identity_index.indnkeyatts = 1
+              AND identity_index.indkey[0] = document_id_attnum
+        )
+        INTO document_id_unique;
+        IF NOT document_id_unique THEN
+            blocker := 'document_id_column_not_unique';
+        END IF;
+    END IF;
+
+    SELECT count(*) = 12
+    INTO overlay_contract_valid
+    FROM (
+        VALUES
+            ('index_oid', 'oid'::regtype, true),
+            ('index_name', 'text'::regtype, true),
+            ('generation_id', 'text'::regtype, true),
+            ('doc_key', 'text'::regtype, true),
+            ('heap_tid', 'tid'::regtype, false),
+            ('base_doc_ord', 'int4'::regtype, false),
+            ('operation', 'text'::regtype, true),
+            ('atom_ids', 'int4[]'::regtype, false),
+            ('atom_weights', 'real[]'::regtype, false),
+            ('atom_sources', 'int2[]'::regtype, false),
+            ('metadata', 'jsonb'::regtype, true),
+            ('updated_at', 'timestamptz'::regtype, true)
+    ) AS expected(column_name, type_oid, not_null_required)
+    JOIN pg_catalog.pg_attribute AS attribute
+      ON attribute.attrelid = overlay_table::oid
+     AND attribute.attname = expected.column_name
+     AND attribute.atttypid = expected.type_oid
+     AND NOT attribute.attisdropped
+     AND (
+        NOT expected.not_null_required
+        OR attribute.attnotnull
+     );
+
+    SELECT count(*) = 16
+    INTO debt_contract_valid
+    FROM (
+        VALUES
+            ('index_oid', 'oid'::regtype, true),
+            ('index_name', 'text'::regtype, true),
+            ('generation_id', 'text'::regtype, true),
+            ('doc_key', 'text'::regtype, true),
+            ('heap_tid', 'tid'::regtype, false),
+            ('base_doc_ord', 'int4'::regtype, false),
+            ('operation', 'text'::regtype, true),
+            ('state', 'text'::regtype, true),
+            ('input_text', 'text'::regtype, false),
+            ('input_text_hash', 'text'::regtype, false),
+            ('input_bytes', 'int8'::regtype, true),
+            ('attempt_count', 'int4'::regtype, true),
+            ('last_error', 'text'::regtype, false),
+            ('metadata', 'jsonb'::regtype, true),
+            ('updated_at', 'timestamptz'::regtype, true),
+            ('resolved_at', 'timestamptz'::regtype, false)
+    ) AS expected(column_name, type_oid, not_null_required)
+    JOIN pg_catalog.pg_attribute AS attribute
+      ON attribute.attrelid = debt_table::oid
+     AND attribute.attname = expected.column_name
+     AND attribute.atttypid = expected.type_oid
+     AND NOT attribute.attisdropped
+     AND (
+        NOT expected.not_null_required
+        OR attribute.attnotnull
+     );
+
+    SELECT count(*) = 8
+    INTO identity_contract_valid
+    FROM (
+        VALUES
+            ('index_oid', 'oid'::regtype, true),
+            ('index_name', 'text'::regtype, true),
+            ('doc_key', 'text'::regtype, true),
+            ('heap_tid', 'tid'::regtype, true),
+            ('base_doc_ord', 'int4'::regtype, false),
+            ('state', 'text'::regtype, true),
+            ('metadata', 'jsonb'::regtype, true),
+            ('updated_at', 'timestamptz'::regtype, true)
+    ) AS expected(column_name, type_oid, not_null_required)
+    JOIN pg_catalog.pg_attribute AS attribute
+      ON attribute.attrelid = identity_table::oid
+     AND attribute.attname = expected.column_name
+     AND attribute.atttypid = expected.type_oid
+     AND NOT attribute.attisdropped
+     AND (
+        NOT expected.not_null_required
+        OR attribute.attnotnull
+     );
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index AS key_index
+        JOIN pg_catalog.pg_attribute AS key_1
+          ON key_1.attrelid = key_index.indrelid
+         AND key_1.attname = 'index_oid'
+        JOIN pg_catalog.pg_attribute AS key_2
+          ON key_2.attrelid = key_index.indrelid
+         AND key_2.attname = 'generation_id'
+        JOIN pg_catalog.pg_attribute AS key_3
+          ON key_3.attrelid = key_index.indrelid
+         AND key_3.attname = 'doc_key'
+        WHERE key_index.indrelid = overlay_table::oid
+          AND key_index.indisunique
+          AND key_index.indisvalid
+          AND key_index.indisready
+          AND key_index.indimmediate
+          AND key_index.indpred IS NULL
+          AND key_index.indexprs IS NULL
+          AND key_index.indnkeyatts = 3
+          AND key_index.indkey[0] = key_1.attnum
+          AND key_index.indkey[1] = key_2.attnum
+          AND key_index.indkey[2] = key_3.attnum
+    )
+    INTO overlay_key_valid;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index AS key_index
+        JOIN pg_catalog.pg_attribute AS key_1
+          ON key_1.attrelid = key_index.indrelid
+         AND key_1.attname = 'index_oid'
+        JOIN pg_catalog.pg_attribute AS key_2
+          ON key_2.attrelid = key_index.indrelid
+         AND key_2.attname = 'generation_id'
+        JOIN pg_catalog.pg_attribute AS key_3
+          ON key_3.attrelid = key_index.indrelid
+         AND key_3.attname = 'doc_key'
+        WHERE key_index.indrelid = debt_table::oid
+          AND key_index.indisunique
+          AND key_index.indisvalid
+          AND key_index.indisready
+          AND key_index.indimmediate
+          AND key_index.indpred IS NULL
+          AND key_index.indexprs IS NULL
+          AND key_index.indnkeyatts = 3
+          AND key_index.indkey[0] = key_1.attnum
+          AND key_index.indkey[1] = key_2.attnum
+          AND key_index.indkey[2] = key_3.attnum
+    )
+    INTO debt_key_valid;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index AS key_index
+        JOIN pg_catalog.pg_attribute AS key_1
+          ON key_1.attrelid = key_index.indrelid
+         AND key_1.attname = 'index_oid'
+        JOIN pg_catalog.pg_attribute AS key_2
+          ON key_2.attrelid = key_index.indrelid
+         AND key_2.attname = 'heap_tid'
+        WHERE key_index.indrelid = identity_table::oid
+          AND key_index.indisunique
+          AND key_index.indisvalid
+          AND key_index.indisready
+          AND key_index.indimmediate
+          AND key_index.indpred IS NULL
+          AND key_index.indexprs IS NULL
+          AND key_index.indnkeyatts = 2
+          AND key_index.indkey[0] = key_1.attnum
+          AND key_index.indkey[1] = key_2.attnum
+    )
+    INTO identity_tid_key_valid;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_index AS key_index
+        JOIN pg_catalog.pg_attribute AS key_1
+          ON key_1.attrelid = key_index.indrelid
+         AND key_1.attname = 'index_oid'
+        JOIN pg_catalog.pg_attribute AS key_2
+          ON key_2.attrelid = key_index.indrelid
+         AND key_2.attname = 'doc_key'
+        WHERE key_index.indrelid = identity_table::oid
+          AND key_index.indisunique
+          AND key_index.indisvalid
+          AND key_index.indisready
+          AND key_index.indimmediate
+          AND key_index.indpred IS NOT NULL
+          AND key_index.indexprs IS NULL
+          AND key_index.indnkeyatts = 2
+          AND key_index.indkey[0] = key_1.attnum
+          AND key_index.indkey[1] = key_2.attnum
+          AND pg_catalog.pg_get_expr(
+                key_index.indpred,
+                key_index.indrelid
+              ) = '(state = ''current''::text)'
+    )
+    INTO identity_current_key_valid;
+
+    IF blocker = 'none' AND (
+        NOT overlay_contract_valid OR NOT overlay_key_valid
+    ) THEN
+        blocker := 'semantic_overlay_table_invalid';
+    ELSIF blocker = 'none' AND (
+        NOT debt_contract_valid OR NOT debt_key_valid
+    ) THEN
+        blocker := 'semantic_debt_table_invalid';
+    ELSIF blocker = 'none' AND (
+        NOT identity_contract_valid
+        OR NOT identity_tid_key_valid
+        OR NOT identity_current_key_valid
+    ) THEN
+        blocker := 'document_identity_table_invalid';
+    END IF;
+
+    product_ready := blocker = 'none';
+    RETURN jsonb_build_object(
+        'api_version', 'ii42_model_v1',
+        'operation', 'mutable_contract_status',
+        'index_name', index_name::text,
+        'mutable_lifecycle_requested', true,
+        'mutable_product_ready', product_ready,
+        'mutable_product_blocker', blocker,
+        'semantic_overlay_table', overlay_table::text,
+        'semantic_debt_table', debt_table::text,
+        'document_identity_table', identity_table::text,
+        'source_table', source_table::text,
+        'document_id_column', document_id_column::text,
+        'document_id_not_null', document_id_not_null,
+        'document_id_unique', document_id_unique,
+        'sidecar_contract_valid',
+            overlay_contract_valid
+            AND debt_contract_valid
+            AND identity_contract_valid
+            AND overlay_key_valid
+            AND debt_key_valid
+            AND identity_tid_key_valid
+            AND identity_current_key_valid
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_contract_status(regclass) IS
+$ii42_comment$
+Validate the complete mutable model-index contract without scanning corpus
+rows. This is the single readiness authority used by deployment status and the
+public query path: any mutable-only reloption requests this contract, and all
+sidecar relations, immediate keys, stable-ID constraints, and the indexed
+source relation must agree before mutable product search is enabled.
+$ii42_comment$;
+
 CREATE OR REPLACE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )
@@ -10974,6 +11377,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
+    model_options jsonb := '{}'::jsonb;
     index_status jsonb;
     runtime_status jsonb;
     scoring_status jsonb;
@@ -10981,7 +11385,36 @@ DECLARE
     generation_ready boolean := false;
     scoring_ready boolean := false;
     runtime_ready boolean := false;
+    mutable_lifecycle_requested boolean := false;
+    mutable_product_ready boolean := true;
+    mutable_product_blocker text := 'none';
+    mutable_contract jsonb;
 BEGIN
+    BEGIN
+        model_options := ii42_index_model_options(index_name);
+        mutable_contract :=
+            ii42_model_mutable_contract_status(index_name);
+        mutable_lifecycle_requested := COALESCE(
+            (
+                mutable_contract
+                ->>'mutable_lifecycle_requested'
+            )::boolean,
+            false
+        );
+        mutable_product_ready := COALESCE(
+            (mutable_contract->>'mutable_product_ready')::boolean,
+            false
+        );
+        mutable_product_blocker := COALESCE(
+            mutable_contract->>'mutable_product_blocker',
+            'mutable_contract_unavailable'
+        );
+    EXCEPTION WHEN others THEN
+        mutable_product_ready := false;
+        mutable_product_blocker := 'model_options_unavailable';
+        status_error := SQLERRM;
+    END;
+
     BEGIN
         index_status := ii42_model_index_status(index_name);
     EXCEPTION WHEN others THEN
@@ -11032,7 +11465,11 @@ BEGIN
         'runtime_ready', runtime_ready,
         'atom_query_ready', generation_ready AND scoring_ready,
         'text_query_ready', generation_ready AND scoring_ready
-            AND runtime_ready,
+            AND runtime_ready AND mutable_product_ready,
+        'mutable_lifecycle_requested', mutable_lifecycle_requested,
+        'mutable_product_ready', mutable_product_ready,
+        'mutable_product_blocker', mutable_product_blocker,
+        'mutable_contract', mutable_contract,
         'dense_runtime_dependency', false,
         'index_status', index_status,
         'runtime_status', runtime_status,
@@ -11535,16 +11972,9 @@ DECLARE
     delta_generation bytea;
     delta_metadata jsonb;
     overlay_signature jsonb;
-    model_delta_status jsonb := '{}'::jsonb;
     model_delta_signature text;
-    model_delta_exists boolean := false;
-    model_delta_current boolean := false;
-    model_delta_payload bytea;
     use_relation_model_delta boolean := false;
     use_materialized_delta boolean := false;
-    shared_preload_resident boolean := false;
-    shared_resident_holder_available boolean := false;
-    materialized_delta_shared_resident boolean := false;
     generation_table_delta_current boolean := false;
     generation_table_payload_validation text;
     generation_table_payload_valid boolean := false;
@@ -11700,12 +12130,6 @@ BEGIN
         RETURN;
     END IF;
 
-    model_delta_status := ii42_index_model_delta_status(index_name);
-    model_delta_exists := COALESCE(
-        (model_delta_status->>'present')::boolean,
-        false
-    );
-
     IF to_regclass('pg_temp.ii42_mutable_tombstones') IS NULL THEN
         CREATE TEMP TABLE ii42_mutable_tombstones (
             doc_key text,
@@ -11752,118 +12176,15 @@ BEGIN
 
     delta_generation_id :=
         ii42_model_mutable_semantic_delta_generation_id(index_name);
-    EXECUTE format(
-        'SELECT metadata, generation FROM %s WHERE generation_id = $1',
-        generation_table
-    )
-    INTO delta_metadata, delta_generation
-    USING delta_generation_id;
-
-    IF delta_metadata IS NOT NULL THEN
-        BEGIN
-            generation_table_payload_validation :=
-                ii42_evidence_atom_validate(delta_generation);
-            generation_table_payload_valid :=
-                generation_table_payload_validation LIKE '%valid=true%';
-        EXCEPTION WHEN others THEN
-            generation_table_payload_validation := NULL;
-            generation_table_payload_valid := false;
-            generation_table_payload_error := SQLERRM;
-        END;
-    END IF;
-
-    IF overlay_delta_rows > 0
-        AND (delta_metadata IS NOT NULL OR model_delta_exists) THEN
-        /*
-         * The full overlay signature serializes atom arrays. Keep it off the
-         * common unpublished/shared-holder-miss path; only verify it when a
-         * materialized delta row could actually be queried.
-         */
+    IF overlay_delta_rows > 0 THEN
         overlay_signature := ii42_model_mutable_overlay_signature(
             overlay_table,
             index_name
         );
         model_delta_signature := md5(overlay_signature::text);
+        use_relation_model_delta := true;
+        use_materialized_delta := true;
     END IF;
-
-    generation_table_delta_current :=
-        overlay_delta_rows > 0
-        AND generation_table_payload_valid
-        AND COALESCE(delta_metadata->>'role' = 'semantic_delta', false)
-        AND COALESCE(
-            delta_metadata->>'base_generation_id' = generation_id,
-            false
-        )
-        AND COALESCE(delta_metadata->'overlay_signature' = overlay_signature,
-            false);
-    model_delta_current :=
-        overlay_delta_rows > 0
-        AND model_delta_exists
-        AND COALESCE((model_delta_status->>'valid')::boolean, false)
-        AND model_delta_status->>'signature' = model_delta_signature
-        AND COALESCE(
-            (model_delta_status->>'record_count')::int8 = overlay_delta_rows,
-            false
-        );
-    IF model_delta_current THEN
-        BEGIN
-            model_delta_payload := ii42_index_model_delta_load(
-                index_name,
-                model_delta_signature
-            );
-            model_delta_current :=
-                ii42_evidence_atom_validate(
-                    model_delta_payload
-                ) LIKE '%valid=true%';
-        EXCEPTION WHEN others THEN
-            model_delta_current := false;
-        END;
-    END IF;
-    use_relation_model_delta := model_delta_current;
-    use_materialized_delta :=
-        model_delta_current OR generation_table_delta_current;
-    shared_preload_resident := ii42_index_shared_preload_resident(index_name);
-    shared_resident_holder_available := ii42_sae_shared_resident_available();
-
-    IF use_materialized_delta
-        AND NOT use_relation_model_delta
-        AND shared_resident_holder_available
-        AND generation_table_delta_current THEN
-        materialized_delta_shared_resident :=
-            ii42_sae_generation_shared_resident(
-                generation_table,
-                delta_generation_id,
-                'evidence_atom'
-            );
-    END IF;
-    IF use_materialized_delta
-        AND NOT use_relation_model_delta
-        AND NOT materialized_delta_shared_resident THEN
-        use_materialized_delta := false;
-    END IF;
-    IF consistency_policy = 'realtime'
-        AND (
-            semantic_pending_rows > 0
-            OR (
-                overlay_delta_rows > 0
-                AND NOT use_materialized_delta
-            )
-        ) THEN
-        RAISE EXCEPTION
-            'ii42 realtime model query requires current semantic materialization for %',
-            index_name
-            USING DETAIL = format(
-                'pending_semantic_rows=%s, overlay_delta_rows=%s, '
-                || 'materialized_delta_available=%s',
-                semantic_pending_rows,
-                overlay_delta_rows,
-                use_materialized_delta
-            ),
-            HINT =
-                'Use consistency=eventual for base-plus-worker-wakeup reads, '
-                || 'or run semantic maintenance before realtime model queries.';
-    END IF;
-
     effective_delta_rows := overlay_delta_rows;
 
     IF effective_delta_rows > 0 THEN
@@ -11923,39 +12244,100 @@ BEGIN
             USING index_name::oid, generation_id;
 
             IF use_relation_model_delta THEN
-                INSERT INTO pg_temp.ii42_mutable_delta_hits (
-                    hit_ctid,
-                    doc_ord,
-                    doc_key,
-                    score,
-                    selected_terms,
-                    candidate_docs,
-                    scored_docs,
-                    candidate_postings,
-                    rerank_doc_terms,
-                    memory_bytes
-                )
-                SELECT
-                    m.heap_tid AS ctid,
-                    d.doc_ord,
-                    m.doc_key,
-                    d.score,
-                    d.selected_terms,
-                    d.candidate_docs,
-                    d.scored_docs,
-                    d.candidate_postings,
-                    d.rerank_doc_terms,
-                    d.memory_bytes
-                FROM ii42_evidence_atom_query(
-                    model_delta_payload,
-                    input_query_atoms,
-                    input_query_weights,
-                    query_limit,
-                    NULL
-                ) AS d
-                JOIN pg_temp.ii42_mutable_delta_map AS m
-                    ON m.delta_doc_ord = d.doc_ord;
-            ELSE
+                BEGIN
+                    INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                        hit_ctid,
+                        doc_ord,
+                        doc_key,
+                        score,
+                        selected_terms,
+                        candidate_docs,
+                        scored_docs,
+                        candidate_postings,
+                        rerank_doc_terms,
+                        memory_bytes
+                    )
+                    SELECT
+                        m.heap_tid AS ctid,
+                        d.doc_ord,
+                        m.doc_key,
+                        d.score,
+                        d.selected_terms,
+                        d.candidate_docs,
+                        d.scored_docs,
+                        d.candidate_postings,
+                        d.rerank_doc_terms,
+                        d.memory_bytes
+                    FROM ii42_evidence_atom_query_relation_delta(
+                        index_name,
+                        model_delta_signature,
+                        overlay_delta_rows,
+                        input_query_atoms,
+                        input_query_weights,
+                        query_limit
+                    ) AS d
+                    JOIN pg_temp.ii42_mutable_delta_map AS m
+                        ON m.delta_doc_ord = d.doc_ord;
+                EXCEPTION WHEN others THEN
+                    use_relation_model_delta := false;
+                    PERFORM ii42_index_touch_maintenance();
+                    BEGIN
+                        EXECUTE format(
+                            'SELECT metadata, generation FROM %s '
+                            || 'WHERE generation_id = $1',
+                            generation_table
+                        )
+                        INTO delta_metadata, delta_generation
+                        USING delta_generation_id;
+                        IF delta_metadata IS NOT NULL THEN
+                            generation_table_payload_validation :=
+                                ii42_evidence_atom_validate(delta_generation);
+                            generation_table_payload_valid :=
+                                generation_table_payload_validation
+                                LIKE '%valid=true%';
+                        END IF;
+                    EXCEPTION WHEN others THEN
+                        delta_metadata := NULL;
+                        delta_generation := NULL;
+                        generation_table_payload_validation := NULL;
+                        generation_table_payload_valid := false;
+                        generation_table_payload_error := SQLERRM;
+                    END;
+                    generation_table_delta_current :=
+                        generation_table_payload_valid
+                        AND COALESCE(
+                            delta_metadata->>'role' = 'semantic_delta',
+                            false
+                        )
+                        AND COALESCE(
+                            delta_metadata->>'base_generation_id' =
+                                generation_id,
+                            false
+                        )
+                        AND COALESCE(
+                            delta_metadata->'overlay_signature' =
+                                overlay_signature,
+                            false
+                        );
+                    IF NOT generation_table_delta_current THEN
+                        use_materialized_delta := false;
+                        IF consistency_policy = 'realtime' THEN
+                            RAISE;
+                        END IF;
+                    ELSE
+                        /*
+                         * This is the exceptional REINDEX/rebuild window, not
+                         * the normal query route. A signature-fenced generation
+                         * fallback is authoritative even when it has not yet
+                         * been published to the shared holder; the generation
+                         * query may perform one bounded backend attachment.
+                         */
+                        use_materialized_delta := true;
+                    END IF;
+                END;
+            END IF;
+
+            IF use_materialized_delta AND NOT use_relation_model_delta THEN
                 INSERT INTO pg_temp.ii42_mutable_delta_hits (
                     hit_ctid,
                     doc_ord,
@@ -11990,7 +12372,9 @@ BEGIN
                 JOIN pg_temp.ii42_mutable_delta_map AS m
                     ON m.delta_doc_ord = d.doc_ord;
             END IF;
-        ELSE
+        END IF;
+
+        IF NOT use_materialized_delta THEN
             /*
              * Shared-holder production mode: avoid foreground backend-local
              * semantic delta rebuilds. The current statement remains a valid
@@ -12722,42 +13106,12 @@ DECLARE
     encoded jsonb;
     query_atoms int4[];
     query_weights real[];
-    consistency_status jsonb;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
     END IF;
     IF NULLIF(query_text, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 mutable model query text must not be empty';
-    END IF;
-
-    consistency_status := ii42_model_mutable_realtime_readiness(index_name);
-    IF COALESCE(
-        (
-            consistency_status
-            ->>'realtime_semantic_query_ready'
-        )::boolean,
-        false
-    ) IS DISTINCT FROM true THEN
-        RAISE EXCEPTION
-            'ii42 realtime model query requires current semantic materialization for %',
-            index_name
-            USING DETAIL = format(
-                'blocker=%s, pending_semantic_rows=%s',
-                COALESCE(
-                    consistency_status
-                        ->>'realtime_semantic_query_blocker',
-                    'semantic_readiness_unavailable'
-                ),
-                COALESCE(
-                    consistency_status
-                        ->>'realtime_pending_semantic_rows',
-                    'unknown'
-                )
-            ),
-            HINT =
-                'Use consistency=eventual for base-plus-worker-wakeup reads, '
-                || 'or run semantic maintenance before realtime model queries.';
     END IF;
 
     encoded := ii42_model_encode_text_c(index_name, query_text);
@@ -12863,10 +13217,9 @@ mutable lifecycle configured mutable text query. It resolves `semantic_overlay_t
 the ii42 index reloptions and then runs the base+delta+tombstone text query.
 It prefers the current relation-owned model delta, uses the validated generation
 row only as a migration or rebuild fallback, and otherwise uses base-only
-eventual reads plus worker wakeup. Realtime model-backed text queries run a
-semantic freshness preflight before runtime encoding, then inherit the same
-guard as atom queries. They refuse pending semantic debt instead of spending
-shared runtime/model work on a query that cannot satisfy realtime semantics.
+eventual reads plus worker wakeup. Atom-query orchestration is the single
+semantic freshness and materialization authority; text queries do not repeat
+the expensive full delta audit before runtime encoding.
 $ii42_comment$;
 
 CREATE OR REPLACE FUNCTION ii42_model_query_text(
@@ -13043,36 +13396,85 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     options jsonb;
+    mutable_contract jsonb;
+    mutable_lifecycle_requested boolean := false;
     overlay_table regclass;
+    identity_table regclass;
+    source_table regclass;
+    document_id_column name;
+    document_id_type text;
 BEGIN
     options := ii42_index_model_options(index_name);
-    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
-        overlay_table := (options->>'semantic_overlay_table')::regclass;
+    mutable_contract := ii42_model_mutable_contract_status(index_name);
+    mutable_lifecycle_requested := COALESCE(
+        (
+            mutable_contract
+            ->>'mutable_lifecycle_requested'
+        )::boolean,
+        false
+    );
+    IF NOT COALESCE(
+        (mutable_contract->>'mutable_product_ready')::boolean,
+        false
+    ) THEN
+        RAISE EXCEPTION
+            'mutable model search is not ready for %',
+            index_name
+            USING DETAIL = format(
+                'blocker=%s',
+                COALESCE(
+                    mutable_contract->>'mutable_product_blocker',
+                    'mutable_contract_unavailable'
+                )
+            ),
+            HINT =
+                'Repair the complete mutable lifecycle contract before '
+                || 'using ii42_model_search.';
+    END IF;
 
-        RETURN QUERY
+    IF mutable_lifecycle_requested THEN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+        identity_table := (options->>'document_identity_table')::regclass;
+        document_id_column := (options->>'document_id_column')::name;
         SELECT
-            q.rank,
-            q.ctid,
-            q.doc_ord,
-            q.score,
-            q.selected_terms,
-            q.candidate_docs,
-            q.scored_docs,
-            0::int8 AS generator_entry_visits,
-            0::int8 AS generator_decoded_postings,
-            q.candidate_postings,
-            0::int8 AS rerank_binary_steps,
-            0::int8 AS rerank_slice_hits,
-            0::int8 AS rerank_score_terms,
-            q.rerank_doc_terms,
-            q.memory_bytes
-        FROM ii42_model_mutable_query_text(
-            index_name,
-            overlay_table,
-            query_text,
-            k,
-            doc_tids
-        ) AS q;
+            indexed.indrelid::regclass,
+            pg_catalog.format_type(attribute.atttypid, attribute.atttypmod)
+        INTO source_table, document_id_type
+        FROM pg_catalog.pg_index AS indexed
+        JOIN pg_catalog.pg_attribute AS attribute
+          ON attribute.attrelid = indexed.indrelid
+         AND attribute.attname = document_id_column
+         AND NOT attribute.attisdropped
+        WHERE indexed.indexrelid = index_name::oid;
+        IF source_table IS NULL OR document_id_type IS NULL THEN
+            RAISE EXCEPTION
+                'mutable model search cannot resolve document identity column % for %',
+                document_id_column,
+                index_name;
+        END IF;
+        RETURN QUERY EXECUTE format(
+            'SELECT '
+            || 'row_number() OVER (ORDER BY q.rank)::int4, '
+            || 'source.ctid, '
+            || 'q.doc_ord, q.score, q.selected_terms, '
+            || 'q.candidate_docs, q.scored_docs, '
+            || '0::int8, 0::int8, q.candidate_postings, '
+            || '0::int8, 0::int8, 0::int8, '
+            || 'q.rerank_doc_terms, q.memory_bytes '
+            || 'FROM ii42_model_mutable_query_text('
+            || '$1, $2, $3, $4, $5) AS q '
+            || 'JOIN %s AS identity '
+            || 'ON identity.index_oid = $1::oid '
+            || 'AND identity.doc_key = q.doc_key '
+            || 'AND identity.state = ''current'' '
+            || 'JOIN %s AS source '
+            || 'ON source.%I = q.doc_key::%s '
+            || 'ORDER BY q.rank',
+            identity_table,
+            source_table,
+            document_id_column,
+            document_id_type
+        ) USING index_name, overlay_table, query_text, k, doc_tids;
         RETURN;
     END IF;
 
@@ -13084,9 +13486,140 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_search(regclass, text, int4, tid[]) IS
 $ii42_comment$
-Product-facing string-first model-backed II-42 search entrypoint. It keeps the
-existing BM25-only ii42_search API unchanged while model-backed indexes
-converge. When the index declares `semantic_overlay_table`, the product path
-uses the mutable base+delta+tombstone route and projects it back to the stable
-query result shape; otherwise it uses the immutable generation query.
+The single product-facing string-first unified-posting search entrypoint. It
+keeps the existing BM25-only ii42_search API unchanged. A complete mutable
+contract selects the base+delta+tombstone route and projects it back to the
+stable query result shape. Any mutable reloption activates that complete
+contract; partial sidecar configuration, invalid sidecar schemas, or an
+unstable source ID fails closed instead of falling back to immutable search. A
+current identity row is mandatory for returned rows. The ledger validates
+logical lifecycle state while the indexed source table resolves the current
+physical TID, including after a HOT or non-indexed-column update. An index with
+no mutable reloptions uses the immutable generation query.
+$ii42_comment$;
+
+CREATE OR REPLACE FUNCTION ii42_model_drop_index(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    old_index_oid oid := index_name::oid;
+    old_index_name text := index_name::text;
+    index_schema name;
+    index_relation name;
+    overlay_table regclass;
+    debt_table regclass;
+    identity_table regclass;
+    generation_table regclass;
+    semantic_delta_generation_id text;
+    overlay_rows_deleted int8 := 0;
+    debt_rows_deleted int8 := 0;
+    identity_rows_deleted int8 := 0;
+    semantic_delta_deleted boolean := false;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    SELECT namespace.nspname, relation.relname
+    INTO index_schema, index_relation
+    FROM pg_catalog.pg_class AS relation
+    JOIN pg_catalog.pg_namespace AS namespace
+      ON namespace.oid = relation.relnamespace
+    WHERE relation.oid = old_index_oid;
+    IF index_schema IS NULL OR index_relation IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % does not exist', old_index_name;
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table := pg_catalog.to_regclass(
+            options->>'semantic_overlay_table'
+        );
+    END IF;
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        debt_table := pg_catalog.to_regclass(
+            options->>'semantic_debt_table'
+        );
+    END IF;
+    IF NULLIF(options->>'document_identity_table', '') IS NOT NULL THEN
+        identity_table := pg_catalog.to_regclass(
+            options->>'document_identity_table'
+        );
+    END IF;
+    IF NULLIF(options->>'generation_table', '') IS NOT NULL THEN
+        generation_table := pg_catalog.to_regclass(
+            options->>'generation_table'
+        );
+    END IF;
+    IF generation_table IS NOT NULL
+        AND NULLIF(options->>'generation_id', '') IS NOT NULL THEN
+        semantic_delta_generation_id := format(
+            '%s.semantic_delta.%s',
+            options->>'generation_id',
+            old_index_oid
+        );
+    END IF;
+
+    /*
+     * DROP takes the relation locks before sidecar cleanup. Once it succeeds,
+     * no writer or maintenance worker can publish new rows for the old OID.
+     * Any later cleanup failure rolls the DDL back with this transaction.
+     */
+    EXECUTE format('DROP INDEX %I.%I', index_schema, index_relation);
+
+    IF overlay_table IS NOT NULL THEN
+        EXECUTE format(
+            'DELETE FROM %s WHERE index_oid = $1',
+            overlay_table
+        ) USING old_index_oid;
+        GET DIAGNOSTICS overlay_rows_deleted = ROW_COUNT;
+    END IF;
+    IF debt_table IS NOT NULL THEN
+        EXECUTE format(
+            'DELETE FROM %s WHERE index_oid = $1',
+            debt_table
+        ) USING old_index_oid;
+        GET DIAGNOSTICS debt_rows_deleted = ROW_COUNT;
+    END IF;
+    IF identity_table IS NOT NULL THEN
+        EXECUTE format(
+            'DELETE FROM %s WHERE index_oid = $1',
+            identity_table
+        ) USING old_index_oid;
+        GET DIAGNOSTICS identity_rows_deleted = ROW_COUNT;
+    END IF;
+    IF generation_table IS NOT NULL
+        AND semantic_delta_generation_id IS NOT NULL THEN
+        semantic_delta_deleted := ii42_sae_generation_delete(
+            generation_table,
+            semantic_delta_generation_id
+        );
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'ii42_model_v1',
+        'operation', 'model_drop_index',
+        'index_name', old_index_name,
+        'index_oid', old_index_oid,
+        'index_dropped', true,
+        'overlay_rows_deleted', overlay_rows_deleted,
+        'debt_rows_deleted', debt_rows_deleted,
+        'identity_rows_deleted', identity_rows_deleted,
+        'semantic_delta_generation_id', semantic_delta_generation_id,
+        'semantic_delta_deleted', semantic_delta_deleted,
+        'base_generation_preserved', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_drop_index(regclass) IS
+$ii42_comment$
+Drop one model-backed ii42 index and atomically remove rows owned by its old
+index OID from the configured overlay, debt, and identity relations. The
+derived semantic-delta generation is removed; the immutable base generation is
+preserved because generation tables may be shared or retained for rollback.
+An already-missing sidecar is tolerated for recovery; any cleanup failure rolls
+the drop back. This is blocking DDL and must be serialized with other schema
+DDL on the same index. This is the official model-index teardown path.
 $ii42_comment$;

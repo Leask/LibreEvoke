@@ -11,8 +11,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 ACTIVE_DOCS = [
     'README.md',
+    'docs/architecture-and-design.md',
     'docs/research-reports/designs/ii42-sae-productization-plan.md',
     'docs/research-reports/designs/ii42-mutable-hybrid-index-plan.md',
+    'docs/research-reports/m1900-m1999/'
+    'ii42-p2.1-end-to-end-product-health-audit-report.md',
     'docs/api-reference.md',
     'docs/connection-memory.md',
     'docs/functions.md',
@@ -247,12 +250,112 @@ def check_testing_docs(errors: list[str]) -> None:
             )
 
 
+def check_mutable_product_contract(errors: list[str]) -> None:
+    sql_files = (
+        'sql/ii42--0.1.1.sql',
+        'sql/ii42--0.1.0--0.1.1.sql',
+    )
+    for item in sql_files:
+        text = (REPO_ROOT / item).read_text(encoding='utf-8')
+        public_searches = re.findall(
+            r'CREATE(?: OR REPLACE)? FUNCTION ii42_model_search\(',
+            text,
+        )
+        if len(public_searches) != 1:
+            errors.append(
+                f'{item}: expected exactly one ii42_model_search definition, '
+                f'found {len(public_searches)}'
+            )
+        for function_name in (
+            'ii42_model_mutable_contract_status',
+            'ii42_model_drop_index',
+        ):
+            definitions = re.findall(
+                rf'CREATE(?: OR REPLACE)? FUNCTION {function_name}\(',
+                text,
+            )
+            if len(definitions) != 1:
+                errors.append(
+                    f'{item}: expected exactly one {function_name} '
+                    f'definition, found {len(definitions)}'
+                )
+        if text.count('ii42_model_mutable_contract_status(index_name)') < 2:
+            errors.append(
+                f'{item}: deployment and product search must share the '
+                'mutable contract authority'
+            )
+        if "EXECUTE format('DROP INDEX %I.%I'" not in text:
+            errors.append(
+                f'{item}: official teardown does not own index drop'
+            )
+
+    current_sql = (REPO_ROOT / sql_files[0]).read_text(encoding='utf-8')
+    upgrade_sql = (REPO_ROOT / sql_files[1]).read_text(encoding='utf-8')
+    for function_name in (
+        'ii42_model_mutable_contract_status',
+        'ii42_model_deployment_status',
+        'ii42_model_search',
+        'ii42_model_drop_index',
+    ):
+        pattern = re.compile(
+            rf'(CREATE(?: OR REPLACE)? FUNCTION {function_name}\(.*?)'
+            r'(?=\nCREATE(?: OR REPLACE)? FUNCTION |\Z)',
+            re.DOTALL,
+        )
+        current_match = pattern.search(current_sql)
+        upgrade_match = pattern.search(upgrade_sql)
+        if current_match is None or upgrade_match is None:
+            errors.append(
+                f'{function_name}: cannot compare install/upgrade definitions'
+            )
+            continue
+        current_block = current_match.group(1)
+        upgrade_block = upgrade_match.group(1).replace(
+            'CREATE OR REPLACE FUNCTION ',
+            'CREATE FUNCTION ',
+            1,
+        )
+        if current_block != upgrade_block:
+            errors.append(
+                f'{function_name}: current install and upgrade definitions '
+                'have drifted'
+            )
+
+    medium_smoke = (
+        REPO_ROOT / 'scripts/test_model_lifecycle_medium_perf.py'
+    ).read_text(encoding='utf-8')
+    if 'ii42_model_drop_index(' not in medium_smoke:
+        errors.append(
+            'scripts/test_model_lifecycle_medium_perf.py: teardown must use '
+            'ii42_model_drop_index(...)'
+        )
+    for item in (
+        'README.md',
+        'docs/architecture-and-design.md',
+        'docs/api-reference.md',
+        'docs/examples/model-backed-operations-guide.md',
+        'docs/functions.md',
+        'docs/testing-and-validation.md',
+    ):
+        text = (REPO_ROOT / item).read_text(encoding='utf-8')
+        for function_name in (
+            'ii42_model_search',
+            'ii42_model_mutable_contract_status',
+            'ii42_model_drop_index',
+        ):
+            if function_name not in text:
+                errors.append(
+                    f'{item}: missing model product API {function_name}'
+                )
+
+
 def main() -> int:
     errors: list[str] = []
     check_retired_terms(errors)
     check_product_query_smokes(errors)
     check_runtime_status_contract(errors)
     check_testing_docs(errors)
+    check_mutable_product_contract(errors)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

@@ -38,6 +38,7 @@
 #include "utils/timestamp.h"
 #include "utils/tuplestore.h"
 
+#include "ii42_model_delta.h"
 #include "ii42_runtime_service.h"
 #include "ii42_p2_runtime.h"
 #include "ii42_shared_resident.h"
@@ -79,13 +80,6 @@ int ii42_onnxruntime_session_cache_size = 1;
 static MemoryContext ii42_model_validation_cache_context = NULL;
 static char *ii42_model_validated_path = NULL;
 static char *ii42_model_validated_manifest = NULL;
-
-/*
- * The workspace path removes full-size per-query zeroing, but epoch marks add
- * branches to the hot candidate loop. Keep small research payloads on the
- * simpler palloc path until doc-count zeroing is large enough to matter.
- */
-#define SAE_EVIDENCE_WORKSPACE_MIN_DOCS 8192u
 
 typedef struct SaeDocRow
 {
@@ -247,9 +241,18 @@ typedef struct SaeCursor
     Size pos;
 } SaeCursor;
 
+typedef void (*SaeEvidenceResidentReadFn)(
+    void *context,
+    Size offset,
+    void *destination,
+    Size length
+);
+
 typedef struct SaeEvidenceResidentPayload
 {
     const uint8 *data;
+    SaeEvidenceResidentReadFn read_fn;
+    void *read_context;
     Size len;
     bool compact_generation;
     uint32 impact_head_size;
@@ -380,22 +383,6 @@ typedef struct SaeGenerationCacheEntry
     struct SaeGenerationCacheEntry *next;
 } SaeGenerationCacheEntry;
 
-typedef struct SaeEvidenceQueryWorkspace
-{
-    MemoryContext mcxt;
-    uint32 doc_capacity;
-    uint32 dim_capacity;
-    uint32 mark_epoch;
-    uint32 query_weight_count;
-    uint32 *candidate_marks;
-    uint32 *query_weight_marks;
-    uint32 *candidate_docs;
-    uint32 *scored_docs;
-    uint32 *query_weight_dims;
-    double *scores;
-    float4 *query_weights;
-} SaeEvidenceQueryWorkspace;
-
 typedef struct UbmxDocRow
 {
     uint32 doc_ord;
@@ -500,11 +487,10 @@ typedef struct UbmxQueryResult
 } UbmxQueryResult;
 
 static const SaePayload *sae_sort_payload = NULL;
+static const SaeEvidenceResidentPayload *sae_sort_resident = NULL;
 static const UbmxPayload *ubmx_sort_payload = NULL;
 static MemoryContext sae_generation_cache_context = NULL;
 static SaeGenerationCacheEntry *sae_generation_cache_entries = NULL;
-static MemoryContext sae_evidence_workspace_context = NULL;
-static SaeEvidenceQueryWorkspace *sae_evidence_workspace = NULL;
 
 static bool
 sae_doc_visible(const SaeTidMap *map, uint32 doc_ord);
@@ -589,7 +575,34 @@ sae_resident_read_bytes(
     {
         sae_payload_error("compact evidence resident offset out of range");
     }
+    if (resident->data == NULL)
+    {
+        sae_payload_error("resident payload is not contiguous");
+    }
     return resident->data + offset;
+}
+
+static void
+sae_resident_copy_bytes(
+    const SaeEvidenceResidentPayload *resident,
+    Size offset,
+    void *destination,
+    Size size)
+{
+    if (size > resident->len || offset > resident->len - size)
+    {
+        sae_payload_error("compact evidence resident offset out of range");
+    }
+    if (resident->read_fn != NULL)
+    {
+        resident->read_fn(
+            resident->read_context,
+            offset,
+            destination,
+            size);
+        return;
+    }
+    memcpy(destination, resident->data + offset, size);
 }
 
 static uint32
@@ -597,10 +610,9 @@ sae_resident_read_u32(
     const SaeEvidenceResidentPayload *resident,
     Size offset)
 {
-    const uint8 *bytes = sae_resident_read_bytes(
-        resident,
-        offset,
-        sizeof(uint32));
+    uint8 bytes[sizeof(uint32)];
+
+    sae_resident_copy_bytes(resident, offset, bytes, sizeof(bytes));
 
     return ((uint32) bytes[0])
         | ((uint32) bytes[1] << 8)
@@ -655,9 +667,20 @@ sae_resident_doc_atom_id(
     const SaeEvidenceResidentPayload *resident,
     uint32 pair_index)
 {
-    return sae_resident_read_u32(
+    uint32 atom_id;
+
+    if (pair_index >= resident->doc_pair_count)
+    {
+        sae_payload_error("compact evidence doc pair out of range");
+    }
+    atom_id = sae_resident_read_u32(
         resident,
         resident->doc_vectors_offset + (Size) pair_index * 8u);
+    if (atom_id >= resident->atom_count)
+    {
+        sae_payload_error("compact evidence doc atom out of range");
+    }
+    return atom_id;
 }
 
 static float4
@@ -665,6 +688,10 @@ sae_resident_doc_impact(
     const SaeEvidenceResidentPayload *resident,
     uint32 pair_index)
 {
+    if (pair_index >= resident->doc_pair_count)
+    {
+        sae_payload_error("compact evidence doc pair out of range");
+    }
     return sae_resident_read_f32(
         resident,
         resident->doc_vectors_offset + (Size) pair_index * 8u + 4u);
@@ -719,41 +746,61 @@ sae_resident_head_doc_ord(
     const SaeEvidenceResidentPayload *resident,
     uint32 pair_index)
 {
-    return sae_resident_read_u32(
+    uint32 doc_ord;
+
+    if (pair_index >= resident->head_pair_count)
+    {
+        sae_payload_error("compact evidence head pair out of range");
+    }
+    doc_ord = sae_resident_read_u32(
         resident,
         resident->head_pairs_offset + (Size) pair_index * 8u);
+    if (doc_ord >= resident->doc_count)
+    {
+        sae_payload_error("compact evidence head doc out of range");
+    }
+    return doc_ord;
 }
 
 static bool
-sae_evidence_resident_view_init(
+sae_evidence_resident_view_init_source(
     const uint8 *data,
     Size len,
+    SaeEvidenceResidentReadFn read_fn,
+    void *read_context,
     SaeEvidenceResidentPayload *resident)
 {
+    uint8 magic[SBMX_MAGIC_LEN];
     Size offset;
     Size doc_start_bytes;
     Size doc_vector_bytes;
     Size head_start_bytes;
     Size head_pair_bytes;
     Size expected_len;
-    uint32 previous_start;
     bool compact_generation;
 
     memset(resident, 0, sizeof(*resident));
-    if (data == NULL || len < SBMX_MAGIC_LEN)
-    {
-        return false;
-    }
-    compact_generation =
-        memcmp(data, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0;
-    if (
-        !compact_generation &&
-        memcmp(data, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0)
+    if ((data == NULL && read_fn == NULL) || len < SBMX_MAGIC_LEN)
     {
         return false;
     }
     resident->data = data;
+    resident->read_fn = read_fn;
+    resident->read_context = read_context;
     resident->len = len;
+    sae_resident_copy_bytes(resident, 0, magic, sizeof(magic));
+    compact_generation =
+        memcmp(magic, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0;
+    if (
+        !compact_generation &&
+        memcmp(magic, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0)
+    {
+        return false;
+    }
+    if (!compact_generation && read_fn != NULL)
+    {
+        sae_payload_error("page-backed evidence payload must use EATMH002");
+    }
     resident->compact_generation = compact_generation;
     if (len < SBMX_MAGIC_LEN + 6u * sizeof(uint32))
     {
@@ -861,52 +908,48 @@ sae_evidence_resident_view_init(
         sae_payload_error("compact evidence resident length mismatch");
     }
 
-    previous_start = 0;
-    for (uint32 i = 0; i <= resident->doc_count; i++)
-    {
-        uint32 start = sae_resident_doc_start(resident, i);
-
-        if (start < previous_start || start > resident->doc_pair_count)
-        {
-            sae_payload_error("compact evidence doc starts out of bounds");
-        }
-        previous_start = start;
-    }
-    if (previous_start != resident->doc_pair_count)
+    if (sae_resident_doc_start(resident, 0) != 0u ||
+        sae_resident_doc_start(resident, resident->doc_count) !=
+            resident->doc_pair_count)
     {
         sae_payload_error("compact evidence doc starts do not cover pairs");
     }
-    for (uint32 i = 0; i < resident->doc_pair_count; i++)
-    {
-        if (sae_resident_doc_atom_id(resident, i) >= resident->atom_count)
-        {
-            sae_payload_error("compact evidence doc atom out of range");
-        }
-    }
-
-    previous_start = 0;
-    for (uint32 i = 0; i <= resident->atom_count; i++)
-    {
-        uint32 start = sae_resident_head_start(resident, i);
-
-        if (start < previous_start || start > resident->head_pair_count)
-        {
-            sae_payload_error("compact evidence head starts out of bounds");
-        }
-        previous_start = start;
-    }
-    if (previous_start != resident->head_pair_count)
+    if (sae_resident_head_start(resident, 0) != 0u ||
+        sae_resident_head_start(resident, resident->atom_count) !=
+            resident->head_pair_count)
     {
         sae_payload_error("compact evidence head starts do not cover pairs");
     }
-    for (uint32 i = 0; i < resident->head_pair_count; i++)
-    {
-        if (sae_resident_head_doc_ord(resident, i) >= resident->doc_count)
-        {
-            sae_payload_error("compact evidence head doc out of range");
-        }
-    }
     return true;
+}
+
+static bool
+sae_evidence_resident_view_init(
+    const uint8 *data,
+    Size len,
+    SaeEvidenceResidentPayload *resident)
+{
+    return sae_evidence_resident_view_init_source(
+        data,
+        len,
+        NULL,
+        NULL,
+        resident);
+}
+
+static bool
+sae_evidence_resident_reader_view_init(
+    Size len,
+    SaeEvidenceResidentReadFn read_fn,
+    void *read_context,
+    SaeEvidenceResidentPayload *resident)
+{
+    return sae_evidence_resident_view_init_source(
+        NULL,
+        len,
+        read_fn,
+        read_context,
+        resident);
 }
 
 static void
@@ -1347,7 +1390,7 @@ sae_compare_score_row(const void *left_ptr, const void *right_ptr)
 }
 
 static int
-sae_compare_score_row_doc_ord(const void *left_ptr, const void *right_ptr)
+sae_compare_score_row_resident(const void *left_ptr, const void *right_ptr)
 {
     const SaeScoreRow *left = (const SaeScoreRow *) left_ptr;
     const SaeScoreRow *right = (const SaeScoreRow *) right_ptr;
@@ -1359,6 +1402,31 @@ sae_compare_score_row_doc_ord(const void *left_ptr, const void *right_ptr)
     if (left->score < right->score)
     {
         return 1;
+    }
+    if (sae_sort_resident != NULL &&
+        !sae_sort_resident->compact_generation)
+    {
+        uint32 left_len = sae_sort_resident->doc_id_lengths[left->doc_ord];
+        uint32 right_len = sae_sort_resident->doc_id_lengths[right->doc_ord];
+        Size common_len = Min((Size) left_len, (Size) right_len);
+        const uint8 *left_id = sae_sort_resident->data +
+            sae_sort_resident->doc_id_offsets[left->doc_ord];
+        const uint8 *right_id = sae_sort_resident->data +
+            sae_sort_resident->doc_id_offsets[right->doc_ord];
+        int id_comparison = memcmp(left_id, right_id, common_len);
+
+        if (id_comparison != 0)
+        {
+            return id_comparison;
+        }
+        if (left_len < right_len)
+        {
+            return -1;
+        }
+        if (left_len > right_len)
+        {
+            return 1;
+        }
     }
     if (left->doc_ord < right->doc_ord)
     {
@@ -3111,244 +3179,6 @@ sae_collect_ranked_rows(
     return rows;
 }
 
-static SaeScoreRow *
-sae_collect_ranked_rows_from_docs(
-    const SaePayload *payload,
-    const double *scores,
-    const uint32 *doc_ords,
-    uint32 doc_count)
-{
-    SaeScoreRow *rows = palloc0((Size) doc_count * sizeof(*rows));
-    uint32 out = 0;
-
-    for (uint32 i = 0; i < doc_count; i++)
-    {
-        uint32 doc_ord = doc_ords[i];
-
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("ranked evidence doc_ord out of range");
-        }
-        if (scores[doc_ord] > 0.0)
-        {
-            rows[out].doc_ord = doc_ord;
-            rows[out].score = scores[doc_ord];
-            out++;
-        }
-    }
-    sae_sort_payload = payload;
-    qsort(rows, out, sizeof(*rows), sae_compare_score_row);
-    return rows;
-}
-
-static SaeScoreRow *
-sae_collect_resident_ranked_rows_from_docs(
-    const SaeEvidenceResidentPayload *resident,
-    const double *scores,
-    const uint32 *doc_ords,
-    uint32 doc_count)
-{
-    SaeScoreRow *rows = palloc0((Size) doc_count * sizeof(*rows));
-    uint32 out = 0;
-
-    for (uint32 i = 0; i < doc_count; i++)
-    {
-        uint32 doc_ord = doc_ords[i];
-
-        if (doc_ord >= resident->doc_count)
-        {
-            sae_payload_error("ranked compact evidence doc_ord out of range");
-        }
-        if (scores[doc_ord] > 0.0)
-        {
-            rows[out].doc_ord = doc_ord;
-            rows[out].score = scores[doc_ord];
-            out++;
-        }
-    }
-    qsort(rows, out, sizeof(*rows), sae_compare_score_row_doc_ord);
-    return rows;
-}
-
-static void
-sae_evidence_workspace_reset_query_weights(
-    SaeEvidenceQueryWorkspace *workspace)
-{
-    for (uint32 i = 0; i < workspace->query_weight_count; i++)
-    {
-        uint32 dim = workspace->query_weight_dims[i];
-
-        workspace->query_weights[dim] = 0.0f;
-        workspace->query_weight_marks[dim] = 0u;
-    }
-    workspace->query_weight_count = 0;
-}
-
-static void
-sae_evidence_workspace_next_epoch(
-    SaeEvidenceQueryWorkspace *workspace)
-{
-    workspace->mark_epoch++;
-    if (workspace->mark_epoch == 0u)
-    {
-        memset(
-            workspace->candidate_marks,
-            0,
-            (Size) workspace->doc_capacity
-                * sizeof(*workspace->candidate_marks));
-        memset(
-            workspace->query_weight_marks,
-            0,
-            (Size) workspace->dim_capacity
-                * sizeof(*workspace->query_weight_marks));
-        workspace->mark_epoch = 1u;
-    }
-}
-
-static SaeEvidenceQueryWorkspace *
-sae_get_evidence_workspace(const SaePayload *payload)
-{
-    uint32 dim_count;
-    MemoryContext oldcontext;
-
-    if (payload->max_global_dim_id == UINT32_MAX)
-    {
-        sae_payload_error("evidence atom dimension id overflow");
-    }
-    dim_count = payload->max_global_dim_id + 1u;
-    if (sae_evidence_workspace == NULL
-        || sae_evidence_workspace->doc_capacity < payload->doc_count
-        || sae_evidence_workspace->dim_capacity < dim_count)
-    {
-        if (sae_evidence_workspace_context != NULL)
-        {
-            MemoryContextDelete(sae_evidence_workspace_context);
-        }
-        sae_evidence_workspace_context = AllocSetContextCreate(
-            TopMemoryContext,
-            "ii42 SAE evidence query workspace",
-            ALLOCSET_DEFAULT_SIZES);
-        oldcontext = MemoryContextSwitchTo(sae_evidence_workspace_context);
-        sae_evidence_workspace = palloc0(sizeof(*sae_evidence_workspace));
-        sae_evidence_workspace->mcxt = sae_evidence_workspace_context;
-        sae_evidence_workspace->doc_capacity = payload->doc_count;
-        sae_evidence_workspace->dim_capacity = dim_count;
-        sae_evidence_workspace->candidate_marks = palloc0(
-            (Size) payload->doc_count
-            * sizeof(*sae_evidence_workspace->candidate_marks));
-        sae_evidence_workspace->query_weight_marks = palloc0(
-            (Size) dim_count
-            * sizeof(*sae_evidence_workspace->query_weight_marks));
-        sae_evidence_workspace->candidate_docs = palloc0(
-            (Size) payload->doc_count
-            * sizeof(*sae_evidence_workspace->candidate_docs));
-        sae_evidence_workspace->scored_docs = palloc0(
-            (Size) payload->doc_count
-            * sizeof(*sae_evidence_workspace->scored_docs));
-        sae_evidence_workspace->query_weight_dims = palloc0(
-            (Size) dim_count
-            * sizeof(*sae_evidence_workspace->query_weight_dims));
-        sae_evidence_workspace->scores = palloc0(
-            (Size) payload->doc_count
-            * sizeof(*sae_evidence_workspace->scores));
-        sae_evidence_workspace->query_weights = palloc0(
-            (Size) dim_count
-            * sizeof(*sae_evidence_workspace->query_weights));
-        MemoryContextSwitchTo(oldcontext);
-    }
-    else
-    {
-        /*
-         * Errors can abort a previous call before its epilogue. Reset only
-         * touched query weights here so a reused workspace never carries stale
-         * query state into the next read-only call.
-         */
-        sae_evidence_workspace_reset_query_weights(sae_evidence_workspace);
-    }
-    sae_evidence_workspace_next_epoch(sae_evidence_workspace);
-    return sae_evidence_workspace;
-}
-
-static void
-sae_evidence_add_query_weight(
-    SaeEvidenceQueryWorkspace *workspace,
-    uint32 dim,
-    float4 weight)
-{
-    if (workspace->query_weight_marks[dim] != workspace->mark_epoch)
-    {
-        if (workspace->query_weight_count >= workspace->dim_capacity)
-        {
-            sae_payload_error("evidence query weight workspace overflow");
-        }
-        workspace->query_weight_marks[dim] = workspace->mark_epoch;
-        workspace->query_weight_dims[workspace->query_weight_count] = dim;
-        workspace->query_weight_count++;
-    }
-    workspace->query_weights[dim] += weight;
-}
-
-static void
-sae_evidence_add_candidate_doc(
-    uint32 doc_ord,
-    SaeEvidenceQueryWorkspace *workspace,
-    uint32 *candidate_count)
-{
-    if (workspace->candidate_marks[doc_ord] != workspace->mark_epoch)
-    {
-        workspace->candidate_marks[doc_ord] = workspace->mark_epoch;
-        workspace->candidate_docs[*candidate_count] = doc_ord;
-        (*candidate_count)++;
-    }
-}
-
-static void
-sae_collect_evidence_candidates_for_dim(
-    const SaePayload *payload,
-    uint32 dim,
-    SaeEvidenceQueryWorkspace *workspace,
-    uint32 *candidate_count,
-    SaeCandidateTrace *trace)
-{
-    uint32 start;
-    uint32 end;
-    uint32 count;
-
-    if (dim > payload->max_global_dim_id)
-    {
-        return;
-    }
-    if (payload->impact_head_starts == NULL || payload->impact_head_size == 0u)
-    {
-        sae_payload_error("evidence candidate collection requires impact heads");
-    }
-
-    start = payload->impact_head_starts[dim];
-    end = payload->impact_head_starts[dim + 1u];
-    count = end - start;
-    if (count > payload->impact_head_size)
-    {
-        count = payload->impact_head_size;
-    }
-
-    trace->generator_entry_visits++;
-    for (uint32 i = 0; i < count; i++)
-    {
-        const SaeImpactHeadPair *pair = &payload->impact_heads[start + i];
-
-        if (pair->doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("evidence candidate doc_ord out of range");
-        }
-        trace->generator_decoded_postings++;
-        trace->candidate_postings++;
-        sae_evidence_add_candidate_doc(
-            pair->doc_ord,
-            workspace,
-            candidate_count);
-    }
-}
-
 static SaeCandidateResult
 sae_run_candidate_query(
     const SaePayload *payload,
@@ -3490,8 +3320,8 @@ static void
 sae_collect_resident_evidence_candidates_for_dim(
     const SaeEvidenceResidentPayload *resident,
     uint32 dim,
-    bool *candidate_seen,
     uint32 *candidate_docs,
+    uint32 candidate_capacity,
     uint32 *candidate_count,
     SaeCandidateTrace *trace)
 {
@@ -3505,6 +3335,10 @@ sae_collect_resident_evidence_candidates_for_dim(
     }
     start = sae_resident_head_start(resident, dim);
     end = sae_resident_head_start(resident, dim + 1u);
+    if (start > end || end > resident->head_pair_count)
+    {
+        sae_payload_error("compact evidence head starts out of bounds");
+    }
     count = end - start;
     if (count > resident->impact_head_size)
     {
@@ -3516,14 +3350,14 @@ sae_collect_resident_evidence_candidates_for_dim(
     {
         uint32 doc_ord = sae_resident_head_doc_ord(resident, start + i);
 
+        if (*candidate_count >= candidate_capacity)
+        {
+            sae_payload_error("compact evidence candidate buffer overflow");
+        }
         trace->generator_decoded_postings++;
         trace->candidate_postings++;
-        if (!candidate_seen[doc_ord])
-        {
-            candidate_seen[doc_ord] = true;
-            candidate_docs[*candidate_count] = doc_ord;
-            (*candidate_count)++;
-        }
+        candidate_docs[*candidate_count] = doc_ord;
+        (*candidate_count)++;
     }
 }
 
@@ -3544,6 +3378,10 @@ sae_score_resident_doc_vector_scan(
     }
     start = sae_resident_doc_start(resident, doc_ord);
     end = sae_resident_doc_start(resident, doc_ord + 1u);
+    if (start > end || end > resident->doc_pair_count)
+    {
+        sae_payload_error("compact evidence doc starts out of bounds");
+    }
     for (uint32 i = start; i < end; i++)
     {
         uint32 atom_id = sae_resident_doc_atom_id(resident, i);
@@ -3561,6 +3399,130 @@ sae_score_resident_doc_vector_scan(
     return score;
 }
 
+static SaeQueryDim *
+sae_prepare_query_dims(
+    const SaeQueryRow *query,
+    uint32 atom_count,
+    uint32 *query_dim_count)
+{
+    SaeQueryDim *query_dims;
+    uint32 filtered_count = 0;
+    uint32 merged_count = 0;
+
+    query_dims = palloc0((Size) query->dim_count * sizeof(*query_dims));
+    for (uint32 i = 0; i < query->dim_count; i++)
+    {
+        if (query->dims[i].global_dim_id < atom_count)
+        {
+            query_dims[filtered_count] = query->dims[i];
+            filtered_count++;
+        }
+    }
+    qsort(
+        query_dims,
+        filtered_count,
+        sizeof(*query_dims),
+        sae_compare_query_dim_id);
+    for (uint32 i = 0; i < filtered_count; i++)
+    {
+        if (merged_count > 0 &&
+            query_dims[merged_count - 1u].global_dim_id ==
+                query_dims[i].global_dim_id)
+        {
+            float4 merged_weight =
+                query_dims[merged_count - 1u].query_weight +
+                query_dims[i].query_weight;
+
+            if (!isfinite((double) merged_weight))
+            {
+                ereport(ERROR, (errmsg("merged query weight is not finite")));
+            }
+            query_dims[merged_count - 1u].query_weight = merged_weight;
+        }
+        else
+        {
+            query_dims[merged_count] = query_dims[i];
+            merged_count++;
+        }
+    }
+    *query_dim_count = merged_count;
+    return query_dims;
+}
+
+static void
+sae_collect_payload_evidence_candidates_for_dim(
+    const SaePayload *payload,
+    uint32 dim,
+    uint32 *candidate_docs,
+    uint32 candidate_capacity,
+    uint32 *candidate_count,
+    SaeCandidateTrace *trace)
+{
+    uint32 start;
+    uint32 end;
+    uint32 count;
+
+    if (dim > payload->max_global_dim_id)
+    {
+        return;
+    }
+    if (payload->impact_head_starts == NULL ||
+        payload->impact_heads == NULL ||
+        payload->impact_head_size == 0u)
+    {
+        sae_payload_error(
+            "evidence candidate collection requires impact heads");
+    }
+
+    start = payload->impact_head_starts[dim];
+    end = payload->impact_head_starts[dim + 1u];
+    if (start > end || end > payload->impact_head_pair_count)
+    {
+        sae_payload_error("evidence impact head starts out of bounds");
+    }
+    count = end - start;
+    if (count > payload->impact_head_size)
+    {
+        count = payload->impact_head_size;
+    }
+
+    trace->generator_entry_visits++;
+    for (uint32 i = 0; i < count; i++)
+    {
+        uint32 doc_ord = payload->impact_heads[start + i].doc_ord;
+
+        if (doc_ord >= payload->doc_count)
+        {
+            sae_payload_error("evidence candidate doc_ord out of range");
+        }
+        if (*candidate_count >= candidate_capacity)
+        {
+            sae_payload_error("evidence candidate buffer overflow");
+        }
+        trace->generator_decoded_postings++;
+        trace->candidate_postings++;
+        candidate_docs[*candidate_count] = doc_ord;
+        (*candidate_count)++;
+    }
+}
+
+static int
+sae_compare_uint32(const void *left_ptr, const void *right_ptr)
+{
+    uint32 left = *(const uint32 *) left_ptr;
+    uint32 right = *(const uint32 *) right_ptr;
+
+    if (left < right)
+    {
+        return -1;
+    }
+    if (left > right)
+    {
+        return 1;
+    }
+    return 0;
+}
+
 static SaeCandidateResult
 sae_run_evidence_atom_query_resident(
     const SaeEvidenceResidentPayload *resident,
@@ -3568,12 +3530,14 @@ sae_run_evidence_atom_query_resident(
     const SaeTidMap *visible_map,
     uint32 top_k)
 {
-    bool *candidate_seen;
-    uint32 *candidate_docs;
-    double *scores;
-    uint32 *scored_docs;
+    SaeQueryDim *query_dims;
     float4 *query_weights;
+    uint32 *candidate_docs;
+    SaeScoreRow *rows;
     SaeCandidateResult result;
+    Size candidate_capacity_size;
+    uint32 query_dim_count;
+    uint32 raw_candidate_count = 0;
     uint32 candidate_count = 0;
     uint32 scored_count = 0;
 
@@ -3587,32 +3551,62 @@ sae_run_evidence_atom_query_resident(
         return result;
     }
 
-    candidate_seen = palloc0((Size) resident->doc_count * sizeof(bool));
-    candidate_docs = palloc0((Size) resident->doc_count * sizeof(uint32));
-    scores = palloc0((Size) resident->doc_count * sizeof(double));
-    scored_docs = palloc0((Size) resident->doc_count * sizeof(uint32));
-    query_weights = palloc0((Size) resident->atom_count * sizeof(float4));
+    query_dims = sae_prepare_query_dims(
+        query,
+        resident->atom_count,
+        &query_dim_count);
+    if (query_dim_count == 0u)
+    {
+        result.rows = palloc0(0);
+        pfree(query_dims);
+        return result;
+    }
+    candidate_capacity_size = (Size) query_dim_count *
+        (Size) resident->impact_head_size;
+    if (candidate_capacity_size > (Size) UINT32_MAX ||
+        candidate_capacity_size > MaxAllocSize / sizeof(*candidate_docs))
+    {
+        sae_payload_error("compact evidence candidate set is too large");
+    }
+    candidate_docs = palloc0(
+        candidate_capacity_size * sizeof(*candidate_docs));
+    query_weights = palloc0(
+        (Size) resident->atom_count * sizeof(*query_weights));
+    for (uint32 i = 0; i < query_dim_count; i++)
+    {
+        uint32 dim = query_dims[i].global_dim_id;
+
+        query_weights[dim] = query_dims[i].query_weight;
+    }
 
     result.trace.query_terms = query->dim_count;
-    result.trace.selected_terms = query->dim_count;
-    for (uint32 i = 0; i < query->dim_count; i++)
+    result.trace.selected_terms = query_dim_count;
+    for (uint32 i = 0; i < query_dim_count; i++)
     {
-        uint32 dim = query->dims[i].global_dim_id;
-
-        if (dim >= resident->atom_count)
-        {
-            continue;
-        }
-        query_weights[dim] += query->dims[i].query_weight;
         sae_collect_resident_evidence_candidates_for_dim(
             resident,
-            dim,
-            candidate_seen,
+            query_dims[i].global_dim_id,
             candidate_docs,
-            &candidate_count,
+            (uint32) candidate_capacity_size,
+            &raw_candidate_count,
             &result.trace);
     }
+    qsort(
+        candidate_docs,
+        raw_candidate_count,
+        sizeof(*candidate_docs),
+        sae_compare_uint32);
+    for (uint32 i = 0; i < raw_candidate_count; i++)
+    {
+        if (candidate_count == 0u ||
+            candidate_docs[candidate_count - 1u] != candidate_docs[i])
+        {
+            candidate_docs[candidate_count] = candidate_docs[i];
+            candidate_count++;
+        }
+    }
     result.trace.candidate_docs = candidate_count;
+    rows = palloc0((Size) candidate_count * sizeof(*rows));
 
     for (uint32 i = 0; i < candidate_count; i++)
     {
@@ -3630,39 +3624,42 @@ sae_run_evidence_atom_query_resident(
             &result.trace);
         if (score > 0.0)
         {
-            scores[doc_ord] = score;
-            scored_docs[scored_count] = doc_ord;
+            rows[scored_count].doc_ord = doc_ord;
+            rows[scored_count].score = score;
             scored_count++;
         }
     }
     result.trace.scored_docs = scored_count;
-    result.rows = sae_collect_resident_ranked_rows_from_docs(
-        resident,
-        scores,
-        scored_docs,
-        scored_count);
+    sae_sort_resident = resident;
+    qsort(
+        rows,
+        scored_count,
+        sizeof(*rows),
+        sae_compare_score_row_resident);
+    result.rows = rows;
     result.row_count = scored_count < top_k ? scored_count : top_k;
 
-    pfree(query_weights);
-    pfree(scored_docs);
-    pfree(scores);
     pfree(candidate_docs);
-    pfree(candidate_seen);
+    pfree(query_weights);
+    pfree(query_dims);
     return result;
 }
 
 static SaeCandidateResult
-sae_run_evidence_atom_query_palloc(
+sae_run_evidence_atom_query(
     const SaePayload *payload,
     const SaeQueryRow *query,
     const SaeTidMap *visible_map)
 {
-    bool *candidate_seen;
-    uint32 *candidate_docs;
-    double *scores;
-    bool *scored_seen;
+    SaeQueryDim *query_dims;
     float4 *query_weights;
+    uint32 *candidate_docs;
+    SaeScoreRow *rows;
     SaeCandidateResult result;
+    Size candidate_capacity_size;
+    uint32 atom_count;
+    uint32 query_dim_count;
+    uint32 raw_candidate_count = 0;
     uint32 candidate_count = 0;
     uint32 scored_count = 0;
 
@@ -3679,35 +3676,66 @@ sae_run_evidence_atom_query_palloc(
     {
         sae_payload_error("evidence query requires doc vectors and impact heads");
     }
+    if (payload->max_global_dim_id == UINT32_MAX)
+    {
+        sae_payload_error("evidence atom dimension id overflow");
+    }
+    atom_count = payload->max_global_dim_id + 1u;
+    query_dims = sae_prepare_query_dims(
+        query,
+        atom_count,
+        &query_dim_count);
+    if (query_dim_count == 0u)
+    {
+        result.rows = palloc0(0);
+        pfree(query_dims);
+        return result;
+    }
+    candidate_capacity_size = (Size) query_dim_count *
+        (Size) payload->impact_head_size;
+    if (candidate_capacity_size > (Size) UINT32_MAX ||
+        candidate_capacity_size > MaxAllocSize / sizeof(*candidate_docs))
+    {
+        sae_payload_error("evidence candidate set is too large");
+    }
+    candidate_docs = palloc0(
+        candidate_capacity_size * sizeof(*candidate_docs));
+    query_weights = palloc0((Size) atom_count * sizeof(*query_weights));
+    for (uint32 i = 0; i < query_dim_count; i++)
+    {
+        uint32 dim = query_dims[i].global_dim_id;
 
-    candidate_seen = palloc0((Size) payload->doc_count * sizeof(bool));
-    candidate_docs = palloc0((Size) payload->doc_count * sizeof(uint32));
-    scores = palloc0((Size) payload->doc_count * sizeof(double));
-    scored_seen = palloc0((Size) payload->doc_count * sizeof(bool));
-    query_weights = palloc0(
-        ((Size) payload->dimension_count) * sizeof(float4));
+        query_weights[dim] = query_dims[i].query_weight;
+    }
 
     result.trace.query_terms = query->dim_count;
-    result.trace.selected_terms = query->dim_count;
-    for (uint32 i = 0; i < query->dim_count; i++)
+    result.trace.selected_terms = query_dim_count;
+    for (uint32 i = 0; i < query_dim_count; i++)
     {
-        uint32 dim = query->dims[i].global_dim_id;
-
-        if (dim >= payload->dimension_count)
-        {
-            continue;
-        }
-        query_weights[dim] += query->dims[i].query_weight;
-        sae_collect_candidates_for_dim(
+        sae_collect_payload_evidence_candidates_for_dim(
             payload,
-            dim,
-            payload->impact_head_size,
-            candidate_seen,
+            query_dims[i].global_dim_id,
             candidate_docs,
-            &candidate_count,
+            (uint32) candidate_capacity_size,
+            &raw_candidate_count,
             &result.trace);
     }
+    qsort(
+        candidate_docs,
+        raw_candidate_count,
+        sizeof(*candidate_docs),
+        sae_compare_uint32);
+    for (uint32 i = 0; i < raw_candidate_count; i++)
+    {
+        if (candidate_count == 0u ||
+            candidate_docs[candidate_count - 1u] != candidate_docs[i])
+        {
+            candidate_docs[candidate_count] = candidate_docs[i];
+            candidate_count++;
+        }
+    }
     result.trace.candidate_docs = candidate_count;
+    rows = palloc0((Size) candidate_count * sizeof(*rows));
 
     for (uint32 i = 0; i < candidate_count; i++)
     {
@@ -3725,114 +3753,22 @@ sae_run_evidence_atom_query_palloc(
             &result.trace);
         if (score > 0.0)
         {
-            scores[doc_ord] = score;
-            scored_seen[doc_ord] = true;
+            rows[scored_count].doc_ord = doc_ord;
+            rows[scored_count].score = score;
             scored_count++;
         }
     }
     result.trace.scored_docs = scored_count;
-    result.rows = sae_collect_ranked_rows(
-        payload,
-        scores,
-        scored_seen,
-        scored_count);
+    sae_sort_payload = payload;
+    qsort(rows, scored_count, sizeof(*rows), sae_compare_score_row);
+    result.rows = rows;
     result.row_count = scored_count < payload->top_k
         ? scored_count
         : payload->top_k;
 
-    pfree(query_weights);
-    pfree(scored_seen);
-    pfree(scores);
     pfree(candidate_docs);
-    pfree(candidate_seen);
-    return result;
-}
-
-static SaeCandidateResult
-sae_run_evidence_atom_query(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeTidMap *visible_map)
-{
-    SaeEvidenceQueryWorkspace *workspace = NULL;
-    SaeCandidateResult result;
-    uint32 candidate_count = 0;
-    uint32 scored_count = 0;
-
-    memset(&result, 0, sizeof(result));
-    if (payload->doc_count < SAE_EVIDENCE_WORKSPACE_MIN_DOCS)
-    {
-        return sae_run_evidence_atom_query_palloc(payload, query, visible_map);
-    }
-    if (payload->top_k == 0u ||
-        payload->impact_head_size == 0u ||
-        payload->doc_count == 0u ||
-        payload->dimension_count == 0u)
-    {
-        result.rows = palloc0(0);
-        return result;
-    }
-    if (payload->doc_vector_starts == NULL || payload->impact_head_starts == NULL)
-    {
-        sae_payload_error("evidence query requires doc vectors and impact heads");
-    }
-    workspace = sae_get_evidence_workspace(payload);
-
-    result.trace.query_terms = query->dim_count;
-    result.trace.selected_terms = query->dim_count;
-    for (uint32 i = 0; i < query->dim_count; i++)
-    {
-        uint32 dim = query->dims[i].global_dim_id;
-
-        if (dim >= payload->dimension_count)
-        {
-            continue;
-        }
-        sae_evidence_add_query_weight(
-            workspace,
-            dim,
-            query->dims[i].query_weight);
-        sae_collect_evidence_candidates_for_dim(
-            payload,
-            dim,
-            workspace,
-            &candidate_count,
-            &result.trace);
-    }
-    result.trace.candidate_docs = candidate_count;
-
-    for (uint32 i = 0; i < candidate_count; i++)
-    {
-        uint32 doc_ord = workspace->candidate_docs[i];
-        double score;
-
-        if (!sae_doc_visible(visible_map, doc_ord))
-        {
-            continue;
-        }
-        score = sae_score_doc_vector_scan(
-            payload,
-            workspace->query_weights,
-            doc_ord,
-            &result.trace);
-        if (score > 0.0)
-        {
-            workspace->scores[doc_ord] = score;
-            workspace->scored_docs[scored_count] = doc_ord;
-            scored_count++;
-        }
-    }
-    result.trace.scored_docs = scored_count;
-    result.rows = sae_collect_ranked_rows_from_docs(
-        payload,
-        workspace->scores,
-        workspace->scored_docs,
-        scored_count);
-    result.row_count = scored_count < payload->top_k
-        ? scored_count
-        : payload->top_k;
-
-    sae_evidence_workspace_reset_query_weights(workspace);
+    pfree(query_weights);
+    pfree(query_dims);
     return result;
 }
 
@@ -4290,6 +4226,10 @@ sae_query_from_arrays(ArrayType *dims_array, ArrayType *weights_array)
         if (DatumGetInt32(dim_datums[i]) < 0)
         {
             ereport(ERROR, (errmsg("query dimensions must be non-negative")));
+        }
+        if (!isfinite((double) DatumGetFloat4(weight_datums[i])))
+        {
+            ereport(ERROR, (errmsg("query weights must be finite")));
         }
         query.dims[i].global_dim_id = (uint32) DatumGetInt32(dim_datums[i]);
         query.dims[i].query_weight = DatumGetFloat4(weight_datums[i]);
@@ -12192,6 +12132,123 @@ ii42_evidence_atom_query(PG_FUNCTION_ARGS)
     }
     pfree(result.rows);
 
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_query_relation_delta);
+Datum
+ii42_evidence_atom_query_relation_delta(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    char *expected_signature;
+    int64 expected_record_count;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    SaeQueryRow query;
+    SaeCandidateResult result;
+    SaeTidMap tid_map;
+    SaeEvidenceResidentPayload resident_payload;
+    Ii42ModelDeltaReader *reader = NULL;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
+        PG_ARGISNULL(3) || PG_ARGISNULL(4) || PG_ARGISNULL(5))
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "index, signature, record count, query atoms, query weights, "
+                "and k "
+                "are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    expected_record_count = PG_GETARG_INT64(2);
+    if (expected_record_count <= 0 || expected_record_count > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("expected record count is out of range")));
+    }
+    top_k = PG_GETARG_INT32(5);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    index_oid = PG_GETARG_OID(0);
+    expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    dims_array = PG_GETARG_ARRAYTYPE_P(3);
+    weights_array = PG_GETARG_ARRAYTYPE_P(4);
+    query = sae_query_from_arrays(dims_array, weights_array);
+    memset(&tid_map, 0, sizeof(tid_map));
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    reader = ii42_model_delta_reader_open(
+        index_oid,
+        expected_signature,
+        (uint32) expected_record_count);
+    PG_TRY();
+    {
+        memory_bytes = (uint64) ii42_model_delta_reader_length(reader);
+        if (!sae_evidence_resident_reader_view_init(
+                (Size) memory_bytes,
+                ii42_model_delta_reader_copy,
+                reader,
+                &resident_payload))
+        {
+            ereport(ERROR, (errmsg("unsupported ii42 relation model delta")));
+        }
+        result = sae_run_evidence_atom_query_resident(
+            &resident_payload,
+            &query,
+            &tid_map,
+            (uint32) top_k);
+        for (uint32 rank = 0; rank < result.row_count; rank++)
+        {
+            sae_emit_candidate_row(
+                tupstore,
+                tupdesc,
+                NULL,
+                NULL,
+                &result,
+                &tid_map,
+                rank,
+                memory_bytes,
+                false);
+        }
+        pfree(result.rows);
+    }
+    PG_FINALLY();
+    {
+        ii42_model_delta_reader_close(reader);
+    }
+    PG_END_TRY();
+
+    pfree(expected_signature);
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
 }

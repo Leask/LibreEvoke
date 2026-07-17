@@ -10,6 +10,7 @@ Current scope:
 - generation publish/delete;
 - deployment readiness checks;
 - mutable overlay/debt/identity relation setup;
+- contract validation and atomic model-index teardown;
 - cache inspection;
 - model upgrade and rollback by generation publish.
 
@@ -28,6 +29,12 @@ pages owned by the ii42 index relation and maintained under its existing
 maintenance lock. The SQL overlay remains the authoritative logical-identity
 and tombstone map. A generation-table copy is retained temporarily as a safe
 rebuild and migration fallback.
+
+The product has one public query entrypoint, `ii42_model_search(...)`, and one
+sparse scoring algorithm. Relation pages are the normal mutable-delta source;
+the generation copy is an exceptional rebuild fallback, not a second product
+route. Do not add a parallel model query API, scorer implementation, or
+mutation ledger for an application integration.
 
 This is a lifecycle convergence step, not a claim that every model byte has
 already moved into the index relation. The immutable base semantic generation
@@ -90,6 +97,11 @@ WITH (
 );
 ```
 
+Create the three sidecar relations through the extension helpers rather than
+hand-writing lookalike tables. The source `id` must be `NOT NULL` and covered
+by a non-deferrable, one-key unique index. These requirements keep stable-ID
+resolution deterministic inside every transaction.
+
 ## Validate Before Publish
 
 For a precomputed document atom table:
@@ -145,14 +157,26 @@ SELECT ii42_model_generation_upsert_file(
 
 ```sql
 SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
+
+SELECT ii42_model_mutable_contract_status(
+    'docs_body_ii42_idx'::regclass
+);
 ```
 
 Use:
 
 - `atom_query_ready` for direct atom-query or external validation traffic;
 - `text_query_ready` for product string-query traffic;
+- `mutable_product_ready` and `mutable_product_blocker` to reject partially
+  configured overlay/debt/identity lifecycles;
 - nested `index_status`, `runtime_status`, and `scoring_status` to identify the
   failed layer.
+
+The nested `mutable_contract` is the same authority called by
+`ii42_model_search(...)`; readiness and runtime cannot disagree. Any
+mutable-only reloption requests the full overlay/debt/identity/stable-ID
+contract. An orphan maintenance knob or one configured sidecar therefore fails
+closed rather than silently selecting immutable search.
 
 ## Check Mutable Maintenance Status
 
@@ -207,6 +231,12 @@ For a healthy current delta, `relation_model_delta_current` is true and
 `foreground_semantic_delta_query_source` is `relation_model_delta`. The status
 also carries the overlay-derived signature used to prevent a payload from being
 combined with the wrong logical document map.
+
+Immediately after blocking `REINDEX`, a current generation fallback is still
+queryable and the source is `generation_table_semantic_delta` until maintenance
+republishes the relation payload. `shared_resident_current` is a performance
+observation, not a correctness gate: a current signed generation may perform a
+bounded cold attach during this exceptional window.
 
 Record one document that needs semantic encoding:
 
@@ -335,9 +365,13 @@ FROM ii42_model_search(
 );
 ```
 
-When the index declares `semantic_overlay_table`, `ii42_model_search(...)`
-automatically uses the configured base plus relation-owned model-delta and
-tombstone path, and returns the stable product result shape. Use the lower-level
+When the index declares any mutable-only reloption,
+`ii42_model_search(...)` requires the complete contract and uses the configured
+base plus relation-owned model-delta and tombstone path. Current identity rows
+validate logical IDs, and `document_id_column` resolves their current
+source-table heap TIDs. Callers can therefore join the returned `ctid` after
+UPDATE, HOT update, or reinsert churn. A missing or malformed sidecar, unstable
+ID constraint, current identity, or source row fails closed. Use the lower-level
 mutable helper only when debugging details such as `doc_key`, `source_kind`, or
 delta scores:
 
@@ -388,12 +422,34 @@ blocking PostgreSQL `REINDEX` constructs a fresh relation, so the query path
 temporarily uses the validated generation-table fallback. The normal ii42
 maintenance or preload path observes `needs_publish = true` and republishes the
 same signed payload into the new relation. Query results remain stable across
-that boundary.
+that boundary. The first query after `REINDEX` may perform one bounded cold
+generation attach; correctness does not depend on an operator prewarming the
+fallback.
 
 Raw relation model-delta status and payload loads require `SELECT` on the
 indexed table. Payload publication and clearing require index ownership.
 Ordinary product callers should use `ii42_model_search(...)`; the raw payload
 functions are support and diagnostic APIs.
+
+A read-only mutable product role needs schema usage and read access to every
+configured read authority. For the example above:
+
+```sql
+GRANT USAGE ON SCHEMA public TO ii42_app;
+GRANT SELECT ON
+    public.docs,
+    public.ii42_models,
+    public.ii42_generations,
+    public.docs_body_ii42_overlay,
+    public.docs_body_ii42_debt,
+    public.docs_body_ii42_identity
+TO ii42_app;
+```
+
+Keep these relations in a schema that untrusted roles cannot modify. Query
+roles need no publication, clear, maintenance, or arbitrary model-path
+privilege. Index ownership and operational mutation should remain with the
+service owner.
 
 Model and generation publication hot-load without restarting PostgreSQL. An
 extension dylib upgrade is different: when ii42 is configured in
@@ -426,6 +482,31 @@ the equivalent source-snapshot boundary: hold `SHARE ROW EXCLUSIVE` on the
 indexed source relation while switching `generation_id` and calling the
 finalizer. The runtime text-table builder applies this lock automatically.
 
+## Drop A Model-Backed Index
+
+Use the lifecycle-aware teardown entrypoint:
+
+```sql
+SELECT ii42_model_drop_index('docs_body_ii42_idx'::regclass);
+```
+
+The function atomically drops the index, removes rows owned by its old OID from
+the configured overlay, debt, and identity relations, and deletes its derived
+semantic-delta generation. It deliberately preserves the immutable base
+generation because a generation table can be shared and retained for rollback.
+The helper tolerates an already-missing sidecar during recovery; any cleanup
+permission or execution failure rolls the index drop back.
+
+This is blocking schema DDL. Serialize it with `ALTER INDEX`, rename, `REINDEX`,
+or another drop targeting the same index; do not run competing schema changes
+against the lifecycle helper.
+
+Do not use plain `DROP INDEX` as the normal model-index teardown. PostgreSQL
+will remove the relation and its model-delta pages, but sidecar rows are keyed
+by the old OID and cannot be inferred from reloption text after the relation is
+gone. Sidecar tables themselves are shared lifecycle containers and remain in
+place until the deployment explicitly retires them.
+
 ## Cache And Preload
 
 Inspect model-backed generation cache state through deployment status or:
@@ -437,10 +518,11 @@ SELECT * FROM ii42_sae_generation_cache_state();
 
 Immutable model-backed generations and compatibility fallback copies use the
 same generation-cache tiers as ordinary II-42 payloads. Mutable model-delta
-scoring does not require shared-resident admission when the relation payload is
-current. In a shared-preload deployment, the compatibility copy may still be
-published to or attached from the shared holder; otherwise the backend uses the
-ordinary DSM/backend-local fallback. Runtime model/session ownership is
+scoring validates relation metadata and reads only needed pages; it neither
+materializes the whole relation payload nor requires shared-resident admission.
+In a shared-preload deployment, the compatibility copy may still be published
+to or attached from the shared holder. A valid cold copy can also be attached
+once after relation loss, such as `REINDEX`. Runtime model/session ownership is
 separate and belongs only to the shared runtime worker.
 
 ## Upgrade And Rollback

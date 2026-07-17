@@ -207,14 +207,19 @@ def smoke_sql(model_path: Path) -> str:
         'model_smoke',
         'semantic_debt'
     );
+    SELECT ii42_model_mutable_identity_create_table(
+        'model_smoke',
+        'document_identity'
+    );
 
     CREATE TABLE docs (
-        id serial PRIMARY KEY,
+        id text PRIMARY KEY,
         body text
     );
-    INSERT INTO docs (body) VALUES
-        ('alpha beta'),
-        ('semantic sparse atoms');
+    INSERT INTO docs (id, body) VALUES
+        ('doc-a', 'alpha beta'),
+        ('doc-b', 'semantic sparse atoms'),
+        ('doc-c', 'optimization graph');
 
     CREATE INDEX docs_model_idx
     ON docs
@@ -228,6 +233,8 @@ def smoke_sql(model_path: Path) -> str:
         scoring_profile = 'bm25sae_v1',
         semantic_overlay_table = 'model_smoke.mutable_overlay',
         semantic_debt_table = 'model_smoke.semantic_debt',
+        document_identity_table = 'model_smoke.document_identity',
+        document_id_column = 'id',
         semantic_maintenance_max_rows = 2,
         auto_rebuild_semantic_pending_docs = 2,
         auto_rebuild_semantic_delta_bytes = 128,
@@ -237,7 +244,16 @@ def smoke_sql(model_path: Path) -> str:
     SELECT ii42_model_generation_upsert(
         'docs_model_idx'::regclass,
         {generation_expr},
-        '{{"purpose": "model-final-product-smoke"}}'::jsonb
+        '{{
+            "purpose": "model-final-product-smoke",
+            "base_doc_ids_authoritative": true
+        }}'::jsonb
+    );
+
+    SELECT ii42_model_mutable_identity_sync(
+        'docs_model_idx'::regclass,
+        'docs'::regclass,
+        'id'
     );
 
     DO $$
@@ -258,7 +274,10 @@ def smoke_sql(model_path: Path) -> str:
             OR opts->>'scoring_profile' <> 'bm25sae_v1'
             OR opts->>'consistency' <> 'eventual'
             OR opts->>'semantic_overlay_table' <> 'model_smoke.mutable_overlay'
-            OR opts->>'semantic_debt_table' <> 'model_smoke.semantic_debt' THEN
+            OR opts->>'semantic_debt_table' <> 'model_smoke.semantic_debt'
+            OR opts->>'document_identity_table'
+                <> 'model_smoke.document_identity'
+            OR opts->>'document_id_column' <> 'id' THEN
             RAISE EXCEPTION 'II-42 model options mismatch: %', opts;
         END IF;
 

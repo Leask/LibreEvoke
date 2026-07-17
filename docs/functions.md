@@ -92,24 +92,25 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 | `ii42_hybrid_bm25_candidates` | `(source_name text, index_name regclass, query_text text, weight real = 1.0, candidate_k int4 = 100, normalizer text = 'identity', lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF ii42_result_hybrid_candidate` | Generate hybrid candidates from BM25 retrieval. | Hybrid fusion. |
 | `ii42_hybrid_fuse_candidates` | `(candidates ii42_result_hybrid_candidate[], k int4 = 10, fusion text = 'rrf', rrf_k real = 60.0, epsilon real = 0.000001)` | `SETOF ii42_result_hybrid_hit` | Fuse BM25/vector/rank candidates. | Hybrid fusion. |
 
-## Model-Backed BM25+SAE
+## Model-Backed Unified Postings
 
 These functions support the model-backed product path:
 
 ```text
-string query -> shared runtime service -> sparse atoms -> BM25+SAE postings
+string query -> shared runtime service -> semantic/lexical atoms
+             -> one unified posting scorer and index
 ```
 
-Dense retrieval is not part of this SQL query path. Runtime-enabled text query
-requires `shared_preload_libraries = 'ii42'`; otherwise precomputed atom
-generations and direct atom queries can still be used for support and
-diagnostics.
+Dense ANN and the generic BM25/vector fusion API are not part of this product
+query path. Runtime-enabled text query requires
+`shared_preload_libraries = 'ii42'`; otherwise precomputed atom generations and
+direct atom queries can still be used for support and diagnostics.
 
 ### Product Query
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
-| `ii42_model_search` | `(index_name regclass, query_text text, k int4 = 20, doc_tids tid[] = NULL)` | `SETOF record` | Product-facing string-first BM25+SAE query. Uses mutable base+delta+tombstone path when configured. | public |
+| `ii42_model_search` | `(index_name regclass, query_text text, k int4 = 20, doc_tids tid[] = NULL)` | `SETOF record` | The single product-facing string-first unified-posting query. Uses the immutable route or the complete mutable base+delta+tombstone lifecycle. | public |
 | `ii42_model_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Lower-level text query wrapper used by product search, tests, and diagnostics. | support |
 | `ii42_model_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Direct atom-query helper for debug, parity, and offline atom checks. | support |
 | `ii42_model_mutable_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Text query over base generation plus semantic delta, overlay, and tombstones without caller-backend semantic rebuilds. | ops |
@@ -167,7 +168,7 @@ diagnostics.
 | `ii42_model_generation_delete` | `(index_name regclass)` | `boolean` | Delete the generation attached to an index and clear related materialization. | ops |
 | `ii42_model_generation_options` | `(index_name regclass)` | `jsonb` | Read generation-related index reloptions. | ops |
 | `ii42_model_index_status` | `(index_name regclass)` | `jsonb` | Inspect model-backed index/generation compatibility state. | ops |
-| `ii42_model_deployment_status` | `(index_name regclass)` | `jsonb` | Top-level deployment readiness for atom and text query. | ops |
+| `ii42_model_deployment_status` | `(index_name regclass)` | `jsonb` | Top-level deployment readiness for the public atom/text query route, including the central mutable contract. | ops |
 | `ii42_model_scoring_config` | `(index_name regclass)` | `jsonb` | Read the scoring profile configuration for a model-backed index. | ops |
 | `ii42_model_scoring_status` | `(index_name regclass)` | `jsonb` | Inspect scoring profile readiness for an index. | ops |
 | `ii42_model_generation_build_job_create_table` | `(schema_name text, table_name text)` | `void` | Create an operator-visible generation build job table. | ops |
@@ -243,8 +244,10 @@ the product query path; production-facing model-backed search should use the
 | `ii42_model_mutable_compaction_plan` | `(index_name regclass)` | `jsonb` | Inspect whether overlay/debt/tombstones should be compacted or rebuilt. | ops |
 | `ii42_model_mutable_compaction_finalize` | `(index_name regclass, retired_generation_id text = NULL, metadata jsonb = '{}')` | `jsonb` | Clear retired-generation overlay/debt rows after rebuild. | ops |
 | `ii42_model_mutable_realtime_readiness` | `(index_name regclass)` | `jsonb` | Preflight realtime semantic freshness. Eventual mode is the recommended large-index path. | ops |
+| `ii42_model_mutable_contract_status` | `(index_name regclass)` | `jsonb` | Validate the single catalog-level mutable lifecycle contract used by deployment status and product search. | ops |
 | `ii42_model_mutable_maintenance_contract` | `()` | `jsonb` | Report the unified BM25+model-posting lifecycle contract. | ops |
 | `ii42_model_mutable_maintenance_status` | `(index_name regclass)` | `jsonb` | Report lifecycle, debt, runtime, and maintenance readiness for one index. | ops |
+| `ii42_model_drop_index` | `(index_name regclass)` | `jsonb` | Perform the blocking lifecycle-aware index drop and atomically clean rows owned by the old index OID while retaining the shared base generation. | ops |
 
 ## Index Maintenance / Operational Diagnostics
 

@@ -50,6 +50,15 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help='Optional repeated product queries used to audit runtime-worker RSS.',
     )
+    parser.add_argument(
+        '--mixed-soak-cycles',
+        type=int,
+        default=0,
+        help=(
+            'Optional repeated INSERT/UPDATE/DELETE/VACUUM/reinsert cycles; '
+            'periodic REINDEX validates fallback and republish convergence.'
+        ),
+    )
     parser.add_argument('--output', type=Path)
     parser.add_argument(
         '--allow-known-failures',
@@ -133,7 +142,8 @@ def setup_sql(model_path: Path, manifest: dict[str, Any]) -> str:
 
     CREATE TABLE p2_mutable.docs (
         id text PRIMARY KEY,
-        body text NOT NULL
+        body text NOT NULL,
+        metadata text NOT NULL DEFAULT ''
     );
     INSERT INTO p2_mutable.docs (id, body) VALUES
         (
@@ -284,6 +294,63 @@ def query_hits(
         ]
 
 
+def product_query_hits(
+    conn: psycopg.Connection[Any],
+    query: str = QUERY,
+) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            '''
+            SELECT result.rank, source.id, result.score
+            FROM ii42_model_search(
+                'p2_mutable.docs_idx'::regclass,
+                %s,
+                10,
+                NULL
+            ) AS result
+            JOIN p2_mutable.docs AS source
+                ON source.ctid = result.ctid
+            ORDER BY result.rank
+            ''',
+            (query,),
+        )
+        return [
+            {
+                'rank': int(row[0]),
+                'doc_key': str(row[1]),
+                'score': round(float(row[2]), 8),
+            }
+            for row in cur.fetchall()
+        ]
+
+
+def mutable_reader_product_hits(
+    conn: psycopg.Connection[Any],
+    query: str = QUERY,
+) -> list[dict[str, Any]]:
+    conn.execute('CREATE ROLE p2_mutable_reader')
+    conn.execute(
+        'GRANT USAGE ON SCHEMA p2_mutable TO p2_mutable_reader'
+    )
+    conn.execute(
+        '''
+        GRANT SELECT ON
+            p2_mutable.docs,
+            p2_mutable.models,
+            p2_mutable.generations,
+            p2_mutable.overlay,
+            p2_mutable.debt,
+            p2_mutable.identity
+        TO p2_mutable_reader
+        '''
+    )
+    conn.execute('SET ROLE p2_mutable_reader')
+    try:
+        return product_query_hits(conn, query)
+    finally:
+        conn.execute('RESET ROLE')
+
+
 def query_digest(hits: list[dict[str, Any]]) -> list[tuple[str, float]]:
     return [
         (str(hit['doc_key']), round(float(hit['score']), 6))
@@ -380,6 +447,154 @@ def model_delta_matches_fallback(
             (signature,),
         )
     )
+
+
+def direct_model_delta_parity(
+    conn: psycopg.Connection[Any],
+    status: dict[str, Any],
+) -> dict[str, Any]:
+    signature = status.get('model_delta_signature')
+    relation_status = status.get('relation_model_delta_status')
+    if not isinstance(signature, str) or not isinstance(relation_status, dict):
+        return {'passed': False, 'reason': 'missing_relation_status'}
+    record_count = relation_status.get('record_count')
+    if not isinstance(record_count, int) or record_count <= 0:
+        return {'passed': False, 'reason': 'invalid_record_count'}
+    return fetch_json(
+        conn,
+        '''
+            WITH encoded AS MATERIALIZED (
+                SELECT ii42_model_encode_text_c(
+                    'p2_mutable.docs_idx'::regclass,
+                    %s
+                ) AS value
+            ),
+            query_arrays AS MATERIALIZED (
+                SELECT
+                    ARRAY(
+                        SELECT value::int4
+                        FROM jsonb_array_elements_text(
+                            encoded.value->'atoms'
+                        ) WITH ORDINALITY AS atom(value, ordinality)
+                        ORDER BY ordinality
+                    ) AS atoms,
+                    ARRAY(
+                        SELECT value::real
+                        FROM jsonb_array_elements_text(
+                            encoded.value->'weights'
+                        ) WITH ORDINALITY AS weight(value, ordinality)
+                        ORDER BY ordinality
+                    ) AS weights
+                FROM encoded
+            ),
+            direct_rows AS (
+                SELECT
+                    rank,
+                    doc_ord,
+                    score
+                FROM query_arrays,
+                LATERAL ii42_evidence_atom_query_relation_delta(
+                    'p2_mutable.docs_idx'::regclass,
+                    %s,
+                    %s,
+                    atoms,
+                    weights,
+                    100
+                )
+            ),
+            bytea_rows AS (
+                SELECT
+                    rank,
+                    doc_ord,
+                    score
+                FROM query_arrays,
+                LATERAL ii42_evidence_atom_query(
+                    ii42_index_model_delta_load(
+                        'p2_mutable.docs_idx'::regclass,
+                        %s
+                    ),
+                    atoms,
+                    weights,
+                    100,
+                    NULL
+                )
+            ),
+            identity_delta AS (
+                (SELECT rank, doc_ord FROM direct_rows
+                 EXCEPT ALL
+                 SELECT rank, doc_ord FROM bytea_rows)
+                UNION ALL
+                (SELECT rank, doc_ord FROM bytea_rows
+                 EXCEPT ALL
+                 SELECT rank, doc_ord FROM direct_rows)
+            ),
+            score_delta AS (
+                SELECT max(abs(d.score - b.score)) AS max_abs_score_delta
+                FROM direct_rows AS d
+                JOIN bytea_rows AS b USING (rank, doc_ord)
+            )
+            SELECT jsonb_build_object(
+                'passed',
+                    NOT EXISTS (SELECT 1 FROM identity_delta)
+                    AND COALESCE(
+                        (SELECT max_abs_score_delta FROM score_delta),
+                        0.0
+                    ) <= 1e-7,
+                'identity_equal',
+                    NOT EXISTS (SELECT 1 FROM identity_delta),
+                'max_abs_score_delta',
+                    COALESCE(
+                        (SELECT max_abs_score_delta FROM score_delta),
+                        0.0
+                    ),
+                'direct_rows',
+                    COALESCE(
+                        (SELECT jsonb_agg(to_jsonb(d) ORDER BY rank)
+                         FROM direct_rows AS d),
+                        '[]'::jsonb
+                    ),
+                'bytea_rows',
+                    COALESCE(
+                        (SELECT jsonb_agg(to_jsonb(b) ORDER BY rank)
+                         FROM bytea_rows AS b),
+                        '[]'::jsonb
+                    )
+            )
+        ''',
+        (QUERY, signature, record_count, signature),
+    )
+
+
+def direct_model_delta_rejects_stale_shape(
+    conn: psycopg.Connection[Any],
+    status: dict[str, Any],
+) -> bool:
+    signature = status.get('model_delta_signature')
+    relation_status = status.get('relation_model_delta_status')
+    if not isinstance(signature, str) or not isinstance(relation_status, dict):
+        return False
+    record_count = relation_status.get('record_count')
+    if not isinstance(record_count, int) or record_count <= 0:
+        return False
+    try:
+        fetch_scalar(
+            conn,
+            '''
+            SELECT count(*)
+            FROM ii42_evidence_atom_query_relation_delta(
+                'p2_mutable.docs_idx'::regclass,
+                %s,
+                %s,
+                ARRAY[0]::int4[],
+                ARRAY[1.0]::real[],
+                10
+            )
+            ''',
+            (signature, record_count + 1),
+        )
+    except psycopg.Error as exc:
+        return 'record count changed' in str(exc)
+    return False
 
 
 def rotate_generation(
@@ -515,6 +730,288 @@ def concurrent_read_write_probe(
         'reader_queries': 24,
         'reader_successes': successes,
         'errors': errors,
+    }
+
+
+def mixed_crud_soak(
+    conn: psycopg.Connection[Any],
+    cycles: int,
+) -> dict[str, Any]:
+    doc_key = 'mixed-soak-row'
+    errors: list[str] = []
+    phase_latencies_ms: list[float] = []
+    reindex_count = 0
+    reindex_fallback_sources: list[str] = []
+    max_overlay_rows = 0
+    max_relation_bytes = 0
+    failure_context: dict[str, Any] | None = None
+    phase_name = 'setup'
+    phase_query = ''
+    service_status = fetch_json(conn, 'SELECT ii42_runtime_service_status()')
+    worker_pid = int(service_status['worker_pid'])
+    rss_before_kb = process_rss_kb(worker_pid)
+    reindex_every = max(1, cycles // 4)
+
+    def run_phase(action: Callable[[], None]) -> None:
+        started = time.perf_counter()
+        action()
+        phase_latencies_ms.append(
+            (time.perf_counter() - started) * 1000.0
+        )
+
+    def require_visible(query: str) -> None:
+        keys = {str(hit['doc_key']) for hit in product_query_hits(conn, query)}
+        if doc_key not in keys:
+            raise AssertionError(f'{doc_key} is not visible for {query!r}')
+
+    def require_hidden(query: str) -> None:
+        keys = {str(hit['doc_key']) for hit in product_query_hits(conn, query)}
+        if doc_key in keys:
+            raise AssertionError(f'{doc_key} is still visible for {query!r}')
+
+    for cycle in range(1, cycles + 1):
+        insert_text = f'mixed insert cobalt quasar cycle {cycle}'
+        update_text = f'mixed update amber nebula cycle {cycle}'
+        restore_text = f'mixed restore jade pulsar cycle {cycle}'
+        try:
+            phase_name = 'insert'
+            phase_query = insert_text
+
+            def insert_phase() -> None:
+                conn.execute(
+                    'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
+                    (doc_key, insert_text),
+                )
+                maintain(conn)
+                require_visible(insert_text)
+
+            run_phase(insert_phase)
+
+            phase_name = 'update'
+            phase_query = update_text
+
+            def update_phase() -> None:
+                conn.execute(
+                    'UPDATE p2_mutable.docs SET body = %s WHERE id = %s',
+                    (update_text, doc_key),
+                )
+                maintain(conn)
+                require_visible(update_text)
+
+            run_phase(update_phase)
+
+            phase_name = 'delete'
+            phase_query = update_text
+
+            def delete_phase() -> None:
+                conn.execute(
+                    'DELETE FROM p2_mutable.docs WHERE id = %s',
+                    (doc_key,),
+                )
+                conn.execute('VACUUM p2_mutable.docs')
+                maintain(conn)
+                require_hidden(update_text)
+
+            run_phase(delete_phase)
+
+            phase_name = 'restore'
+            phase_query = restore_text
+
+            def restore_phase() -> None:
+                conn.execute(
+                    'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
+                    (doc_key, restore_text),
+                )
+                maintain(conn)
+                require_visible(restore_text)
+
+            run_phase(restore_phase)
+
+            if cycle % reindex_every == 0:
+                phase_name = 'reindex'
+                phase_query = restore_text
+                conn.execute('REINDEX INDEX p2_mutable.docs_idx')
+                require_visible(restore_text)
+                fallback_status = semantic_delta_status(conn)
+                fallback_source = str(
+                    fallback_status.get(
+                        'foreground_semantic_delta_query_source'
+                    )
+                )
+                reindex_fallback_sources.append(fallback_source)
+                if fallback_status.get('relation_model_delta_current'):
+                    raise AssertionError(
+                        'relation model delta unexpectedly survived REINDEX'
+                    )
+                if not fallback_status.get(
+                    'generation_table_materialized_current'
+                ):
+                    raise AssertionError(
+                        'generation fallback is not current after REINDEX'
+                    )
+                if fallback_source != 'generation_table_semantic_delta':
+                    raise AssertionError(
+                        'REINDEX query did not use generation fallback: '
+                        f'{fallback_source}'
+                    )
+                if not fallback_status.get(
+                    'query_prefers_materialized_semantic_delta'
+                ):
+                    raise AssertionError(
+                        'status does not report the current generation '
+                        'fallback as materialized query state'
+                    )
+                if fallback_status.get(
+                    'foreground_query_offloads_until_shared_resident'
+                ):
+                    raise AssertionError(
+                        'status reports obsolete shared-resident offload'
+                    )
+                maintain(conn)
+                relation_status = semantic_delta_status(conn)
+                if not relation_status.get('relation_model_delta_current'):
+                    raise AssertionError(
+                        'relation model delta did not republish after REINDEX'
+                    )
+                reindex_count += 1
+
+            phase_name = 'cleanup'
+            phase_query = restore_text
+
+            def cleanup_phase() -> None:
+                conn.execute(
+                    'DELETE FROM p2_mutable.docs WHERE id = %s',
+                    (doc_key,),
+                )
+                conn.execute('VACUUM p2_mutable.docs')
+                maintain(conn)
+                require_hidden(restore_text)
+
+            run_phase(cleanup_phase)
+            status = semantic_delta_status(conn)
+            overlay = status.get('overlay_signature') or {}
+            relation = status.get('relation_model_delta_status') or {}
+            max_overlay_rows = max(
+                max_overlay_rows,
+                int(overlay.get('delta_rows', 0)) +
+                int(overlay.get('tombstone_rows', 0)),
+            )
+            max_relation_bytes = max(
+                max_relation_bytes,
+                int(relation.get('bytes', 0)),
+            )
+        except Exception as exc:  # pragma: no cover - integration reporting
+            errors.append(f'cycle {cycle}: {exc}')
+            try:
+                failure_context = {
+                    'cycle': cycle,
+                    'phase': phase_name,
+                    'query': phase_query,
+                    'source_rows': fetch_scalar(
+                        conn,
+                        '''
+                        SELECT COALESCE(jsonb_agg(to_jsonb(source)), '[]')
+                        FROM p2_mutable.docs AS source
+                        WHERE id = %s
+                        ''',
+                        (doc_key,),
+                    ),
+                    'product_hits': product_query_hits(conn, phase_query),
+                    'diagnostic_hits': query_hits(conn, phase_query),
+                    'overlay_rows': fetch_scalar(
+                        conn,
+                        '''
+                        SELECT COALESCE(
+                            jsonb_agg(
+                                jsonb_build_object(
+                                    'doc_key', doc_key,
+                                    'operation', operation,
+                                    'heap_tid', heap_tid::text
+                                )
+                            ),
+                            '[]'::jsonb
+                        )
+                        FROM p2_mutable.overlay
+                        WHERE doc_key = %s
+                        ''',
+                        (doc_key,),
+                    ),
+                    'debt_rows': fetch_scalar(
+                        conn,
+                        '''
+                        SELECT COALESCE(
+                            jsonb_agg(
+                                jsonb_build_object(
+                                    'operation', operation,
+                                    'state', state,
+                                    'attempt_count', attempt_count,
+                                    'heap_tid', heap_tid::text
+                                ) ORDER BY debt_id
+                            ),
+                            '[]'::jsonb
+                        )
+                        FROM p2_mutable.debt
+                        WHERE doc_key = %s
+                        ''',
+                        (doc_key,),
+                    ),
+                    'identity_rows': fetch_scalar(
+                        conn,
+                        '''
+                        SELECT COALESCE(
+                            jsonb_agg(
+                                jsonb_build_object(
+                                    'state', state,
+                                    'heap_tid', heap_tid::text
+                                ) ORDER BY identity_id
+                            ),
+                            '[]'::jsonb
+                        )
+                        FROM p2_mutable.identity
+                        WHERE doc_key = %s
+                        ''',
+                        (doc_key,),
+                    ),
+                    'semantic_delta_status': semantic_delta_status(conn),
+                }
+            except Exception as context_exc:
+                failure_context = {
+                    'cycle': cycle,
+                    'phase': phase_name,
+                    'query': phase_query,
+                    'context_error': str(context_exc),
+                }
+            break
+
+    rss_after_kb = process_rss_kb(worker_pid)
+    pending_debt = int(
+        fetch_scalar(
+            conn,
+            '''
+            SELECT count(*)
+            FROM p2_mutable.debt
+            WHERE state IN ('pending', 'processing')
+            ''',
+        )
+    )
+    return {
+        'cycles': cycles,
+        'completed_cycles': cycles if not errors else cycle - 1,
+        'reindex_count': reindex_count,
+        'reindex_fallback_sources': reindex_fallback_sources,
+        'errors': errors,
+        'failure_context': failure_context,
+        'pending_debt': pending_debt,
+        'max_overlay_rows': max_overlay_rows,
+        'max_relation_bytes': max_relation_bytes,
+        'worker_pid': worker_pid,
+        'worker_rss_growth_kb': rss_after_kb - rss_before_kb,
+        'mean_phase_ms': round(
+            sum(phase_latencies_ms) / len(phase_latencies_ms),
+            4,
+        ) if phase_latencies_ms else 0.0,
+        'max_phase_ms': round(max(phase_latencies_ms), 4)
+        if phase_latencies_ms else 0.0,
     }
 
 
@@ -787,9 +1284,399 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     ) == 0
                 )
                 base_hits = query_hits(conn)
+                product_base_hits = product_query_hits(conn)
                 evidence['base_hits'] = base_hits
+                evidence['product_base_hits'] = product_base_hits
                 gates['base_query_target_first'] = bool(
                     base_hits and base_hits[0]['doc_key'] == 'base-target'
+                )
+                gates['product_api_matches_mutable_diagnostic'] = (
+                    query_digest(product_base_hits) == query_digest(base_hits)
+                )
+                identity_tid_before_non_indexed_update = str(
+                    fetch_scalar(
+                        conn,
+                        '''
+                        SELECT heap_tid::text
+                        FROM p2_mutable.identity
+                        WHERE index_oid = 'p2_mutable.docs_idx'::regclass
+                          AND doc_key = 'base-target'
+                          AND state = 'current'
+                        ''',
+                    )
+                )
+                conn.execute(
+                    '''
+                    UPDATE p2_mutable.docs
+                    SET metadata = 'non-indexed-update'
+                    WHERE id = 'base-target'
+                    ''',
+                )
+                source_tid_after_non_indexed_update = str(
+                    fetch_scalar(
+                        conn,
+                        '''
+                        SELECT ctid::text
+                        FROM p2_mutable.docs
+                        WHERE id = 'base-target'
+                        ''',
+                    )
+                )
+                non_indexed_update_hits = product_query_hits(conn)
+                evidence['non_indexed_update'] = {
+                    'identity_tid': identity_tid_before_non_indexed_update,
+                    'source_tid': source_tid_after_non_indexed_update,
+                    'product_hits': non_indexed_update_hits,
+                }
+                gates['non_indexed_update_resolves_current_source_tid'] = (
+                    identity_tid_before_non_indexed_update
+                    != source_tid_after_non_indexed_update
+                    and query_digest(non_indexed_update_hits)
+                    == query_digest(product_base_hits)
+                )
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        DELETE FROM p2_mutable.identity
+                        WHERE index_oid = 'p2_mutable.docs_idx'::regclass
+                          AND doc_key = 'base-target'
+                          AND state = 'current'
+                        ''',
+                    )
+                    missing_identity_hits = product_query_hits(conn)
+                finally:
+                    conn.execute('ROLLBACK')
+                recovered_identity_hits = product_query_hits(conn)
+                evidence['missing_identity_hits'] = missing_identity_hits
+                gates['product_api_fails_closed_on_missing_identity'] = (
+                    'base-target' not in {
+                        str(hit['doc_key'])
+                        for hit in missing_identity_hits
+                    }
+                    and [
+                        int(hit['rank'])
+                        for hit in missing_identity_hits
+                    ] == list(range(1, len(missing_identity_hits) + 1))
+                    and query_digest(recovered_identity_hits)
+                    == query_digest(product_base_hits)
+                )
+                missing_identity_config_rejected = False
+                missing_identity_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        'ALTER INDEX p2_mutable.docs_idx '
+                        'RESET (document_identity_table)'
+                    )
+                    incomplete_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    missing_identity_deployment_rejected = (
+                        incomplete_deployment.get('text_query_ready') is False
+                        and incomplete_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'document_identity_table_unconfigured'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        missing_identity_config_rejected = (
+                            'document_identity_table_unconfigured'
+                            in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates[
+                    'mutable_product_api_requires_identity_ledger'
+                ] = (
+                    missing_identity_config_rejected
+                    and missing_identity_deployment_rejected
+                )
+                partial_lifecycle_query_rejected = True
+                partial_lifecycle_deployment_rejected = True
+                for option_name, expected_blocker in (
+                    (
+                        'semantic_overlay_table',
+                        'semantic_overlay_table_unconfigured',
+                    ),
+                    (
+                        'semantic_debt_table',
+                        'semantic_debt_table_unconfigured',
+                    ),
+                ):
+                    conn.execute('BEGIN')
+                    try:
+                        conn.execute(
+                            f'ALTER INDEX p2_mutable.docs_idx '
+                            f'RESET ({option_name})'
+                        )
+                        partial_deployment = fetch_json(
+                            conn,
+                            '''
+                            SELECT ii42_model_deployment_status(
+                                'p2_mutable.docs_idx'::regclass
+                            )
+                            ''',
+                        )
+                        partial_lifecycle_deployment_rejected = (
+                            partial_lifecycle_deployment_rejected
+                            and partial_deployment.get(
+                                'text_query_ready'
+                            ) is False
+                            and partial_deployment.get(
+                                'mutable_product_blocker'
+                            ) == expected_blocker
+                        )
+                        try:
+                            product_query_hits(conn)
+                        except psycopg.Error as exc:
+                            partial_lifecycle_query_rejected = (
+                                partial_lifecycle_query_rejected
+                                and expected_blocker in str(exc)
+                            )
+                        else:
+                            partial_lifecycle_query_rejected = False
+                    finally:
+                        conn.execute('ROLLBACK')
+                gates[
+                    'mutable_product_api_rejects_partial_lifecycle'
+                ] = (
+                    partial_lifecycle_query_rejected
+                    and partial_lifecycle_deployment_rejected
+                )
+                orphan_mutable_options_query_rejected = False
+                orphan_mutable_options_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        ALTER INDEX p2_mutable.docs_idx RESET (
+                            semantic_overlay_table,
+                            semantic_debt_table,
+                            document_identity_table,
+                            document_id_column
+                        )
+                        ''',
+                    )
+                    orphan_options_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    orphan_mutable_options_deployment_rejected = (
+                        orphan_options_deployment.get(
+                            'mutable_lifecycle_requested'
+                        ) is True
+                        and orphan_options_deployment.get(
+                            'text_query_ready'
+                        ) is False
+                        and orphan_options_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'semantic_overlay_table_unconfigured'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        orphan_mutable_options_query_rejected = (
+                            'semantic_overlay_table_unconfigured' in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates['mutable_product_api_rejects_orphan_mutable_options'] = (
+                    orphan_mutable_options_query_rejected
+                    and orphan_mutable_options_deployment_rejected
+                )
+
+                invalid_sidecar_query_rejected = False
+                invalid_sidecar_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        CREATE TABLE p2_mutable.invalid_overlay (
+                            index_oid oid NOT NULL
+                        )
+                        ''',
+                    )
+                    conn.execute(
+                        '''
+                        ALTER INDEX p2_mutable.docs_idx SET (
+                            semantic_overlay_table =
+                                'p2_mutable.invalid_overlay'
+                        )
+                        ''',
+                    )
+                    invalid_sidecar_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    invalid_sidecar_deployment_rejected = (
+                        invalid_sidecar_deployment.get(
+                            'text_query_ready'
+                        ) is False
+                        and invalid_sidecar_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'semantic_overlay_table_invalid'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        invalid_sidecar_query_rejected = (
+                            'semantic_overlay_table_invalid' in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates['mutable_product_api_validates_sidecar_contract'] = (
+                    invalid_sidecar_query_rejected
+                    and invalid_sidecar_deployment_rejected
+                )
+
+                non_unique_id_query_rejected = False
+                non_unique_id_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        ALTER TABLE p2_mutable.docs
+                        DROP CONSTRAINT docs_pkey
+                        ''',
+                    )
+                    non_unique_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    non_unique_id_deployment_rejected = (
+                        non_unique_deployment.get('text_query_ready') is False
+                        and non_unique_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'document_id_column_not_unique'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        non_unique_id_query_rejected = (
+                            'document_id_column_not_unique' in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates['mutable_product_api_requires_unique_document_id'] = (
+                    non_unique_id_query_rejected
+                    and non_unique_id_deployment_rejected
+                )
+                deferred_id_query_rejected = False
+                deferred_id_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        ALTER TABLE p2_mutable.docs
+                        DROP CONSTRAINT docs_pkey
+                        ''',
+                    )
+                    conn.execute(
+                        '''
+                        ALTER TABLE p2_mutable.docs
+                        ADD CONSTRAINT docs_id_deferred_test_key
+                        UNIQUE (id) DEFERRABLE INITIALLY DEFERRED
+                        ''',
+                    )
+                    deferred_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    deferred_id_deployment_rejected = (
+                        deferred_deployment.get('text_query_ready') is False
+                        and deferred_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'document_id_column_not_unique'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        deferred_id_query_rejected = (
+                            'document_id_column_not_unique' in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates[
+                    'mutable_product_api_requires_immediate_document_id'
+                ] = (
+                    deferred_id_query_rejected
+                    and deferred_id_deployment_rejected
+                )
+                nullable_id_query_rejected = False
+                nullable_id_deployment_rejected = False
+                conn.execute('BEGIN')
+                try:
+                    conn.execute(
+                        '''
+                        ALTER TABLE p2_mutable.docs
+                        DROP CONSTRAINT docs_pkey
+                        ''',
+                    )
+                    conn.execute(
+                        '''
+                        CREATE UNIQUE INDEX docs_id_nullable_test_idx
+                        ON p2_mutable.docs (id)
+                        ''',
+                    )
+                    conn.execute(
+                        '''
+                        ALTER TABLE p2_mutable.docs
+                        ALTER COLUMN id DROP NOT NULL
+                        ''',
+                    )
+                    nullable_deployment = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_deployment_status(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    nullable_id_deployment_rejected = (
+                        nullable_deployment.get('text_query_ready') is False
+                        and nullable_deployment.get(
+                            'mutable_product_blocker'
+                        ) == 'document_id_column_nullable'
+                    )
+                    try:
+                        product_query_hits(conn)
+                    except psycopg.Error as exc:
+                        nullable_id_query_rejected = (
+                            'document_id_column_nullable' in str(exc)
+                        )
+                finally:
+                    conn.execute('ROLLBACK')
+                gates['mutable_product_api_requires_non_null_document_id'] = (
+                    nullable_id_query_rejected
+                    and nullable_id_deployment_rejected
+                )
+                reader_hits = mutable_reader_product_hits(conn)
+                evidence['mutable_reader_product_hits'] = reader_hits
+                gates['least_privilege_mutable_reader_uses_product_api'] = (
+                    query_digest(reader_hits) == query_digest(base_hits)
                 )
                 if args.soak_queries > 0:
                     service_status = fetch_json(
@@ -798,7 +1685,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     worker_pid = int(service_status['worker_pid'])
                     for _ in range(10):
-                        query_hits(conn)
+                        product_query_hits(conn)
                     sample_every = max(1, args.soak_queries // 10)
                     query_latencies_ms: list[float] = []
                     rss_samples = [{
@@ -807,7 +1694,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     }]
                     for iteration in range(1, args.soak_queries + 1):
                         query_started = time.perf_counter()
-                        query_hits(conn)
+                        product_query_hits(conn)
                         query_latencies_ms.append(
                             (time.perf_counter() - query_started) * 1000.0
                         )
@@ -978,6 +1865,14 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     conn,
                     relation_status_before_online,
                 )
+                relation_direct_parity = direct_model_delta_parity(
+                    conn,
+                    relation_status_before_online,
+                )
+                relation_shape_fence = direct_model_delta_rejects_stale_shape(
+                    conn,
+                    relation_status_before_online,
+                )
                 online_maintain = str(
                     fetch_scalar(
                         conn,
@@ -994,6 +1889,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 evidence['relation_model_delta_fallback_parity'] = (
                     relation_fallback_parity
                 )
+                evidence['relation_model_delta_direct_page_parity'] = (
+                    relation_direct_parity
+                )
+                evidence['relation_model_delta_shape_fence'] = (
+                    relation_shape_fence
+                )
                 evidence['online_maintain'] = online_maintain
                 evidence['relation_model_delta_after_online'] = (
                     relation_status_after_online
@@ -1006,6 +1907,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'foreground_semantic_delta_query_source'
                     ) == 'relation_model_delta'
                     and relation_fallback_parity
+                )
+                gates['relation_model_delta_direct_page_scoring_matches'] = (
+                    relation_direct_parity.get('passed') is True
+                )
+                gates['relation_model_delta_rejects_stale_shape'] = (
+                    relation_shape_fence
                 )
                 gates['online_maintenance_preserves_model_delta'] = (
                     relation_status_after_online.get(
@@ -1523,6 +2430,25 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 == concurrency['reader_queries']
             )
 
+            if args.mixed_soak_cycles > 0:
+                with connect(socket_dir, args.port) as conn:
+                    mixed_soak = timed(
+                        metrics,
+                        'mixed_crud_soak_ms',
+                        lambda: mixed_crud_soak(
+                            conn,
+                            args.mixed_soak_cycles,
+                        ),
+                    )
+                evidence['mixed_crud_soak'] = mixed_soak
+                gates['mixed_crud_reindex_soak_stable'] = (
+                    not mixed_soak['errors']
+                    and mixed_soak['completed_cycles']
+                    == args.mixed_soak_cycles
+                    and mixed_soak['pending_debt'] == 0
+                    and mixed_soak['worker_rss_growth_kb'] <= 32768
+                )
+
             with connect(socket_dir, args.port) as conn:
                 rotate_generation(
                     conn,
@@ -1671,6 +2597,110 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     == int(identity_status['current'])
                     and int(identity_status['non_current']) == 0
                     and int(identity_status['missing_source_rows']) == 0
+                )
+
+                missing_sidecar_teardown = None
+                missing_sidecar_recovery = None
+                conn.execute('BEGIN')
+                try:
+                    conn.execute('DROP TABLE p2_mutable.overlay')
+                    missing_sidecar_teardown = fetch_json(
+                        conn,
+                        '''
+                        SELECT ii42_model_drop_index(
+                            'p2_mutable.docs_idx'::regclass
+                        )
+                        ''',
+                    )
+                    missing_sidecar_recovery = fetch_json(
+                        conn,
+                        '''
+                        SELECT jsonb_build_object(
+                            'index_exists',
+                                to_regclass('p2_mutable.docs_idx') IS NOT NULL,
+                            'debt_rows', (
+                                SELECT count(*) FROM p2_mutable.debt
+                            ),
+                            'identity_rows', (
+                                SELECT count(*) FROM p2_mutable.identity
+                            )
+                        )
+                        ''',
+                    )
+                finally:
+                    conn.execute('ROLLBACK')
+                evidence['missing_sidecar_teardown'] = (
+                    missing_sidecar_teardown
+                )
+                evidence['missing_sidecar_recovery'] = (
+                    missing_sidecar_recovery
+                )
+                gates['model_drop_index_recovers_from_missing_sidecar'] = (
+                    missing_sidecar_teardown is not None
+                    and missing_sidecar_teardown.get('index_dropped') is True
+                    and missing_sidecar_recovery is not None
+                    and missing_sidecar_recovery.get('index_exists') is False
+                    and int(missing_sidecar_recovery['debt_rows']) == 0
+                    and int(missing_sidecar_recovery['identity_rows']) == 0
+                    and fetch_scalar(
+                        conn,
+                        "SELECT to_regclass('p2_mutable.docs_idx') IS NOT NULL",
+                    ) is True
+                )
+
+                dropped_index_oid = int(
+                    fetch_scalar(
+                        conn,
+                        "SELECT 'p2_mutable.docs_idx'::regclass::oid",
+                    )
+                )
+                teardown = fetch_json(
+                    conn,
+                    '''
+                    SELECT ii42_model_drop_index(
+                        'p2_mutable.docs_idx'::regclass
+                    )
+                    ''',
+                )
+                orphan_rows = fetch_json(
+                    conn,
+                    '''
+                    SELECT jsonb_build_object(
+                        'overlay', (
+                            SELECT count(*) FROM p2_mutable.overlay
+                            WHERE index_oid = %s
+                        ),
+                        'debt', (
+                            SELECT count(*) FROM p2_mutable.debt
+                            WHERE index_oid = %s
+                        ),
+                        'identity', (
+                            SELECT count(*) FROM p2_mutable.identity
+                            WHERE index_oid = %s
+                        ),
+                        'index_exists',
+                            to_regclass('p2_mutable.docs_idx') IS NOT NULL,
+                        'base_generation_exists', EXISTS (
+                            SELECT 1 FROM p2_mutable.generations
+                            WHERE generation_id = 'p2_mutable_v4'
+                        )
+                    )
+                    ''',
+                    (
+                        dropped_index_oid,
+                        dropped_index_oid,
+                        dropped_index_oid,
+                    ),
+                )
+                evidence['model_drop_index'] = teardown
+                evidence['model_drop_index_orphans'] = orphan_rows
+                gates['model_drop_index_cleans_owned_lifecycle_rows'] = (
+                    teardown.get('index_dropped') is True
+                    and int(orphan_rows['overlay']) == 0
+                    and int(orphan_rows['debt']) == 0
+                    and int(orphan_rows['identity']) == 0
+                    and orphan_rows['index_exists'] is False
+                    and orphan_rows['base_generation_exists'] is True
                 )
         except Exception:
             if log_path.exists():

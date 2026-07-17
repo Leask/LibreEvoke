@@ -108,6 +108,10 @@ def setup_sql(model_path: Path, docs: int) -> str:
         'medium',
         'semantic_debt'
     );
+    SELECT ii42_model_mutable_identity_create_table(
+        'medium',
+        'document_identity'
+    );
     SELECT ii42_model_register(
         'medium.models'::regclass,
         'ii42_model_medium_onnx',
@@ -152,8 +156,16 @@ def setup_sql(model_path: Path, docs: int) -> str:
         consistency = eventual,
         semantic_overlay_table = 'medium.mutable_overlay',
         semantic_debt_table = 'medium.semantic_debt',
+        document_identity_table = 'medium.document_identity',
+        document_id_column = 'id',
         semantic_maintenance_max_rows = 256,
         auto_rebuild_semantic_pending_docs = 1024
+    );
+
+    SELECT ii42_model_mutable_identity_sync(
+        'docs_body_idx'::regclass,
+        'docs'::regclass,
+        'id'
     );
     '''
 
@@ -229,7 +241,8 @@ def publish_generation_sql(docs: int) -> str:
         NULL::name,
         jsonb_build_object(
             'purpose', 'model-medium-lifecycle',
-            'docs', {docs}
+            'docs', {docs},
+            'base_doc_ids_authoritative', true
         )
     );
     '''
@@ -274,6 +287,12 @@ def mutation_sql(docs: int) -> str:
 
     DELETE FROM docs WHERE id = 2;
 
+    SELECT ii42_model_mutable_identity_sync(
+        'docs_body_idx'::regclass,
+        'docs'::regclass,
+        'id'
+    );
+
     SELECT ii42_model_semantic_debt_record_index_batch(
         'docs_body_idx'::regclass,
         ARRAY['{inserted_id}', '1']::text[],
@@ -309,7 +328,7 @@ def assert_no_backend_local_semantic_delta_sql() -> str:
         PERFORM ii42_model_mutable_delta_upsert(
             'medium.mutable_overlay'::regclass,
             'docs_body_idx'::regclass,
-            'semantic-delta-offload-probe',
+            '6',
             ARRAY[1, 3, 5]::int4[],
             ARRAY[1.0, 0.5, 0.25]::real[],
             NULL::tid,
@@ -349,8 +368,8 @@ def assert_no_backend_local_semantic_delta_sql() -> str:
 
         DELETE FROM medium.mutable_overlay
         WHERE index_oid = 'docs_body_idx'::regclass::oid
-          AND generation_id = 'model_medium'
-          AND doc_key = 'semantic-delta-offload-probe';
+          AND generation_id = 'medium_generation'
+          AND doc_key = '6';
     END;
     $$;
     '''
@@ -565,7 +584,42 @@ def main() -> None:
                 psql_bin,
                 socket_dir,
                 args.port,
-                'DROP INDEX docs_body_idx;',
+                '''
+                DO $$
+                DECLARE
+                    old_index_oid oid := 'docs_body_idx'::regclass::oid;
+                    result jsonb;
+                BEGIN
+                    result := ii42_model_drop_index(
+                        'docs_body_idx'::regclass
+                    );
+                    IF COALESCE(
+                        (result->>'index_dropped')::boolean,
+                        false
+                    ) IS NOT TRUE THEN
+                        RAISE EXCEPTION
+                            'model index teardown did not report success: %',
+                            result;
+                    END IF;
+                    IF to_regclass('docs_body_idx') IS NOT NULL
+                        OR EXISTS (
+                            SELECT 1 FROM medium.mutable_overlay
+                            WHERE index_oid = old_index_oid
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM medium.semantic_debt
+                            WHERE index_oid = old_index_oid
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM medium.document_identity
+                            WHERE index_oid = old_index_oid
+                        ) THEN
+                        RAISE EXCEPTION
+                            'model index teardown left owned lifecycle state';
+                    END IF;
+                END;
+                $$;
+                ''',
             )
             metrics['first_query'] = scalar_json(first_query)
             metrics['second_query'] = scalar_json(second_query)

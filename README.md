@@ -310,6 +310,39 @@ Important semantic boundaries:
   boolean and phrase queries may use bounded heap verification and are
   intentionally slower than simple array-based retrieval
 
+## Model-Backed Unified Posting Product
+
+The converged P2 model-backed route is a different product surface from the
+generic hybrid API below. A shared runtime encodes query text into semantic and
+lexical atoms, and `ii42_model_search(...)` scores them through one unified
+posting index. There is no separate ANN query or post-hoc BM25/vector fusion in
+this route.
+
+Use one public query and one lifecycle contract:
+
+```sql
+SELECT *
+FROM ii42_model_search(
+    'docs_body_ii42_idx'::regclass,
+    'postgres full text search',
+    20
+);
+
+SELECT ii42_model_mutable_contract_status(
+    'docs_body_ii42_idx'::regclass
+);
+SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
+```
+
+Mutable sidecars are durable lifecycle state, not additional search engines.
+Any mutable-only index option activates the complete overlay, debt, identity,
+stable-ID, and maintenance contract; partial configuration fails closed. Use
+`ii42_model_drop_index(...)`, rather than plain `DROP INDEX`, to remove a
+model-backed index and its index-OID-owned lifecycle state atomically.
+
+See [Model-Backed Query API](docs/examples/model-backed-query-api-reference.md)
+and [Model-Backed Operations](docs/examples/model-backed-operations-guide.md).
+
 ## Hybrid BM25/Vector Fusion
 
 For RAG-style ranking, `ii42` can combine BM25 candidates, vector

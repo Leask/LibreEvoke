@@ -83,6 +83,7 @@ def upgrade_sql() -> str:
         DECLARE
             extension_oid oid;
             function_oid oid;
+            required_signature text;
         BEGIN
             SELECT oid
             INTO extension_oid
@@ -93,28 +94,36 @@ def upgrade_sql() -> str:
                 RAISE EXCEPTION 'extension did not reach 0.1.1';
             END IF;
 
-            function_oid := to_regprocedure(
-                'ext.ii42_index_model_delta_status(regclass)'
-            );
-            IF function_oid IS NULL THEN
-                RAISE EXCEPTION 'model delta status API was not installed';
-            END IF;
-            IF NOT EXISTS (
-                SELECT 1
-                FROM pg_depend
-                WHERE classid = 'pg_proc'::regclass
-                  AND objid = function_oid
-                  AND refclassid = 'pg_extension'::regclass
-                  AND refobjid = extension_oid
-                  AND deptype = 'e'
-            ) THEN
-                RAISE EXCEPTION 'new API is not an extension member';
-            END IF;
-            IF to_regprocedure(
-                'ext.ii42_model_mutable_identity_create_table(text,text)'
-            ) IS NULL THEN
-                RAISE EXCEPTION 'mutable identity API was not installed';
-            END IF;
+            FOREACH required_signature IN ARRAY ARRAY[
+                'ext.ii42_index_model_delta_status(regclass)',
+                'ext.ii42_model_mutable_identity_create_table(text,text)',
+                'ext.ii42_evidence_atom_query_relation_delta('
+                    || 'regclass,text,bigint,integer[],real[],integer)',
+                'ext.ii42_model_search(regclass,text,integer,tid[])',
+                'ext.ii42_model_mutable_contract_status(regclass)',
+                'ext.ii42_model_drop_index(regclass)'
+            ]
+            LOOP
+                function_oid := to_regprocedure(required_signature);
+                IF function_oid IS NULL THEN
+                    RAISE EXCEPTION
+                        'required API was not installed: %',
+                        required_signature;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_depend
+                    WHERE classid = 'pg_proc'::regclass
+                      AND objid = function_oid
+                      AND refclassid = 'pg_extension'::regclass
+                      AND refobjid = extension_oid
+                      AND deptype = 'e'
+                ) THEN
+                    RAISE EXCEPTION
+                        'required API is not an extension member: %',
+                        required_signature;
+                END IF;
+            END LOOP;
         END;
         $$;
 

@@ -76,6 +76,7 @@
 #include "common/sha2.h"
 
 #include "ii42_core.h"
+#include "ii42_model_delta.h"
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
 #include "ii42_runtime_service.h"
@@ -424,6 +425,19 @@ typedef struct ii42_am_generation_data_page
     uint32 generation;
     uint32 ordinal;
 } ii42_am_generation_data_page;
+
+struct Ii42ModelDeltaReader
+{
+    Relation index_relation;
+    BlockNumber start_blkno;
+    uint32 data_pages;
+    uint32 generation;
+    uint64 bytes_len;
+    Size max_payload;
+    Buffer buffer;
+    uint32 buffer_ordinal;
+    uint32 buffer_used_bytes;
+};
 
 typedef struct ii42_am_payload_health_state
 {
@@ -15894,20 +15908,17 @@ ii42_am_model_delta_signature_valid(const char *signature)
 }
 
 static bool
-ii42_am_model_delta_pages_valid(
+ii42_am_model_delta_metadata_valid(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     const char **reason_out
 )
 {
-    const Size header_size = ii42_am_generation_page_header_size();
     const Size max_payload = ii42_am_generation_page_max_payload();
     BlockNumber nblocks;
     uint64 end_blkno;
-    uint64 bytes_seen = 0;
     uint64 expected_pages64;
     uint32 expected_pages;
-    uint32 ordinal;
 
     *reason_out = "ok";
     if (meta == NULL || meta->model_delta_data_pages == 0)
@@ -15945,6 +15956,32 @@ ii42_am_model_delta_pages_valid(
     {
         *reason_out = "model_delta_out_of_bounds";
         return false;
+    }
+    return true;
+}
+
+static bool
+ii42_am_model_delta_pages_valid(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const char **reason_out
+)
+{
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    uint64 bytes_seen = 0;
+    uint32 ordinal;
+
+    if (!ii42_am_model_delta_metadata_valid(
+            indexRelation,
+            meta,
+            reason_out))
+    {
+        return false;
+    }
+    if (meta == NULL || meta->model_delta_data_pages == 0)
+    {
+        return true;
     }
 
     for (ordinal = 0; ordinal < meta->model_delta_data_pages; ordinal++)
@@ -16043,6 +16080,260 @@ ii42_am_copy_model_delta_payload(
         UnlockReleaseBuffer(buffer);
     }
     return result;
+}
+
+static const char *
+ii42_model_delta_reader_load_page(
+    Ii42ModelDeltaReader *reader,
+    uint32 ordinal
+)
+{
+    Page page;
+    const char *page_data;
+    ii42_am_generation_data_page *page_header;
+    uint64 page_start;
+    uint64 remaining;
+    uint32 expected_used_bytes;
+
+    if (ordinal >= reader->data_pages)
+    {
+        ereport(ERROR, (errmsg("ii42 model delta page is out of bounds")));
+    }
+    if (BufferIsValid(reader->buffer) && reader->buffer_ordinal == ordinal)
+    {
+        page = BufferGetPage(reader->buffer);
+        return (const char *) PageGetContents(page) +
+            ii42_am_generation_page_header_size();
+    }
+    if (BufferIsValid(reader->buffer))
+    {
+        UnlockReleaseBuffer(reader->buffer);
+        reader->buffer = InvalidBuffer;
+    }
+
+    reader->buffer = ReadBufferExtended(
+        reader->index_relation,
+        MAIN_FORKNUM,
+        reader->start_blkno + (BlockNumber) ordinal,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(reader->buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(reader->buffer);
+    page_data = (const char *) PageGetContents(page);
+    page_header = (ii42_am_generation_data_page *) page_data;
+    page_start = (uint64) ordinal * (uint64) reader->max_payload;
+    remaining = reader->bytes_len - page_start;
+    expected_used_bytes = (uint32) Min(
+        remaining,
+        (uint64) reader->max_payload
+    );
+    if (page_header->magic != II42_AM_MAGIC ||
+        page_header->version != II42_AM_VERSION ||
+        page_header->page_kind != II42_AM_PAGE_MODEL_DELTA ||
+        page_header->generation != reader->generation ||
+        page_header->ordinal != ordinal ||
+        page_header->used_bytes != expected_used_bytes)
+    {
+        UnlockReleaseBuffer(reader->buffer);
+        reader->buffer = InvalidBuffer;
+        ereport(ERROR, (errmsg("ii42 model delta changed during direct read")));
+    }
+    reader->buffer_ordinal = ordinal;
+    reader->buffer_used_bytes = page_header->used_bytes;
+    return page_data + ii42_am_generation_page_header_size();
+}
+
+Ii42ModelDeltaReader *
+ii42_model_delta_reader_open(
+    Oid index_oid,
+    const char *expected_signature,
+    uint32 expected_record_count
+)
+{
+    Ii42ModelDeltaReader *reader;
+    ii42_am_meta_page meta;
+    const char *reason;
+    char magic[8];
+
+    if (expected_signature != NULL &&
+        !ii42_am_model_delta_signature_valid(expected_signature))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 expected model delta signature is invalid"))
+        );
+    }
+
+    reader = palloc0(sizeof(*reader));
+    reader->buffer = InvalidBuffer;
+    reader->buffer_ordinal = UINT32_MAX;
+    ii42_init_reloptions();
+    /* Page generations reject mixed publishes without blocking maintenance. */
+    reader->index_relation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(reader->index_relation);
+        ii42_am_require_index_read(reader->index_relation);
+        ii42_am_read_meta(reader->index_relation, &meta);
+        if (meta.model_delta_data_pages == 0)
+        {
+            ereport(ERROR, (errmsg("ii42 index has no model delta payload")));
+        }
+        if (!ii42_am_model_delta_metadata_valid(
+                reader->index_relation,
+                &meta,
+                &reason))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid ii42 model delta payload"),
+                    errdetail("Validation failed: %s.", reason)
+                )
+            );
+        }
+        if (expected_signature != NULL &&
+            strcmp(expected_signature, meta.model_delta_signature) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 model delta signature changed"),
+                    errdetail(
+                        "Expected %s, found %s.",
+                        expected_signature,
+                        meta.model_delta_signature
+                    )
+                )
+            );
+        }
+        if (expected_record_count > 0 &&
+            meta.model_delta_record_count != expected_record_count)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 model delta record count changed"),
+                    errdetail(
+                        "Expected %u, found %u.",
+                        expected_record_count,
+                        meta.model_delta_record_count
+                    )
+                )
+            );
+        }
+        if (meta.model_delta_bytes_len > (uint64) SIZE_MAX)
+        {
+            ereport(ERROR, (errmsg("ii42 model delta payload is too large")));
+        }
+
+        reader->start_blkno = meta.model_delta_start_blkno;
+        reader->data_pages = meta.model_delta_data_pages;
+        reader->generation = meta.model_delta_generation;
+        reader->bytes_len = meta.model_delta_bytes_len;
+        reader->max_payload = ii42_am_generation_page_max_payload();
+        ii42_model_delta_reader_copy(reader, 0, magic, sizeof(magic));
+        if (memcmp(magic, "EATMH002", sizeof(magic)) != 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("direct ii42 model delta reads require EATMH002"))
+            );
+        }
+    }
+    PG_CATCH();
+    {
+        ii42_model_delta_reader_close(reader);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    return reader;
+}
+
+Size
+ii42_model_delta_reader_length(const Ii42ModelDeltaReader *reader)
+{
+    if (reader == NULL)
+    {
+        return 0;
+    }
+    return (Size) reader->bytes_len;
+}
+
+void
+ii42_model_delta_reader_copy(
+    void *reader_context,
+    Size offset,
+    void *destination,
+    Size length
+)
+{
+    Ii42ModelDeltaReader *reader = reader_context;
+    char *destination_bytes = destination;
+    Size remaining = length;
+
+    if (reader == NULL || destination == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 model delta direct read")));
+    }
+    if ((uint64) length > reader->bytes_len ||
+        (uint64) offset > reader->bytes_len - (uint64) length)
+    {
+        ereport(ERROR, (errmsg("ii42 model delta read is out of bounds")));
+    }
+
+    while (remaining > 0)
+    {
+        uint32 ordinal = (uint32) (
+            (uint64) offset / (uint64) reader->max_payload
+        );
+        Size page_offset = (Size) (
+            (uint64) offset % (uint64) reader->max_payload
+        );
+        Size copy_length;
+        const char *page_data = ii42_model_delta_reader_load_page(
+            reader,
+            ordinal
+        );
+        if (page_offset >= (Size) reader->buffer_used_bytes)
+        {
+            ereport(ERROR, (errmsg("truncated ii42 model delta payload")));
+        }
+        copy_length = Min(
+            remaining,
+            (Size) reader->buffer_used_bytes - page_offset
+        );
+
+        if (copy_length == 0)
+        {
+            ereport(ERROR, (errmsg("truncated ii42 model delta payload")));
+        }
+        memcpy(destination_bytes, page_data + page_offset, copy_length);
+        destination_bytes += copy_length;
+        offset += copy_length;
+        remaining -= copy_length;
+    }
+}
+
+void
+ii42_model_delta_reader_close(Ii42ModelDeltaReader *reader)
+{
+    if (reader == NULL)
+    {
+        return;
+    }
+    if (BufferIsValid(reader->buffer))
+    {
+        UnlockReleaseBuffer(reader->buffer);
+        reader->buffer = InvalidBuffer;
+    }
+    if (reader->index_relation != NULL)
+    {
+        index_close(reader->index_relation, AccessShareLock);
+        reader->index_relation = NULL;
+    }
+    pfree(reader);
 }
 
 static Datum
