@@ -38,7 +38,8 @@
 #include "utils/timestamp.h"
 #include "utils/tuplestore.h"
 
-#include "ii42_model_delta.h"
+#include "ii42_semantic.h"
+#include "ii42_semantic.h"
 #include "ii42_runtime_service.h"
 #include "ii42_p2_runtime.h"
 #include "ii42_shared_resident.h"
@@ -6990,6 +6991,107 @@ ii42_evidence_atom_build_generation(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_build_compact_generation);
+bytea *
+ii42_semantic_build_compact_payload(
+    uint32 impact_head_size,
+    uint32 doc_count,
+    uint32 atom_count,
+    const uint32 *doc_starts,
+    const uint32 *doc_atom_ids,
+    const float4 *doc_impacts,
+    uint32 doc_pair_count,
+    const uint32 *head_starts,
+    const uint32 *head_doc_ords,
+    const float4 *head_impacts,
+    uint32 head_pair_count
+)
+{
+    StringInfoData buf;
+    bytea *result;
+    uint32 i;
+
+    if (impact_head_size == 0)
+    {
+        ereport(ERROR, (errmsg("semantic impact head size must be positive")));
+    }
+    if (doc_starts == NULL || head_starts == NULL)
+    {
+        ereport(ERROR, (errmsg("semantic posting starts are required")));
+    }
+    if ((doc_pair_count > 0 &&
+         (doc_atom_ids == NULL || doc_impacts == NULL)) ||
+        (head_pair_count > 0 &&
+         (head_doc_ords == NULL || head_impacts == NULL)))
+    {
+        ereport(ERROR, (errmsg("semantic posting pairs are incomplete")));
+    }
+    if (doc_starts[0] != 0 || doc_starts[doc_count] != doc_pair_count ||
+        head_starts[0] != 0 || head_starts[atom_count] != head_pair_count)
+    {
+        ereport(ERROR, (errmsg("semantic posting starts do not cover pairs")));
+    }
+
+    initStringInfo(&buf);
+    appendBinaryStringInfo(&buf, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN);
+    sae_write_u32(&buf, EATM_EVIDENCE_VERSION);
+    sae_write_u32(&buf, impact_head_size);
+    sae_write_u32(&buf, doc_count);
+    sae_write_u32(&buf, atom_count);
+    sae_write_u32(&buf, doc_pair_count);
+    sae_write_u32(&buf, head_pair_count);
+
+    for (i = 0; i <= doc_count; i++)
+    {
+        if (i > 0 && doc_starts[i] < doc_starts[i - 1])
+        {
+            ereport(ERROR, (errmsg("semantic doc starts are not monotonic")));
+        }
+        sae_write_u32(&buf, doc_starts[i]);
+    }
+    for (i = 0; i < doc_pair_count; i++)
+    {
+        if (doc_atom_ids[i] >= atom_count || !isfinite(doc_impacts[i]))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("semantic document pair is invalid"),
+                    errdetail(
+                        "Pair %u has atom %u (atom_count %u) and impact %g.",
+                        i,
+                        doc_atom_ids[i],
+                        atom_count,
+                        (double) doc_impacts[i]
+                    )
+                )
+            );
+        }
+        sae_write_u32(&buf, doc_atom_ids[i]);
+        sae_write_f32(&buf, doc_impacts[i]);
+    }
+    for (i = 0; i <= atom_count; i++)
+    {
+        if (i > 0 && head_starts[i] < head_starts[i - 1])
+        {
+            ereport(ERROR, (errmsg("semantic head starts are not monotonic")));
+        }
+        sae_write_u32(&buf, head_starts[i]);
+    }
+    for (i = 0; i < head_pair_count; i++)
+    {
+        if (head_doc_ords[i] >= doc_count || !isfinite(head_impacts[i]))
+        {
+            ereport(ERROR, (errmsg("semantic impact-head pair is invalid")));
+        }
+        sae_write_u32(&buf, head_doc_ords[i]);
+        sae_write_f32(&buf, head_impacts[i]);
+    }
+
+    result = sae_stringinfo_to_bytea(&buf);
+    pfree(buf.data);
+    return result;
+}
+
 Datum
 ii42_evidence_atom_build_compact_generation(PG_FUNCTION_ARGS)
 {
@@ -9285,7 +9387,7 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     initStringInfo(json);
     appendStringInfoString(
         json,
-        "{\"api_version\":\"ii42_model_v1\","
+        "{\"api_version\":\"ii42_index_v1\","
         "\"operation\":\"runtime_service_status\","
     );
     appendStringInfo(json, "\"shared_memory_available\":%s,",
@@ -10025,9 +10127,9 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
 #endif
 }
 
-PG_FUNCTION_INFO_V1(ii42_model_manifest);
+PG_FUNCTION_INFO_V1(ii42_index_checkout_manifest_internal_c);
 Datum
-ii42_model_manifest(PG_FUNCTION_ARGS)
+ii42_index_checkout_manifest_internal_c(PG_FUNCTION_ARGS)
 {
     char *model_path;
     char *manifest_text;
@@ -12150,7 +12252,7 @@ ii42_evidence_atom_query_relation_delta(PG_FUNCTION_ARGS)
     SaeCandidateResult result;
     SaeTidMap tid_map;
     SaeEvidenceResidentPayload resident_payload;
-    Ii42ModelDeltaReader *reader = NULL;
+    Ii42SemanticReader *reader = NULL;
     ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
     TupleDesc tupdesc;
     Tuplestorestate *tupstore;
@@ -12207,20 +12309,20 @@ ii42_evidence_atom_query_relation_delta(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
-    reader = ii42_model_delta_reader_open(
+    reader = ii42_semantic_reader_open_expected(
         index_oid,
         expected_signature,
         (uint32) expected_record_count);
     PG_TRY();
     {
-        memory_bytes = (uint64) ii42_model_delta_reader_length(reader);
+        memory_bytes = (uint64) ii42_semantic_reader_length(reader);
         if (!sae_evidence_resident_reader_view_init(
                 (Size) memory_bytes,
-                ii42_model_delta_reader_copy,
+                ii42_semantic_reader_copy,
                 reader,
                 &resident_payload))
         {
-            ereport(ERROR, (errmsg("unsupported ii42 relation model delta")));
+            ereport(ERROR, (errmsg("unsupported ii42 semantic section")));
         }
         result = sae_run_evidence_atom_query_resident(
             &resident_payload,
@@ -12244,11 +12346,125 @@ ii42_evidence_atom_query_relation_delta(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        ii42_model_delta_reader_close(reader);
+        ii42_semantic_reader_close(reader);
     }
     PG_END_TRY();
 
     pfree(expected_signature);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_semantic_query_internal);
+Datum
+ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    uint32 doc_count;
+    ItemPointerData *doc_tids = NULL;
+    SaeQueryRow query;
+    SaeCandidateResult result;
+    SaeTidMap tid_map;
+    SaeEvidenceResidentPayload resident_payload;
+    Ii42SemanticReader *reader = NULL;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
+        PG_ARGISNULL(3))
+    {
+        ereport(
+            ERROR,
+            (errmsg("index, query atoms, query weights, and k are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo) ||
+        (rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    top_k = PG_GETARG_INT32(3);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    index_oid = PG_GETARG_OID(0);
+    dims_array = PG_GETARG_ARRAYTYPE_P(1);
+    weights_array = PG_GETARG_ARRAYTYPE_P(2);
+    query = sae_query_from_arrays(dims_array, weights_array);
+    memset(&tid_map, 0, sizeof(tid_map));
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    reader = ii42_semantic_reader_open(index_oid);
+    PG_TRY();
+    {
+        doc_count = ii42_semantic_reader_doc_count(reader);
+        doc_tids = palloc(sizeof(*doc_tids) * (Size) doc_count);
+        tid_map.datums = palloc(sizeof(*tid_map.datums) * (Size) doc_count);
+        tid_map.nulls = palloc0(sizeof(*tid_map.nulls) * (Size) doc_count);
+        tid_map.count = (int) doc_count;
+        ii42_semantic_reader_copy_tids(reader, doc_tids, doc_count);
+        for (uint32 i = 0; i < doc_count; i++)
+        {
+            tid_map.datums[i] = ItemPointerGetDatum(&doc_tids[i]);
+            tid_map.nulls[i] = !ItemPointerIsValid(&doc_tids[i]);
+        }
+
+        memory_bytes = (uint64) ii42_semantic_reader_length(reader);
+        if (!sae_evidence_resident_reader_view_init(
+                (Size) memory_bytes,
+                ii42_semantic_reader_copy,
+                reader,
+                &resident_payload))
+        {
+            ereport(ERROR, (errmsg("unsupported ii42 semantic payload")));
+        }
+        result = sae_run_evidence_atom_query_resident(
+            &resident_payload,
+            &query,
+            &tid_map,
+            (uint32) top_k
+        );
+        for (uint32 rank = 0; rank < result.row_count; rank++)
+        {
+            sae_emit_candidate_row(
+                tupstore,
+                tupdesc,
+                NULL,
+                &resident_payload,
+                &result,
+                &tid_map,
+                rank,
+                memory_bytes,
+                false
+            );
+        }
+        pfree(result.rows);
+    }
+    PG_FINALLY();
+    {
+        ii42_semantic_reader_close(reader);
+    }
+    PG_END_TRY();
+
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
 }

@@ -199,6 +199,7 @@ def smoke_sql(
     ON docs
     USING ii42 (body)
     WITH (
+        sae = true,
         model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
         generation_table = 'model_runtime.generations',
@@ -310,7 +311,7 @@ def smoke_sql(
 
         BEGIN
             PERFORM *
-            FROM ii42_model_search(
+            FROM ii42_search(
                 'docs_body_idx'::regclass,
                 'product text query requires service',
                 3
@@ -321,7 +322,7 @@ def smoke_sql(
                 'SAE runtime service'
                 IN SQLERRM
             ) = 0 THEN
-                RAISE EXCEPTION 'unexpected model_search error: %',
+                RAISE EXCEPTION 'unexpected ii42_search error: %',
                     SQLERRM;
             END IF;
         END;

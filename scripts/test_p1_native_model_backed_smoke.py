@@ -171,6 +171,7 @@ def setup_sql(conn: psycopg.Connection[Any], checkout: Path) -> None:
             ON docs
             USING ii42 (body)
             WITH (
+                sae = true,
                 model = 'ii42_p1_m549u_smoke',
                 model_path = {},
                 generation_table = 'p1.generations',

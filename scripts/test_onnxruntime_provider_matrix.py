@@ -139,6 +139,7 @@ def setup_sql(model_path: Path, schema: str, index_basename: str) -> str:
     ON {schema}.docs
     USING ii42 (body)
     WITH (
+        sae = true,
         model = '{model_path.name}',
         model_path = '{escaped_path}',
         generation_table = '{schema}.generations',
@@ -208,7 +209,7 @@ def run_provider_case(
 
         service_sql = f'''
         SELECT count(*)
-        FROM ii42_model_search(
+        FROM ii42_search(
             '{index_name}'::regclass,
             'provider matrix shared service {iteration}',
             3

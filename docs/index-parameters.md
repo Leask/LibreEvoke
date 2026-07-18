@@ -23,6 +23,35 @@ This page lists every index reloption. For scenario-based presets, the behavior
 of `consistency = 'realtime'`, `'eventual'`, and `'manual'`, and scheduler
 guidance, see [Index Policy](index-policy.md).
 
+## Index Type Contract
+
+`sae` is the single product capability switch:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `sae` | `false` | `false` creates an exact BM25S index. `true` creates a BM25S+SAE unified-posting index and resolves the default model contract. |
+
+SAE options require explicit `sae=true`; no legacy inference is performed.
+When `model_path` is omitted, the server uses `ii42.sae_model_path` (whose
+startup default may come from `II42_SAE_MODEL_PATH`). The checkout manifest
+supplies model id, atom space, runtime, and scoring profile. Index-level values
+override manifest values only when an advanced deployment needs them.
+
+| SAE parameter | Meaning |
+| --- | --- |
+| `model_path` | Optional digest-validated checkout override. |
+| `model` | Optional manifest model-id override. |
+| `atom_space` | Optional manifest atom namespace override. |
+| `scoring_profile` | Optional manifest scorer override. |
+
+Corpus encoding is not an index parameter. `CREATE INDEX` and every rebuild
+encode the source rows and publish lexical, semantic, and TID-map payloads as
+one physical generation. No external corpus relation can be attached.
+
+Callers do not inspect these options to choose code paths. `ii42_search`,
+`ii42_index_status`, the `ii42_index_*maintain` family, and
+`ii42_index_drop` dispatch from the stored contract.
+
 ## Scoring Parameters
 
 These parameters affect the stored BM25 payload. Set them before building the
@@ -52,8 +81,9 @@ index-time scalar tokenizer path.
 | `text_stem_english` | `false` | Applies English Porter stemming to scalar text tokens. |
 | `text_fold_diacritics` | `false` | Folds Latin diacritics before indexing scalar text. |
 
-Index-bound query helpers such as `ii42_prepared_query(index_name, ...)`,
-`ii42_query(index_name, ...)`, and
+The product query is `ii42_search(index_name, ...)`. Exact-BM25 support helpers
+such as `ii42_prepared_query(index_name, ...)`, `ii42_query(index_name, ...)`,
+and
 `ii42_query_prepared(...)` inherit omitted scalar text options
 from the named index. Raw SQL expressions outside a real index scan do not
 silently discover hidden index reloptions; use the index-bound helpers when

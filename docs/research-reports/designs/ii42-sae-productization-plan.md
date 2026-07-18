@@ -70,7 +70,7 @@ Implemented and verified:
   loaded with `shared_preload_libraries`;
 - direct-debug ONNX session diagnostics for non-product testing only;
 - `ii42_model_encode_text(...)` as the shared text-to-atoms boundary;
-- `ii42_model_search(...)` as the string-first product search wrapper;
+- `ii42_search(...)` as the unified string-first product search wrapper;
 - mutable overlay, tombstones, semantic debt ledger, maintenance plan,
   maintenance lock integration, and shared generation delta materialization;
 - foreground DML semantic debt recording for model-backed eventual indexes;
@@ -100,7 +100,7 @@ conditions.
 
 | Area | Current State | Productization Gap |
 | --- | --- | --- |
-| Product SQL entrypoint | `ii42_model_search(...)` is the string-first path | Keep stable while final model artifacts change |
+| Product SQL entrypoint | `ii42_search(...)` dispatches ordinary and model-backed indexes | Keep stable while final model artifacts change |
 | Shared runtime service | Resilient bounded FIFO queue with cancel/orphan/restart counters | Size queue, worker pool, and memory under real model latency |
 | Backend model ownership | Caller backends do not own model sessions | Keep this invariant in every new runtime/provider path |
 | Mutable lifecycle | BM25 and SAE share one sparse-posting lifecycle | Stress concurrent DML, VACUUM, restart, fold, rebuild, and shared-preload warmup |
@@ -143,7 +143,8 @@ base + delta + tombstone merge used by normal sparse maintenance.
 
 ### Query
 
-`ii42_model_search(...)` is the product-facing string query wrapper. Text
+`ii42_search(...)` is the product-facing string query wrapper. The stored
+`sae=false/true` contract selects exact BM25 or the model route; model text
 encoding is routed through the shared runtime service. Query execution then uses
 the same mutable sparse path:
 
@@ -177,7 +178,8 @@ until maintenance converges it into shared sparse-posting generations.
 
 ### Drop
 
-`ii42_model_drop_index(...)` is the product teardown. It drops the relation and
+`ii42_index_drop(...)` is the product teardown for both index types. For an SAE
+index it drops the relation and
 atomically removes rows owned by the old index OID from shared overlay, debt,
 and identity tables plus the derived semantic-delta generation. The immutable
 base generation and shared sidecar containers remain available for rollback or
@@ -194,7 +196,7 @@ complete cleanup contract.
 | Shared runtime service | Usable resilient FIFO queue | Size worker and batching policy after real model latency and concurrency are known |
 | Generation build | Usable resumable control path | Add real model batching/runtime amortization and stress the generation build job path on large corpora |
 | Mutable lifecycle | mutable lifecycle aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
-| Product query wrapper | Usable path | Keep `ii42_model_search(...)` stable while model artifacts evolve |
+| Product query wrapper | Usable path | Keep `ii42_search(...)` stable while model artifacts evolve |
 | Maintenance policy | mutable lifecycle aligned | Stress-test crash/restart/VACUUM/concurrency on larger corpora |
 | Benchmark gate | Partial | Run official full-corpus quality/cost matrix after model nomination |
 | Packaging | Open | Package CPU runtime by default and optional accelerator runtimes separately |
@@ -204,13 +206,11 @@ complete cleanup contract.
 Core smoke coverage:
 
 - `scripts/run_product_maturity_suite.py`
-- `scripts/test_model_registry_smoke.py`
+- `scripts/test_p2_mutable_lifecycle_smoke.py`
 - `scripts/test_runtime_service_temp_pg.py`
 - `scripts/test_runtime_service_required_smoke.py`
 - `scripts/test_runtime_service_privilege_smoke.py`
 - `scripts/test_runtime_service_restart_smoke.py`
-- `scripts/test_model_generation_build_job_smoke.py`
-- `scripts/test_model_generation_build_job_restart_smoke.py`
 - `scripts/test_model_lifecycle_medium_perf.py`
 - `scripts/benchmark_ii42_product_path.py`
 - `scripts/test_product_convergence_inventory.py`
@@ -227,14 +227,15 @@ The mutable lifecycle medium smoke verifies:
 - generation publish and search work on a 50k synthetic corpus;
 - insert/update/delete semantic debt records and converges through maintenance;
 - `REINDEX INDEX` works;
-- lifecycle-aware `ii42_model_drop_index(...)` cleans owned sidecar rows.
+- lifecycle-aware `ii42_index_drop(...)` cleans owned sidecar rows when SAE is
+  enabled and performs ordinary teardown otherwise.
 
 This is lifecycle and performance evidence only. It is not a retrieval-quality
 claim for the final model.
 
 The product path benchmark runs BM25 indexes plus a tiny runtime-backed
 BM25+SAE index in a shared-preload temporary cluster, routes text query through
-`ii42_model_search(...)`, records query latency and explain output, and checks
+`ii42_search(...)`, records query latency and explain output, and checks
 concurrent product query behavior.
 
 The optional ONNX smoke is deliberately not the shared-worker proof. It checks

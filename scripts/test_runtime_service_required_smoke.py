@@ -70,20 +70,6 @@ def runtime_required_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA model_required;
-
-    SELECT ii42_model_create_table('model_required', 'models');
-    SELECT ii42_sae_generation_create_table(
-        'model_required',
-        'generations'
-    );
-    SELECT ii42_model_register(
-        'model_required.models'::regclass,
-        'ii42_tiny_onnx',
-        '{escaped_path}',
-        '{{"purpose": "model-runtime-required-smoke"}}'::jsonb
-    );
-
     CREATE TABLE docs (
         id int PRIMARY KEY,
         body text NOT NULL
@@ -93,43 +79,9 @@ def runtime_required_sql(model_path: Path) -> str:
         (2, 'semantic gpu'),
         (3, 'optimization graph');
 
-    CREATE INDEX docs_body_idx
-    ON docs
-    USING ii42 (body)
-    WITH (
-        model = 'ii42_tiny_onnx',
-        model_path = '{escaped_path}',
-        generation_table = 'model_required.generations',
-        generation_id = 'tiny_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1'
-    );
-
-    SELECT ii42_model_generation_upsert(
-        'docs_body_idx'::regclass,
-        ii42_evidence_atom_build_generation(
-            3,
-            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
-            ARRAY[
-                'latent:gpu',
-                'token:cuda',
-                'token:optimization'
-            ]::text[],
-            ARRAY[1, 0, 0]::int2[],
-            ARRAY[0, 2, 4, 6]::int4[],
-            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
-            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
-            ARRAY[0, 3, 5, 6]::int4[],
-            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
-            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
-        ),
-        '{{"purpose": "model-runtime-required-smoke"}}'::jsonb
-    );
-
     DO $$
     DECLARE
         service_status jsonb;
-        runtime_status jsonb;
     BEGIN
         SELECT ii42_runtime_service_status() INTO service_status;
         IF (
@@ -164,35 +116,18 @@ def runtime_required_sql(model_path: Path) -> str:
                 'runtime recovery counters missing: %',
                 service_status;
         END IF;
-
-        SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
-        INTO runtime_status;
-        IF (
-            runtime_status#>>'{{runtime,can_execute_in_this_build}}'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION
-                'runtime status should reject text execution: %',
-                runtime_status;
-        END IF;
-        IF runtime_status#>>'{{runtime,runtime_error}}'
-                NOT LIKE '%shared_preload_libraries%' THEN
-            RAISE EXCEPTION
-                'runtime status did not explain shared preload need: %',
-                runtime_status;
-        END IF;
     END;
     $$;
 
     DO $$
     BEGIN
-        PERFORM *
-        FROM ii42_model_search(
-            'docs_body_idx'::regclass,
-            'product query must not load ONNX in backend',
-            3
+        EXECUTE format(
+            'CREATE INDEX docs_body_idx ON docs USING ii42 (body) '
+            || 'WITH (sae = true, model_path = %L)',
+            '{escaped_path}'
         );
         RAISE EXCEPTION
-            'ONNX product query should require the shared runtime service';
+            'SAE index build should require the shared runtime service';
     EXCEPTION WHEN others THEN
         IF position(
             'ii42 SAE runtime service is not available'
@@ -201,6 +136,40 @@ def runtime_required_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'unexpected product query failure: %',
                 SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        IF to_regclass('docs_body_idx') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'failed SAE build left a partial index relation';
+        END IF;
+    END;
+    $$;
+
+    CREATE INDEX docs_body_idx ON docs USING ii42 (body)
+    WITH (sae = false);
+
+    DO $$
+    DECLARE
+        hit_count int;
+        status jsonb;
+    BEGIN
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'semantic gpu',
+            3
+        );
+        SELECT ii42_index_status('docs_body_idx'::regclass)
+        INTO status;
+        IF hit_count = 0 OR status->>'index_type' <> 'bm25s'
+            OR (status->>'query_ready')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'BM25-only route should remain available: %', status;
         END IF;
     END;
     $$;

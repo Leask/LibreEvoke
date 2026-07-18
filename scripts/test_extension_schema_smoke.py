@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -46,9 +47,15 @@ def run_psql(args: argparse.Namespace, dbname: str, sql: str) -> str:
         input=sql,
         text=True,
         cwd=REPO_ROOT,
-        check=True,
+        check=False,
         capture_output=True,
     )
+    if result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
     return result.stdout.strip()
 
 
@@ -245,7 +252,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     ) r;
 
     SELECT count(*)
-    FROM ext.ii42_query(
+    FROM ext.ii42_search(
         'public.docs_body_idx'::regclass,
         'alpha',
         2

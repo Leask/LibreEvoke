@@ -30,20 +30,27 @@ DEFAULT_QUERIES = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Benchmark II-42 BM25 and model-backed product paths.',
+        description='Benchmark II-42 BM25 and semantic-enabled index paths.',
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
     parser.add_argument('--work-dir', type=Path, default=Path('/Volumes/Betty/Tmp'))
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--port', type=int, default=55452)
-    parser.add_argument('--bm25-docs', type=int, default=250_000)
-    parser.add_argument('--sae-docs', type=int, default=10_000)
+    parser.add_argument('--docs', type=int, default=10_000)
     parser.add_argument('--corpus-jsonl', type=Path)
     parser.add_argument('--corpus-limit', type=int)
     parser.add_argument('--repeats', type=int, default=12)
     parser.add_argument('--concurrency', type=int, default=8)
     parser.add_argument('--shared-cache-mb', type=int, default=512)
-    parser.add_argument('--skip-sae', action='store_true')
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        help=(
+            'Semantic model checkout. When omitted, a tiny deterministic '
+            'fixture is created for smoke testing only.'
+        ),
+    )
+    parser.add_argument('--skip-semantic', action='store_true')
     parser.add_argument('--keep-pg', action='store_true')
     return parser.parse_args()
 
@@ -302,6 +309,17 @@ def setup_bm25(
 
     body_sql = """
         SELECT d.id, h.score
+        FROM ii42_search(
+            'bench.docs_body_ii42_idx'::regclass,
+            %s,
+            20
+        ) AS h
+        JOIN bench.docs AS d ON d.ctid = h.ctid
+        ORDER BY h.score DESC, d.id
+        LIMIT 20
+    """
+    body_direct_sql = """
+        SELECT d.id, h.score
         FROM ii42_query(
             'bench.docs_body_ii42_idx'::regclass,
             %s,
@@ -329,6 +347,12 @@ def setup_bm25(
     for query_text in DEFAULT_QUERIES:
         results['queries'][query_text] = {
             'body': query_latency(cur, body_sql, (query_text,), repeats),
+            'body_direct_diagnostic': query_latency(
+                cur,
+                body_direct_sql,
+                (query_text,),
+                repeats,
+            ),
             'field_aware': query_latency(cur, field_sql, (query_text,), repeats),
         }
     results['body_explain'] = explain(cur, body_sql, (DEFAULT_QUERIES[0],))
@@ -336,112 +360,88 @@ def setup_bm25(
     return results
 
 
-def setup_sae(
+def setup_semantic(
     cur: psycopg.Cursor[Any],
     root: Path,
-    docs: int,
+    model_path: Path | None,
     repeats: int,
 ) -> dict[str, Any]:
-    results: dict[str, Any] = {'docs': docs}
-    model_path = create_tiny_fixture(root)
+    cur.execute('SELECT count(*) FROM bench.docs')
+    results: dict[str, Any] = {'docs': int(cur.fetchone()[0])}
+    model_path = model_path or create_tiny_fixture(root)
     escaped_path = str(model_path).replace("'", "''")
-    timed(cur, 'create model tables', """
-        CREATE SCHEMA sae;
-        SELECT ii42_model_create_table('sae', 'models');
-        SELECT ii42_sae_generation_create_table('sae', 'generations');
-    """)
-    timed(cur, 'register tiny model', f"""
-        SELECT ii42_model_register(
-            'sae.models'::regclass,
-            'ii42_product_tiny_onnx',
-            '{escaped_path}',
-            '{{"purpose":"product-path-benchmark"}}'::jsonb
-        )
-    """)
-    timed(cur, 'create sae docs/index', f"""
-        CREATE TABLE bench.sae_docs (
-            id integer PRIMARY KEY,
-            body text NOT NULL
-        );
-        INSERT INTO bench.sae_docs (id, body)
-        SELECT i, 'runtime document ' || i::text || ' cuda graph sae'
-        FROM generate_series(1, {docs}) AS g(i);
-        CREATE INDEX sae_docs_body_idx
-        ON bench.sae_docs
+    results['index_seconds'] = timed(cur, 'create unified SAE index', f"""
+        CREATE INDEX docs_body_semantic_idx
+        ON bench.docs
         USING ii42 (body)
         WITH (
-            model = 'ii42_product_tiny_onnx',
+            sae = true,
             model_path = '{escaped_path}',
-            generation_table = 'sae.generations',
-            generation_id = 'product_tiny_generation',
-            atom_space = 'product_tiny_atoms',
-            scoring_profile = 'bm25sae_v1'
+            consistency = manual
         )
     """)
-    timed(cur, 'create atom source table', f"""
-        CREATE TABLE bench.sae_atom_source AS
-        SELECT
-            id::text AS doc_id,
-            ARRAY[
-                (1000 + (id %% 1024))::int4,
-                (3000 + ((id * 7) %% 1024))::int4,
-                (5000 + ((id * 13) %% 1024))::int4,
-                0,
-                1,
-                2
-            ]::int4[] AS atom_ids,
-            ARRAY[
-                1.0,
-                0.8,
-                0.6,
-                CASE WHEN id %% 2 = 0 THEN 0.9 ELSE 0.2 END,
-                CASE WHEN id %% 3 = 0 THEN 0.8 ELSE 0.3 END,
-                CASE WHEN id %% 5 = 0 THEN 0.7 ELSE 0.4 END
-            ]::real[] AS atom_impacts
-        FROM generate_series(1, {docs}) AS g(id)
+    cur.execute("""
+        SELECT pg_relation_size('bench.docs_body_semantic_idx'::regclass)
     """)
-    results['generation_seconds'] = timed(cur, 'build/upsert generation', """
-        SELECT ii42_model_generation_upsert_from_table(
-            'bench.sae_docs_body_idx'::regclass,
-            'bench.sae_atom_source'::regclass,
-            'doc_id',
-            'atom_ids',
-            'atom_impacts',
-            64,
-            NULL,
-            '{"purpose":"product-path-benchmark"}'::jsonb
-        )
+    results['index_bytes'] = int(cur.fetchone()[0])
+    cur.execute("""
+        SELECT ii42_index_status('bench.docs_body_semantic_idx'::regclass)
     """)
-    model_query_sql = """
-        SELECT rank, doc_ord, score, candidate_docs,
-               candidate_postings, rerank_doc_terms, memory_bytes
-        FROM ii42_model_search(
-            'bench.sae_docs_body_idx'::regclass,
+    results['status'] = cur.fetchone()[0]
+
+    unified_query_sql = """
+        SELECT source.id, hit.score
+        FROM ii42_search(
+            'bench.docs_body_semantic_idx'::regclass,
             %s,
             20
-        )
+        ) AS hit
+        JOIN bench.docs AS source ON source.ctid = hit.ctid
+        ORDER BY hit.score DESC, source.id
+        LIMIT 20
     """
-    results['query'] = query_latency(
-        cur,
-        model_query_sql,
-        ('cuda graph runtime sae query',),
-        repeats,
-    )
+    results['queries'] = {}
+    for query_text in DEFAULT_QUERIES:
+        results['queries'][query_text] = query_latency(
+            cur,
+            unified_query_sql,
+            (query_text,),
+            repeats,
+        )
     results['explain'] = explain(
         cur,
-        model_query_sql,
-        ('cuda graph runtime sae query',),
+        unified_query_sql,
+        (DEFAULT_QUERIES[0],),
     )
     cur.execute('SELECT ii42_runtime_service_status()')
     results['runtime_status'] = cur.fetchone()[0]
+    cur.execute(
+        """
+        SELECT candidate_docs, candidate_postings,
+               rerank_doc_terms, memory_bytes
+        FROM ii42_search_semantic_internal(
+            'bench.docs_body_semantic_idx'::regclass,
+            %s,
+            20
+        )
+        ORDER BY rank
+        LIMIT 1
+        """,
+        ('cuda graph runtime sae query',),
+    )
+    diagnostic_row = cur.fetchone()
+    results['internal_semantic_diagnostics'] = diagnostic_row
     return results
 
 
-def run_concurrent_model_queries(dsn: str, concurrency: int) -> list[dict[str, Any]]:
+def run_concurrent_semantic_queries(
+    dsn: str,
+    concurrency: int,
+) -> list[dict[str, Any]]:
     sql_text = """
         SELECT count(*)
-        FROM ii42_model_search(
-            'bench.sae_docs_body_idx'::regclass,
+        FROM ii42_search(
+            'bench.docs_body_semantic_idx'::regclass,
             %s,
             20
         )
@@ -505,33 +505,33 @@ def main() -> int:
                 cur.execute('SELECT ii42_onnxruntime_build_info()')
                 results['onnx_build_info'] = cur.fetchone()[0]
                 if (
-                    not args.skip_sae
+                    not args.skip_semantic
                     and not results['onnx_build_info'].startswith('enabled:')
                 ):
                     raise RuntimeError(
-                        'model-backed product path benchmark requires an '
+                        'semantic-enabled product benchmark requires an '
                         'ONNX-enabled ii42 build; rebuild with '
-                        'II42_ENABLE_ONNXRUNTIME=1 or pass --skip-sae for '
+                        'II42_ENABLE_ONNXRUNTIME=1 or pass --skip-semantic for '
                         'the BM25-only benchmark surface'
                     )
                 cur.execute('SELECT ii42_runtime_service_status()')
                 results['runtime_initial'] = cur.fetchone()[0]
                 results['bm25'] = setup_bm25(
                     cur,
-                    docs=args.bm25_docs,
+                    docs=args.docs,
                     repeats=args.repeats,
                     corpus_jsonl=args.corpus_jsonl,
                     corpus_limit=args.corpus_limit,
                 )
-                if not args.skip_sae:
-                    results['sae'] = setup_sae(
+                if not args.skip_semantic:
+                    results['semantic_enabled'] = setup_semantic(
                         cur,
                         root=root,
-                        docs=args.sae_docs,
+                        model_path=args.model_path,
                         repeats=args.repeats,
                     )
-        if not args.skip_sae:
-            results['sae_concurrency'] = run_concurrent_model_queries(
+        if not args.skip_semantic:
+            results['semantic_concurrency'] = run_concurrent_semantic_queries(
                 dsn,
                 args.concurrency,
             )

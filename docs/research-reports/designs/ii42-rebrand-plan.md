@@ -42,6 +42,7 @@ CREATE INDEX documents_search_idx
 ON documents
 USING ii42 (title, body)
 WITH (
+    sae = true,
     consistency = eventual,
     model = 'm150',
     model_path = '/opt/ii42/models/m150'

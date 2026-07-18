@@ -76,7 +76,7 @@
 #include "common/sha2.h"
 
 #include "ii42_core.h"
-#include "ii42_model_delta.h"
+#include "ii42_semantic.h"
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
 #include "ii42_runtime_service.h"
@@ -85,14 +85,15 @@
 #include "ii42_text.h"
 
 #define II42_AM_MAGIC UINT32_C(0x53323542)
-#define II42_AM_VERSION 1
+#define II42_AM_VERSION 2
 
 #define II42_AM_PAGE_META 1
 #define II42_AM_PAGE_DELTA 3
 #define II42_AM_PAGE_GENERATION_DATA 4
-#define II42_AM_PAGE_MODEL_DELTA 5
+#define II42_AM_PAGE_SEMANTIC_DATA 5
 
-#define II42_AM_MODEL_DELTA_SIGNATURE_LEN 32
+#define II42_AM_SEMANTIC_SIGNATURE_LEN 32
+#define II42_AM_SEMANTIC_IMPACT_HEAD_SIZE 256
 
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
@@ -272,11 +273,39 @@ typedef struct ii42_am_build_state
     uint64 spill_entry_count;
     ii42_am_rebuild_builder rebuild_builder;
     uint32_t max_token_id;
-    bool model_only;
     bool has_terms;
     bool zero_present;
     double index_tuples;
+    struct ii42_am_semantic_builder *semantic_builder;
 } ii42_am_build_state;
+
+typedef struct ii42_am_semantic_pair
+{
+    uint32 atom_id;
+    float4 impact;
+} ii42_am_semantic_pair;
+
+typedef struct ii42_am_semantic_head_pair
+{
+    uint32 atom_id;
+    uint32 doc_ord;
+    float4 impact;
+} ii42_am_semantic_head_pair;
+
+typedef struct ii42_am_semantic_builder
+{
+    SPIPlanPtr encode_plan;
+    uint32 *doc_starts;
+    size_t doc_starts_len;
+    size_t doc_starts_cap;
+    uint32 *atom_ids;
+    float4 *impacts;
+    size_t pair_len;
+    size_t pair_cap;
+    uint32 max_atom_id;
+    bool has_atoms;
+    bool spi_connected;
+} ii42_am_semantic_builder;
 
 typedef struct ii42_am_options
 {
@@ -289,15 +318,12 @@ typedef struct ii42_am_options
     int query_overlay_max_records;
     int query_overlay_max_bytes;
     int auto_preload;
-    int semantic_maintenance_max_rows;
-    int auto_rebuild_semantic_pending_docs;
-    int auto_rebuild_semantic_delta_bytes;
     double auto_rebuild_churn_ratio;
     double k1;
     double b;
     double delta;
     bool create_empty_token;
-    bool model_only;
+    bool sae;
     bool auto_rebuild_threshold_is_set;
     bool text_lowercase;
     bool text_stem_english;
@@ -306,14 +332,8 @@ typedef struct ii42_am_options
     int text_stopwords;
     int model;
     int model_path;
-    int generation_table;
-    int generation_id;
     int atom_space;
     int scoring_profile;
-    int semantic_overlay_table;
-    int semantic_debt_table;
-    int document_id_column;
-    int document_identity_table;
 } ii42_am_options;
 
 typedef struct ii42_am_bgworker_args
@@ -334,20 +354,11 @@ typedef struct ii42_am_maintenance_candidate
     Oid index_oid;
     uint64 debt_records;
     uint64 debt_bytes;
-    /*
-     * A durable semantic delta can be current in SQL/generation-table storage
-     * while missing from the shared resident holder after restart or eviction.
-     * Repairing that state is cheaper and more urgent than ordinary lexical
-     * catch-up because it keeps pooled foreground backends on the shared-holder
-     * path instead of rebuilding semantic payloads locally.
-     */
-    bool shared_resident_repair;
     bool lexical_delta_publish_due;
     bool tombstone_delta_publish_due;
     bool covered_delta_fold_due;
     bool hot;
     int auto_preload_priority;
-    bool semantic_delta_publish_or_delete;
     bool stale;
     bool urgent;
 } ii42_am_maintenance_candidate;
@@ -394,18 +405,11 @@ typedef struct ii42_am_meta_page
     uint32 active_data_pages;
     BlockNumber delta_start_blkno;
     uint32 delta_data_pages;
-    uint32 semantic_debt_pending_encode_tuples;
-    uint32 semantic_debt_pending_replace_tuples;
-    uint32 semantic_debt_pending_delete_tuples;
-    uint32 semantic_debt_failed_tuples;
-    uint64 semantic_debt_pending_bytes_estimate;
-    uint32 semantic_debt_counter_generation;
-    BlockNumber model_delta_start_blkno;
-    uint32 model_delta_data_pages;
-    uint32 model_delta_generation;
-    uint32 model_delta_record_count;
-    uint64 model_delta_bytes_len;
-    char model_delta_signature[II42_AM_MODEL_DELTA_SIGNATURE_LEN + 1];
+    BlockNumber semantic_start_blkno;
+    uint32 semantic_data_pages;
+    uint32 semantic_record_count;
+    uint64 semantic_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 } ii42_am_meta_page;
 
 typedef struct ii42_am_data_page
@@ -426,13 +430,18 @@ typedef struct ii42_am_generation_data_page
     uint32 ordinal;
 } ii42_am_generation_data_page;
 
-struct Ii42ModelDeltaReader
+struct Ii42SemanticReader
 {
     Relation index_relation;
     BlockNumber start_blkno;
     uint32 data_pages;
     uint32 generation;
+    uint32 record_count;
     uint64 bytes_len;
+    BlockNumber active_start_blkno;
+    uint32 active_data_pages;
+    uint32 active_generation;
+    uint32 num_docs;
     Size max_payload;
     Buffer buffer;
     uint32 buffer_ordinal;
@@ -470,6 +479,8 @@ typedef struct ii42_am_replacement
     size_t num_docs;
     uint8_t *index_bytes;
     size_t index_bytes_len;
+    uint8_t *semantic_bytes;
+    size_t semantic_bytes_len;
     ii42_index index;
     bool index_valid;
     double heap_tuples;
@@ -502,6 +513,33 @@ typedef struct ii42_am_staged_generation
     uint32 generation;
     uint16 cache_epoch;
 } ii42_am_staged_generation;
+
+/*
+ * One durable generation manifest owns every physical section. Lexical,
+ * semantic, and mutable delta pages stay contiguous within their own section
+ * for efficient reads, but only this manifest can make them visible.
+ */
+typedef struct ii42_am_generation_manifest
+{
+    Oid source_type;
+    size_t num_docs;
+    size_t index_bytes_len;
+    uint16 cache_epoch;
+    uint16 flags;
+    uint32 pending_writes;
+    uint32 pending_deletes;
+    uint64 rebuild_count;
+    uint32 generation;
+    BlockNumber lexical_start_blkno;
+    uint32 lexical_data_pages;
+    BlockNumber semantic_start_blkno;
+    uint32 semantic_data_pages;
+    uint64 semantic_bytes_len;
+    BlockNumber delta_start_blkno;
+    uint32 delta_data_pages;
+    uint32 delta_records;
+    uint64 delta_bytes;
+} ii42_am_generation_manifest;
 
 typedef struct ii42_search_state
 {
@@ -844,7 +882,7 @@ static BlockNumber ii42_am_delta_end_blkno(
     const ii42_am_meta_page *meta,
     BlockNumber nblocks
 );
-static BlockNumber ii42_am_model_delta_end_blkno(
+static BlockNumber ii42_am_semantic_end_blkno(
     const ii42_am_meta_page *meta,
     BlockNumber nblocks
 );
@@ -854,17 +892,13 @@ static bool ii42_am_block_ranges_overlap(
     BlockNumber right_start,
     BlockNumber right_end
 );
-static bool ii42_am_model_delta_signature_valid(const char *signature);
-static bool ii42_am_model_delta_pages_valid(
+static bool ii42_am_semantic_signature_valid(const char *signature);
+static bool ii42_am_semantic_pages_valid(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     const char **reason_out
 );
-static bytea *ii42_am_copy_model_delta_payload(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-);
-static Datum ii42_am_model_delta_status_datum(
+static Datum ii42_am_generation_status_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
@@ -881,14 +915,9 @@ Datum ii42_generation_cache_state(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
-Datum ii42_index_model_delta_status(PG_FUNCTION_ARGS);
-Datum ii42_index_model_delta_store(PG_FUNCTION_ARGS);
-Datum ii42_index_model_delta_load(PG_FUNCTION_ARGS);
-Datum ii42_index_model_delta_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
-Datum ii42_model_encode_text_c(PG_FUNCTION_ARGS);
-Datum ii42_model_try_encode_text_c(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
@@ -952,10 +981,6 @@ static void ii42_am_read_index_text_options(
 );
 static ArrayType *ii42_am_text_array_from_cstrings(
     char **tokens,
-    size_t len
-);
-static ArrayType *ii42_am_tid_array_from_values(
-    const ItemPointerData *items,
     size_t len
 );
 static void ii42_am_prepare_phrase_query_search_state(
@@ -1091,6 +1116,29 @@ static void ii42_am_write_generation_pages(
     uint32 generation,
     BlockNumber *start_blkno_out,
     uint32 *data_pages_out
+);
+static void ii42_am_write_semantic_pages(
+    Relation indexRelation,
+    const uint8_t *semantic_bytes,
+    size_t semantic_bytes_len,
+    uint32 generation,
+    uint32 record_count,
+    BlockNumber *start_blkno_out,
+    uint32 *data_pages_out
+);
+static void ii42_am_set_semantic_meta(
+    Relation indexRelation,
+    ii42_am_meta_page *meta,
+    BlockNumber start_blkno,
+    uint32 data_pages,
+    uint32 generation,
+    uint32 record_count,
+    uint64 bytes_len
+);
+static char *ii42_am_semantic_input_text_from_values(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull
 );
 static bool ii42_am_rebuild_memory_budget_choose(
     const ii42_am_meta_page *meta,
@@ -1239,21 +1287,16 @@ static void ii42_am_stage_generation_from_index(
 );
 static void ii42_am_publish_segmented_meta(
     Relation indexRelation,
-    Oid source_type,
-    size_t num_docs,
-    size_t index_bytes_len,
+    const ii42_am_generation_manifest *manifest
+);
+static void ii42_am_publish_replacement_generation(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
     uint16 cache_epoch,
     uint16 flags,
-    uint32 delta_records,
-    uint64 delta_bytes,
     uint32 pending_writes,
     uint32 pending_deletes,
-    uint64 rebuild_count,
-    uint32 generation,
-    BlockNumber active_start_blkno,
-    uint32 active_data_pages,
-    BlockNumber delta_start_blkno,
-    uint32 delta_data_pages
+    uint64 rebuild_count
 );
 static text *ii42_am_try_maintain_index_oid(Oid index_oid);
 static text *ii42_am_try_blocking_maintain_oid(Oid index_oid);
@@ -1265,25 +1308,6 @@ static bool ii42_am_launch_background_maintenance(
     Oid db_oid,
     Oid user_oid,
     bool allow_maintenance
-);
-static bool ii42_am_try_publish_sql_semantic_delta_generation(
-    Relation indexRelation,
-    bool *attempted_out,
-    bool *error_out
-);
-static bool ii42_am_try_maintain_sql_semantic_delta(
-    Relation indexRelation,
-    bool *attempted_out,
-    bool *error_out,
-    char **result_out
-);
-static bool ii42_am_sql_semantic_plan_due(
-    Relation indexRelation,
-    uint64 *debt_records_out,
-    uint64 *debt_bytes_out,
-    bool *urgent_out,
-    bool *shared_resident_repair_out,
-    bool *semantic_delta_publish_or_delete_out
 );
 static int ii42_am_effective_maintenance_worker_limit(void);
 static int ii42_am_maintenance_timer_interval(void);
@@ -1335,6 +1359,7 @@ static bool ii42_am_flush_running = false;
 static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_shared_preload_gucs_initialized = false;
+static char *ii42_sae_model_path = NULL;
 static bool ii42_am_maintenance_worker_counted_active = false;
 static bool ii42_am_maintenance_worker_launch_reserved = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
@@ -1414,21 +1439,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, auto_preload)
     },
     {
-        "semantic_maintenance_max_rows",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, semantic_maintenance_max_rows)
-    },
-    {
-        "auto_rebuild_semantic_pending_docs",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, auto_rebuild_semantic_pending_docs)
-    },
-    {
-        "auto_rebuild_semantic_delta_bytes",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, auto_rebuild_semantic_delta_bytes)
-    },
-    {
         "auto_rebuild_churn_ratio",
         RELOPT_TYPE_REAL,
         offsetof(ii42_am_options, auto_rebuild_churn_ratio)
@@ -1442,9 +1452,9 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, create_empty_token)
     },
     {
-        "model_only",
+        "sae",
         RELOPT_TYPE_BOOL,
-        offsetof(ii42_am_options, model_only)
+        offsetof(ii42_am_options, sae)
     },
     {
         "text_lowercase",
@@ -1482,16 +1492,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, model_path)
     },
     {
-        "generation_table",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, generation_table)
-    },
-    {
-        "generation_id",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, generation_id)
-    },
-    {
         "atom_space",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, atom_space)
@@ -1500,26 +1500,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "scoring_profile",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, scoring_profile)
-    },
-    {
-        "semantic_overlay_table",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, semantic_overlay_table)
-    },
-    {
-        "semantic_debt_table",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, semantic_debt_table)
-    },
-    {
-        "document_id_column",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, document_id_column)
-    },
-    {
-        "document_identity_table",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, document_identity_table)
     }
 };
 
@@ -4436,595 +4416,6 @@ ii42_shared_resident_digest_string(
     return true;
 }
 
-static char *
-ii42_am_qualified_relation_name(Oid relation_oid)
-{
-    char *namespace_name;
-    char *relation_name;
-
-    namespace_name = get_namespace_name(get_rel_namespace(relation_oid));
-    relation_name = get_rel_name(relation_oid);
-    if (namespace_name == NULL || relation_name == NULL)
-    {
-        ereport(ERROR, (errmsg("could not resolve ii42 relation name")));
-    }
-
-    return psprintf(
-        "%s.%s",
-        quote_identifier(namespace_name),
-        quote_identifier(relation_name)
-    );
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_encode_text_c);
-Datum
-ii42_model_encode_text_c(PG_FUNCTION_ARGS)
-{
-    Oid index_oid;
-    text *input_text;
-    Relation indexRelation;
-    Oid argtypes[2] = {OIDOID, TEXTOID};
-    Datum values[2];
-    char nulls[2] = {' ', ' '};
-    char *schema_name = NULL;
-    char *query;
-    int spi_result;
-    Datum result_datum;
-    bool isnull = false;
-    Jsonb *result_tmp;
-    Jsonb *result;
-    Size result_size;
-
-    if (PG_ARGISNULL(0))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 query encoder index is required"))
-        );
-    }
-    if (PG_ARGISNULL(1))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 query encoder input text is required"))
-        );
-    }
-
-    index_oid = PG_GETARG_OID(0);
-    input_text = PG_GETARG_TEXT_PP(1);
-
-    ii42_init_reloptions();
-    indexRelation = index_open(index_oid, AccessShareLock);
-    PG_TRY();
-    {
-        /*
-         * This C/SPI seam is used by product query helpers, so it must not add
-         * an index-owner restriction beyond the existing SQL/runtime checks.
-         */
-        ii42_am_require_index_relation(indexRelation);
-    }
-    PG_FINALLY();
-    {
-        index_close(indexRelation, AccessShareLock);
-    }
-    PG_END_TRY();
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
-    }
-
-    spi_result = SPI_execute(
-        "SELECT n.nspname "
-        "FROM pg_catalog.pg_extension e "
-        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-        "WHERE e.extname = 'ii42'",
-        true,
-        1
-    );
-    if (spi_result != SPI_OK_SELECT)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
-    }
-    if (SPI_processed > 0)
-    {
-        schema_name = SPI_getvalue(
-            SPI_tuptable->vals[0],
-            SPI_tuptable->tupdesc,
-            1
-        );
-    }
-    if (schema_name == NULL)
-    {
-        SPI_finish();
-        ereport(
-            ERROR,
-            (errmsg("ii42 extension schema could not be resolved"))
-        );
-    }
-
-    query = psprintf(
-        "SELECT %s.ii42_model_encode_text($1::oid::regclass, $2)",
-        quote_identifier(schema_name)
-    );
-    values[0] = ObjectIdGetDatum(index_oid);
-    values[1] = PointerGetDatum(input_text);
-
-    PG_TRY();
-    {
-        spi_result = SPI_execute_with_args(
-            query,
-            2,
-            argtypes,
-            values,
-            nulls,
-            false,
-            0
-        );
-        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
-        {
-            uint64 processed = SPI_processed;
-
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 query encoder invocation failed"),
-                    errdetail(
-                        "SPI result %d, processed " UINT64_FORMAT ".",
-                        spi_result,
-                        processed
-                    )
-                )
-            );
-        }
-
-        result_datum = SPI_getbinval(
-            SPI_tuptable->vals[0],
-            SPI_tuptable->tupdesc,
-            1,
-            &isnull
-        );
-        if (isnull)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 query encoder invocation returned null"))
-            );
-        }
-
-        result_tmp = DatumGetJsonbP(result_datum);
-        result_size = VARSIZE_ANY(result_tmp);
-        result = (Jsonb *) SPI_palloc(result_size);
-        memcpy(result, result_tmp, result_size);
-        SPI_finish();
-    }
-    PG_CATCH();
-    {
-        SPI_finish();
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-
-    PG_RETURN_POINTER(result);
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_try_encode_text_c);
-Datum
-ii42_model_try_encode_text_c(PG_FUNCTION_ARGS)
-{
-    Oid index_oid;
-    text *input_text;
-    Relation indexRelation;
-    Oid argtypes[2] = {OIDOID, TEXTOID};
-    Datum values[2];
-    char nulls[2] = {' ', ' '};
-    char *schema_name = NULL;
-    char *query;
-    int spi_result;
-    Datum result_datum;
-    bool isnull = false;
-    Jsonb *result_tmp;
-    Jsonb *result;
-    Size result_size;
-
-    if (PG_ARGISNULL(0))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 query encoder index is required"))
-        );
-    }
-    if (PG_ARGISNULL(1))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 query encoder input text is required"))
-        );
-    }
-
-    index_oid = PG_GETARG_OID(0);
-    input_text = PG_GETARG_TEXT_PP(1);
-
-    ii42_init_reloptions();
-    indexRelation = index_open(index_oid, AccessShareLock);
-    PG_TRY();
-    {
-        ii42_am_require_index_relation(indexRelation);
-        ii42_am_require_index_owner(indexRelation);
-    }
-    PG_FINALLY();
-    {
-        index_close(indexRelation, AccessShareLock);
-    }
-    PG_END_TRY();
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
-    }
-
-    spi_result = SPI_execute(
-        "SELECT n.nspname "
-        "FROM pg_catalog.pg_extension e "
-        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-        "WHERE e.extname = 'ii42'",
-        true,
-        1
-    );
-    if (spi_result != SPI_OK_SELECT)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
-    }
-    if (SPI_processed > 0)
-    {
-        schema_name = SPI_getvalue(
-            SPI_tuptable->vals[0],
-            SPI_tuptable->tupdesc,
-            1
-        );
-    }
-    if (schema_name == NULL)
-    {
-        SPI_finish();
-        ereport(
-            ERROR,
-            (errmsg("ii42 extension schema could not be resolved"))
-        );
-    }
-
-    query = psprintf(
-        "SELECT %s.ii42_model_try_encode_text($1::oid::regclass, $2)",
-        quote_identifier(schema_name)
-    );
-    values[0] = ObjectIdGetDatum(index_oid);
-    values[1] = PointerGetDatum(input_text);
-
-    PG_TRY();
-    {
-        spi_result = SPI_execute_with_args(
-            query,
-            2,
-            argtypes,
-            values,
-            nulls,
-            false,
-            0
-        );
-        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
-        {
-            uint64 processed = SPI_processed;
-
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 query encoder status probe failed"),
-                    errdetail(
-                        "SPI result %d, processed " UINT64_FORMAT ".",
-                        spi_result,
-                        processed
-                    )
-                )
-            );
-        }
-
-        result_datum = SPI_getbinval(
-            SPI_tuptable->vals[0],
-            SPI_tuptable->tupdesc,
-            1,
-            &isnull
-        );
-        if (isnull)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 query encoder status probe returned null"))
-            );
-        }
-
-        result_tmp = DatumGetJsonbP(result_datum);
-        result_size = VARSIZE_ANY(result_tmp);
-        result = (Jsonb *) SPI_palloc(result_size);
-        memcpy(result, result_tmp, result_size);
-        SPI_finish();
-    }
-    PG_CATCH();
-    {
-        SPI_finish();
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-
-    PG_RETURN_POINTER(result);
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_semantic_debt_resolve_c);
-Datum
-ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
-{
-    Oid debt_table_oid;
-    Oid index_oid;
-    text *generation_id;
-    text *doc_key = NULL;
-    text *new_state;
-    char *new_state_name;
-    text *error_message = NULL;
-    Jsonb *metadata;
-    Oid argtypes[7] = {
-        OIDOID,
-        OIDOID,
-        TEXTOID,
-        TEXTOID,
-        TEXTOID,
-        TEXTOID,
-        JSONBOID
-    };
-    Datum values[7];
-    char nulls[7] = {' ', ' ', ' ', ' ', ' ', ' ', ' '};
-    char *debt_table_name;
-    char *query;
-    int spi_result;
-    Datum result_datum;
-    bool isnull = false;
-    Jsonb *result;
-
-    if (PG_ARGISNULL(0) ||
-        PG_ARGISNULL(1) ||
-        PG_ARGISNULL(2) ||
-        PG_ARGISNULL(4) ||
-        PG_ARGISNULL(6))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 semantic debt resolve arguments are required"))
-        );
-    }
-
-    debt_table_oid = PG_GETARG_OID(0);
-    index_oid = PG_GETARG_OID(1);
-    generation_id = PG_GETARG_TEXT_PP(2);
-    if (!PG_ARGISNULL(3))
-    {
-        doc_key = PG_GETARG_TEXT_PP(3);
-    }
-    new_state = PG_GETARG_TEXT_PP(4);
-    new_state_name = text_to_cstring(new_state);
-    if (!PG_ARGISNULL(5))
-    {
-        error_message = PG_GETARG_TEXT_PP(5);
-    }
-    metadata = PG_GETARG_JSONB_P(6);
-    if (strcmp(new_state_name, "pending") != 0 &&
-        strcmp(new_state_name, "encoded") != 0 &&
-        strcmp(new_state_name, "failed") != 0 &&
-        strcmp(new_state_name, "cleared") != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("unsupported ii42 semantic debt resolved state"),
-                errdetail("state=%s", new_state_name)
-            )
-        );
-    }
-    if ((strcmp(new_state_name, "pending") == 0 ||
-         strcmp(new_state_name, "failed") == 0) &&
-        error_message == NULL)
-    {
-        ereport(
-            ERROR,
-            (errmsg("semantic debt retry/failure requires an error message"))
-        );
-    }
-
-    debt_table_name = ii42_am_qualified_relation_name(debt_table_oid);
-    query = psprintf(
-        "WITH expected AS ("
-        "    SELECT "
-        "        NULLIF($7->>'expected_debt_id', '')::int8 "
-        "            AS expected_debt_id,"
-        "        NULLIF($7->>'expected_operation', '') "
-        "            AS expected_operation,"
-        "        NULLIF($7->>'expected_input_text_hash', '') "
-        "            AS expected_input_text_hash,"
-        "        NULLIF($7->>'expected_base_doc_ord', '')::int4 "
-        "            AS expected_base_doc_ord,"
-        "        GREATEST("
-        "            0,"
-        "            LEAST("
-        "                3600,"
-        "                COALESCE("
-        "                    NULLIF($7->>'retry_delay_seconds', '')::int4,"
-        "                    0"
-        "                )"
-        "            )"
-        "        ) AS retry_delay_seconds"
-        "), updated AS ("
-        "    UPDATE %s AS debt "
-        "    SET "
-        "        state = $5,"
-        "        attempt_count = debt.attempt_count + 1,"
-        "        last_error = CASE "
-        "            WHEN $5 IN ('pending', 'failed') THEN $6 "
-        "            ELSE NULL "
-        "        END,"
-        "        metadata = debt.metadata || COALESCE($7, '{}'::jsonb),"
-        "        updated_at = CASE "
-        "            WHEN $5 = 'pending' THEN now() + make_interval("
-        "                secs => expected.retry_delay_seconds"
-        "            ) "
-        "            ELSE now() "
-        "        END,"
-        "        resolved_at = CASE "
-        "            WHEN $5 IN ('encoded', 'cleared', 'failed') THEN now() "
-        "            ELSE NULL "
-        "        END "
-        "    FROM expected "
-        "    WHERE debt.index_oid = $2 "
-        "    AND debt.generation_id = $3 "
-        "    AND debt.state = 'pending' "
-        "    AND ($4 IS NULL OR debt.doc_key = $4) "
-        "    AND ("
-        "        expected.expected_debt_id IS NULL "
-        "        OR debt.debt_id = expected.expected_debt_id"
-        "    ) "
-        "    AND ("
-        "        expected.expected_operation IS NULL "
-        "        OR debt.operation = expected.expected_operation"
-        "    ) "
-        "    AND ("
-        "        expected.expected_input_text_hash IS NULL "
-        "        OR debt.input_text_hash IS NOT DISTINCT FROM "
-        "            expected.expected_input_text_hash"
-        "    ) "
-        "    AND ("
-        "        expected.expected_base_doc_ord IS NULL "
-        "        OR debt.base_doc_ord IS NOT DISTINCT FROM "
-        "            expected.expected_base_doc_ord"
-        "    ) "
-        "    RETURNING debt.updated_at"
-        "), stats AS ("
-        "    SELECT "
-        "        count(*)::int4 AS rows_affected,"
-        "        max(updated_at) AS next_attempt_at "
-        "    FROM updated"
-        ") "
-        "SELECT jsonb_build_object("
-        "    'api_version', 'ii42_model_v1',"
-        "    'operation', 'semantic_debt_resolve',"
-        "    'resolver', 'c_semantic_debt_resolve',"
-        "    'index_name', $2::regclass::text,"
-        "    'debt_table', $1::regclass::text,"
-        "    'generation_id', $3,"
-        "    'doc_key', $4,"
-        "    'new_state', $5,"
-        "    'expected_debt_id', expected.expected_debt_id,"
-        "    'expected_operation', expected.expected_operation,"
-        "    'expected_input_text_hash',"
-        "        expected.expected_input_text_hash,"
-        "    'expected_base_doc_ord', expected.expected_base_doc_ord,"
-        "    'retry_delay_seconds', expected.retry_delay_seconds,"
-        "    'next_attempt_at', stats.next_attempt_at,"
-        "    'rows_affected', stats.rows_affected,"
-        "    'semantic_debt_sync', jsonb_build_object("
-        "        'source', 'sql_debt_ledger',"
-        "        'rows_affected', stats.rows_affected"
-        "    )"
-        ") "
-        "FROM expected, stats",
-        debt_table_name
-    );
-
-    values[0] = ObjectIdGetDatum(debt_table_oid);
-    values[1] = ObjectIdGetDatum(index_oid);
-    values[2] = PointerGetDatum(generation_id);
-    if (doc_key == NULL)
-    {
-        values[3] = (Datum) 0;
-        nulls[3] = 'n';
-    }
-    else
-    {
-        values[3] = PointerGetDatum(doc_key);
-    }
-    values[4] = PointerGetDatum(new_state);
-    if (error_message == NULL)
-    {
-        values[5] = (Datum) 0;
-        nulls[5] = 'n';
-    }
-    else
-    {
-        values[5] = PointerGetDatum(error_message);
-    }
-    values[6] = PointerGetDatum(metadata);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
-    }
-
-    spi_result = SPI_execute_with_args(
-        query,
-        7,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0
-    );
-    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
-    {
-        uint64 processed = SPI_processed;
-
-        SPI_finish();
-        ereport(
-            ERROR,
-            (
-                errmsg("ii42 semantic debt resolve failed"),
-                errdetail(
-                    "SPI result %d, processed " UINT64_FORMAT ".",
-                    spi_result,
-                    processed
-                )
-            )
-        );
-    }
-
-    result_datum = SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        1,
-        &isnull
-    );
-    if (isnull)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("ii42 semantic debt resolve returned null")));
-    }
-
-    result = (Jsonb *) PG_DETOAST_DATUM_COPY(result_datum);
-    SPI_finish();
-    pfree(query);
-    pfree(debt_table_name);
-    PG_FREE_IF_COPY(generation_id, 2);
-    if (doc_key != NULL)
-    {
-        PG_FREE_IF_COPY(doc_key, 3);
-    }
-    PG_FREE_IF_COPY(new_state, 4);
-    if (error_message != NULL)
-    {
-        PG_FREE_IF_COPY(error_message, 5);
-    }
-    PG_FREE_IF_COPY(metadata, 6);
-
-    PG_RETURN_POINTER(result);
-}
 
 static bool
 ii42_shared_resident_digest_key(
@@ -7597,6 +6988,10 @@ ii42_am_replacement_free(ii42_am_replacement *replacement)
     {
         free(replacement->index_bytes);
     }
+    if (replacement->semantic_bytes != NULL)
+    {
+        pfree(replacement->semantic_bytes);
+    }
     if (replacement->index_valid)
     {
         ii42_index_free(&replacement->index);
@@ -8188,54 +7583,6 @@ static bool
 ii42_am_eventual_policy_enabled(Relation indexRelation)
 {
     return ii42_am_eventual_consistency_enabled(indexRelation);
-}
-
-static bool
-ii42_am_semantic_bridge_configured(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return false;
-    }
-
-    return options->semantic_overlay_table > 0 &&
-        options->semantic_debt_table > 0;
-}
-
-static const char *
-ii42_am_document_id_column(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation) ||
-        options->document_id_column <= 0)
-    {
-        return NULL;
-    }
-
-    return GET_STRING_RELOPTION(options, document_id_column);
-}
-
-static const char *
-ii42_am_document_identity_table(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation) ||
-        options->document_identity_table <= 0)
-    {
-        return NULL;
-    }
-
-    return GET_STRING_RELOPTION(options, document_identity_table);
 }
 
 static int
@@ -8842,33 +8189,6 @@ ii42_init_reloptions(void)
         INT_MAX,
         AccessExclusiveLock
     );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "semantic_maintenance_max_rows",
-        "Maximum semantic debt rows one ii42 maintenance worker consumes",
-        32,
-        1,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "auto_rebuild_semantic_pending_docs",
-        "Pending semantic docs before semantic maintenance is urgent",
-        0,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "auto_rebuild_semantic_delta_bytes",
-        "Semantic delta bytes before semantic maintenance is urgent",
-        0,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
     add_real_reloption(
         ii42_relopt_kind,
         "auto_rebuild_churn_ratio",
@@ -8914,9 +8234,8 @@ ii42_init_reloptions(void)
     );
     add_bool_reloption(
         ii42_relopt_kind,
-        "model_only",
-        "Keep only the heap tuple map in the base index; model generation "
-        "contains the searchable postings",
+        "sae",
+        "Enable the model-backed unified BM25+SAE index contract",
         false,
         AccessExclusiveLock
     );
@@ -8959,7 +8278,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "model",
-        "Registered ii42 model id attached to this index",
+        "Optional manifest model-id override for this SAE index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8967,23 +8286,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "model_path",
-        "Server-local ii42 model checkout path attached to this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "generation_table",
-        "Resident ii42 generation table used by this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "generation_id",
-        "Resident ii42 generation id used by this index",
+        "Optional server-local SAE checkout override for this index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8991,7 +8294,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "atom_space",
-        "Expected ii42 SAE atom-space id for the attached generation",
+        "Optional manifest atom-space override for this SAE index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8999,39 +8302,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "scoring_profile",
-        "Expected ii42 BM25+SAE scoring profile id for the generation",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "semantic_overlay_table",
-        "mutable lifecycle mutable semantic delta/tombstone overlay table",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "semantic_debt_table",
-        "mutable lifecycle mutable semantic debt ledger table",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "document_id_column",
-        "stable heap column used as the mutable semantic document identity",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "document_identity_table",
-        "mutable lifecycle heap TID to stable document identity table",
+        "Optional manifest scoring-profile override for this SAE index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -9309,6 +8580,9 @@ ii42_am_shmem_startup(void)
 static void
 ii42_am_init_gucs(void)
 {
+    const char *sae_model_path_default;
+
+    sae_model_path_default = getenv("II42_SAE_MODEL_PATH");
     if (!ii42_am_workspace_gucs_initialized)
     {
         DefineCustomIntVariable(
@@ -9357,6 +8631,21 @@ ii42_am_init_gucs(void)
             0,
             16,
             PGC_USERSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomStringVariable(
+            "ii42.sae_model_path",
+            "Sets the deployment default SAE model checkout path.",
+            "Indexes created with sae=true use this checkout when model_path "
+            "is not specified. The checkout manifest supplies the model id, "
+            "atom space, runtime, and scoring profile. An index-level "
+            "model_path always takes precedence.",
+            &ii42_sae_model_path,
+            sae_model_path_default == NULL ? "" : sae_model_path_default,
+            PGC_SIGHUP,
             0,
             NULL,
             NULL,
@@ -9592,6 +8881,15 @@ ii42_am_validate_policy_reloptions(
 {
     List *reloption_defs;
     const char *consistency;
+    static const char *sae_option_names[] = {
+        "model",
+        "model_path",
+        "atom_space",
+        "scoring_profile"
+    };
+    bool sae_is_explicit;
+    bool has_sae_options = false;
+    int i;
 
     if (DatumGetPointer(reloptions) == NULL || options == NULL)
     {
@@ -9600,7 +8898,34 @@ ii42_am_validate_policy_reloptions(
 
     reloption_defs = untransformRelOptions(reloptions);
     consistency = ii42_am_consistency_label(options->consistency);
+    sae_is_explicit = ii42_am_reloptions_have_name(reloption_defs, "sae");
+    for (i = 0; i < lengthof(sae_option_names); i++)
+    {
+        if (ii42_am_reloptions_have_name(
+                reloption_defs,
+                sae_option_names[i]
+            ))
+        {
+            has_sae_options = true;
+            break;
+        }
+    }
 
+    if (has_sae_options && (!sae_is_explicit || !options->sae))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg(
+                    "ii42 SAE options require reloption \"sae=true\""
+                ),
+                errhint(
+                    "Remove the SAE options or explicitly set \"sae=true\"."
+                )
+            )
+        );
+    }
     switch (options->consistency)
     {
         case II42_AM_CONSISTENCY_REALTIME:
@@ -9767,17 +9092,12 @@ ii42_am_field_aware_enabled(Relation indexRelation)
 }
 
 static bool
-ii42_am_model_only_enabled(Relation indexRelation)
+ii42_am_sae_enabled(Relation indexRelation)
 {
     ii42_am_options *options;
 
     options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL)
-    {
-        return false;
-    }
-
-    return options->model_only;
+    return options != NULL && options->sae;
 }
 
 static bool
@@ -10693,6 +10013,540 @@ ii42_am_build_field_aware_text_array(
     return array;
 }
 
+static int
+ii42_am_semantic_pair_cmp(const void *left, const void *right)
+{
+    const ii42_am_semantic_pair *a = left;
+    const ii42_am_semantic_pair *b = right;
+
+    if (a->atom_id < b->atom_id)
+    {
+        return -1;
+    }
+    if (a->atom_id > b->atom_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ii42_am_semantic_head_pair_cmp(const void *left, const void *right)
+{
+    const ii42_am_semantic_head_pair *a = left;
+    const ii42_am_semantic_head_pair *b = right;
+
+    if (a->atom_id < b->atom_id)
+    {
+        return -1;
+    }
+    if (a->atom_id > b->atom_id)
+    {
+        return 1;
+    }
+    if (a->impact > b->impact)
+    {
+        return -1;
+    }
+    if (a->impact < b->impact)
+    {
+        return 1;
+    }
+    if (a->doc_ord < b->doc_ord)
+    {
+        return -1;
+    }
+    if (a->doc_ord > b->doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static void
+ii42_am_semantic_reserve_doc_starts(
+    ii42_am_semantic_builder *builder,
+    size_t required
+)
+{
+    size_t new_cap;
+
+    if (required <= builder->doc_starts_cap)
+    {
+        return;
+    }
+    new_cap = builder->doc_starts_cap == 0 ? 64 : builder->doc_starts_cap;
+    while (new_cap < required)
+    {
+        if (new_cap > MaxAllocSize / 2 / sizeof(*builder->doc_starts))
+        {
+            ereport(ERROR, (errmsg("semantic document map is too large")));
+        }
+        new_cap *= 2;
+    }
+    if (builder->doc_starts == NULL)
+    {
+        builder->doc_starts = palloc(
+            new_cap * sizeof(*builder->doc_starts)
+        );
+    }
+    else
+    {
+        builder->doc_starts = repalloc(
+            builder->doc_starts,
+            new_cap * sizeof(*builder->doc_starts)
+        );
+    }
+    builder->doc_starts_cap = new_cap;
+}
+
+static void
+ii42_am_semantic_reserve_pairs(
+    ii42_am_semantic_builder *builder,
+    size_t required
+)
+{
+    size_t new_cap;
+
+    if (required <= builder->pair_cap)
+    {
+        return;
+    }
+    new_cap = builder->pair_cap == 0 ? 256 : builder->pair_cap;
+    while (new_cap < required)
+    {
+        if (new_cap > MaxAllocSize / 2 / sizeof(*builder->atom_ids) ||
+            new_cap > MaxAllocSize / 2 / sizeof(*builder->impacts))
+        {
+            ereport(ERROR, (errmsg("semantic posting set is too large")));
+        }
+        new_cap *= 2;
+    }
+    if (builder->atom_ids == NULL)
+    {
+        builder->atom_ids = palloc(new_cap * sizeof(*builder->atom_ids));
+        builder->impacts = palloc(new_cap * sizeof(*builder->impacts));
+    }
+    else
+    {
+        builder->atom_ids = repalloc(
+            builder->atom_ids,
+            new_cap * sizeof(*builder->atom_ids)
+        );
+        builder->impacts = repalloc(
+            builder->impacts,
+            new_cap * sizeof(*builder->impacts)
+        );
+    }
+    builder->pair_cap = new_cap;
+}
+
+static void
+ii42_am_semantic_builder_begin(
+    Relation indexRelation,
+    ii42_am_build_state *build_state
+)
+{
+    ii42_am_semantic_builder *builder;
+    char *schema_name = NULL;
+    char *query;
+    Oid argtypes[2] = {OIDOID, TEXTOID};
+    int ret;
+
+    if (!ii42_am_sae_enabled(indexRelation))
+    {
+        return;
+    }
+    if (!ii42_am_source_type_is_textlike(build_state->source_type))
+    {
+        ereport(ERROR, (errmsg("ii42 SAE indexes require text-like columns")));
+    }
+
+    builder = palloc0(sizeof(*builder));
+    ii42_am_semantic_reserve_doc_starts(builder, 1);
+    /*
+     * Seed persistent buffers before SPI_connect changes CurrentMemoryContext.
+     * Later repalloc calls retain this context, so SPI_finish cannot release
+     * the document atoms before the compact payload is assembled.
+     */
+    ii42_am_semantic_reserve_pairs(builder, 256);
+    builder->doc_starts[0] = 0;
+    builder->doc_starts_len = 1;
+    build_state->semantic_builder = builder;
+
+    ret = SPI_connect();
+    if (ret != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+    }
+    builder->spi_connected = true;
+    ret = SPI_execute(
+        "SELECT n.nspname "
+        "FROM pg_catalog.pg_extension e "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'ii42'",
+        true,
+        1
+    );
+    if (ret != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        ereport(ERROR, (errmsg("ii42 extension schema could not be resolved")));
+    }
+    schema_name = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1
+    );
+    if (schema_name == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 extension schema could not be resolved")));
+    }
+
+    query = psprintf(
+        "WITH encoded AS ("
+        "  SELECT %s.ii42_encode_text_internal($1::oid::regclass, $2) AS value"
+        ") SELECT "
+        "  ARRAY(SELECT item::int4 FROM encoded, "
+        "    jsonb_array_elements_text(value->'atoms') WITH ORDINALITY "
+        "    AS atom(item, ord) ORDER BY ord), "
+        "  ARRAY(SELECT item::real FROM encoded, "
+        "    jsonb_array_elements_text(value->'weights') WITH ORDINALITY "
+        "    AS weight(item, ord) ORDER BY ord)",
+        quote_identifier(schema_name)
+    );
+    builder->encode_plan = SPI_prepare(query, 2, argtypes);
+    pfree(query);
+    if (builder->encode_plan == NULL)
+    {
+        ereport(ERROR, (errmsg("failed to prepare ii42 semantic encoder")));
+    }
+}
+
+static void
+ii42_am_semantic_builder_append(
+    Relation indexRelation,
+    ii42_am_build_state *build_state,
+    Datum *values,
+    bool *isnull
+)
+{
+    ii42_am_semantic_builder *builder = build_state->semantic_builder;
+    char *input;
+    text *input_text;
+    Datum args[2];
+    char nulls[2] = {' ', ' '};
+    int ret;
+    bool atoms_isnull;
+    bool impacts_isnull;
+    ArrayType *atoms_array;
+    ArrayType *impacts_array;
+    Datum *atom_datums;
+    Datum *impact_datums;
+    bool *atom_nulls;
+    bool *impact_nulls;
+    int atom_count;
+    int impact_count;
+    ii42_am_semantic_pair *pairs;
+    size_t kept = 0;
+    int i;
+
+    if (builder == NULL)
+    {
+        return;
+    }
+    input = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    if (input == NULL)
+    {
+        ii42_am_semantic_reserve_doc_starts(
+            builder,
+            builder->doc_starts_len + 1
+        );
+        builder->doc_starts[builder->doc_starts_len++] =
+            (uint32) builder->pair_len;
+        return;
+    }
+
+    input_text = cstring_to_text(input);
+    args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
+    args[1] = PointerGetDatum(input_text);
+    ret = SPI_execute_plan(
+        builder->encode_plan,
+        args,
+        nulls,
+        true,
+        1
+    );
+    pfree(input_text);
+    pfree(input);
+    if (ret != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic encoder invocation failed")));
+    }
+
+    atoms_array = DatumGetArrayTypeP(SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &atoms_isnull
+    ));
+    impacts_array = DatumGetArrayTypeP(SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        2,
+        &impacts_isnull
+    ));
+    if (atoms_isnull || impacts_isnull)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic encoder returned null arrays")));
+    }
+    deconstruct_array(
+        atoms_array,
+        INT4OID,
+        sizeof(int32),
+        true,
+        TYPALIGN_INT,
+        &atom_datums,
+        &atom_nulls,
+        &atom_count
+    );
+    deconstruct_array(
+        impacts_array,
+        FLOAT4OID,
+        sizeof(float4),
+        true,
+        TYPALIGN_INT,
+        &impact_datums,
+        &impact_nulls,
+        &impact_count
+    );
+    if (atom_count != impact_count)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic atom arrays have different lengths")));
+    }
+
+    pairs = atom_count == 0
+        ? NULL
+        : palloc(sizeof(*pairs) * (size_t) atom_count);
+    for (i = 0; i < atom_count; i++)
+    {
+        int32 atom_id;
+        float4 impact;
+
+        if ((atom_nulls != NULL && atom_nulls[i]) ||
+            (impact_nulls != NULL && impact_nulls[i]))
+        {
+            ereport(ERROR, (errmsg("ii42 semantic atom arrays contain nulls")));
+        }
+        atom_id = DatumGetInt32(atom_datums[i]);
+        impact = DatumGetFloat4(impact_datums[i]);
+        if (atom_id < 0 || !isfinite(impact) || impact < 0.0f)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic atom output is invalid")));
+        }
+        if (impact == 0.0f)
+        {
+            continue;
+        }
+        pairs[kept].atom_id = (uint32) atom_id;
+        pairs[kept].impact = impact;
+        kept++;
+    }
+    if (kept > 1)
+    {
+        qsort(pairs, kept, sizeof(*pairs), ii42_am_semantic_pair_cmp);
+    }
+    ii42_am_semantic_reserve_pairs(builder, builder->pair_len + kept);
+    for (i = 0; i < (int) kept; i++)
+    {
+        if (i > 0 && pairs[i].atom_id == pairs[i - 1].atom_id)
+        {
+            builder->impacts[builder->pair_len - 1] += pairs[i].impact;
+            continue;
+        }
+        builder->atom_ids[builder->pair_len] = pairs[i].atom_id;
+        builder->impacts[builder->pair_len] = pairs[i].impact;
+        builder->pair_len++;
+        builder->has_atoms = true;
+        builder->max_atom_id = Max(builder->max_atom_id, pairs[i].atom_id);
+    }
+    ii42_am_semantic_reserve_doc_starts(
+        builder,
+        builder->doc_starts_len + 1
+    );
+    if (builder->pair_len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic posting count is too large")));
+    }
+    builder->doc_starts[builder->doc_starts_len++] =
+        (uint32) builder->pair_len;
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+    }
+    pfree(atom_datums);
+    pfree(impact_datums);
+    if (atom_nulls != NULL)
+    {
+        pfree(atom_nulls);
+    }
+    if (impact_nulls != NULL)
+    {
+        pfree(impact_nulls);
+    }
+}
+
+static void
+ii42_am_semantic_builder_finish(
+    ii42_am_build_state *build_state,
+    MemoryContext output_context,
+    uint8_t **bytes_out,
+    size_t *bytes_len_out
+)
+{
+    ii42_am_semantic_builder *builder = build_state->semantic_builder;
+    ii42_am_semantic_head_pair *pairs = NULL;
+    uint32 *head_starts;
+    uint32 *head_doc_ords = NULL;
+    float4 *head_impacts = NULL;
+    uint32 atom_count;
+    uint32 doc_count;
+    uint32 head_pair_count = 0;
+    uint32 i;
+    uint32 atom;
+    uint32 current_atom = UINT32_MAX;
+    uint32 current_atom_count = 0;
+    bytea *payload;
+    MemoryContext old_context;
+
+    *bytes_out = NULL;
+    *bytes_len_out = 0;
+    if (builder == NULL)
+    {
+        return;
+    }
+    if (builder->spi_connected)
+    {
+        SPI_finish();
+        builder->spi_connected = false;
+    }
+    if (builder->doc_starts_len == 0 ||
+        builder->doc_starts_len - 1 > UINT32_MAX ||
+        builder->pair_len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic section is too large")));
+    }
+    doc_count = (uint32) (builder->doc_starts_len - 1);
+    if ((size_t) doc_count != build_state->tids.len)
+    {
+        ereport(ERROR, (errmsg("ii42 lexical and semantic document maps diverged")));
+    }
+    atom_count = builder->has_atoms ? builder->max_atom_id + 1 : 0;
+
+    if (builder->pair_len > 0)
+    {
+        pairs = palloc(sizeof(*pairs) * builder->pair_len);
+        for (i = 0; i < doc_count; i++)
+        {
+            uint32 pos;
+
+            for (pos = builder->doc_starts[i];
+                 pos < builder->doc_starts[i + 1];
+                 pos++)
+            {
+                pairs[pos].atom_id = builder->atom_ids[pos];
+                pairs[pos].doc_ord = i;
+                pairs[pos].impact = builder->impacts[pos];
+            }
+        }
+        qsort(
+            pairs,
+            builder->pair_len,
+            sizeof(*pairs),
+            ii42_am_semantic_head_pair_cmp
+        );
+        head_doc_ords = palloc(
+            sizeof(*head_doc_ords) * builder->pair_len
+        );
+        head_impacts = palloc(sizeof(*head_impacts) * builder->pair_len);
+        for (i = 0; i < builder->pair_len; i++)
+        {
+            if (pairs[i].atom_id != current_atom)
+            {
+                current_atom = pairs[i].atom_id;
+                current_atom_count = 0;
+            }
+            if (current_atom_count >= II42_AM_SEMANTIC_IMPACT_HEAD_SIZE)
+            {
+                continue;
+            }
+            pairs[head_pair_count] = pairs[i];
+            head_doc_ords[head_pair_count] = pairs[i].doc_ord;
+            head_impacts[head_pair_count] = pairs[i].impact;
+            head_pair_count++;
+            current_atom_count++;
+        }
+    }
+
+    head_starts = palloc0(sizeof(*head_starts) * ((size_t) atom_count + 1));
+    i = 0;
+    for (atom = 0; atom < atom_count; atom++)
+    {
+        head_starts[atom] = i;
+        while (i < head_pair_count && pairs[i].atom_id == atom)
+        {
+            i++;
+        }
+    }
+    head_starts[atom_count] = head_pair_count;
+
+    payload = ii42_semantic_build_compact_payload(
+        II42_AM_SEMANTIC_IMPACT_HEAD_SIZE,
+        doc_count,
+        atom_count,
+        builder->doc_starts,
+        builder->atom_ids,
+        builder->impacts,
+        (uint32) builder->pair_len,
+        head_starts,
+        head_doc_ords,
+        head_impacts,
+        head_pair_count
+    );
+    *bytes_len_out = VARSIZE_ANY_EXHDR(payload);
+    old_context = MemoryContextSwitchTo(output_context);
+    if (*bytes_len_out > 0)
+    {
+        *bytes_out = palloc(*bytes_len_out);
+        memcpy(*bytes_out, VARDATA_ANY(payload), *bytes_len_out);
+    }
+    MemoryContextSwitchTo(old_context);
+
+    pfree(payload);
+    pfree(head_starts);
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+        pfree(head_doc_ords);
+        pfree(head_impacts);
+    }
+}
+
+static void
+ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
+{
+    ii42_am_semantic_builder *builder = build_state->semantic_builder;
+
+    if (builder != NULL && builder->spi_connected)
+    {
+        SPI_finish();
+        builder->spi_connected = false;
+    }
+}
+
 static void
 ii42_am_build_callback(
     Relation indexRelation,
@@ -10706,36 +10560,11 @@ ii42_am_build_callback(
     ii42_am_build_state *build_state = state;
     ArrayType *array;
     ii42_doc_tokens doc = {0};
-
-    (void) indexRelation;
+    size_t tids_before = build_state->tids.len;
+    bool lexical_complete = false;
 
     if (!tupleIsAlive)
     {
-        return;
-    }
-
-    if (build_state->model_only)
-    {
-        if (build_state->rebuild_builder ==
-                II42_AM_REBUILD_BUILDER_COMPACT ||
-            build_state->rebuild_builder ==
-                II42_AM_REBUILD_BUILDER_SPILL)
-        {
-            ii42_am_append_compact_doc_from_tokens(
-                build_state,
-                tid,
-                &doc
-            );
-        }
-        else
-        {
-            ii42_am_append_tid(&build_state->tids, tid);
-            ii42_am_append_owned_token_doc(
-                &build_state->token_docs,
-                &doc
-            );
-            build_state->index_tuples += 1.0;
-        }
         return;
     }
 
@@ -10830,7 +10659,8 @@ ii42_am_build_callback(
                 ii42_am_free_token_doc(&doc);
                 break;
         }
-        return;
+        lexical_complete = true;
+        goto semantic_append;
     }
 
     switch (build_state->build_mode)
@@ -10899,7 +10729,24 @@ ii42_am_build_callback(
             break;
     }
 
-    build_state->index_tuples += 1.0;
+semantic_append:
+    if (build_state->tids.len == tids_before + 1)
+    {
+        ii42_am_semantic_builder_append(
+            indexRelation,
+            build_state,
+            values,
+            isnull
+        );
+    }
+    else if (build_state->tids.len != tids_before)
+    {
+        ereport(ERROR, (errmsg("ii42 build document maps diverged")));
+    }
+    if (!lexical_complete)
+    {
+        build_state->index_tuples += 1.0;
+    }
 }
 
 static Size
@@ -11444,104 +11291,6 @@ ii42_am_note_tombstone_record(
 }
 
 static void
-ii42_am_write_relation(
-    Relation indexRelation,
-    Oid source_type,
-    const ItemPointerData *doc_tids,
-    size_t num_docs,
-    const uint8_t *index_bytes,
-    size_t index_bytes_len,
-    uint16 cache_epoch,
-    uint16 flags
-)
-{
-    ii42_am_meta_page meta;
-    size_t tid_bytes_len;
-    uint64 rebuild_count;
-    uint32 generation;
-    BlockNumber start_blkno;
-    BlockNumber delta_start_blkno;
-    uint32 data_pages;
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta_page;
-
-    tid_bytes_len = sizeof(*doc_tids) * num_docs;
-    rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-    generation = rebuild_count > UINT32_MAX
-        ? UINT32_MAX
-        : (uint32) rebuild_count;
-
-    memset(&meta, 0, sizeof(meta));
-    meta.magic = II42_AM_MAGIC;
-    meta.version = II42_AM_VERSION;
-    meta.page_kind = II42_AM_PAGE_META;
-
-    ii42_am_lock_maintenance(indexRelation);
-    RelationTruncate(indexRelation, 0);
-    ii42_am_write_new_page(indexRelation, &meta, sizeof(meta));
-    ii42_am_write_generation_pages(
-        indexRelation,
-        doc_tids,
-        num_docs,
-        index_bytes,
-        index_bytes_len,
-        generation,
-        &start_blkno,
-        &data_pages
-    );
-    delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta_page = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta_page->magic != II42_AM_MAGIC ||
-        meta_page->version != II42_AM_VERSION ||
-        meta_page->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ii42_am_unlock_maintenance(indexRelation);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    meta_page->flags = flags;
-    meta_page->cache_epoch = cache_epoch;
-    meta_page->source_type = source_type;
-    meta_page->num_docs = (uint32) num_docs;
-    meta_page->tid_bytes_len = tid_bytes_len;
-    meta_page->index_bytes_len = index_bytes_len;
-    meta_page->delta_record_count = 0;
-    meta_page->delta_bytes_len = 0;
-    meta_page->pending_write_tuples = 0;
-    meta_page->pending_delete_tuples = 0;
-    meta_page->rebuild_count = rebuild_count;
-    meta_page->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta_page->active_generation = generation;
-    meta_page->active_start_blkno = start_blkno;
-    meta_page->active_data_pages = data_pages;
-    meta_page->delta_start_blkno = delta_start_blkno;
-    meta_page->delta_data_pages = 0;
-
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
-    UnlockReleaseBuffer(meta_buffer);
-    ii42_am_unlock_maintenance(indexRelation);
-}
-
-static void
 ii42_am_write_generation_pages_at(
     Relation indexRelation,
     const ItemPointerData *doc_tids,
@@ -11644,29 +11393,8 @@ ii42_am_write_generation_pages(
     );
 }
 
-static uint32
-ii42_am_model_delta_pages_required(size_t bytes_len)
-{
-    const Size max_payload = ii42_am_generation_page_max_payload();
-
-    if (bytes_len == 0)
-    {
-        return 0;
-    }
-    if (max_payload == 0)
-    {
-        ereport(ERROR, (errmsg("ii42 model delta page has no payload")));
-    }
-    if ((uint64) bytes_len > (uint64) UINT32_MAX * (uint64) max_payload)
-    {
-        ereport(ERROR, (errmsg("ii42 model delta has too many pages")));
-    }
-    return (uint32) (((uint64) bytes_len + (uint64) max_payload - 1) /
-                     (uint64) max_payload);
-}
-
 static void
-ii42_am_write_model_delta_pages_at(
+ii42_am_write_semantic_pages_at(
     Relation indexRelation,
     const uint8_t *bytes,
     size_t bytes_len,
@@ -11691,7 +11419,7 @@ ii42_am_write_model_delta_pages_at(
         memset(&page_header, 0, sizeof(page_header));
         page_header.magic = II42_AM_MAGIC;
         page_header.version = II42_AM_VERSION;
-        page_header.page_kind = II42_AM_PAGE_MODEL_DELTA;
+        page_header.page_kind = II42_AM_PAGE_SEMANTIC_DATA;
         page_header.used_bytes = (uint32) copy_len;
         page_header.generation = generation;
         page_header.ordinal = ordinal++;
@@ -11706,6 +11434,99 @@ ii42_am_write_model_delta_pages_at(
         (*data_pages_out)++;
         offset += copy_len;
     }
+}
+
+static void
+ii42_am_semantic_signature(
+    Relation indexRelation,
+    uint32 generation,
+    uint32 record_count,
+    uint64 bytes_len,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+)
+{
+    int written;
+
+    written = snprintf(
+        signature_out,
+        II42_AM_SEMANTIC_SIGNATURE_LEN + 1,
+        "%08x%08x%016llx",
+        RelationGetRelid(indexRelation),
+        generation ^ record_count,
+        (unsigned long long) bytes_len
+    );
+    if (written != II42_AM_SEMANTIC_SIGNATURE_LEN)
+    {
+        ereport(ERROR, (errmsg("failed to identify ii42 semantic payload")));
+    }
+}
+
+static void
+ii42_am_set_semantic_meta(
+    Relation indexRelation,
+    ii42_am_meta_page *meta,
+    BlockNumber start_blkno,
+    uint32 data_pages,
+    uint32 generation,
+    uint32 record_count,
+    uint64 bytes_len
+)
+{
+    meta->semantic_start_blkno = 0;
+    meta->semantic_data_pages = 0;
+    meta->semantic_record_count = 0;
+    meta->semantic_bytes_len = 0;
+    memset(
+        meta->semantic_signature,
+        0,
+        sizeof(meta->semantic_signature)
+    );
+    if (data_pages == 0 || record_count == 0 || bytes_len == 0)
+    {
+        return;
+    }
+
+    meta->semantic_start_blkno = start_blkno;
+    meta->semantic_data_pages = data_pages;
+    meta->semantic_record_count = record_count;
+    meta->semantic_bytes_len = bytes_len;
+    ii42_am_semantic_signature(
+        indexRelation,
+        generation,
+        record_count,
+        bytes_len,
+        meta->semantic_signature
+    );
+}
+
+static void
+ii42_am_write_semantic_pages(
+    Relation indexRelation,
+    const uint8_t *semantic_bytes,
+    size_t semantic_bytes_len,
+    uint32 generation,
+    uint32 record_count,
+    BlockNumber *start_blkno_out,
+    uint32 *data_pages_out
+)
+{
+    *start_blkno_out = 0;
+    *data_pages_out = 0;
+    if (semantic_bytes == NULL || semantic_bytes_len == 0 ||
+        record_count == 0)
+    {
+        return;
+    }
+
+    *start_blkno_out = RelationGetNumberOfBlocks(indexRelation);
+    ii42_am_write_semantic_pages_at(
+        indexRelation,
+        semantic_bytes,
+        semantic_bytes_len,
+        generation,
+        *start_blkno_out,
+        data_pages_out
+    );
 }
 
 typedef struct ii42_am_generation_stream_writer
@@ -11799,397 +11620,238 @@ ii42_am_generation_stream_write(
 }
 
 static void
-ii42_am_write_relation_from_index(
+ii42_am_publish_segmented_meta(
     Relation indexRelation,
-    Oid source_type,
-    const ItemPointerData *doc_tids,
-    size_t num_docs,
-    const ii42_index *index,
-    size_t index_bytes_len,
+    const ii42_am_generation_manifest *manifest
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+    size_t tid_bytes_len;
+
+    if (manifest == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 generation manifest is required")));
+    }
+    tid_bytes_len = sizeof(ItemPointerData) * manifest->num_docs;
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    meta->flags = manifest->flags;
+    meta->cache_epoch = manifest->cache_epoch;
+    meta->source_type = manifest->source_type;
+    meta->num_docs = (uint32) manifest->num_docs;
+    meta->tid_bytes_len = tid_bytes_len;
+    meta->index_bytes_len = manifest->index_bytes_len;
+    meta->delta_record_count = manifest->delta_records;
+    meta->delta_bytes_len = manifest->delta_bytes;
+    meta->pending_write_tuples = manifest->pending_writes;
+    meta->pending_delete_tuples = manifest->pending_deletes;
+    meta->rebuild_count = manifest->rebuild_count;
+    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
+    meta->active_generation = manifest->generation;
+    meta->active_start_blkno = manifest->lexical_start_blkno;
+    meta->active_data_pages = manifest->lexical_data_pages;
+    meta->delta_start_blkno = manifest->delta_start_blkno;
+    meta->delta_data_pages = manifest->delta_data_pages;
+    ii42_am_set_semantic_meta(
+        indexRelation,
+        meta,
+        manifest->semantic_start_blkno,
+        manifest->semantic_data_pages,
+        manifest->generation,
+        (uint32) manifest->num_docs,
+        manifest->semantic_bytes_len
+    );
+    MarkBufferDirty(meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static void
+ii42_am_publish_replacement_generation(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint32 pending_writes,
+    uint32 pending_deletes,
+    uint64 rebuild_count
+)
+{
+    ii42_am_generation_manifest manifest;
+    ii42_am_generation_stream_writer writer;
+    uint32 generation;
+
+    if (replacement == NULL ||
+        (replacement->num_docs > 0 && replacement->doc_tids == NULL))
+    {
+        ereport(ERROR, (errmsg("ii42 replacement generation is required")));
+    }
+
+    if (rebuild_count == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 generation id must be positive")));
+    }
+    generation = rebuild_count > UINT32_MAX
+        ? UINT32_MAX
+        : (uint32) rebuild_count;
+    memset(&manifest, 0, sizeof(manifest));
+
+    /*
+     * Keep the lexical and semantic sections contiguous for independent fast
+     * reads. Neither section is visible until the single manifest below is
+     * written to the metapage.
+     */
+    if (replacement->index_valid)
+    {
+        ii42_status status;
+        size_t tid_bytes_len =
+            sizeof(*replacement->doc_tids) * replacement->num_docs;
+        size_t index_bytes_len = replacement->index_bytes_len;
+
+        ii42_am_generation_stream_init(
+            &writer,
+            indexRelation,
+            generation,
+            RelationGetNumberOfBlocks(indexRelation)
+        );
+        if (tid_bytes_len > 0)
+        {
+            status = ii42_am_generation_stream_write(
+                &writer,
+                (const uint8_t *) replacement->doc_tids,
+                tid_bytes_len
+            );
+            if (status != II42_OK)
+            {
+                ereport(ERROR, (errmsg("failed to stream bm25 tids")));
+            }
+        }
+        status = ii42_serialize_index_stream(
+            &replacement->index,
+            ii42_am_generation_stream_write,
+            &writer,
+            &index_bytes_len
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg(
+                    "failed to stream bm25 index: %s",
+                    ii42_strerror(status)
+                ))
+            );
+        }
+        ii42_am_generation_stream_flush(&writer);
+        manifest.lexical_start_blkno = writer.start_blkno;
+        manifest.lexical_data_pages = writer.data_pages;
+        manifest.index_bytes_len = index_bytes_len;
+    }
+    else
+    {
+        ii42_am_write_generation_pages(
+            indexRelation,
+            replacement->doc_tids,
+            replacement->num_docs,
+            replacement->index_bytes,
+            replacement->index_bytes_len,
+            generation,
+            &manifest.lexical_start_blkno,
+            &manifest.lexical_data_pages
+        );
+        manifest.index_bytes_len = replacement->index_bytes_len;
+    }
+
+    ii42_am_write_semantic_pages(
+        indexRelation,
+        replacement->semantic_bytes,
+        replacement->semantic_bytes_len,
+        generation,
+        (uint32) replacement->num_docs,
+        &manifest.semantic_start_blkno,
+        &manifest.semantic_data_pages
+    );
+
+    manifest.source_type = replacement->source_type;
+    manifest.num_docs = replacement->num_docs;
+    manifest.cache_epoch = cache_epoch;
+    manifest.flags = flags;
+    manifest.pending_writes = pending_writes;
+    manifest.pending_deletes = pending_deletes;
+    manifest.rebuild_count = rebuild_count;
+    manifest.generation = generation;
+    manifest.semantic_bytes_len = replacement->semantic_bytes_len;
+    manifest.delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
+
+    ii42_am_publish_segmented_meta(indexRelation, &manifest);
+}
+
+static void
+ii42_am_write_replacement_relation(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
     uint16 cache_epoch,
     uint16 flags
 )
 {
-    ii42_am_meta_page meta;
-    size_t tid_bytes_len;
+    ii42_am_meta_page empty_meta;
     uint64 rebuild_count;
-    uint32 generation;
-    BlockNumber delta_start_blkno;
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta_page;
-    ii42_am_generation_stream_writer writer;
-    ii42_status status;
 
-    tid_bytes_len = sizeof(*doc_tids) * num_docs;
-    rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-    generation = rebuild_count > UINT32_MAX
-        ? UINT32_MAX
-        : (uint32) rebuild_count;
-
-    memset(&meta, 0, sizeof(meta));
-    meta.magic = II42_AM_MAGIC;
-    meta.version = II42_AM_VERSION;
-    meta.page_kind = II42_AM_PAGE_META;
+    memset(&empty_meta, 0, sizeof(empty_meta));
+    empty_meta.magic = II42_AM_MAGIC;
+    empty_meta.version = II42_AM_VERSION;
+    empty_meta.page_kind = II42_AM_PAGE_META;
 
     ii42_am_lock_maintenance(indexRelation);
-    RelationTruncate(indexRelation, 0);
-    ii42_am_write_new_page(indexRelation, &meta, sizeof(meta));
-
-    ii42_am_generation_stream_init(
-        &writer,
-        indexRelation,
-        generation,
-        RelationGetNumberOfBlocks(indexRelation)
-    );
-    if (tid_bytes_len > 0)
+    PG_TRY();
     {
-        status = ii42_am_generation_stream_write(
-            &writer,
-            (const uint8_t *) doc_tids,
-            tid_bytes_len
+        rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+        RelationTruncate(indexRelation, 0);
+        ii42_am_write_new_page(
+            indexRelation,
+            &empty_meta,
+            sizeof(empty_meta)
         );
-        if (status != II42_OK)
-        {
-            ii42_am_unlock_maintenance(indexRelation);
-            ereport(ERROR, (errmsg("failed to stream bm25 tids")));
-        }
+        ii42_am_publish_replacement_generation(
+            indexRelation,
+            replacement,
+            cache_epoch,
+            flags,
+            0,
+            0,
+            rebuild_count
+        );
     }
-    status = ii42_serialize_index_stream(
-        index,
-        ii42_am_generation_stream_write,
-        &writer,
-        &index_bytes_len
-    );
-    if (status != II42_OK)
+    PG_FINALLY();
     {
         ii42_am_unlock_maintenance(indexRelation);
-        ereport(ERROR, (errmsg("failed to stream bm25 index: %s",
-                               ii42_strerror(status))));
     }
-    ii42_am_generation_stream_flush(&writer);
-    delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta_page = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta_page->magic != II42_AM_MAGIC ||
-        meta_page->version != II42_AM_VERSION ||
-        meta_page->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ii42_am_unlock_maintenance(indexRelation);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    meta_page->flags = flags;
-    meta_page->cache_epoch = cache_epoch;
-    meta_page->source_type = source_type;
-    meta_page->num_docs = (uint32) num_docs;
-    meta_page->tid_bytes_len = tid_bytes_len;
-    meta_page->index_bytes_len = index_bytes_len;
-    meta_page->delta_record_count = 0;
-    meta_page->delta_bytes_len = 0;
-    meta_page->pending_write_tuples = 0;
-    meta_page->pending_delete_tuples = 0;
-    meta_page->rebuild_count = rebuild_count;
-    meta_page->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta_page->active_generation = generation;
-    meta_page->active_start_blkno = writer.start_blkno;
-    meta_page->active_data_pages = writer.data_pages;
-    meta_page->delta_start_blkno = delta_start_blkno;
-    meta_page->delta_data_pages = 0;
-
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
-    UnlockReleaseBuffer(meta_buffer);
-    ii42_am_unlock_maintenance(indexRelation);
-}
-
-static void
-ii42_am_publish_segmented_meta(
-    Relation indexRelation,
-    Oid source_type,
-    size_t num_docs,
-    size_t index_bytes_len,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint32 delta_records,
-    uint64 delta_bytes,
-    uint32 pending_writes,
-    uint32 pending_deletes,
-    uint64 rebuild_count,
-    uint32 generation,
-    BlockNumber active_start_blkno,
-    uint32 active_data_pages,
-    BlockNumber delta_start_blkno,
-    uint32 delta_data_pages
-)
-{
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta;
-    size_t tid_bytes_len = sizeof(ItemPointerData) * num_docs;
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta->magic != II42_AM_MAGIC ||
-        meta->version != II42_AM_VERSION ||
-        meta->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    meta->flags = flags;
-    meta->cache_epoch = cache_epoch;
-    meta->source_type = source_type;
-    meta->num_docs = (uint32) num_docs;
-    meta->tid_bytes_len = tid_bytes_len;
-    meta->index_bytes_len = index_bytes_len;
-    meta->delta_record_count = delta_records;
-    meta->delta_bytes_len = delta_bytes;
-    meta->pending_write_tuples = pending_writes;
-    meta->pending_delete_tuples = pending_deletes;
-    meta->rebuild_count = rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta->active_generation = generation;
-    meta->active_start_blkno = active_start_blkno;
-    meta->active_data_pages = active_data_pages;
-    meta->delta_start_blkno = delta_start_blkno;
-    meta->delta_data_pages = delta_data_pages;
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
-    UnlockReleaseBuffer(meta_buffer);
-}
-
-static void
-ii42_am_publish_tail_generation(
-    Relation indexRelation,
-    Oid source_type,
-    const ItemPointerData *doc_tids,
-    size_t num_docs,
-    const uint8_t *index_bytes,
-    size_t index_bytes_len,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint32 pending_writes,
-    uint32 pending_deletes
-)
-{
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta;
-    BlockNumber start_blkno;
-    BlockNumber delta_start_blkno;
-    uint32 data_pages;
-    uint64 rebuild_count;
-    uint32 generation;
-    size_t tid_bytes_len;
-
-    tid_bytes_len = sizeof(*doc_tids) * num_docs;
-    rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-    generation = rebuild_count > UINT32_MAX
-        ? UINT32_MAX
-        : (uint32) rebuild_count;
-
-    /*
-     * Caller holds ShareUpdateExclusiveLock. Keep fallback publish to append
-     * page writes plus a small metapage switch; do not take AccessExclusiveLock
-     * or truncate the relation on the online path.
-     */
-    ii42_am_write_generation_pages(
-        indexRelation,
-        doc_tids,
-        num_docs,
-        index_bytes,
-        index_bytes_len,
-        generation,
-        &start_blkno,
-        &data_pages
-    );
-    delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta->magic != II42_AM_MAGIC ||
-        meta->version != II42_AM_VERSION ||
-        meta->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    meta->flags = flags;
-    meta->cache_epoch = cache_epoch;
-    meta->source_type = source_type;
-    meta->num_docs = (uint32) num_docs;
-    meta->tid_bytes_len = tid_bytes_len;
-    meta->index_bytes_len = index_bytes_len;
-    meta->delta_record_count = 0;
-    meta->delta_bytes_len = 0;
-    meta->pending_write_tuples = pending_writes;
-    meta->pending_delete_tuples = pending_deletes;
-    meta->rebuild_count = rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta->active_generation = generation;
-    meta->active_start_blkno = start_blkno;
-    meta->active_data_pages = data_pages;
-    meta->delta_start_blkno = delta_start_blkno;
-    meta->delta_data_pages = 0;
-
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
-    UnlockReleaseBuffer(meta_buffer);
-}
-
-static void
-ii42_am_publish_tail_generation_from_index(
-    Relation indexRelation,
-    Oid source_type,
-    const ItemPointerData *doc_tids,
-    size_t num_docs,
-    const ii42_index *index,
-    size_t index_bytes_len,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint32 pending_writes,
-    uint32 pending_deletes
-)
-{
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta;
-    BlockNumber delta_start_blkno;
-    uint64 rebuild_count;
-    uint32 generation;
-    size_t tid_bytes_len;
-    ii42_am_generation_stream_writer writer;
-    ii42_status status;
-
-    tid_bytes_len = sizeof(*doc_tids) * num_docs;
-    rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-    generation = rebuild_count > UINT32_MAX
-        ? UINT32_MAX
-        : (uint32) rebuild_count;
-
-    ii42_am_generation_stream_init(
-        &writer,
-        indexRelation,
-        generation,
-        RelationGetNumberOfBlocks(indexRelation)
-    );
-    if (tid_bytes_len > 0)
-    {
-        status = ii42_am_generation_stream_write(
-            &writer,
-            (const uint8_t *) doc_tids,
-            tid_bytes_len
-        );
-        if (status != II42_OK)
-        {
-            ereport(ERROR, (errmsg("failed to stream bm25 tids")));
-        }
-    }
-    status = ii42_serialize_index_stream(
-        index,
-        ii42_am_generation_stream_write,
-        &writer,
-        &index_bytes_len
-    );
-    if (status != II42_OK)
-    {
-        ereport(ERROR, (errmsg("failed to stream bm25 index: %s",
-                               ii42_strerror(status))));
-    }
-    ii42_am_generation_stream_flush(&writer);
-    delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta->magic != II42_AM_MAGIC ||
-        meta->version != II42_AM_VERSION ||
-        meta->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    meta->flags = flags;
-    meta->cache_epoch = cache_epoch;
-    meta->source_type = source_type;
-    meta->num_docs = (uint32) num_docs;
-    meta->tid_bytes_len = tid_bytes_len;
-    meta->index_bytes_len = index_bytes_len;
-    meta->delta_record_count = 0;
-    meta->delta_bytes_len = 0;
-    meta->pending_write_tuples = pending_writes;
-    meta->pending_delete_tuples = pending_deletes;
-    meta->rebuild_count = rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta->active_generation = generation;
-    meta->active_start_blkno = writer.start_blkno;
-    meta->active_data_pages = writer.data_pages;
-    meta->delta_start_blkno = delta_start_blkno;
-    meta->delta_data_pages = 0;
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
-    UnlockReleaseBuffer(meta_buffer);
+    PG_END_TRY();
 }
 
 static uint16
@@ -12309,18 +11971,17 @@ ii42_am_meta_equal_for_online_swap(
         start->active_data_pages == current->active_data_pages &&
         start->delta_start_blkno == current->delta_start_blkno &&
         start->delta_data_pages == current->delta_data_pages &&
-        start->model_delta_start_blkno ==
-            current->model_delta_start_blkno &&
-        start->model_delta_data_pages ==
-            current->model_delta_data_pages &&
-        start->model_delta_generation == current->model_delta_generation &&
-        start->model_delta_record_count ==
-            current->model_delta_record_count &&
-        start->model_delta_bytes_len == current->model_delta_bytes_len &&
+        start->semantic_start_blkno ==
+            current->semantic_start_blkno &&
+        start->semantic_data_pages ==
+            current->semantic_data_pages &&
+        start->semantic_record_count ==
+            current->semantic_record_count &&
+        start->semantic_bytes_len == current->semantic_bytes_len &&
         memcmp(
-            start->model_delta_signature,
-            current->model_delta_signature,
-            sizeof(start->model_delta_signature)
+            start->semantic_signature,
+            current->semantic_signature,
+            sizeof(start->semantic_signature)
         ) == 0;
 }
 
@@ -12352,18 +12013,17 @@ ii42_am_meta_has_compatible_delta_tail(
         start->active_start_blkno == current->active_start_blkno &&
         start->active_data_pages == current->active_data_pages &&
         start->delta_start_blkno == current->delta_start_blkno &&
-        start->model_delta_start_blkno ==
-            current->model_delta_start_blkno &&
-        start->model_delta_data_pages ==
-            current->model_delta_data_pages &&
-        start->model_delta_generation == current->model_delta_generation &&
-        start->model_delta_record_count ==
-            current->model_delta_record_count &&
-        start->model_delta_bytes_len == current->model_delta_bytes_len &&
+        start->semantic_start_blkno ==
+            current->semantic_start_blkno &&
+        start->semantic_data_pages ==
+            current->semantic_data_pages &&
+        start->semantic_record_count ==
+            current->semantic_record_count &&
+        start->semantic_bytes_len == current->semantic_bytes_len &&
         memcmp(
-            start->model_delta_signature,
-            current->model_delta_signature,
-            sizeof(start->model_delta_signature)
+            start->semantic_signature,
+            current->semantic_signature,
+            sizeof(start->semantic_signature)
         ) == 0 &&
         current->delta_data_pages >= start->delta_data_pages &&
         current->delta_record_count >= start->delta_record_count &&
@@ -13051,7 +12711,7 @@ ii42_am_try_truncate_retired_tail(
     BlockNumber nblocks;
     BlockNumber active_end;
     BlockNumber delta_end;
-    BlockNumber model_delta_end;
+    BlockNumber semantic_end;
     BlockNumber keep_blocks;
     bool move_empty_delta_start = false;
 
@@ -13078,9 +12738,9 @@ ii42_am_try_truncate_retired_tail(
     {
         delta_end = ii42_am_delta_end_blkno(meta_inout, nblocks);
     }
-    model_delta_end = ii42_am_model_delta_end_blkno(meta_inout, nblocks);
+    semantic_end = ii42_am_semantic_end_blkno(meta_inout, nblocks);
     keep_blocks = Max(active_end, delta_end);
-    keep_blocks = Max(keep_blocks, model_delta_end);
+    keep_blocks = Max(keep_blocks, semantic_end);
     keep_blocks = Max(keep_blocks, (BlockNumber) 1);
     if (keep_blocks >= nblocks && !move_empty_delta_start)
     {
@@ -13123,12 +12783,10 @@ ii42_am_try_truncate_retired_tail(
             meta->active_data_pages != meta_inout->active_data_pages ||
             meta->delta_start_blkno != meta_inout->delta_start_blkno ||
             meta->delta_data_pages != 0 ||
-            meta->model_delta_start_blkno !=
-                meta_inout->model_delta_start_blkno ||
-            meta->model_delta_data_pages !=
-                meta_inout->model_delta_data_pages ||
-            meta->model_delta_generation !=
-                meta_inout->model_delta_generation)
+            meta->semantic_start_blkno !=
+                meta_inout->semantic_start_blkno ||
+            meta->semantic_data_pages !=
+                meta_inout->semantic_data_pages)
         {
             UnlockReleaseBuffer(meta_buffer);
             UnlockRelation(indexRelation, AccessExclusiveLock);
@@ -13185,17 +12843,17 @@ ii42_am_try_front_retired_segment(
      * maintenance falls back to tail staging and tries again later.
      */
     *target_start_out = 1;
-    if (meta->model_delta_data_pages > 0 &&
+    if (meta->semantic_data_pages > 0 &&
         ii42_am_block_ranges_overlap(
             *target_start_out,
             *target_start_out + (BlockNumber) required_pages,
-            meta->model_delta_start_blkno,
-            meta->model_delta_start_blkno +
-                (BlockNumber) meta->model_delta_data_pages
+            meta->semantic_start_blkno,
+            meta->semantic_start_blkno +
+                (BlockNumber) meta->semantic_data_pages
         ))
     {
-        BlockNumber model_end = meta->model_delta_start_blkno +
-            (BlockNumber) meta->model_delta_data_pages;
+        BlockNumber model_end = meta->semantic_start_blkno +
+            (BlockNumber) meta->semantic_data_pages;
 
         if (model_end + (BlockNumber) required_pages >
             meta->active_start_blkno)
@@ -13488,7 +13146,7 @@ ii42_am_online_maintain_relation(
      * RowExclusive delta writers move until the publish/tail-carry section
      * takes ShareUpdateExclusiveLock below.
      */
-    if (replacement.index_valid)
+    if (!ii42_am_sae_enabled(indexRelation) && replacement.index_valid)
     {
         ii42_am_stage_generation_from_index(
             indexRelation,
@@ -13500,7 +13158,7 @@ ii42_am_online_maintain_relation(
             &staged
         );
     }
-    else
+    else if (!ii42_am_sae_enabled(indexRelation))
     {
         ii42_am_stage_generation_from_bytes(
             indexRelation,
@@ -13621,8 +13279,18 @@ ii42_am_online_maintain_relation(
                 pending_writes = tail_pending_writes;
                 pending_deletes = tail_pending_deletes;
             }
+            if (staged.valid && ii42_am_sae_enabled(indexRelation))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg(
+                        "ii42 SAE generation cannot use lexical-only staging"
+                    ))
+                );
+            }
             if (staged.valid)
             {
+                ii42_am_generation_manifest manifest;
                 uint32 delta_pages = 0;
                 uint32 delta_records = 0;
                 uint64 delta_bytes = 0;
@@ -13672,55 +13340,36 @@ ii42_am_online_maintain_relation(
                     pending_writes = tail.pending_writes;
                     pending_deletes = tail.pending_deletes;
                 }
-                ii42_am_publish_segmented_meta(
-                    indexRelation,
-                    replacement.source_type,
-                    replacement.num_docs,
-                    replacement.index_bytes_len,
-                    staged.cache_epoch,
-                    publish_flags,
-                    delta_records,
-                    delta_bytes,
-                    pending_writes,
-                    pending_deletes,
-                    staged.rebuild_count,
-                    staged.generation,
-                    staged.start_blkno,
-                    staged.data_pages,
-                    delta_start_blkno,
-                    delta_pages
-                );
+                memset(&manifest, 0, sizeof(manifest));
+                manifest.source_type = replacement.source_type;
+                manifest.num_docs = replacement.num_docs;
+                manifest.index_bytes_len = replacement.index_bytes_len;
+                manifest.cache_epoch = staged.cache_epoch;
+                manifest.flags = publish_flags;
+                manifest.pending_writes = pending_writes;
+                manifest.pending_deletes = pending_deletes;
+                manifest.rebuild_count = staged.rebuild_count;
+                manifest.generation = staged.generation;
+                manifest.lexical_start_blkno = staged.start_blkno;
+                manifest.lexical_data_pages = staged.data_pages;
+                manifest.delta_start_blkno = delta_start_blkno;
+                manifest.delta_data_pages = delta_pages;
+                manifest.delta_records = delta_records;
+                manifest.delta_bytes = delta_bytes;
+                ii42_am_publish_segmented_meta(indexRelation, &manifest);
                 used_staged_generation = true;
             }
             cache_epoch = ii42_am_next_cache_epoch(indexRelation);
-            if (!used_staged_generation && replacement.index_valid)
+            if (!used_staged_generation)
             {
-                ii42_am_publish_tail_generation_from_index(
+                ii42_am_publish_replacement_generation(
                     indexRelation,
-                    replacement.source_type,
-                    replacement.doc_tids,
-                    replacement.num_docs,
-                    &replacement.index,
-                    replacement.index_bytes_len,
+                    &replacement,
                     cache_epoch,
                     publish_flags,
                     pending_writes,
-                    pending_deletes
-                );
-            }
-            else if (!used_staged_generation)
-            {
-                ii42_am_publish_tail_generation(
-                    indexRelation,
-                    replacement.source_type,
-                    replacement.doc_tids,
-                    replacement.num_docs,
-                    replacement.index_bytes,
-                    replacement.index_bytes_len,
-                    cache_epoch,
-                    publish_flags,
-                    pending_writes,
-                    pending_deletes
+                    pending_deletes,
+                    ii42_am_next_rebuild_count(indexRelation)
                 );
             }
             ii42_am_unschedule_refresh(RelationGetRelid(indexRelation));
@@ -15388,6 +15037,7 @@ ii42_am_lightweight_multi_delta_fold_eligible(
         return false;
     }
     if (!ii42_am_eventual_policy_enabled(indexRelation) ||
+        ii42_am_sae_enabled(indexRelation) ||
         !ii42_am_meta_uses_segmented_storage(meta) ||
         !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
     {
@@ -15540,42 +15190,46 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                 );
                 if (staged.valid)
                 {
+                    ii42_am_generation_manifest manifest;
                     BlockNumber delta_start_blkno =
                         staged.start_blkno + (BlockNumber) staged.data_pages;
 
+                    memset(&manifest, 0, sizeof(manifest));
+                    manifest.source_type = start_meta.source_type;
+                    manifest.num_docs = folded_docs;
+                    manifest.index_bytes_len = index_bytes_len;
+                    manifest.cache_epoch = staged.cache_epoch;
+                    manifest.rebuild_count = staged.rebuild_count;
+                    manifest.generation = staged.generation;
+                    manifest.lexical_start_blkno = staged.start_blkno;
+                    manifest.lexical_data_pages = staged.data_pages;
+                    manifest.delta_start_blkno = delta_start_blkno;
                     ii42_am_publish_segmented_meta(
                         indexRelation,
-                        start_meta.source_type,
-                        folded_docs,
-                        index_bytes_len,
-                        staged.cache_epoch,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        staged.rebuild_count,
-                        staged.generation,
-                        staged.start_blkno,
-                        staged.data_pages,
-                        delta_start_blkno,
-                        0
+                        &manifest
                     );
                     segment_reused = staged.reused_retired_segment;
                 }
                 else
                 {
-                    ii42_am_publish_tail_generation_from_index(
+                    ii42_am_replacement fold_replacement;
+
+                    memset(&fold_replacement, 0, sizeof(fold_replacement));
+                    fold_replacement.source_type = start_meta.source_type;
+                    fold_replacement.doc_tids =
+                        fold_entry.generation.doc_tids;
+                    fold_replacement.num_docs = folded_docs;
+                    fold_replacement.index = fold_entry.generation.index;
+                    fold_replacement.index_valid = true;
+                    fold_replacement.index_bytes_len = index_bytes_len;
+                    ii42_am_publish_replacement_generation(
                         indexRelation,
-                        start_meta.source_type,
-                        fold_entry.generation.doc_tids,
-                        folded_docs,
-                        &fold_entry.generation.index,
-                        index_bytes_len,
+                        &fold_replacement,
                         cache_epoch,
                         0,
                         0,
-                        0
+                        0,
+                        ii42_am_next_rebuild_count(indexRelation)
                     );
                 }
                 ii42_am_unschedule_refresh(RelationGetRelid(indexRelation));
@@ -15866,20 +15520,20 @@ ii42_am_delta_end_blkno(
 }
 
 static BlockNumber
-ii42_am_model_delta_end_blkno(
+ii42_am_semantic_end_blkno(
     const ii42_am_meta_page *meta,
     BlockNumber nblocks
 )
 {
     uint64 end_blkno;
 
-    if (meta == NULL || meta->model_delta_data_pages == 0)
+    if (meta == NULL || meta->semantic_data_pages == 0)
     {
         return 0;
     }
-    end_blkno = (uint64) meta->model_delta_start_blkno +
-        (uint64) meta->model_delta_data_pages;
-    if (meta->model_delta_start_blkno == 0 || end_blkno > (uint64) nblocks)
+    end_blkno = (uint64) meta->semantic_start_blkno +
+        (uint64) meta->semantic_data_pages;
+    if (meta->semantic_start_blkno == 0 || end_blkno > (uint64) nblocks)
     {
         return nblocks;
     }
@@ -15887,17 +15541,17 @@ ii42_am_model_delta_end_blkno(
 }
 
 static bool
-ii42_am_model_delta_signature_valid(const char *signature)
+ii42_am_semantic_signature_valid(const char *signature)
 {
     size_t i;
 
     if (signature == NULL ||
-        strnlen(signature, II42_AM_MODEL_DELTA_SIGNATURE_LEN + 1) !=
-            II42_AM_MODEL_DELTA_SIGNATURE_LEN)
+        strnlen(signature, II42_AM_SEMANTIC_SIGNATURE_LEN + 1) !=
+            II42_AM_SEMANTIC_SIGNATURE_LEN)
     {
         return false;
     }
-    for (i = 0; i < II42_AM_MODEL_DELTA_SIGNATURE_LEN; i++)
+    for (i = 0; i < II42_AM_SEMANTIC_SIGNATURE_LEN; i++)
     {
         if (!isxdigit((unsigned char) signature[i]))
         {
@@ -15908,7 +15562,7 @@ ii42_am_model_delta_signature_valid(const char *signature)
 }
 
 static bool
-ii42_am_model_delta_metadata_valid(
+ii42_am_semantic_metadata_valid(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     const char **reason_out
@@ -15921,47 +15575,47 @@ ii42_am_model_delta_metadata_valid(
     uint32 expected_pages;
 
     *reason_out = "ok";
-    if (meta == NULL || meta->model_delta_data_pages == 0)
+    if (meta == NULL || meta->semantic_data_pages == 0)
     {
         *reason_out = "absent";
         return true;
     }
-    if (meta->model_delta_start_blkno == 0 ||
-        meta->model_delta_generation == 0 ||
-        meta->model_delta_record_count == 0 ||
-        meta->model_delta_bytes_len < 8 ||
-        !ii42_am_model_delta_signature_valid(meta->model_delta_signature))
+    if (meta->semantic_start_blkno == 0 ||
+        meta->active_generation == 0 ||
+        meta->semantic_record_count == 0 ||
+        meta->semantic_bytes_len < 8 ||
+        !ii42_am_semantic_signature_valid(meta->semantic_signature))
     {
-        *reason_out = "invalid_model_delta_metadata";
+        *reason_out = "invalid_semantic_metadata";
         return false;
     }
     expected_pages64 = 1 +
-        (meta->model_delta_bytes_len - 1) / (uint64) max_payload;
+        (meta->semantic_bytes_len - 1) / (uint64) max_payload;
     if (expected_pages64 > UINT32_MAX)
     {
-        *reason_out = "model_delta_too_large";
+        *reason_out = "semantic_too_large";
         return false;
     }
     expected_pages = (uint32) expected_pages64;
-    if (expected_pages != meta->model_delta_data_pages)
+    if (expected_pages != meta->semantic_data_pages)
     {
-        *reason_out = "model_delta_page_count_mismatch";
+        *reason_out = "semantic_page_count_mismatch";
         return false;
     }
 
     nblocks = ii42_am_relation_nblocks(indexRelation);
-    end_blkno = (uint64) meta->model_delta_start_blkno +
-        (uint64) meta->model_delta_data_pages;
+    end_blkno = (uint64) meta->semantic_start_blkno +
+        (uint64) meta->semantic_data_pages;
     if (end_blkno > (uint64) nblocks)
     {
-        *reason_out = "model_delta_out_of_bounds";
+        *reason_out = "semantic_out_of_bounds";
         return false;
     }
     return true;
 }
 
 static bool
-ii42_am_model_delta_pages_valid(
+ii42_am_semantic_pages_valid(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     const char **reason_out
@@ -15972,19 +15626,19 @@ ii42_am_model_delta_pages_valid(
     uint64 bytes_seen = 0;
     uint32 ordinal;
 
-    if (!ii42_am_model_delta_metadata_valid(
+    if (!ii42_am_semantic_metadata_valid(
             indexRelation,
             meta,
             reason_out))
     {
         return false;
     }
-    if (meta == NULL || meta->model_delta_data_pages == 0)
+    if (meta == NULL || meta->semantic_data_pages == 0)
     {
         return true;
     }
 
-    for (ordinal = 0; ordinal < meta->model_delta_data_pages; ordinal++)
+    for (ordinal = 0; ordinal < meta->semantic_data_pages; ordinal++)
     {
         Buffer buffer;
         Page page;
@@ -15994,7 +15648,7 @@ ii42_am_model_delta_pages_valid(
         buffer = ReadBufferExtended(
             indexRelation,
             MAIN_FORKNUM,
-            meta->model_delta_start_blkno + (BlockNumber) ordinal,
+            meta->semantic_start_blkno + (BlockNumber) ordinal,
             RBM_NORMAL,
             NULL
         );
@@ -16004,16 +15658,16 @@ ii42_am_model_delta_pages_valid(
         page_data = (const char *) PageGetContents(page) + header_size;
         if (page_header->magic != II42_AM_MAGIC ||
             page_header->version != II42_AM_VERSION ||
-            page_header->page_kind != II42_AM_PAGE_MODEL_DELTA ||
-            page_header->generation != meta->model_delta_generation ||
+            page_header->page_kind != II42_AM_PAGE_SEMANTIC_DATA ||
+            page_header->generation != meta->active_generation ||
             page_header->ordinal != ordinal ||
             page_header->used_bytes == 0 ||
             page_header->used_bytes > max_payload ||
             bytes_seen + (uint64) page_header->used_bytes >
-                meta->model_delta_bytes_len)
+                meta->semantic_bytes_len)
         {
             UnlockReleaseBuffer(buffer);
-            *reason_out = "invalid_model_delta_page";
+            *reason_out = "invalid_semantic_page";
             return false;
         }
         if (ordinal == 0 &&
@@ -16021,70 +15675,23 @@ ii42_am_model_delta_pages_valid(
             memcmp(page_data, "EATMH002", 8) != 0)
         {
             UnlockReleaseBuffer(buffer);
-            *reason_out = "unsupported_model_delta_payload";
+            *reason_out = "unsupported_semantic_payload";
             return false;
         }
         bytes_seen += (uint64) page_header->used_bytes;
         UnlockReleaseBuffer(buffer);
     }
-    if (bytes_seen != meta->model_delta_bytes_len)
+    if (bytes_seen != meta->semantic_bytes_len)
     {
-        *reason_out = "model_delta_byte_count_mismatch";
+        *reason_out = "semantic_byte_count_mismatch";
         return false;
     }
     return true;
 }
 
-static bytea *
-ii42_am_copy_model_delta_payload(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-)
-{
-    const Size header_size = ii42_am_generation_page_header_size();
-    bytea *result;
-    Size result_size;
-    size_t offset = 0;
-    uint32 ordinal;
-
-    if (meta->model_delta_bytes_len > (uint64) MaxAllocSize - VARHDRSZ)
-    {
-        ereport(ERROR, (errmsg("ii42 model delta payload is too large")));
-    }
-    result_size = VARHDRSZ + (Size) meta->model_delta_bytes_len;
-    result = (bytea *) palloc(result_size);
-    SET_VARSIZE(result, result_size);
-
-    for (ordinal = 0; ordinal < meta->model_delta_data_pages; ordinal++)
-    {
-        Buffer buffer;
-        Page page;
-        ii42_am_generation_data_page *page_header;
-
-        buffer = ReadBufferExtended(
-            indexRelation,
-            MAIN_FORKNUM,
-            meta->model_delta_start_blkno + (BlockNumber) ordinal,
-            RBM_NORMAL,
-            NULL
-        );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        page_header = (ii42_am_generation_data_page *) PageGetContents(page);
-        memcpy(
-            VARDATA(result) + offset,
-            (const char *) PageGetContents(page) + header_size,
-            page_header->used_bytes
-        );
-        offset += (size_t) page_header->used_bytes;
-        UnlockReleaseBuffer(buffer);
-    }
-    return result;
-}
-
 static const char *
-ii42_model_delta_reader_load_page(
-    Ii42ModelDeltaReader *reader,
+ii42_semantic_reader_load_page(
+    Ii42SemanticReader *reader,
     uint32 ordinal
 )
 {
@@ -16097,7 +15704,7 @@ ii42_model_delta_reader_load_page(
 
     if (ordinal >= reader->data_pages)
     {
-        ereport(ERROR, (errmsg("ii42 model delta page is out of bounds")));
+        ereport(ERROR, (errmsg("ii42 semantic section page is out of bounds")));
     }
     if (BufferIsValid(reader->buffer) && reader->buffer_ordinal == ordinal)
     {
@@ -16130,38 +15737,38 @@ ii42_model_delta_reader_load_page(
     );
     if (page_header->magic != II42_AM_MAGIC ||
         page_header->version != II42_AM_VERSION ||
-        page_header->page_kind != II42_AM_PAGE_MODEL_DELTA ||
+        page_header->page_kind != II42_AM_PAGE_SEMANTIC_DATA ||
         page_header->generation != reader->generation ||
         page_header->ordinal != ordinal ||
         page_header->used_bytes != expected_used_bytes)
     {
         UnlockReleaseBuffer(reader->buffer);
         reader->buffer = InvalidBuffer;
-        ereport(ERROR, (errmsg("ii42 model delta changed during direct read")));
+        ereport(ERROR, (errmsg("ii42 semantic section changed during direct read")));
     }
     reader->buffer_ordinal = ordinal;
     reader->buffer_used_bytes = page_header->used_bytes;
     return page_data + ii42_am_generation_page_header_size();
 }
 
-Ii42ModelDeltaReader *
-ii42_model_delta_reader_open(
+Ii42SemanticReader *
+ii42_semantic_reader_open_expected(
     Oid index_oid,
     const char *expected_signature,
     uint32 expected_record_count
 )
 {
-    Ii42ModelDeltaReader *reader;
+    Ii42SemanticReader *reader;
     ii42_am_meta_page meta;
     const char *reason;
     char magic[8];
 
     if (expected_signature != NULL &&
-        !ii42_am_model_delta_signature_valid(expected_signature))
+        !ii42_am_semantic_signature_valid(expected_signature))
     {
         ereport(
             ERROR,
-            (errmsg("ii42 expected model delta signature is invalid"))
+            (errmsg("ii42 expected semantic section signature is invalid"))
         );
     }
 
@@ -16176,11 +15783,11 @@ ii42_model_delta_reader_open(
         ii42_am_require_index_relation(reader->index_relation);
         ii42_am_require_index_read(reader->index_relation);
         ii42_am_read_meta(reader->index_relation, &meta);
-        if (meta.model_delta_data_pages == 0)
+        if (meta.semantic_data_pages == 0)
         {
-            ereport(ERROR, (errmsg("ii42 index has no model delta payload")));
+            ereport(ERROR, (errmsg("ii42 index has no semantic section payload")));
         }
-        if (!ii42_am_model_delta_metadata_valid(
+        if (!ii42_am_semantic_metadata_valid(
                 reader->index_relation,
                 &meta,
                 &reason))
@@ -16188,71 +15795,95 @@ ii42_model_delta_reader_open(
             ereport(
                 ERROR,
                 (
-                    errmsg("invalid ii42 model delta payload"),
+                    errmsg("invalid ii42 semantic section payload"),
                     errdetail("Validation failed: %s.", reason)
                 )
             );
         }
         if (expected_signature != NULL &&
-            strcmp(expected_signature, meta.model_delta_signature) != 0)
+            strcmp(expected_signature, meta.semantic_signature) != 0)
         {
             ereport(
                 ERROR,
                 (
-                    errmsg("ii42 model delta signature changed"),
+                    errmsg("ii42 semantic section signature changed"),
                     errdetail(
                         "Expected %s, found %s.",
                         expected_signature,
-                        meta.model_delta_signature
+                        meta.semantic_signature
                     )
                 )
             );
         }
         if (expected_record_count > 0 &&
-            meta.model_delta_record_count != expected_record_count)
+            meta.semantic_record_count != expected_record_count)
         {
             ereport(
                 ERROR,
                 (
-                    errmsg("ii42 model delta record count changed"),
+                    errmsg("ii42 semantic section record count changed"),
                     errdetail(
                         "Expected %u, found %u.",
                         expected_record_count,
-                        meta.model_delta_record_count
+                        meta.semantic_record_count
                     )
                 )
             );
         }
-        if (meta.model_delta_bytes_len > (uint64) SIZE_MAX)
+        if (meta.semantic_bytes_len > (uint64) SIZE_MAX)
         {
-            ereport(ERROR, (errmsg("ii42 model delta payload is too large")));
+            ereport(ERROR, (errmsg("ii42 semantic section payload is too large")));
         }
 
-        reader->start_blkno = meta.model_delta_start_blkno;
-        reader->data_pages = meta.model_delta_data_pages;
-        reader->generation = meta.model_delta_generation;
-        reader->bytes_len = meta.model_delta_bytes_len;
+        reader->start_blkno = meta.semantic_start_blkno;
+        reader->data_pages = meta.semantic_data_pages;
+        reader->generation = meta.active_generation;
+        reader->record_count = meta.semantic_record_count;
+        reader->bytes_len = meta.semantic_bytes_len;
+        reader->active_start_blkno = meta.active_start_blkno;
+        reader->active_data_pages = meta.active_data_pages;
+        reader->active_generation = meta.active_generation;
+        reader->num_docs = meta.num_docs;
         reader->max_payload = ii42_am_generation_page_max_payload();
-        ii42_model_delta_reader_copy(reader, 0, magic, sizeof(magic));
+        ii42_semantic_reader_copy(reader, 0, magic, sizeof(magic));
         if (memcmp(magic, "EATMH002", sizeof(magic)) != 0)
         {
             ereport(
                 ERROR,
-                (errmsg("direct ii42 model delta reads require EATMH002"))
+                (errmsg("direct ii42 semantic section reads require EATMH002"))
             );
         }
     }
     PG_CATCH();
     {
-        ii42_model_delta_reader_close(reader);
+        ii42_semantic_reader_close(reader);
         PG_RE_THROW();
     }
     PG_END_TRY();
     return reader;
 }
 
+Ii42SemanticReader *
+ii42_semantic_reader_open(Oid index_oid)
+{
+    Ii42SemanticReader *reader;
+
+    reader = ii42_semantic_reader_open_expected(index_oid, NULL, 0);
+    if (reader->generation != reader->active_generation ||
+        reader->record_count != reader->num_docs ||
+        reader->num_docs == 0)
+    {
+        ii42_semantic_reader_close(reader);
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic payload is not the active generation"))
+        );
+    }
+    return reader;
+}
+
 Size
-ii42_model_delta_reader_length(const Ii42ModelDeltaReader *reader)
+ii42_semantic_reader_length(const Ii42SemanticReader *reader)
 {
     if (reader == NULL)
     {
@@ -16261,26 +15892,95 @@ ii42_model_delta_reader_length(const Ii42ModelDeltaReader *reader)
     return (Size) reader->bytes_len;
 }
 
+uint32
+ii42_semantic_reader_doc_count(const Ii42SemanticReader *reader)
+{
+    return reader == NULL ? 0 : reader->num_docs;
+}
+
 void
-ii42_model_delta_reader_copy(
+ii42_semantic_reader_copy_tids(
+    Ii42SemanticReader *reader,
+    ItemPointerData *destination,
+    uint32 destination_count
+)
+{
+    Size expected_bytes;
+    Size copied = 0;
+    uint32 ordinal;
+
+    if (reader == NULL || destination == NULL ||
+        destination_count != reader->num_docs)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic TID map request")));
+    }
+    expected_bytes = (Size) destination_count * sizeof(*destination);
+    for (ordinal = 0;
+         ordinal < reader->active_data_pages && copied < expected_bytes;
+         ordinal++)
+    {
+        Buffer buffer;
+        Page page;
+        ii42_am_generation_data_page *page_header;
+        const char *page_data;
+        Size copy_length;
+
+        buffer = ReadBufferExtended(
+            reader->index_relation,
+            MAIN_FORKNUM,
+            reader->active_start_blkno + (BlockNumber) ordinal,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (ii42_am_generation_data_page *) PageGetContents(page);
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_GENERATION_DATA ||
+            page_header->generation != reader->active_generation ||
+            page_header->ordinal != ordinal ||
+            page_header->used_bytes > reader->max_payload)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid ii42 semantic TID map page")));
+        }
+        page_data = (const char *) PageGetContents(page) +
+            ii42_am_generation_page_header_size();
+        copy_length = Min(
+            (Size) page_header->used_bytes,
+            expected_bytes - copied
+        );
+        memcpy((char *) destination + copied, page_data, copy_length);
+        copied += copy_length;
+        UnlockReleaseBuffer(buffer);
+    }
+    if (copied != expected_bytes)
+    {
+        ereport(ERROR, (errmsg("truncated ii42 semantic TID map")));
+    }
+}
+
+void
+ii42_semantic_reader_copy(
     void *reader_context,
     Size offset,
     void *destination,
     Size length
 )
 {
-    Ii42ModelDeltaReader *reader = reader_context;
+    Ii42SemanticReader *reader = reader_context;
     char *destination_bytes = destination;
     Size remaining = length;
 
     if (reader == NULL || destination == NULL)
     {
-        ereport(ERROR, (errmsg("invalid ii42 model delta direct read")));
+        ereport(ERROR, (errmsg("invalid ii42 semantic section direct read")));
     }
     if ((uint64) length > reader->bytes_len ||
         (uint64) offset > reader->bytes_len - (uint64) length)
     {
-        ereport(ERROR, (errmsg("ii42 model delta read is out of bounds")));
+        ereport(ERROR, (errmsg("ii42 semantic section read is out of bounds")));
     }
 
     while (remaining > 0)
@@ -16292,13 +15992,13 @@ ii42_model_delta_reader_copy(
             (uint64) offset % (uint64) reader->max_payload
         );
         Size copy_length;
-        const char *page_data = ii42_model_delta_reader_load_page(
+        const char *page_data = ii42_semantic_reader_load_page(
             reader,
             ordinal
         );
         if (page_offset >= (Size) reader->buffer_used_bytes)
         {
-            ereport(ERROR, (errmsg("truncated ii42 model delta payload")));
+            ereport(ERROR, (errmsg("truncated ii42 semantic section payload")));
         }
         copy_length = Min(
             remaining,
@@ -16307,7 +16007,7 @@ ii42_model_delta_reader_copy(
 
         if (copy_length == 0)
         {
-            ereport(ERROR, (errmsg("truncated ii42 model delta payload")));
+            ereport(ERROR, (errmsg("truncated ii42 semantic section payload")));
         }
         memcpy(destination_bytes, page_data + page_offset, copy_length);
         destination_bytes += copy_length;
@@ -16317,7 +16017,7 @@ ii42_model_delta_reader_copy(
 }
 
 void
-ii42_model_delta_reader_close(Ii42ModelDeltaReader *reader)
+ii42_semantic_reader_close(Ii42SemanticReader *reader)
 {
     if (reader == NULL)
     {
@@ -16337,45 +16037,86 @@ ii42_model_delta_reader_close(Ii42ModelDeltaReader *reader)
 }
 
 static Datum
-ii42_am_model_delta_status_datum(
+ii42_am_generation_status_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 )
 {
-    const char *reason;
-    bool present = meta != NULL && meta->model_delta_data_pages > 0;
-    bool valid = present &&
-        ii42_am_model_delta_pages_valid(indexRelation, meta, &reason);
-    char signature[II42_AM_MODEL_DELTA_SIGNATURE_LEN + 1];
+    ii42_am_payload_health_state health;
+    const char *semantic_reason;
+    bool present = meta != NULL && meta->semantic_data_pages > 0;
+    bool semantic_valid = present &&
+        ii42_am_semantic_pages_valid(
+            indexRelation,
+            meta,
+            &semantic_reason
+        );
+    bool semantic_active = semantic_valid &&
+        meta->semantic_record_count == meta->num_docs;
+    bool generation_valid;
+    char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     char *json;
 
+    if (meta == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 generation metadata is required")));
+    }
+    ii42_am_payload_health(indexRelation, meta, &health);
+    generation_valid = !health.corrupt && (!present || semantic_valid);
     memset(signature, 0, sizeof(signature));
     if (present)
     {
         memcpy(
             signature,
-            meta->model_delta_signature,
-            II42_AM_MODEL_DELTA_SIGNATURE_LEN
+            meta->semantic_signature,
+            II42_AM_SEMANTIC_SIGNATURE_LEN
         );
     }
     if (!present)
     {
-        reason = "absent";
+        semantic_reason = "absent";
     }
     json = psprintf(
-        "{\"present\":%s,\"valid\":%s,\"reason\":\"%s\","
-        "\"generation\":%u,\"record_count\":%u,"
-        "\"bytes\":" UINT64_FORMAT ",\"pages\":%u,"
-        "\"start_block\":%u,\"signature\":\"%s\"}",
+        "{\"generation_id\":\"%u/%u/%u\","
+        "\"generation\":%u,\"cache_epoch\":%u,"
+        "\"atomic\":true,\"valid\":%s,"
+        "\"health\":\"%s\",\"health_reason\":\"%s\","
+        "\"docs\":%u,\"rebuilds\":" UINT64_FORMAT ","
+        "\"lexical\":{\"start_block\":%u,\"pages\":%u,"
+        "\"bytes\":" UINT64_FORMAT "},"
+        "\"semantic\":{\"present\":%s,\"valid\":%s,"
+        "\"active\":%s,\"reason\":\"%s\","
+        "\"record_count\":%u,\"bytes\":" UINT64_FORMAT ","
+        "\"pages\":%u,\"start_block\":%u,"
+        "\"signature\":\"%s\"},"
+        "\"delta\":{\"records\":%u,\"bytes\":" UINT64_FORMAT ","
+        "\"pages\":%u,\"start_block\":%u}}",
+        indexRelation->rd_locator.relNumber,
+        meta->cache_epoch,
+        meta->active_generation,
+        meta->active_generation,
+        meta->cache_epoch,
+        generation_valid ? "true" : "false",
+        health.status,
+        health.reason,
+        meta->num_docs,
+        meta->rebuild_count,
+        meta->active_start_blkno,
+        meta->active_data_pages,
+        meta->index_bytes_len,
         present ? "true" : "false",
-        valid ? "true" : "false",
-        reason,
-        meta == NULL ? 0 : meta->model_delta_generation,
-        meta == NULL ? 0 : meta->model_delta_record_count,
-        meta == NULL ? 0 : meta->model_delta_bytes_len,
-        meta == NULL ? 0 : meta->model_delta_data_pages,
-        meta == NULL ? 0 : meta->model_delta_start_blkno,
-        signature
+        semantic_valid ? "true" : "false",
+        semantic_active ? "true" : "false",
+        semantic_reason,
+        meta->semantic_record_count,
+        meta->semantic_bytes_len,
+        meta->semantic_data_pages,
+        meta->semantic_start_blkno,
+        signature,
+        meta->delta_record_count,
+        meta->delta_bytes_len,
+        meta->delta_data_pages,
+        meta->delta_start_blkno
     );
     return DirectFunctionCall1(jsonb_in, CStringGetDatum(json));
 }
@@ -16399,7 +16140,7 @@ ii42_am_normalize_meta_storage(
 {
     uint64 end_blkno;
     uint64 delta_end_blkno;
-    uint64 model_delta_end_blkno;
+    uint64 semantic_end_blkno;
 
     if (meta == NULL)
     {
@@ -16426,12 +16167,12 @@ ii42_am_normalize_meta_storage(
         return;
     }
 
-    if (meta->model_delta_data_pages == 0)
+    if (meta->semantic_data_pages == 0)
     {
-        if (meta->model_delta_start_blkno != 0 ||
-            meta->model_delta_record_count != 0 ||
-            meta->model_delta_bytes_len != 0 ||
-            meta->model_delta_signature[0] != '\0')
+        if (meta->semantic_start_blkno != 0 ||
+            meta->semantic_record_count != 0 ||
+            meta->semantic_bytes_len != 0 ||
+            meta->semantic_signature[0] != '\0')
         {
             meta->flags |= II42_AM_FLAG_CORRUPT |
                 II42_AM_FLAG_REBUILD_REQUIRED;
@@ -16439,22 +16180,22 @@ ii42_am_normalize_meta_storage(
         return;
     }
 
-    model_delta_end_blkno = (uint64) meta->model_delta_start_blkno +
-        (uint64) meta->model_delta_data_pages;
-    if (meta->model_delta_start_blkno == 0 ||
-        meta->model_delta_bytes_len == 0 ||
-        meta->model_delta_record_count == 0 ||
-        model_delta_end_blkno > (uint64) nblocks ||
+    semantic_end_blkno = (uint64) meta->semantic_start_blkno +
+        (uint64) meta->semantic_data_pages;
+    if (meta->semantic_start_blkno == 0 ||
+        meta->semantic_bytes_len == 0 ||
+        meta->semantic_record_count == 0 ||
+        semantic_end_blkno > (uint64) nblocks ||
         ii42_am_block_ranges_overlap(
-            meta->model_delta_start_blkno,
-            (BlockNumber) model_delta_end_blkno,
+            meta->semantic_start_blkno,
+            (BlockNumber) semantic_end_blkno,
             meta->active_start_blkno,
             (BlockNumber) end_blkno
         ) ||
         (meta->delta_data_pages > 0 &&
          ii42_am_block_ranges_overlap(
-             meta->model_delta_start_blkno,
-             (BlockNumber) model_delta_end_blkno,
+             meta->semantic_start_blkno,
+             (BlockNumber) semantic_end_blkno,
              meta->delta_start_blkno,
              (BlockNumber) delta_end_blkno
          )))
@@ -16673,19 +16414,19 @@ ii42_am_payload_health(
             (uint64) max_payload;
     }
 
-    if (meta->model_delta_data_pages > 0 &&
-        (!ii42_am_model_delta_signature_valid(
-             meta->model_delta_signature) ||
-         meta->model_delta_generation == 0 ||
-         meta->model_delta_record_count == 0 ||
-         meta->model_delta_bytes_len < 8 ||
-         1 + (meta->model_delta_bytes_len - 1) /
-             (uint64) max_payload != meta->model_delta_data_pages))
+    if (meta->semantic_data_pages > 0 &&
+        (!ii42_am_semantic_signature_valid(
+             meta->semantic_signature) ||
+         meta->active_generation == 0 ||
+         meta->semantic_record_count == 0 ||
+         meta->semantic_bytes_len < 8 ||
+         1 + (meta->semantic_bytes_len - 1) /
+             (uint64) max_payload != meta->semantic_data_pages))
     {
         health_out->corrupt = true;
         health_out->rebuild_required = true;
         health_out->status = "corrupt";
-        health_out->reason = "invalid_model_delta_metadata";
+        health_out->reason = "invalid_semantic_metadata";
         return;
     }
 
@@ -18342,6 +18083,8 @@ ii42_am_build_replacement(
     ii42_status status;
     uint8_t *index_bytes = NULL;
     size_t index_bytes_len = 0;
+    uint8_t *semantic_bytes = NULL;
+    size_t semantic_bytes_len = 0;
     double heap_tuples;
     ItemPointerData *replacement_tids = NULL;
     MemoryContext caller_context;
@@ -18359,35 +18102,7 @@ ii42_am_build_replacement(
     MemoryContextSwitchTo(build_context);
     source_type = ii42_am_source_type(indexRelation);
     ii42_am_validate_source_type(source_type);
-    if (ii42_am_document_id_column(indexRelation) != NULL &&
-        get_attnum(
-            RelationGetRelid(heapRelation),
-            ii42_am_document_id_column(indexRelation)
-        ) == InvalidAttrNumber)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 document_id_column \"%s\" does not exist on %s",
-                    ii42_am_document_id_column(indexRelation),
-                    RelationGetRelationName(heapRelation)
-                )
-            )
-        );
-    }
     build_state.source_type = source_type;
-    build_state.model_only = ii42_am_model_only_enabled(indexRelation);
-    if (build_state.model_only &&
-        !ii42_am_source_type_is_textlike(source_type))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("ii42 model_only indexes require text-like columns")
-            )
-        );
-    }
     build_state.rebuild_builder = builder;
     build_state.natts = ii42_am_index_natts(indexRelation);
     build_state.build_mode = ii42_am_build_mode_from_source_type(
@@ -18434,6 +18149,9 @@ ii42_am_build_replacement(
         &params,
         &create_empty_token
     );
+    /* The TID map survives semantic SPI teardown and publication. */
+    ii42_ensure_tid_capacity(&build_state.tids);
+    ii42_am_semantic_builder_begin(indexRelation, &build_state);
     ii42_index_init(&index);
 
     heap_tuples = table_index_build_scan(
@@ -18591,12 +18309,19 @@ compact_built:
     ii42_am_release_unused_malloc();
     if (status != II42_OK)
     {
+        ii42_am_semantic_builder_abort(&build_state);
         MemoryContextSwitchTo(caller_context);
         MemoryContextDelete(build_context);
         ii42_am_release_unused_malloc();
         ereport(ERROR, (errmsg("failed to build bm25 index: %s",
                                ii42_strerror(status))));
     }
+    ii42_am_semantic_builder_finish(
+        &build_state,
+        caller_context,
+        &semantic_bytes,
+        &semantic_bytes_len
+    );
 
     if (keep_index_for_streaming)
     {
@@ -18604,6 +18329,10 @@ compact_built:
         if (status != II42_OK)
         {
             ii42_index_free(&index);
+            if (semantic_bytes != NULL)
+            {
+                pfree(semantic_bytes);
+            }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
             ii42_am_release_unused_malloc();
@@ -18621,6 +18350,10 @@ compact_built:
         if (status != II42_OK)
         {
             ii42_index_free(&index);
+            if (semantic_bytes != NULL)
+            {
+                pfree(semantic_bytes);
+            }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
             ii42_am_release_unused_malloc();
@@ -18639,6 +18372,10 @@ compact_built:
         {
             ii42_index_free(&index);
             free(index_bytes);
+            if (semantic_bytes != NULL)
+            {
+                pfree(semantic_bytes);
+            }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
             ii42_am_release_unused_malloc();
@@ -18655,6 +18392,8 @@ compact_built:
     replacement_out->num_docs = build_state.tids.len;
     replacement_out->index_bytes = index_bytes;
     replacement_out->index_bytes_len = index_bytes_len;
+    replacement_out->semantic_bytes = semantic_bytes;
+    replacement_out->semantic_bytes_len = semantic_bytes_len;
     if (keep_index_for_streaming)
     {
         replacement_out->index = index;
@@ -18667,6 +18406,7 @@ compact_built:
     build_state.tids.len = 0;
     build_state.tids.capacity = 0;
     index_bytes = NULL;
+    semantic_bytes = NULL;
 
     ii42_index_free(&index);
     ii42_tid_builder_free(&build_state.tids);
@@ -18709,32 +18449,12 @@ ii42_am_build_common(
      * or spill. Otherwise a large controlled rebuild still allocates a full
      * serialized index copy at the final write stage.
      */
-    if (replacement.index_valid)
-    {
-        ii42_am_write_relation_from_index(
-            indexRelation,
-            replacement.source_type,
-            replacement.doc_tids,
-            replacement.num_docs,
-            &replacement.index,
-            replacement.index_bytes_len,
-            cache_epoch,
-            0
-        );
-    }
-    else
-    {
-        ii42_am_write_relation(
-            indexRelation,
-            replacement.source_type,
-            replacement.doc_tids,
-            replacement.num_docs,
-            replacement.index_bytes,
-            replacement.index_bytes_len,
-            cache_epoch,
-            0
-        );
-    }
+    ii42_am_write_replacement_relation(
+        indexRelation,
+        &replacement,
+        cache_epoch,
+        0
+    );
     ii42_am_read_meta(indexRelation, &current_meta);
     ii42_am_shared_preload_retire_obsolete(
         indexRelation,
@@ -18761,14 +18481,14 @@ ii42_ambuild(
 static void
 ii42_ambuildempty(Relation indexRelation)
 {
+    ii42_am_replacement replacement;
+
     ii42_init_reloptions();
-    ii42_am_write_relation(
+    memset(&replacement, 0, sizeof(replacement));
+    replacement.source_type = ii42_am_source_type(indexRelation);
+    ii42_am_write_replacement_relation(
         indexRelation,
-        ii42_am_source_type(indexRelation),
-        NULL,
-        0,
-        NULL,
-        0,
+        &replacement,
         1,
         II42_AM_FLAG_STALE
     );
@@ -18852,930 +18572,6 @@ ii42_am_semantic_input_text_from_values(
     return input.data;
 }
 
-static char *
-ii42_am_semantic_doc_key_from_tid(ItemPointer heap_tid)
-{
-    return psprintf(
-        "heap_tid:%u:%u",
-        ItemPointerGetBlockNumber(heap_tid),
-        ItemPointerGetOffsetNumber(heap_tid)
-    );
-}
-
-typedef struct ii42_am_semantic_identity
-{
-    char *doc_key;
-    Datum value;
-    Oid type_oid;
-    int16 type_len;
-    bool type_by_value;
-    bool stable;
-} ii42_am_semantic_identity;
-
-static void
-ii42_am_semantic_identity_free(ii42_am_semantic_identity *identity)
-{
-    if (identity == NULL)
-    {
-        return;
-    }
-    if (identity->doc_key != NULL)
-    {
-        pfree(identity->doc_key);
-    }
-    if (identity->stable &&
-        !identity->type_by_value &&
-        DatumGetPointer(identity->value) != NULL)
-    {
-        pfree(DatumGetPointer(identity->value));
-    }
-    memset(identity, 0, sizeof(*identity));
-}
-
-static bool
-ii42_am_semantic_identity_from_tid(
-    Relation indexRelation,
-    Relation heapRelation,
-    ItemPointer heap_tid,
-    Snapshot snapshot,
-    ii42_am_semantic_identity *identity_out
-)
-{
-    const char *column_name;
-    AttrNumber attnum;
-    TupleDesc tuple_desc;
-    TupleTableSlot *slot;
-    Datum value;
-    bool isnull;
-    Oid output_function;
-    bool type_is_varlena;
-    bool found;
-
-    Assert(identity_out != NULL);
-    memset(identity_out, 0, sizeof(*identity_out));
-
-    column_name = ii42_am_document_id_column(indexRelation);
-    if (column_name == NULL)
-    {
-        identity_out->doc_key =
-            ii42_am_semantic_doc_key_from_tid(heap_tid);
-        return true;
-    }
-
-    attnum = get_attnum(RelationGetRelid(heapRelation), column_name);
-    if (attnum == InvalidAttrNumber)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 document_id_column \"%s\" does not exist on %s",
-                    column_name,
-                    RelationGetRelationName(heapRelation)
-                )
-            )
-        );
-    }
-
-    tuple_desc = RelationGetDescr(heapRelation);
-    slot = table_slot_create(heapRelation, NULL);
-    found = table_tuple_fetch_row_version(
-        heapRelation,
-        heap_tid,
-        snapshot,
-        slot
-    );
-    if (!found)
-    {
-        ExecDropSingleTupleTableSlot(slot);
-        return false;
-    }
-
-    value = slot_getattr(slot, attnum, &isnull);
-    if (isnull)
-    {
-        ExecDropSingleTupleTableSlot(slot);
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 document_id_column \"%s\" must not be NULL",
-                    column_name
-                )
-            )
-        );
-    }
-
-    identity_out->type_oid =
-        TupleDescAttr(tuple_desc, attnum - 1)->atttypid;
-    get_typlenbyval(
-        identity_out->type_oid,
-        &identity_out->type_len,
-        &identity_out->type_by_value
-    );
-    identity_out->value = datumCopy(
-        value,
-        identity_out->type_by_value,
-        identity_out->type_len
-    );
-    getTypeOutputInfo(
-        identity_out->type_oid,
-        &output_function,
-        &type_is_varlena
-    );
-    (void) type_is_varlena;
-    identity_out->doc_key = OidOutputFunctionCall(
-        output_function,
-        identity_out->value
-    );
-    identity_out->stable = true;
-    ExecDropSingleTupleTableSlot(slot);
-
-    if (identity_out->doc_key[0] == '\0')
-    {
-        ii42_am_semantic_identity_free(identity_out);
-        ereport(
-            ERROR,
-            (errmsg("ii42 document_id_column must not produce an empty id"))
-        );
-    }
-    return true;
-}
-
-static bool
-ii42_am_semantic_identity_from_map(
-    Relation indexRelation,
-    ItemPointer heap_tid,
-    char **doc_key_out,
-    bool *delete_current_out
-)
-{
-    char *schema_name = NULL;
-    char *quoted_schema_name = NULL;
-    char *query = NULL;
-    char *doc_key = NULL;
-    char *state = NULL;
-    MemoryContext caller_context;
-    Oid argtypes[2] = {OIDOID, TIDOID};
-    Datum args[2];
-    char nulls[2] = {' ', ' '};
-    int ret;
-    bool spi_connected = false;
-
-    Assert(doc_key_out != NULL);
-    Assert(delete_current_out != NULL);
-    *doc_key_out = NULL;
-    *delete_current_out = false;
-
-    if (ii42_am_document_identity_table(indexRelation) == NULL)
-    {
-        *doc_key_out = ii42_am_semantic_doc_key_from_tid(heap_tid);
-        *delete_current_out = true;
-        return true;
-    }
-
-    caller_context = CurrentMemoryContext;
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-        if (schema_name == NULL)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 extension schema could not be resolved"))
-            );
-        }
-
-        {
-            MemoryContext old_context;
-
-            old_context = MemoryContextSwitchTo(caller_context);
-            quoted_schema_name = pstrdup(quote_identifier(schema_name));
-            query = psprintf(
-                "SELECT doc_key, state FROM "
-                "%s.ii42_model_mutable_identity_lookup("
-                "    $1::oid::regclass, $2::tid"
-                ")",
-                quoted_schema_name
-            );
-            MemoryContextSwitchTo(old_context);
-        }
-
-        args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
-        args[1] = PointerGetDatum(heap_tid);
-        ret = SPI_execute_with_args(
-            query,
-            2,
-            argtypes,
-            args,
-            nulls,
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed == 1)
-        {
-            char *spi_doc_key;
-            char *spi_state;
-            MemoryContext old_context;
-
-            spi_doc_key = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-            spi_state = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                2
-            );
-            old_context = MemoryContextSwitchTo(caller_context);
-            doc_key = spi_doc_key == NULL ? NULL : pstrdup(spi_doc_key);
-            state = spi_state == NULL ? NULL : pstrdup(spi_state);
-            MemoryContextSwitchTo(old_context);
-        }
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-
-    if (quoted_schema_name != NULL)
-    {
-        pfree(quoted_schema_name);
-    }
-    if (query != NULL)
-    {
-        pfree(query);
-    }
-    if (doc_key == NULL || state == NULL)
-    {
-        if (doc_key != NULL)
-        {
-            pfree(doc_key);
-        }
-        if (state != NULL)
-        {
-            pfree(state);
-        }
-        return false;
-    }
-    if (strcmp(state, "current") == 0)
-    {
-        *delete_current_out = true;
-    }
-    else if (strcmp(state, "superseded") == 0 ||
-             strcmp(state, "deleted") == 0)
-    {
-        *delete_current_out = false;
-    }
-    else
-    {
-        ereport(
-            ERROR,
-            (errmsg("unsupported ii42 mutable identity state: %s", state))
-        );
-    }
-    pfree(state);
-    *doc_key_out = doc_key;
-    return true;
-}
-
-typedef struct ii42_am_semantic_delete_debt_batch
-{
-    char **doc_keys;
-    ItemPointerData *heap_tids;
-    size_t len;
-    size_t cap;
-} ii42_am_semantic_delete_debt_batch;
-
-static bool
-ii42_am_semantic_delete_debt_batch_append(
-    Relation indexRelation,
-    Relation heapRelation,
-    ii42_am_semantic_delete_debt_batch *batch,
-    ItemPointer heap_tid,
-    bool identity_required
-)
-{
-    char *doc_key;
-    bool delete_current;
-
-    if (!ItemPointerIsValid(heap_tid))
-    {
-        return false;
-    }
-    (void) heapRelation;
-    if (!ii42_am_semantic_identity_from_map(
-            indexRelation,
-            heap_tid,
-            &doc_key,
-            &delete_current))
-    {
-        if (identity_required)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "ii42 mutable identity is missing for base tuple "
-                        "(%u,%u)",
-                        ItemPointerGetBlockNumber(heap_tid),
-                        ItemPointerGetOffsetNumber(heap_tid)
-                    )
-                )
-            );
-        }
-        return false;
-    }
-    if (!delete_current)
-    {
-        pfree(doc_key);
-        return false;
-    }
-
-    if (batch->len == batch->cap)
-    {
-        size_t new_cap;
-
-        new_cap = batch->cap == 0 ? 16 : batch->cap * 2;
-        if (new_cap < batch->cap ||
-            new_cap > ((size_t) INT_MAX))
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic delete debt batch is too large"))
-            );
-        }
-
-        if (batch->doc_keys == NULL)
-        {
-            batch->doc_keys = palloc(sizeof(*batch->doc_keys) * new_cap);
-            batch->heap_tids = palloc(sizeof(*batch->heap_tids) * new_cap);
-        }
-        else
-        {
-            batch->doc_keys = repalloc(
-                batch->doc_keys,
-                sizeof(*batch->doc_keys) * new_cap
-            );
-            batch->heap_tids = repalloc(
-                batch->heap_tids,
-                sizeof(*batch->heap_tids) * new_cap
-            );
-        }
-        batch->cap = new_cap;
-    }
-
-    batch->doc_keys[batch->len] = doc_key;
-    batch->heap_tids[batch->len] = *heap_tid;
-    batch->len++;
-    return true;
-}
-
-static void
-ii42_am_semantic_delete_debt_batch_free(
-    ii42_am_semantic_delete_debt_batch *batch
-)
-{
-    size_t i;
-
-    for (i = 0; i < batch->len; i++)
-    {
-        if (batch->doc_keys[i] != NULL)
-        {
-            pfree(batch->doc_keys[i]);
-        }
-    }
-    if (batch->doc_keys != NULL)
-    {
-        pfree(batch->doc_keys);
-    }
-    if (batch->heap_tids != NULL)
-    {
-        pfree(batch->heap_tids);
-    }
-    memset(batch, 0, sizeof(*batch));
-}
-
-static void
-ii42_am_record_semantic_debt_record(
-    Relation indexRelation,
-    const char *doc_key,
-    const char *operation,
-    ItemPointer heap_tid,
-    const char *input_text,
-    const char *recorded_by,
-    const char *recording_scope,
-    bool indexUnchanged
-)
-{
-    char *schema_name = NULL;
-    char *quoted_schema_name = NULL;
-    char *query = NULL;
-    text *doc_key_text;
-    text *operation_text;
-    text *input_text_datum;
-    text *recorded_by_text;
-    text *recording_scope_text;
-    MemoryContext caller_context;
-    Oid argtypes[8] = {
-        OIDOID, TEXTOID, TEXTOID, TIDOID,
-        TEXTOID, TEXTOID, TEXTOID, BOOLOID
-    };
-    Datum args[8];
-    char nulls[8] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
-    int ret;
-    bool spi_connected = false;
-
-    if (doc_key == NULL ||
-        operation == NULL ||
-        recorded_by == NULL ||
-        recording_scope == NULL ||
-        !ItemPointerIsValid(heap_tid) ||
-        !ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        return;
-    }
-
-    caller_context = CurrentMemoryContext;
-    doc_key_text = cstring_to_text(doc_key);
-    operation_text = cstring_to_text(operation);
-    if (input_text != NULL)
-    {
-        input_text_datum = cstring_to_text(input_text);
-    }
-    else
-    {
-        input_text_datum = NULL;
-        nulls[4] = 'n';
-    }
-    recorded_by_text = cstring_to_text(recorded_by);
-    recording_scope_text = cstring_to_text(recording_scope);
-
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-        if (schema_name == NULL)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 extension schema could not be resolved"))
-            );
-        }
-
-        {
-            MemoryContext old_context;
-
-            old_context = MemoryContextSwitchTo(caller_context);
-            quoted_schema_name = pstrdup(quote_identifier(schema_name));
-            query = psprintf(
-                "SELECT %s.ii42_model_semantic_debt_record_index("
-                "    $1::oid::regclass,"
-                "    $2,"
-                "    $3,"
-                "    $4::tid,"
-                "    $5,"
-                "    NULL::int4,"
-                "    jsonb_build_object("
-                "        'recorded_by', $6,"
-                "        'recording_scope', $7,"
-                "        'index_unchanged', $8::boolean"
-                "    )"
-                ")",
-                quoted_schema_name
-            );
-            MemoryContextSwitchTo(old_context);
-        }
-
-        args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
-        args[1] = PointerGetDatum(doc_key_text);
-        args[2] = PointerGetDatum(operation_text);
-        args[3] = PointerGetDatum(heap_tid);
-        args[4] = PointerGetDatum(input_text_datum);
-        args[5] = PointerGetDatum(recorded_by_text);
-        args[6] = PointerGetDatum(recording_scope_text);
-        args[7] = BoolGetDatum(indexUnchanged);
-
-        ret = SPI_execute_with_args(
-            query,
-            8,
-            argtypes,
-            args,
-            nulls,
-            false,
-            1
-        );
-        if (ret != SPI_OK_SELECT || SPI_processed != 1)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 semantic DML debt record failed"),
-                    errdetail(
-                        "SPI result %d, processed " UINT64_FORMAT ".",
-                        ret,
-                        (uint64) SPI_processed
-                    )
-                )
-            );
-        }
-
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-
-    pfree(doc_key_text);
-    pfree(operation_text);
-    if (input_text_datum != NULL)
-    {
-        pfree(input_text_datum);
-    }
-    pfree(recorded_by_text);
-    pfree(recording_scope_text);
-    if (quoted_schema_name != NULL)
-    {
-        pfree(quoted_schema_name);
-    }
-    if (query != NULL)
-    {
-        pfree(query);
-    }
-}
-
-static void
-ii42_am_record_semantic_dml_encode_debt(
-    Relation indexRelation,
-    Relation heapRelation,
-    Datum *values,
-    bool *isnull,
-    ItemPointer heap_tid,
-    bool indexUnchanged
-)
-{
-    ii42_am_semantic_identity identity;
-    char *input_text;
-
-    if (indexUnchanged ||
-        !ItemPointerIsValid(heap_tid) ||
-        !ii42_am_maintenance_tracking_enabled(indexRelation) ||
-        !ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        return;
-    }
-
-    input_text = ii42_am_semantic_input_text_from_values(
-        indexRelation,
-        values,
-        isnull
-    );
-    if (input_text == NULL)
-    {
-        return;
-    }
-    if (ii42_am_get_consistency(indexRelation) ==
-        II42_AM_CONSISTENCY_REALTIME)
-    {
-        /*
-         * Realtime is an all-components promise: lexical postings and semantic
-         * postings must become current together. Until the synchronous
-         * semantic posting writer is attached, accepting the write and only
-         * recording encode debt would turn realtime into BM25-fresh/SAE-stale
-         * hybrid state. Eventual indexes intentionally use this debt path.
-         */
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 realtime model-backed DML requires synchronous "
-                    "semantic posting for index \"%s\"",
-                    RelationGetRelationName(indexRelation)
-                ),
-                errdetail(
-                    "This index has semantic DML debt configured, but the "
-                    "synchronous realtime semantic posting writer is not "
-                    "attached."
-                ),
-                errhint(
-                    "Use consistency=eventual for deferred semantic "
-                    "maintenance, or retry after the realtime semantic "
-                    "posting writer is attached."
-                )
-            )
-        );
-    }
-
-    if (!ii42_am_semantic_identity_from_tid(
-            indexRelation,
-            heapRelation,
-            heap_tid,
-            SnapshotSelf,
-            &identity))
-    {
-        pfree(input_text);
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 could not resolve semantic identity for inserted "
-                    "tuple (%u,%u)",
-                    ItemPointerGetBlockNumber(heap_tid),
-                    ItemPointerGetOffsetNumber(heap_tid)
-                )
-            )
-        );
-    }
-    ii42_am_record_semantic_debt_record(
-        indexRelation,
-        identity.doc_key,
-        "encode",
-        heap_tid,
-        input_text,
-        "ii42_aminsert",
-        "index_am_dml_encode",
-        indexUnchanged
-    );
-    ii42_am_semantic_identity_free(&identity);
-    pfree(input_text);
-}
-
-static void
-ii42_am_record_semantic_vacuum_delete_debt_batch(
-    Relation indexRelation,
-    const ii42_am_semantic_delete_debt_batch *batch
-)
-{
-    char *schema_name = NULL;
-    char *quoted_schema_name = NULL;
-    char *query = NULL;
-    ArrayType *doc_keys_array;
-    ArrayType *heap_tids_array;
-    text *operation_text;
-    text *recorded_by_text;
-    text *recording_scope_text;
-    MemoryContext caller_context;
-    Oid argtypes[8] = {
-        OIDOID, TEXTARRAYOID, TEXTOID, TIDARRAYOID,
-        TEXTOID, TEXTOID, BOOLOID, INT4OID
-    };
-    Datum args[8];
-    char nulls[8] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
-    int ret;
-    bool spi_connected = false;
-
-    if (batch == NULL ||
-        batch->len == 0 ||
-        !ii42_am_maintenance_tracking_enabled(indexRelation) ||
-        !ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        return;
-    }
-    if (batch->len > (size_t) INT_MAX)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 semantic delete debt batch is too large"))
-        );
-    }
-
-    caller_context = CurrentMemoryContext;
-    doc_keys_array = ii42_am_text_array_from_cstrings(
-        batch->doc_keys,
-        batch->len
-    );
-    heap_tids_array = ii42_am_tid_array_from_values(
-        batch->heap_tids,
-        batch->len
-    );
-    operation_text = cstring_to_text("delete");
-    recorded_by_text = cstring_to_text("ii42_ambulkdelete");
-    recording_scope_text = cstring_to_text("index_am_vacuum_delete");
-
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-        if (schema_name == NULL)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 extension schema could not be resolved"))
-            );
-        }
-
-        {
-            MemoryContext old_context;
-
-            old_context = MemoryContextSwitchTo(caller_context);
-            quoted_schema_name = pstrdup(quote_identifier(schema_name));
-            query = psprintf(
-                "SELECT %s.ii42_model_semantic_debt_record_index_batch("
-                "    $1::oid::regclass,"
-                "    $2,"
-                "    $3,"
-                "    $4,"
-                "    NULL::text[],"
-                "    NULL::int4[],"
-                "    jsonb_build_object("
-                "        'recorded_by', $5,"
-                "        'recording_scope', $6,"
-                "        'index_unchanged', $7::boolean,"
-                "        'batch_size', $8::int4"
-                "    )"
-                ")",
-                quoted_schema_name
-            );
-            MemoryContextSwitchTo(old_context);
-        }
-
-        args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
-        args[1] = PointerGetDatum(doc_keys_array);
-        args[2] = PointerGetDatum(operation_text);
-        args[3] = PointerGetDatum(heap_tids_array);
-        args[4] = PointerGetDatum(recorded_by_text);
-        args[5] = PointerGetDatum(recording_scope_text);
-        args[6] = BoolGetDatum(false);
-        args[7] = Int32GetDatum((int32) batch->len);
-
-        ret = SPI_execute_with_args(
-            query,
-            8,
-            argtypes,
-            args,
-            nulls,
-            false,
-            1
-        );
-        if (ret != SPI_OK_SELECT || SPI_processed != 1)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 semantic VACUUM delete debt batch failed"),
-                    errdetail(
-                        "SPI result %d, processed " UINT64_FORMAT ".",
-                        ret,
-                        (uint64) SPI_processed
-                    )
-                )
-            );
-        }
-
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-
-    pfree(doc_keys_array);
-    pfree(heap_tids_array);
-    pfree(operation_text);
-    pfree(recorded_by_text);
-    pfree(recording_scope_text);
-    if (quoted_schema_name != NULL)
-    {
-        pfree(quoted_schema_name);
-    }
-    if (query != NULL)
-    {
-        pfree(query);
-    }
-}
-
-static struct varlena *
-ii42_am_model_only_delta_marker(Relation indexRelation)
-{
-    Oid source_type;
-    Oid element_type;
-
-    source_type = ii42_am_source_type(indexRelation);
-    if (ii42_am_source_type_is_scalar_text(source_type))
-    {
-        return (struct varlena *) cstring_to_text("");
-    }
-    if (ii42_am_source_type_is_text_array(source_type))
-    {
-        element_type = get_element_type(source_type);
-        if (!OidIsValid(element_type))
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 model-only array element type is invalid"))
-            );
-        }
-        return (struct varlena *) construct_empty_array(element_type);
-    }
-
-    ereport(
-        ERROR,
-        (errmsg("ii42 model-only indexes require text-like columns"))
-    );
-    pg_unreachable();
-}
-
 static bool
 ii42_aminsert(
     Relation indexRelation,
@@ -19789,6 +18585,7 @@ ii42_aminsert(
 )
 {
     (void) checkUnique;
+    (void) heapRelation;
 
     ii42_init_reloptions();
     if (ii42_am_maintenance_tracking_enabled(indexRelation))
@@ -19798,7 +18595,6 @@ ii42_aminsert(
         int delta_bytes_threshold;
         int natts;
         bool has_index_values;
-        bool model_only;
         bool skipped_delta_payload = false;
 
         rebuild_threshold = ii42_am_rebuild_threshold(indexRelation);
@@ -19806,7 +18602,6 @@ ii42_aminsert(
             ii42_am_rebuild_delta_bytes_threshold(indexRelation);
         natts = ii42_am_index_natts(indexRelation);
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
-        model_only = ii42_am_model_only_enabled(indexRelation);
 
         if (indexUnchanged &&
             has_index_values &&
@@ -19822,6 +18617,7 @@ ii42_aminsert(
             {
                 state->needs_refresh = true;
             }
+            ii42_am_schedule_background_maintenance(indexRelation);
             return false;
         }
 
@@ -19839,48 +18635,15 @@ ii42_aminsert(
             if (state != NULL)
             {
                 state->needs_refresh = true;
-                return false;
             }
-        }
-
-        if (has_index_values)
-        {
-            ii42_am_record_semantic_dml_encode_debt(
-                indexRelation,
-                heapRelation,
-                values,
-                isnull,
-                heap_tid,
-                indexUnchanged
-            );
+            ii42_am_schedule_refresh(indexRelation);
+            return false;
         }
 
         if (has_index_values &&
-            (model_only ||
-             rebuild_threshold > 0 ||
-             delta_bytes_threshold > 0))
+            (rebuild_threshold > 0 || delta_bytes_threshold > 0))
         {
-            if (model_only)
-            {
-                struct varlena *marker;
-
-                /*
-                 * Semantic-only rows still need a physical TID lifecycle
-                 * record. Without it, VACUUM cannot report a later DELETE
-                 * because the row exists only in the SQL semantic overlay.
-                 * A valid empty value keeps old delta readers compatible and
-                 * contributes no lexical scoring signal.
-                 */
-                marker = ii42_am_model_only_delta_marker(indexRelation);
-                ii42_am_note_delta_record(
-                    indexRelation,
-                    heap_tid,
-                    marker,
-                    (uint32) VARSIZE_ANY(marker)
-                );
-                pfree(marker);
-            }
-            else if (ii42_am_is_multicol_index(indexRelation))
+            if (ii42_am_is_multicol_index(indexRelation))
             {
                 ArrayType *fused_array;
                 Oid source_type;
@@ -19976,7 +18739,19 @@ ii42_aminsert(
             ii42_am_mark_stale(indexRelation);
         }
         ii42_am_note_maintenance_activity(indexRelation, 1, 0);
-        ii42_am_schedule_background_maintenance(indexRelation);
+        if (ii42_am_eventual_policy_enabled(indexRelation))
+        {
+            ii42_am_schedule_background_maintenance(indexRelation);
+        }
+        else
+        {
+            /*
+             * Schedule directly from aminsert. PostgreSQL may not preserve
+             * IndexInfo AM cache until aminsertcleanup for every write path;
+             * the transaction callback is the authoritative realtime gate.
+             */
+            ii42_am_schedule_refresh(indexRelation);
+        }
         state = ii42_am_get_insert_state(indexInfo);
         if (state != NULL)
         {
@@ -20041,7 +18816,6 @@ ii42_am_record_exact_deletes(
     ii42_am_payload payload = {0};
     ii42_tid_builder delta_tids = {0};
     ii42_docid_builder deleted_doc_ids = {0};
-    ii42_am_semantic_delete_debt_batch semantic_delete_debt = {0};
     bool *deleted_flags = NULL;
     uint32 recorded = 0;
     size_t total_docs;
@@ -20051,6 +18825,7 @@ ii42_am_record_exact_deletes(
     {
         return 0;
     }
+    (void) heapRelation;
 
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_load_payload(indexRelation, true, &payload);
@@ -20076,9 +18851,6 @@ ii42_am_record_exact_deletes(
         {
             ii42_tid_builder_free(&delta_tids);
             ii42_docid_builder_free(&deleted_doc_ids);
-            ii42_am_semantic_delete_debt_batch_free(
-                &semantic_delete_debt
-            );
             ii42_am_payload_free(&payload);
             if (deleted_flags != NULL)
             {
@@ -20094,13 +18866,6 @@ ii42_am_record_exact_deletes(
         if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
         {
             ii42_am_note_tombstone_record(indexRelation, (uint32_t) i);
-            ii42_am_semantic_delete_debt_batch_append(
-                indexRelation,
-                heapRelation,
-                &semantic_delete_debt,
-                &payload.doc_tids[i],
-                true
-            );
             deleted_flags[i] = true;
             recorded++;
         }
@@ -20116,9 +18881,6 @@ ii42_am_record_exact_deletes(
             {
                 ii42_tid_builder_free(&delta_tids);
                 ii42_docid_builder_free(&deleted_doc_ids);
-                ii42_am_semantic_delete_debt_batch_free(
-                    &semantic_delete_debt
-                );
                 ii42_am_payload_free(&payload);
                 if (deleted_flags != NULL)
                 {
@@ -20130,25 +18892,13 @@ ii42_am_record_exact_deletes(
                 indexRelation,
                 (uint32_t) doc_id
             );
-            ii42_am_semantic_delete_debt_batch_append(
-                indexRelation,
-                heapRelation,
-                &semantic_delete_debt,
-                &delta_tids.tids[i],
-                false
-            );
             deleted_flags[doc_id] = true;
             recorded++;
         }
     }
 
-    ii42_am_record_semantic_vacuum_delete_debt_batch(
-        indexRelation,
-        &semantic_delete_debt
-    );
     ii42_tid_builder_free(&delta_tids);
     ii42_docid_builder_free(&deleted_doc_ids);
-    ii42_am_semantic_delete_debt_batch_free(&semantic_delete_debt);
     ii42_am_payload_free(&payload);
     if (deleted_flags != NULL)
     {
@@ -20180,7 +18930,7 @@ ii42_ambulkdelete(
 
             ii42_am_read_meta(info->index, &meta);
             if (ii42_am_maintenance_tracking_enabled(info->index) &&
-                (ii42_am_semantic_bridge_configured(info->index) ||
+                (ii42_am_sae_enabled(info->index) ||
                  ii42_am_rebuild_threshold(info->index) > 0 ||
                  ii42_am_rebuild_delta_bytes_threshold(info->index) > 0) &&
                 callback != NULL)
@@ -23202,43 +21952,6 @@ ii42_am_int4_array_from_values(const int32 *items, size_t len)
         4,
         true,
         TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
-ii42_am_tid_array_from_values(const ItemPointerData *items, size_t len)
-{
-    Datum *values;
-    int16 typlen;
-    bool typbyval;
-    char typalign;
-    size_t i;
-    ArrayType *array;
-
-    if (len == 0)
-    {
-        return construct_empty_array(TIDOID);
-    }
-    if (len > (size_t) INT_MAX)
-    {
-        ereport(ERROR, (errmsg("ii42 tid array is too large")));
-    }
-
-    get_typlenbyvalalign(TIDOID, &typlen, &typbyval, &typalign);
-    values = palloc(sizeof(*values) * len);
-    for (i = 0; i < len; i++)
-    {
-        values[i] = PointerGetDatum(&items[i]);
-    }
-    array = construct_array(
-        values,
-        (int) len,
-        TIDOID,
-        typlen,
-        typbyval,
-        typalign
     );
     pfree(values);
     return array;
@@ -31705,684 +30418,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
 PG_RETURN_TEXT_P(result);
 }
 
-static bool
-ii42_am_try_publish_sql_semantic_delta_generation(
-    Relation indexRelation,
-    bool *attempted_out,
-    bool *error_out
-)
-{
-    Oid index_oid = RelationGetRelid(indexRelation);
-    int ret;
-    char *schema_name = NULL;
-    char *qualified_sql = NULL;
-    bool published = false;
-    bool attempted = false;
-    bool failed = false;
-    bool spi_connected = false;
-    bool isnull;
-
-    /*
-     * Semantic delta materialization lives in SQL/generation-table storage and
-     * is published through the shared sparse-posting lifecycle. Preload workers
-     * can make hot model-backed indexes useful before pooled backends encounter
-     * semantic freshness debt.
-     */
-    if (RecoveryInProgress())
-    {
-        if (attempted_out != NULL)
-        {
-            *attempted_out = false;
-        }
-        if (error_out != NULL)
-        {
-            *error_out = false;
-        }
-        return false;
-    }
-    if (!ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        if (attempted_out != NULL)
-        {
-            *attempted_out = false;
-        }
-        if (error_out != NULL)
-        {
-            *error_out = false;
-        }
-        return false;
-    }
-
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-
-        if (schema_name != NULL)
-        {
-            qualified_sql = psprintf(
-                "WITH status AS ("
-                "    SELECT %s.ii42_model_mutable_semantic_delta_status("
-                "        %u::oid::regclass"
-                "    ) AS s"
-                "), publish AS ("
-                "    SELECT %s.ii42_model_mutable_semantic_delta_publish("
-                "        %u::oid::regclass"
-                "    ) AS p "
-                "    FROM status "
-                "    WHERE COALESCE((s->>'needs_publish')::boolean, false) "
-                "       OR COALESCE("
-                "           (s->>'safe_to_delete_materialized_delta')::boolean,"
-                "           false"
-                "       )"
-                "), publish_shared AS ("
-                "    SELECT %s.ii42_model_mutable_semantic_delta_publish_shared("
-                "        %u::oid::regclass"
-                "    ) AS p "
-                "    FROM status "
-                "    WHERE NOT EXISTS (SELECT 1 FROM publish) "
-                "      AND COALESCE("
-                "          (s->>'shared_resident_publish_due')::boolean,"
-                "          false"
-                "      )"
-                ") "
-                "SELECT "
-                "    EXISTS (SELECT 1 FROM publish) "
-                "        OR EXISTS (SELECT 1 FROM publish_shared), "
-                "    COALESCE((SELECT bool_or("
-                "        COALESCE((p->>'published')::boolean, false) "
-                "        OR COALESCE("
-                "            (p->>'deleted_old_generation')::boolean,"
-                "            false"
-                "        )"
-                "    ) FROM ("
-                "        SELECT p FROM publish "
-                "        UNION ALL "
-                "        SELECT p FROM publish_shared"
-                "    ) AS published_actions), false)",
-                quote_identifier(schema_name),
-                index_oid,
-                quote_identifier(schema_name),
-                index_oid,
-                quote_identifier(schema_name),
-                index_oid
-            );
-            ret = SPI_execute(qualified_sql, false, 0);
-            if (ret != SPI_OK_SELECT)
-            {
-                ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-            }
-            if (SPI_processed > 0)
-            {
-                Datum datum;
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    1,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    attempted = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    2,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    published = DatumGetBool(datum);
-                }
-            }
-        }
-
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        FlushErrorState();
-        failed = true;
-    }
-    PG_END_TRY();
-
-    if (attempted_out != NULL)
-    {
-        *attempted_out = attempted;
-    }
-    if (error_out != NULL)
-    {
-        *error_out = failed;
-    }
-    return published;
-}
-
-static bool
-ii42_am_try_maintain_sql_semantic_delta(
-    Relation indexRelation,
-    bool *attempted_out,
-    bool *error_out,
-    char **result_out
-)
-{
-    Oid index_oid = RelationGetRelid(indexRelation);
-    int ret;
-    char *schema_name = NULL;
-    char *qualified_sql = NULL;
-    bool maintained = false;
-    bool attempted = false;
-    bool failed = false;
-    bool spi_connected = false;
-    bool isnull;
-    char *maintain_result = NULL;
-
-    /*
-     * Semantic debt stays in SQL bridge tables until the normal maintenance
-     * worker consumes it through the same touch/worker path as lexical delta
-     * maintenance, instead of falling through to a full base rebuild just
-     * because semantic freshness debt is pending.
-     */
-    if (RecoveryInProgress())
-    {
-        if (attempted_out != NULL)
-        {
-            *attempted_out = false;
-        }
-        if (error_out != NULL)
-        {
-            *error_out = false;
-        }
-        if (result_out != NULL)
-        {
-            *result_out = NULL;
-        }
-        return false;
-    }
-    if (!ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        if (attempted_out != NULL)
-        {
-            *attempted_out = false;
-        }
-        if (error_out != NULL)
-        {
-            *error_out = false;
-        }
-        if (result_out != NULL)
-        {
-            *result_out = NULL;
-        }
-        return false;
-    }
-
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-
-        if (schema_name != NULL)
-        {
-            /*
-             * This helper is called from ii42_am_try_maintain_index_oid()
-             * after the per-index maintenance lock has already been acquired.
-             * SAE maintenance shares the normal sparse-posting lifecycle; the
-             * shared holder encoder queue is the only SAE-specific stage.
-             */
-            qualified_sql = psprintf(
-                "WITH plan AS ("
-                "    SELECT %s.ii42_model_semantic_maintenance_plan("
-                "        %u::oid::regclass"
-                "    ) AS p"
-                "), maintain AS ("
-                "    SELECT %s.ii42_model_semantic_debt_maintain_internal("
-                "        %u::oid::regclass,"
-                "        GREATEST("
-                "            1,"
-                "            COALESCE("
-                "                (p->>'worker_batch_rows')::int4,"
-                "                32"
-                "            )"
-                "        )"
-                "    ) AS m "
-                "    FROM plan "
-                "    WHERE COALESCE((p->>'maintenance_due')::boolean, false)"
-                ") "
-                "SELECT "
-                "    EXISTS (SELECT 1 FROM maintain), "
-                "    COALESCE((SELECT bool_or("
-                "        COALESCE("
-                "            (m->>'maintained')::boolean,"
-                "            (m->>'applied')::boolean,"
-                "            false"
-                "        )"
-                "    ) FROM maintain), false), "
-                "    COALESCE((SELECT bool_or("
-                "        NULLIF(m->>'semantic_delta_error', '') IS NOT NULL "
-                "        OR NULLIF("
-                "            m#>>'{maintain_result,semantic_delta_error}',"
-                "            ''"
-                "        ) IS NOT NULL "
-                "        OR NULLIF("
-                "            m#>>'{semantic_delta_publish,error}',"
-                "            ''"
-                "        ) IS NOT NULL "
-                "        OR NULLIF("
-                "            m#>>'{maintain_result,semantic_delta_publish,error}',"
-                "            ''"
-                "        ) IS NOT NULL"
-                "    ) FROM maintain), false), "
-                "    COALESCE((SELECT m::text FROM maintain LIMIT 1), '')",
-                quote_identifier(schema_name),
-                index_oid,
-                quote_identifier(schema_name),
-                index_oid
-            );
-            ret = SPI_execute(qualified_sql, false, 0);
-            if (ret != SPI_OK_SELECT)
-            {
-                ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-            }
-            if (SPI_processed > 0)
-            {
-                Datum datum;
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    1,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    attempted = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    2,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    maintained = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    3,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    failed = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    4,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    char *value;
-
-                    value = SPI_getvalue(
-                        SPI_tuptable->vals[0],
-                        SPI_tuptable->tupdesc,
-                        4
-                    );
-                    if (value != NULL && value[0] != '\0')
-                    {
-                        maintain_result = SPI_palloc(strlen(value) + 1);
-                        strcpy(maintain_result, value);
-                    }
-                }
-            }
-        }
-
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        FlushErrorState();
-        failed = true;
-    }
-    PG_END_TRY();
-
-    if (attempted_out != NULL)
-    {
-        *attempted_out = attempted;
-    }
-    if (error_out != NULL)
-    {
-        *error_out = failed;
-    }
-    if (result_out != NULL)
-    {
-        *result_out = maintain_result;
-    }
-    return maintained;
-}
-
-static bool
-ii42_am_sql_semantic_plan_due(
-    Relation indexRelation,
-    uint64 *debt_records_out,
-    uint64 *debt_bytes_out,
-    bool *urgent_out,
-    bool *shared_resident_repair_out,
-    bool *semantic_delta_publish_or_delete_out
-)
-{
-    Oid index_oid = RelationGetRelid(indexRelation);
-    int ret;
-    char *schema_name = NULL;
-    char *qualified_sql = NULL;
-    bool due = false;
-    bool urgent = false;
-    bool semantic_delta_publish_or_delete = false;
-    uint64 debt_records = 0;
-    uint64 debt_bytes = 0;
-    bool spi_connected = false;
-    bool failed = false;
-    bool isnull;
-
-    if (debt_records_out != NULL)
-    {
-        *debt_records_out = 0;
-    }
-    if (debt_bytes_out != NULL)
-    {
-        *debt_bytes_out = 0;
-    }
-    if (urgent_out != NULL)
-    {
-        *urgent_out = false;
-    }
-    if (shared_resident_repair_out != NULL)
-    {
-        *shared_resident_repair_out = false;
-    }
-    if (semantic_delta_publish_or_delete_out != NULL)
-    {
-        *semantic_delta_publish_or_delete_out = false;
-    }
-    if (RecoveryInProgress())
-    {
-        return false;
-    }
-    if (!ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        return false;
-    }
-
-    ret = SPI_connect();
-    if (ret != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
-    }
-
-    PG_TRY();
-    {
-        spi_connected = true;
-        ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-
-        if (schema_name != NULL)
-        {
-            qualified_sql = psprintf(
-                "WITH plan AS ("
-                "    SELECT %s.ii42_model_semantic_maintenance_plan("
-                "        %u::oid::regclass"
-                "    ) AS p"
-                ") "
-                "SELECT "
-                "    COALESCE((p->>'maintenance_due')::boolean, false), "
-                "    COALESCE((p->>'urgent_due')::boolean, false), "
-                "    COALESCE(("
-                "        p#>>'{semantic_delta_generation,"
-                "shared_resident_publish_due}'"
-                "    )::boolean, false), "
-                "    GREATEST("
-                "        COALESCE(NULLIF("
-                "            p#>>'{semantic_debt,pending_total_tuples}',"
-                "            '')::int8, 0),"
-                "        COALESCE(NULLIF("
-                "            p#>>'{semantic_overlay,delta_rows}',"
-                "            '')::int8, 0)"
-                "        + COALESCE(NULLIF("
-                "            p#>>'{semantic_overlay,tombstone_rows}',"
-                "            '')::int8, 0),"
-                "        CASE WHEN COALESCE(("
-                "            p#>>'{semantic_delta_generation,needs_publish}'"
-                "        )::boolean, false) THEN 1 ELSE 0 END,"
-                "        CASE WHEN COALESCE(("
-                "            p#>>'{semantic_delta_generation,"
-                "shared_resident_publish_due}'"
-                "        )::boolean, false) THEN 1 ELSE 0 END,"
-                "        CASE WHEN COALESCE(("
-                "            p#>>'{semantic_delta_generation,"
-                "safe_to_delete_materialized_delta}'"
-                "        )::boolean, false) THEN 1 ELSE 0 END"
-                "    ), "
-                "    GREATEST("
-                "        COALESCE(NULLIF("
-                "            p#>>'{semantic_debt,pending_encode_bytes_estimate}',"
-                "            '')::int8, 0),"
-                "        COALESCE(NULLIF("
-                "            p#>>'{semantic_overlay,semantic_delta_bytes}',"
-                "            '')::int8, 0)"
-                "    ), "
-                "    COALESCE(("
-                "        p#>>'{semantic_delta_generation,needs_publish}'"
-                "    )::boolean, false) OR COALESCE(("
-                "        p#>>'{semantic_delta_generation,"
-                "safe_to_delete_materialized_delta}'"
-                "    )::boolean, false) "
-                "FROM plan",
-                quote_identifier(schema_name),
-                index_oid
-            );
-            ret = SPI_execute(qualified_sql, true, 1);
-            if (ret != SPI_OK_SELECT)
-            {
-                ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-            }
-            if (SPI_processed > 0)
-            {
-                Datum datum;
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    1,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    due = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    2,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    urgent = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    4,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    debt_records = (uint64) DatumGetInt64(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    5,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    debt_bytes = (uint64) DatumGetInt64(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    3,
-                    &isnull
-                );
-                if (!isnull && shared_resident_repair_out != NULL)
-                {
-                    *shared_resident_repair_out = DatumGetBool(datum);
-                }
-
-                datum = SPI_getbinval(
-                    SPI_tuptable->vals[0],
-                    SPI_tuptable->tupdesc,
-                    6,
-                    &isnull
-                );
-                if (!isnull)
-                {
-                    semantic_delta_publish_or_delete = DatumGetBool(datum);
-                }
-
-            }
-        }
-
-        SPI_finish();
-        spi_connected = false;
-    }
-    PG_CATCH();
-    {
-        if (spi_connected)
-        {
-            SPI_finish();
-        }
-        FlushErrorState();
-        failed = true;
-    }
-    PG_END_TRY();
-
-    if (failed || !due)
-    {
-        return false;
-    }
-    if (debt_records_out != NULL)
-    {
-        *debt_records_out = debt_records;
-    }
-    if (debt_bytes_out != NULL)
-    {
-        *debt_bytes_out = debt_bytes;
-    }
-    if (urgent_out != NULL)
-    {
-        *urgent_out = urgent;
-    }
-    if (semantic_delta_publish_or_delete_out != NULL)
-    {
-        *semantic_delta_publish_or_delete_out =
-            semantic_delta_publish_or_delete;
-    }
-    return true;
-}
-
 PG_FUNCTION_INFO_V1(ii42_index_shared_preload_resident);
 Datum
 ii42_index_shared_preload_resident(PG_FUNCTION_ARGS)
@@ -32427,9 +30462,6 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     bool old_preload_publisher_active;
     bool published_delta = false;
     ii42_am_shared_delta_publish_result delta_publish_result = {0};
-    bool published_semantic_delta = false;
-    bool attempted_semantic_delta = false;
-    bool failed_semantic_delta = false;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
@@ -32465,12 +30497,6 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
             &delta_publish_result
         );
     }
-    published_semantic_delta =
-        ii42_am_try_publish_sql_semantic_delta_generation(
-            indexRelation,
-            &attempted_semantic_delta,
-            &failed_semantic_delta
-        );
     state = psprintf(
         "ii42_generation_cache_preload("
         "index_oid=%u, "
@@ -32480,10 +30506,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         "index_bytes=%llu, "
         "shared_delta_published=%s, "
         "shared_text_delta_published=%s, "
-        "shared_tombstone_delta_published=%s, "
-        "semantic_delta_attempted=%s, "
-        "semantic_delta_published=%s, "
-        "semantic_delta_error=%s)",
+        "shared_tombstone_delta_published=%s)",
         index_oid,
         (unsigned long long) entry->generation.meta.cache_epoch,
         tier,
@@ -32491,10 +30514,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         (unsigned long long) entry->generation.meta.index_bytes_len,
         published_delta ? "true" : "false",
         delta_publish_result.text_delta_published ? "true" : "false",
-        delta_publish_result.tombstone_delta_published ? "true" : "false",
-        attempted_semantic_delta ? "true" : "false",
-        published_semantic_delta ? "true" : "false",
-        failed_semantic_delta ? "true" : "false"
+        delta_publish_result.tombstone_delta_published ? "true" : "false"
     );
     result = cstring_to_text(state);
     pfree(state);
@@ -32577,9 +30597,9 @@ ii42_index_describe(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(result);
 }
 
-PG_FUNCTION_INFO_V1(ii42_index_model_delta_status);
+PG_FUNCTION_INFO_V1(ii42_index_generation_status_internal_c);
 Datum
-ii42_index_model_delta_status(PG_FUNCTION_ARGS)
+ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
@@ -32593,339 +30613,11 @@ ii42_index_model_delta_status(PG_FUNCTION_ARGS)
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_read(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
-        result = ii42_am_model_delta_status_datum(indexRelation, &meta);
+        result = ii42_am_generation_status_datum(indexRelation, &meta);
     }
     PG_FINALLY();
     {
         index_close(indexRelation, AccessShareLock);
-    }
-    PG_END_TRY();
-
-    PG_RETURN_DATUM(result);
-}
-
-PG_FUNCTION_INFO_V1(ii42_index_model_delta_store);
-Datum
-ii42_index_model_delta_store(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    bytea *payload = PG_GETARG_BYTEA_PP(1);
-    int32 record_count = PG_GETARG_INT32(2);
-    char *signature = text_to_cstring(PG_GETARG_TEXT_PP(3));
-    const uint8_t *payload_bytes = (const uint8_t *) VARDATA_ANY(payload);
-    size_t payload_bytes_len = (size_t) VARSIZE_ANY_EXHDR(payload);
-    Relation indexRelation;
-    ii42_am_meta_page snapshot_meta;
-    ii42_am_meta_page result_meta;
-    BlockNumber nblocks;
-    BlockNumber target_start;
-    BlockNumber old_end;
-    uint32 required_pages;
-    uint32 written_pages;
-    uint32 generation;
-    Datum result;
-
-    if (record_count <= 0)
-    {
-        ereport(ERROR, (errmsg("ii42 model delta record count must be positive")));
-    }
-    if (!ii42_am_model_delta_signature_valid(signature))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 model delta signature must be 32 hexadecimal bytes"))
-        );
-    }
-    if (payload_bytes_len < 8 ||
-        (memcmp(payload_bytes, "EATMH001", 8) != 0 &&
-         memcmp(payload_bytes, "EATMH002", 8) != 0))
-    {
-        ereport(ERROR, (errmsg("unsupported ii42 model delta payload")));
-    }
-
-    ii42_init_reloptions();
-    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    PG_TRY();
-    {
-        Buffer meta_buffer;
-        Page meta_page_raw;
-        ii42_am_meta_page *live_meta;
-
-        ii42_am_require_index_relation(indexRelation);
-        ii42_am_require_index_owner(indexRelation);
-        ii42_am_read_meta(indexRelation, &snapshot_meta);
-        if (!ii42_am_meta_uses_segmented_storage(&snapshot_meta) ||
-            (snapshot_meta.flags & II42_AM_FLAG_CORRUPT) != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 model delta requires healthy segmented storage"),
-                    errhint("Rebuild the index before publishing model deltas.")
-                )
-            );
-        }
-
-        required_pages = ii42_am_model_delta_pages_required(payload_bytes_len);
-        nblocks = ii42_am_relation_nblocks(indexRelation);
-        old_end = ii42_am_model_delta_end_blkno(&snapshot_meta, nblocks);
-        if (snapshot_meta.model_delta_data_pages > 0 &&
-            (required_pages <= snapshot_meta.model_delta_data_pages ||
-             old_end == nblocks))
-        {
-            target_start = snapshot_meta.model_delta_start_blkno;
-        }
-        else
-        {
-            target_start = nblocks;
-        }
-        generation = snapshot_meta.model_delta_generation == UINT32_MAX
-            ? 1
-            : snapshot_meta.model_delta_generation + 1;
-        if (generation == 0)
-        {
-            generation = 1;
-        }
-        ii42_am_write_model_delta_pages_at(
-            indexRelation,
-            payload_bytes,
-            payload_bytes_len,
-            generation,
-            target_start,
-            &written_pages
-        );
-        if (written_pages != required_pages)
-        {
-            ereport(ERROR, (errmsg("ii42 model delta page count mismatch")));
-        }
-
-        meta_buffer = ReadBufferExtended(
-            indexRelation,
-            MAIN_FORKNUM,
-            0,
-            RBM_NORMAL,
-            NULL
-        );
-        LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-        meta_page_raw = BufferGetPage(meta_buffer);
-        live_meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-        if (live_meta->magic != II42_AM_MAGIC ||
-            live_meta->version != II42_AM_VERSION ||
-            live_meta->page_kind != II42_AM_PAGE_META ||
-            live_meta->cache_epoch != snapshot_meta.cache_epoch ||
-            live_meta->storage_version != snapshot_meta.storage_version ||
-            live_meta->active_generation !=
-                snapshot_meta.active_generation ||
-            live_meta->active_start_blkno !=
-                snapshot_meta.active_start_blkno ||
-            live_meta->active_data_pages != snapshot_meta.active_data_pages ||
-            live_meta->delta_start_blkno !=
-                snapshot_meta.delta_start_blkno ||
-            live_meta->delta_data_pages != snapshot_meta.delta_data_pages ||
-            live_meta->model_delta_generation !=
-                snapshot_meta.model_delta_generation ||
-            live_meta->model_delta_start_blkno !=
-                snapshot_meta.model_delta_start_blkno ||
-            live_meta->model_delta_data_pages !=
-                snapshot_meta.model_delta_data_pages)
-        {
-            UnlockReleaseBuffer(meta_buffer);
-            ereport(ERROR, (errmsg("ii42 index changed during model delta publish")));
-        }
-
-        live_meta->model_delta_start_blkno = target_start;
-        live_meta->model_delta_data_pages = written_pages;
-        live_meta->model_delta_generation = generation;
-        live_meta->model_delta_record_count = (uint32) record_count;
-        live_meta->model_delta_bytes_len = (uint64) payload_bytes_len;
-        memset(
-            live_meta->model_delta_signature,
-            0,
-            sizeof(live_meta->model_delta_signature)
-        );
-        memcpy(
-            live_meta->model_delta_signature,
-            signature,
-            II42_AM_MODEL_DELTA_SIGNATURE_LEN
-        );
-        result_meta = *live_meta;
-        MarkBufferDirty(meta_buffer);
-        if (RelationNeedsWAL(indexRelation))
-        {
-            XLogRecPtr recptr;
-
-            recptr = log_newpage_buffer(meta_buffer, false);
-            PageSetLSN(meta_page_raw, recptr);
-        }
-        UnlockReleaseBuffer(meta_buffer);
-        (void) ii42_am_try_truncate_retired_tail(
-            indexRelation,
-            &result_meta
-        );
-        result = ii42_am_model_delta_status_datum(
-            indexRelation,
-            &result_meta
-        );
-    }
-    PG_FINALLY();
-    {
-        index_close(indexRelation, ShareUpdateExclusiveLock);
-    }
-    PG_END_TRY();
-
-    PG_RETURN_DATUM(result);
-}
-
-PG_FUNCTION_INFO_V1(ii42_index_model_delta_load);
-Datum
-ii42_index_model_delta_load(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    char *expected_signature = NULL;
-    Relation indexRelation;
-    ii42_am_meta_page meta;
-    const char *reason;
-    bytea *result;
-
-    if (PG_NARGS() > 1 && !PG_ARGISNULL(1))
-    {
-        expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(1));
-        if (!ii42_am_model_delta_signature_valid(expected_signature))
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 expected model delta signature is invalid"))
-            );
-        }
-    }
-
-    ii42_init_reloptions();
-    /*
-     * Keep model-delta reads available on hot standbys. Concurrent publishers
-     * are fenced by page generation, payload length, and signature checks, so
-     * a reader can use AccessShareLock and fail closed on a mixed snapshot.
-     */
-    indexRelation = index_open(index_oid, AccessShareLock);
-    PG_TRY();
-    {
-        ii42_am_require_index_relation(indexRelation);
-        ii42_am_require_index_read(indexRelation);
-        ii42_am_read_meta(indexRelation, &meta);
-        if (meta.model_delta_data_pages == 0)
-        {
-            ereport(ERROR, (errmsg("ii42 index has no model delta payload")));
-        }
-        if (!ii42_am_model_delta_pages_valid(indexRelation, &meta, &reason))
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("invalid ii42 model delta payload"),
-                    errdetail("Validation failed: %s.", reason)
-                )
-            );
-        }
-        if (expected_signature != NULL &&
-            strcmp(expected_signature, meta.model_delta_signature) != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 model delta signature changed"),
-                    errdetail(
-                        "Expected %s, found %s.",
-                        expected_signature,
-                        meta.model_delta_signature
-                    )
-                )
-            );
-        }
-        result = ii42_am_copy_model_delta_payload(indexRelation, &meta);
-    }
-    PG_FINALLY();
-    {
-        index_close(indexRelation, AccessShareLock);
-    }
-    PG_END_TRY();
-
-    PG_RETURN_BYTEA_P(result);
-}
-
-PG_FUNCTION_INFO_V1(ii42_index_model_delta_clear);
-Datum
-ii42_index_model_delta_clear(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
-    ii42_am_meta_page result_meta;
-    Datum result;
-
-    ii42_init_reloptions();
-    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    PG_TRY();
-    {
-        Buffer meta_buffer;
-        Page meta_page_raw;
-        ii42_am_meta_page *meta;
-
-        ii42_am_require_index_relation(indexRelation);
-        ii42_am_require_index_owner(indexRelation);
-        ii42_am_read_meta(indexRelation, &result_meta);
-        if (result_meta.model_delta_data_pages == 0)
-        {
-            result = ii42_am_model_delta_status_datum(
-                indexRelation,
-                &result_meta
-            );
-        }
-        else
-        {
-            meta_buffer = ReadBufferExtended(
-                indexRelation,
-                MAIN_FORKNUM,
-                0,
-                RBM_NORMAL,
-                NULL
-            );
-            LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-            meta_page_raw = BufferGetPage(meta_buffer);
-            meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-            meta->model_delta_start_blkno = 0;
-            meta->model_delta_data_pages = 0;
-            meta->model_delta_generation =
-                meta->model_delta_generation == UINT32_MAX
-                    ? 1
-                    : meta->model_delta_generation + 1;
-            meta->model_delta_record_count = 0;
-            meta->model_delta_bytes_len = 0;
-            memset(
-                meta->model_delta_signature,
-                0,
-                sizeof(meta->model_delta_signature)
-            );
-            result_meta = *meta;
-            MarkBufferDirty(meta_buffer);
-            if (RelationNeedsWAL(indexRelation))
-            {
-                XLogRecPtr recptr;
-
-                recptr = log_newpage_buffer(meta_buffer, false);
-                PageSetLSN(meta_page_raw, recptr);
-            }
-            UnlockReleaseBuffer(meta_buffer);
-            (void) ii42_am_try_truncate_retired_tail(
-                indexRelation,
-                &result_meta
-            );
-            result = ii42_am_model_delta_status_datum(
-                indexRelation,
-                &result_meta
-            );
-        }
-    }
-    PG_FINALLY();
-    {
-        index_close(indexRelation, ShareUpdateExclusiveLock);
     }
     PG_END_TRY();
 
@@ -33316,22 +31008,11 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
             ii42_am_meta_page meta;
             ii42_am_payload_health_state health;
             uint64 pending_total;
-            bool force_full_rebuild = false;
+            bool force_full_rebuild;
             bool published_shared_delta = false;
             ii42_am_shared_delta_publish_result delta_publish_result = {0};
-            bool maintained_semantic_delta = false;
-            bool attempted_semantic_delta = false;
-            bool failed_semantic_delta = false;
             int threshold;
             int delta_bytes_threshold;
-            bool lexical_due_after_bridge = false;
-            bool semantic_due = false;
-            bool semantic_urgent = false;
-            bool semantic_shared_resident_repair = false;
-            bool semantic_delta_publish_or_delete = false;
-            bool semantic_lifecycle_priority_due = false;
-            bool semantic_lifecycle_preempts_rebuild = false;
-            char *semantic_delta_result = NULL;
 
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_payload_health(indexRelation, &meta, &health);
@@ -33354,20 +31035,6 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 &shared_resident,
                 NULL
             );
-            semantic_due = ii42_am_sql_semantic_plan_due(
-                indexRelation,
-                NULL,
-                NULL,
-                &semantic_urgent,
-                &semantic_shared_resident_repair,
-                &semantic_delta_publish_or_delete
-            );
-            semantic_lifecycle_priority_due = semantic_due && (
-                semantic_shared_resident_repair ||
-                semantic_delta_publish_or_delete
-            );
-            semantic_lifecycle_preempts_rebuild =
-                force_full_rebuild && semantic_lifecycle_priority_due;
             if (!force_full_rebuild && shared_resident)
             {
                 published_shared_delta =
@@ -33377,162 +31044,35 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         &delta_publish_result
                     );
             }
-            if (!force_full_rebuild || semantic_lifecycle_priority_due)
+            if (published_shared_delta)
             {
-                /*
-                 * Semantic generation publish/delete work can converge without
-                 * rewriting the lexical base payload. Ordinary non-priority
-                 * semantic debt still yields to lexical rebuilds when a rebuild
-                 * is already forced.
-                 */
-                maintained_semantic_delta =
-                    ii42_am_try_maintain_sql_semantic_delta(
-                        indexRelation,
-                        &attempted_semantic_delta,
-                        &failed_semantic_delta,
-                        &semantic_delta_result
-                    );
-            }
-            if (published_shared_delta || maintained_semantic_delta)
-            {
-                if (published_shared_delta && maintained_semantic_delta)
-                {
-                    result = cstring_to_text(psprintf(
-                        "ii42_maintenance_result(maintained=true, "
-                        "reason=shared_delta_semantic_delta, "
-                        "mode=shared_delta, "
-                        "shared_text_delta_published=%s, "
-                        "shared_tombstone_delta_published=%s)",
-                        delta_publish_result.text_delta_published
-                            ? "true"
-                            : "false",
-                        delta_publish_result.tombstone_delta_published
-                            ? "true"
-                            : "false"
-                    ));
-                }
-                else if (maintained_semantic_delta)
-                {
-                    if (semantic_lifecycle_preempts_rebuild &&
-                        semantic_delta_result != NULL &&
-                        semantic_delta_result[0] != '\0')
-                    {
-                        result = cstring_to_text(semantic_delta_result);
-                    }
-                    else
-                    {
-                        result = cstring_to_text(
-                            "ii42_maintenance_result(maintained=true, "
-                            "reason=semantic_delta, mode=semantic_delta)"
-                        );
-                    }
-                }
-                else
-                {
-                    result = cstring_to_text(psprintf(
-                        "ii42_maintenance_result(maintained=true, "
-                        "reason=shared_delta, mode=shared_delta, "
-                        "shared_text_delta_published=%s, "
-                        "shared_tombstone_delta_published=%s)",
-                        delta_publish_result.text_delta_published
-                            ? "true"
-                            : "false",
-                        delta_publish_result.tombstone_delta_published
-                            ? "true"
-                            : "false"
-                    ));
-                }
+                result = cstring_to_text(psprintf(
+                    "ii42_maintenance_result(maintained=true, "
+                    "reason=shared_delta, mode=shared_delta, "
+                    "shared_text_delta_published=%s, "
+                    "shared_tombstone_delta_published=%s)",
+                    delta_publish_result.text_delta_published
+                        ? "true"
+                        : "false",
+                    delta_publish_result.tombstone_delta_published
+                        ? "true"
+                        : "false"
+                ));
             }
             else
             {
-                if (failed_semantic_delta)
-                {
-                    ereport(
-                        LOG,
-                        (
-                            errmsg(
-                                "ii42 semantic bridge maintenance failed for "
-                                "index %u",
-                                RelationGetRelid(indexRelation)
-                            )
-                        )
-                    );
-                }
-                lexical_due_after_bridge =
-                    ii42_am_eventual_background_maintenance_due(
-                        indexRelation,
-                        &meta,
-                        &health
-                    );
-                online_rebuild_due =
-                    online_rebuild_due || lexical_due_after_bridge;
-                if (
-                    semantic_lifecycle_preempts_rebuild &&
-                    (attempted_semantic_delta || failed_semantic_delta)
-                )
-                {
-                    /*
-                     * Do not let a lexical rebuild hide a higher-priority
-                     * semantic debt bridge attempt. If the shared path made no
-                     * progress, report that precisely and let the next
-                     * touch/worker cycle retry or surface the semantic blocker
-                     * instead of rewriting the base payload.
-                     */
-                    result = cstring_to_text(psprintf(
-                        "ii42_maintenance_result(maintained=false, "
-                        "reason=%s, mode=semantic_delta_priority, "
-                        "semantic_delta_attempted=%s, "
-                        "semantic_delta_error=%s, "
-                        "semantic_delta_publish_or_delete=%s)",
-                        failed_semantic_delta
-                            ? "semantic_delta_error"
-                            : "semantic_delta_no_progress",
-                        attempted_semantic_delta ? "true" : "false",
-                        failed_semantic_delta ? "true" : "false",
-                        semantic_delta_publish_or_delete ? "true" : "false"
-                    ));
-                }
-                else if (
-                    !lexical_due_after_bridge &&
-                    (attempted_semantic_delta || failed_semantic_delta)
-                )
-                {
-                    /*
-                     * Semantic bridge maintenance is allowed to fail or make
-                     * no progress without promoting semantic freshness debt
-                     * into a base BM25 rebuild. The lexical AM still owns the
-                     * relation-wide rebuild decision; semantic debt should
-                     * either converge through the reusable delta bridge or stay
-                     * visible as debt for the next touch/worker cycle.
-                     */
-                    result = cstring_to_text(psprintf(
-                        "ii42_maintenance_result(maintained=false, "
-                        "reason=%s, mode=semantic_delta, "
-                        "semantic_delta_attempted=%s, "
-                        "semantic_delta_error=%s)",
-                        failed_semantic_delta
-                            ? "semantic_delta_error"
-                            : "semantic_delta_no_progress",
-                        attempted_semantic_delta ? "true" : "false",
-                        failed_semantic_delta ? "true" : "false"
-                    ));
-                }
-                else
-                {
-                    result = NULL;
-                }
-                (void) attempted_semantic_delta;
+                result = NULL;
             }
             if (result == NULL && force_full_rebuild)
             {
                 /*
-                 * Covered durable deltas can be folded into a clean base without
-                 * scanning the heap. The helper is deliberately conservative and
-                 * returns NULL for corrupt, stale, counter-only, or incomplete
-                 * delta states so the existing online rebuild remains the safety
-                 * net for cases that are not payload-complete.
+                 * SAE indexes reject the BM25-only lightweight fold. Their
+                 * semantic and lexical payloads are republished together by
+                 * the online rebuild below.
                  */
-                result = ii42_am_try_lightweight_multi_delta_fold(indexRelation);
+                result = ii42_am_try_lightweight_multi_delta_fold(
+                    indexRelation
+                );
             }
         }
         if (use_online && result == NULL && online_rebuild_due)
@@ -33546,10 +31086,9 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
         else if (use_online && result == NULL)
         {
             /*
-             * Try-maintain may be woken by semantic debt metadata or by stale
-             * scheduler state. Do not turn that into a lexical base rebuild:
-             * full/online rebuild should only run when the shared sparse posting
-             * lifecycle says lexical base convergence is due.
+             * A stale scheduler wakeup must not become an unnecessary rebuild.
+             * Both payloads use the same lexical pending counters and rebuild
+             * decision.
              */
             result = cstring_to_text(
                 "ii42_maintenance_result(maintained=false, "
@@ -33620,11 +31159,9 @@ ii42_touch_maintenance(PG_FUNCTION_ARGS)
 
     can_launch = !RecoveryInProgress();
     /*
-     * SQL/model-backed mutable queries use this as a non-blocking freshness
-     * hint when they discover an unmaterialized semantic delta. It must not
-     * launch a worker from inside the current transaction: the worker could see
-     * uncommitted overlay/generation state. Defer the wakeup to the xact
-     * callback, matching relation-level scheduling.
+     * Queries use this as a non-blocking freshness hint. Never launch a worker
+     * inside the current transaction because it could observe uncommitted heap
+     * and index state. Defer the wakeup to the normal transaction callback.
      */
     if (can_launch)
     {
@@ -33669,9 +31206,7 @@ ii42_am_maintenance_result_counts(text *result)
         strstr(result_str, "reason=recovery") == NULL &&
         strstr(result_str, "reason=concurrent_change") == NULL &&
         strstr(result_str, "reason=meta_changed") == NULL &&
-        strstr(result_str, "reason=memory_budget") == NULL &&
-        strstr(result_str, "reason=semantic_delta_no_progress") == NULL &&
-        strstr(result_str, "reason=semantic_delta_error") == NULL;
+        strstr(result_str, "reason=memory_budget") == NULL;
     pfree(result_str);
     return counts;
 }
@@ -33710,14 +31245,8 @@ ii42_am_get_background_due_candidate(
             ii42_am_background_policy_active(indexRelation))
         {
             uint64 pending_total;
-            uint64 semantic_debt_records = 0;
-            uint64 semantic_debt_bytes = 0;
             bool stale;
             bool lexical_due;
-            bool semantic_due;
-            bool semantic_urgent = false;
-            bool semantic_shared_resident_repair = false;
-            bool semantic_delta_publish_or_delete = false;
             ii42_am_payload_health_state health;
 
             ii42_am_read_meta(indexRelation, &meta);
@@ -33738,15 +31267,7 @@ ii42_am_get_background_due_candidate(
                 &meta,
                 &health
             );
-            semantic_due = ii42_am_sql_semantic_plan_due(
-                indexRelation,
-                &semantic_debt_records,
-                &semantic_debt_bytes,
-                &semantic_urgent,
-                &semantic_shared_resident_repair,
-                &semantic_delta_publish_or_delete
-            );
-            due = lexical_due || semantic_due;
+            due = lexical_due;
             if (due)
             {
                 bool shared_text_delta_current = false;
@@ -33756,16 +31277,10 @@ ii42_am_get_background_due_candidate(
 
                 candidate_out->index_oid = index_oid;
                 candidate_out->debt_records = Max(
-                    Max(
-                        pending_total,
-                        (uint64) meta.delta_record_count
-                    ),
-                    semantic_debt_records
+                    pending_total,
+                    (uint64) meta.delta_record_count
                 );
-                candidate_out->debt_bytes = Max(
-                    meta.delta_bytes_len,
-                    semantic_debt_bytes
-                );
+                candidate_out->debt_bytes = meta.delta_bytes_len;
                 /*
                  * "Hot" means the current generation is resident, not merely
                  * that an older generation for the same index still occupies
@@ -33823,14 +31338,9 @@ ii42_am_get_background_due_candidate(
                     );
                 candidate_out->auto_preload_priority =
                     ii42_am_auto_preload_priority(indexRelation);
-                candidate_out->semantic_delta_publish_or_delete =
-                    semantic_delta_publish_or_delete;
                 candidate_out->stale = stale;
                 candidate_out->urgent = health.corrupt ||
-                    health.rebuild_required ||
-                    semantic_urgent;
-                candidate_out->shared_resident_repair =
-                    semantic_shared_resident_repair;
+                    health.rebuild_required;
             }
         }
     }
@@ -33852,18 +31362,10 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     const ii42_am_maintenance_candidate *b = right;
 
     /*
-     * Keep this aligned with ii42_index_maintain_due(...): first repair
-     * semantic shared-resident misses, then publish shared lexical/tombstone
-     * deltas and fold payload-complete lexical deltas. Within the lower-priority
-     * queue, keep auto-preload intent and already-materialized semantic
-     * publish/delete ahead of raw record/byte debt. SAE does not add a second
-     * maintenance lifecycle; encoder work enters this same sparse-posting debt
-     * path through the shared holder queue.
+     * Keep this aligned with ii42_index_maintain_due(...): publish shared
+     * lexical/tombstone deltas, then fold or rebuild the relation-owned
+     * generation. Semantic payloads never add a second scheduler.
      */
-    if (a->shared_resident_repair != b->shared_resident_repair)
-    {
-        return a->shared_resident_repair ? -1 : 1;
-    }
     if (a->lexical_delta_publish_due != b->lexical_delta_publish_due)
     {
         return a->lexical_delta_publish_due ? -1 : 1;
@@ -33892,11 +31394,6 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
         (b->auto_preload_priority > 0))
     {
         return a->auto_preload_priority > 0 ? -1 : 1;
-    }
-    if (a->semantic_delta_publish_or_delete !=
-        b->semantic_delta_publish_or_delete)
-    {
-        return a->semantic_delta_publish_or_delete ? -1 : 1;
     }
     if (a->debt_records != b->debt_records)
     {
@@ -33928,7 +31425,6 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     bool shared_resident = false;
     bool shared_loading = false;
     bool published_delta = false;
-    bool published_semantic_delta = false;
     bool should_preload = false;
     int auto_preload_priority = 0;
     bool old_preload_publisher_active =
@@ -34025,12 +31521,6 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                     &meta,
                     NULL
                 );
-                published_semantic_delta =
-                    ii42_am_try_publish_sql_semantic_delta_generation(
-                        indexRelation,
-                        NULL,
-                        NULL
-                    );
             }
         }
     }
@@ -34046,7 +31536,7 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
 
     index_close(indexRelation, AccessShareLock);
     ii42_am_maintenance_unlock(index_oid);
-    if (preloaded || published_delta || published_semantic_delta)
+    if (preloaded || published_delta)
     {
         return II42_AM_AUTO_PRELOAD_DONE;
     }
@@ -34066,8 +31556,6 @@ ii42_am_auto_preload_due_indexes(void)
     bool busy = false;
     List *candidate_oids = NIL;
     ListCell *cell;
-    char *schema_name = NULL;
-    char *qualified_sql = NULL;
     bool spi_connected = false;
 
     if (!ii42_am_shared_preload_cache_available())
@@ -34085,61 +31573,10 @@ ii42_am_auto_preload_due_indexes(void)
         spi_connected = true;
 
         ret = SPI_execute(
-            "SELECT n.nspname "
-            "FROM pg_catalog.pg_extension e "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-            "WHERE e.extname = 'ii42'",
-            true,
-            1
-        );
-        if (ret != SPI_OK_SELECT)
-        {
-            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
-        }
-        if (SPI_processed > 0)
-        {
-            schema_name = SPI_getvalue(
-                SPI_tuptable->vals[0],
-                SPI_tuptable->tupdesc,
-                1
-            );
-        }
-        if (schema_name == NULL)
-        {
-            SPI_finish();
-            spi_connected = false;
-            return 0;
-        }
-
-        qualified_sql = psprintf(
             "SELECT c.oid "
             "FROM pg_catalog.pg_class c "
             "JOIN pg_catalog.pg_am am ON am.oid = c.relam "
             "JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid "
-            "CROSS JOIN LATERAL ("
-            "    SELECT EXISTS ("
-            "        SELECT 1 FROM pg_catalog.unnest("
-            "            COALESCE(c.reloptions, ARRAY[]::text[])"
-            "        ) AS opt "
-            "        WHERE opt LIKE 'semantic_overlay_table=%%'"
-            "    ) AND EXISTS ("
-            "        SELECT 1 FROM pg_catalog.unnest("
-            "            COALESCE(c.reloptions, ARRAY[]::text[])"
-            "        ) AS opt "
-            "        WHERE opt LIKE 'semantic_debt_table=%%'"
-            "    ) AS configured"
-            ") semantic_config "
-            "LEFT JOIN LATERAL ("
-            "    SELECT %s.ii42_index_shared_preload_resident(c.oid) "
-            "        AS resident "
-            "    WHERE semantic_config.configured"
-            ") semantic_hot ON true "
-            "LEFT JOIN LATERAL ("
-            "    SELECT %s.ii42_model_semantic_maintenance_plan(c.oid) "
-            "        AS plan "
-            "    WHERE semantic_config.configured "
-            "      AND COALESCE(semantic_hot.resident, false)"
-            ") semantic_plan ON true "
             "CROSS JOIN LATERAL ( "
             "    SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4 "
             "        AS priority "
@@ -34154,27 +31591,7 @@ ii42_am_auto_preload_due_indexes(void)
             "AND preload.priority > 0 "
             "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
             "ORDER BY preload.priority DESC, "
-            "COALESCE(("
-            "    semantic_plan.plan#>>"
-            "        '{semantic_delta_generation,shared_resident_publish_due}'"
-            ")::boolean, false) DESC, "
-            "COALESCE((semantic_plan.plan->>'urgent_due')::boolean, false) "
-            "DESC, "
-            "COALESCE((semantic_plan.plan->>'maintenance_due')::boolean, false) "
-            "DESC, "
-            /*
-             * Same-priority preload candidates should still warm the large
-             * resident generations first after semantic shared-holder repair
-             * candidates. Relation size is a cheap catalog-visible proxy for
-             * the immutable generation payload; the preload path validates
-             * the exact payload before publishing.
-             */
             "pg_catalog.pg_relation_size(c.oid) DESC, c.oid",
-            quote_identifier(schema_name),
-            quote_identifier(schema_name)
-        );
-        ret = SPI_execute(
-            qualified_sql,
             true,
             0
         );
@@ -34286,14 +31703,7 @@ ii42_am_sql_maintenance_due_indexes(void)
 
         if (schema_name != NULL)
         {
-            /*
-             * Reuse the SQL due helper as the worker-facing semantic-debt
-             * fallback. The C path above preserves lexical hot/stale priority;
-             * this fallback only runs when that path found no due candidates.
-             * If the C path found a candidate but made no progress, running the
-             * SQL helper here would retry the same bridge failure and make a
-             * hot backend look busy without advancing the shared holder.
-             */
+            /* Reuse the generic due helper after the catalog scan is idle. */
             qualified_sql = psprintf(
                 "WITH due AS ("
                 "    SELECT result "
@@ -34308,11 +31718,7 @@ ii42_am_sql_maintenance_due_indexes(void)
                 "AND COALESCE(result, '') "
                 "    NOT LIKE '%%reason=concurrent_change%%' "
                 "AND COALESCE(result, '') NOT LIKE '%%reason=meta_changed%%' "
-                "AND COALESCE(result, '') NOT LIKE '%%reason=memory_budget%%' "
-                "AND COALESCE(result, '') "
-                "    NOT LIKE '%%reason=semantic_delta_no_progress%%' "
-                "AND COALESCE(result, '') "
-                "    NOT LIKE '%%reason=semantic_delta_error%%'",
+                "AND COALESCE(result, '') NOT LIKE '%%reason=memory_budget%%'",
                 quote_identifier(schema_name)
             );
             ret = SPI_execute(qualified_sql, false, 0);

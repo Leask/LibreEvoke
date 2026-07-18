@@ -235,18 +235,22 @@ def ensure_model_index(
 ) -> None:
     with conn.transaction():
         if args.recreate_index:
-            conn.execute(
-                sql.SQL('DROP INDEX IF EXISTS {}.{}').format(
-                    qident(args.base_schema),
-                    qident(index_name),
-                ),
-            )
+            existing_index = conn.execute(
+                'SELECT to_regclass(%s)',
+                (f'{args.base_schema}.{index_name}',),
+            ).fetchone()[0]
+            if existing_index is not None:
+                conn.execute(
+                    'SELECT ii42_index_drop(%s::regclass)',
+                    (f'{args.base_schema}.{index_name}',),
+                )
         conn.execute(
             sql.SQL("""
                 CREATE INDEX IF NOT EXISTS {}
                 ON {}.{}
                 USING ii42 (text_content)
                 WITH (
+                    sae = true,
                     model = {},
                     model_path = {},
                     generation_table = {},
@@ -346,12 +350,14 @@ def deployment_status(
     args: argparse.Namespace,
     index_name: str,
 ) -> dict[str, Any]:
-    return fetch_json(
+    status = fetch_json(
         conn,
         sql.SQL("""
-            SELECT ii42_model_deployment_status({}::regclass)
+            SELECT ii42_index_status({}::regclass)
         """).format(sql.Literal(f'{args.base_schema}.{index_name}')),
     )
+    deployment = status.get('deployment')
+    return deployment if isinstance(deployment, dict) else status
 
 
 def run_publish(args: argparse.Namespace) -> dict[str, Any]:

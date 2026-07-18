@@ -494,6 +494,7 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
     ON docs
     USING ii42 (body)
     WITH (
+        sae = true,
         model = 'model_parity_model',
         model_path = '{escaped_path}',
         generation_table = 'parity.generations',

@@ -69,16 +69,6 @@ def privilege_sql(model_path: Path) -> str:
     CREATE EXTENSION ii42;
     CREATE ROLE ii42_model_app LOGIN;
     CREATE ROLE ii42_no_table_access LOGIN;
-    CREATE SCHEMA model_privilege;
-
-    SELECT ii42_model_create_table('model_privilege', 'models');
-    SELECT ii42_sae_generation_create_table('model_privilege', 'generations');
-    SELECT ii42_model_register(
-        'model_privilege.models'::regclass,
-        'ii42_tiny_onnx',
-        '{escaped_path}',
-        '{{"purpose": "model-runtime-privilege-smoke"}}'::jsonb
-    );
 
     CREATE TABLE docs (
         id int PRIMARY KEY,
@@ -93,55 +83,10 @@ def privilege_sql(model_path: Path) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_tiny_onnx',
-        model_path = '{escaped_path}',
-        generation_table = 'model_privilege.generations',
-        generation_id = 'tiny_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1'
+        sae = true,
+        model_path = '{escaped_path}'
     );
 
-    SELECT ii42_model_generation_upsert(
-        'docs_body_idx'::regclass,
-        ii42_evidence_atom_build_generation(
-            3,
-            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
-            ARRAY[
-                'latent:gpu',
-                'token:cuda',
-                'token:optimization'
-            ]::text[],
-            ARRAY[1, 0, 0]::int2[],
-            ARRAY[0, 2, 4, 6]::int4[],
-            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
-            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
-            ARRAY[0, 3, 5, 6]::int4[],
-            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
-            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
-        ),
-        '{{"purpose": "model-runtime-privilege-smoke"}}'::jsonb
-    );
-
-    SELECT ii42_index_model_delta_store(
-        'docs_body_idx'::regclass,
-        ii42_evidence_atom_build_generation(
-            1,
-            ARRAY['delta-doc']::text[],
-            ARRAY['latent:privilege']::text[],
-            ARRAY[1]::int2[],
-            ARRAY[0, 1]::int4[],
-            ARRAY[0]::int4[],
-            ARRAY[1.0]::real[],
-            ARRAY[0, 1]::int4[],
-            ARRAY[0]::int4[],
-            ARRAY[1.0]::real[]
-        ),
-        1,
-        '0123456789abcdef0123456789abcdef'
-    );
-
-    GRANT USAGE ON SCHEMA model_privilege TO ii42_model_app;
-    GRANT SELECT ON model_privilege.generations TO ii42_model_app;
     GRANT SELECT ON docs TO ii42_model_app;
     CREATE SCHEMA app_owned AUTHORIZATION ii42_model_app;
 
@@ -176,12 +121,14 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
-        PERFORM ii42_index_model_delta_load(
+        PERFORM *
+        FROM ii42_search(
             'docs_body_idx'::regclass,
-            '0123456789abcdef0123456789abcdef'
+            'query without source table access',
+            3
         );
         RAISE EXCEPTION
-            'model delta load should require table SELECT privilege';
+            'unified search should require source table SELECT privilege';
     EXCEPTION WHEN insufficient_privilege THEN
         NULL;
     END;
@@ -190,18 +137,6 @@ def privilege_sql(model_path: Path) -> str:
     RESET ROLE;
 
     SET ROLE ii42_model_app;
-
-    DO $$
-    BEGIN
-        IF ii42_index_model_delta_load(
-            'docs_body_idx'::regclass,
-            '0123456789abcdef0123456789abcdef'
-        ) IS NULL THEN
-            RAISE EXCEPTION
-                'authorized model delta load unexpectedly returned NULL';
-        END IF;
-    END;
-    $$;
 
     DO $$
     BEGIN
@@ -217,22 +152,19 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     DECLARE
-        actual int[];
-        expected int[] := ARRAY[1, 0, 2]::int[];
+        hit_count int;
     BEGIN
-        SELECT array_agg(doc_ord ORDER BY rank)
-        INTO actual
-        FROM ii42_model_search(
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_search(
             'docs_body_idx'::regclass,
             'ordinary product query uses runtime worker',
             3
         );
 
-        IF actual IS DISTINCT FROM expected THEN
+        IF hit_count = 0 THEN
             RAISE EXCEPTION
-                'ordinary product query mismatch: expected %, actual %',
-                expected,
-                actual;
+                'authorized unified product query returned no rows';
         END IF;
     END;
     $$;
@@ -244,28 +176,16 @@ def privilege_sql(model_path: Path) -> str:
     INSERT INTO app_owned.docs (id, body) VALUES
         (1, 'alpha cuda'),
         (2, 'semantic gpu');
-    CREATE INDEX docs_body_idx
-    ON app_owned.docs
-    USING ii42 (body)
-    WITH (
-        model = 'ii42_tiny_onnx',
-        model_path = '{escaped_path}',
-        generation_table = 'model_privilege.generations',
-        generation_id = 'tiny_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1'
-    );
-
     DO $$
     BEGIN
-        PERFORM *
-        FROM ii42_model_search(
-            'app_owned.docs_body_idx'::regclass,
-            'ordinary-owned index must not read server-local model path',
-            3
+        EXECUTE format(
+            'CREATE INDEX docs_body_idx ON app_owned.docs '
+            || 'USING ii42 (body) '
+            || 'WITH (sae = true, model_path = %L)',
+            '{escaped_path}'
         );
         RAISE EXCEPTION
-            'ordinary-owned model index should not execute ONNX runtime';
+            'ordinary-owned SAE index should not read server-local model';
     EXCEPTION WHEN others THEN
         IF position(
             'must be owned by a superuser'
@@ -274,6 +194,15 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'unexpected ordinary-owned index error: %',
                 SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        IF to_regclass('app_owned.docs_body_idx') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'failed ordinary-owned SAE build left a partial index';
         END IF;
     END;
     $$;

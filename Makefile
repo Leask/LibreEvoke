@@ -86,7 +86,7 @@ OBJS = \
 OBJS += src/ii42_text.o
 
 src/ii42_am.o src/ii42_sae_blockmax.o: \
-    src/ii42_model_delta.h \
+    src/ii42_semantic.h \
     src/ii42_runtime_service.h
 
 DATA = $(wildcard sql/ii42--*.sql)

@@ -442,18 +442,22 @@ def ensure_model_index(
     started = time.perf_counter()
     with conn.transaction():
         if args.recreate_index:
-            conn.execute(
-                sql.SQL('DROP INDEX IF EXISTS {}.{}').format(
-                    qident(args.base_schema),
-                    qident(index_name),
-                ),
-            )
+            existing_index = conn.execute(
+                'SELECT to_regclass(%s)',
+                (f'{args.base_schema}.{index_name}',),
+            ).fetchone()[0]
+            if existing_index is not None:
+                conn.execute(
+                    'SELECT ii42_index_drop(%s::regclass)',
+                    (f'{args.base_schema}.{index_name}',),
+                )
         conn.execute(
             sql.SQL("""
                 CREATE INDEX IF NOT EXISTS {}
                 ON {}.{}
                 USING ii42 (text_content)
                 WITH (
+                    sae = true,
                     model = {},
                     model_path = {},
                     generation_table = {},
@@ -566,8 +570,8 @@ def collect_status(
     row = conn.execute(
         sql.SQL("""
             SELECT
-                ii42_model_deployment_status({}::regclass),
-                ii42_index_model_options({}::regclass),
+                ii42_index_status({}::regclass),
+                ii42_index_options({}::regclass),
                 pg_relation_size({}::regclass),
                 pg_total_relation_size({}::regclass),
                 octet_length(generation),
@@ -584,17 +588,20 @@ def collect_status(
         (generation_id,),
     ).fetchone()
     if row is None:
+        index_status = conn.execute(
+            sql.SQL('SELECT ii42_index_status({}::regclass)').format(
+                sql.Literal(index_regclass)
+            ),
+        ).fetchone()[0]
         return {
-            'deployment_status': conn.execute(
-                sql.SQL(
-                    'SELECT ii42_model_deployment_status({}::regclass)'
-                ).format(sql.Literal(index_regclass)),
-            ).fetchone()[0],
+            'deployment_status': index_status.get('deployment'),
             'generation_present': False,
+            'index_status': index_status,
         }
     return {
-        'deployment_status': row[0],
+        'deployment_status': row[0].get('deployment'),
         'generation_present': True,
+        'index_status': row[0],
         'index_options': row[1],
         'model_only_anchor_bytes': int(row[2]),
         'generation_relation_bytes': int(row[3]),

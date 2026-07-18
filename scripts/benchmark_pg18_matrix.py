@@ -113,7 +113,7 @@ def ensure_local_database(
             )
             if cur.fetchone()[0]:
                 return
-            cur.execute(f'CREATE DATABASE "{db_name}"')
+            cur.execute(f'CREATE DATABASE "{db_name}" TEMPLATE template0')
 
 
 def load_local_dataset(

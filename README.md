@@ -31,12 +31,13 @@ Current mainline capabilities:
   `varchar` columns
 - opt-in field-aware multicolumn indexes with query-time field
   weights
-- canonical exact BM25 retrieval APIs:
+- one product retrieval API:
+  - `ii42_search(...)`
+- exact BM25 engine and diagnostic APIs, not alternate product routes:
+  - `ii42_query(...)`
   - `ii42_query_tokens(...)`
   - `ii42_query_ids(...)`
-- SQL-facing convenience surfaces:
-  - `ii42_search(...)`
-  - `ii42_query(...)`
+- SQL composition surfaces:
   - `ii42_query_prepared(...)`
   - `tokens @@ 'query text'`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
@@ -273,33 +274,46 @@ maintenance policy examples, start with:
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
 - [Index Policy](docs/index-policy.md)
 
-## Canonical Retrieval APIs
+## Product API Matrix
 
-Use these as the default exact BM25 entry points:
+Applications and operators use the same entrypoints for both index types:
 
-- `ii42_query_ids(...)`
-- `ii42_query_tokens(...)`
+| Operation | BM25S | BM25S + SAE |
+| --- | --- | --- |
+| Create | `CREATE INDEX ... USING ii42 ...` | `CREATE INDEX ... USING ii42 ... WITH (sae=true)` |
+| Search | `ii42_search(...)` | `ii42_search(...)` |
+| Status | `ii42_index_status(...)` | `ii42_index_status(...)` |
+| Maintain | `ii42_index_maintain*` | `ii42_index_maintain*` |
+| Drop | `ii42_index_drop(...)` | `ii42_index_drop(...)` |
 
-These are the clearest semantic surface and the main benchmark path.
+`sae=false` is the default and can be omitted. `sae=true` uses the deployment
+checkout configured by `ii42.sae_model_path`; `model_path` is an optional
+per-index override. Model identity, atom space, runtime, and scorer defaults
+come from the checkout manifest. Corpus generation remains owned by the index,
+so status reports it as pending until materialization completes. Every later
+operation dispatches automatically from the stored `sae` flag.
 
 ## Query Model
 
-The extension exposes three layers of query surface:
+The extension exposes three layers of query surface, but only the first is an
+application route selector:
 
-1. Canonical exact BM25 APIs
+1. Unified application retrieval
+   - `ii42_search(...)`
+2. Exact BM25 engine diagnostics and benchmark APIs
    - `ii42_query_ids(...)`
    - `ii42_query_tokens(...)`
-2. SQL convenience retrieval
-   - `ii42_search(...)`
    - `ii42_query(...)`
    - `ii42_query_prepared(...)`
 3. Planner/operator integration
    - `@@`
    - `<=>`
 
-The canonical exact BM25 contract is defined by rowset retrieval APIs
-that return `ii42_result_hit` rows. They are the main benchmark path and
-the clearest semantic surface.
+`ii42_search(...)` dispatches from the index contract established by
+`CREATE INDEX`: `sae=false` uses exact BM25, while `sae=true` uses the
+unified-posting runtime and scorer. Applications never select an internal
+scorer. Exact BM25 rowset APIs remain available for engine diagnostics,
+operator composition, and benchmark isolation.
 
 Important semantic boundaries:
 
@@ -310,38 +324,41 @@ Important semantic boundaries:
   boolean and phrase queries may use bounded heap verification and are
   intentionally slower than simple array-based retrieval
 
-## Model-Backed Unified Posting Product
+## Semantic-Enabled Unified Posting Index
 
-The converged P2 model-backed route is a different product surface from the
-generic hybrid API below. A shared runtime encodes query text into semantic and
-lexical atoms, and `ii42_model_search(...)` scores them through one unified
-posting index. There is no separate ANN query or post-hoc BM25/vector fusion in
-this route.
+The converged P2 route uses the same application query API as an ordinary ii42
+index. A shared runtime encodes query text into semantic and lexical atoms, and
+the model scorer reads one unified posting index. There is no separate ANN
+query or post-hoc BM25/vector fusion in this route.
 
 Use one public query and one lifecycle contract:
 
 ```sql
 SELECT *
-FROM ii42_model_search(
+FROM ii42_search(
     'docs_body_ii42_idx'::regclass,
     'postgres full text search',
     20
 );
 
-SELECT ii42_model_mutable_contract_status(
-    'docs_body_ii42_idx'::regclass
-);
-SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
+SELECT ii42_index_status('docs_body_ii42_idx'::regclass);
 ```
 
-Mutable sidecars are durable lifecycle state, not additional search engines.
-Any mutable-only index option activates the complete overlay, debt, identity,
-stable-ID, and maintenance contract; partial configuration fails closed. Use
-`ii42_model_drop_index(...)`, rather than plain `DROP INDEX`, to remove a
-model-backed index and its index-OID-owned lifecycle state atomically.
+`CREATE INDEX ... WITH (sae = true)` selects this route. Deployments normally
+configure one default checkout with `ii42.sae_model_path`; a particular index
+may override `model_path` and advanced scoring/generation parameters.
+BM25-only query overrides are rejected for semantic-enabled indexes; model
+normalization and weighting belong to the registered manifest and scoring
+profile. No model- or SAE-prefixed lifecycle API is installed.
 
-See [Model-Backed Query API](docs/examples/model-backed-query-api-reference.md)
-and [Model-Backed Operations](docs/examples/model-backed-operations-guide.md).
+There are no mutable semantic sidecars. Lexical pages, optional semantic pages,
+the TID map, and mutable delta pages are sections of one relation-owned
+generation. `ii42_index_drop(...)` removes either index type through the same
+PostgreSQL `DROP INDEX` lifecycle. Model-specific status, search, and drop
+helpers are not supported application entrypoints.
+
+See [Unified Query API](docs/examples/model-backed-query-api-reference.md)
+and [Unified Index Operations](docs/examples/model-backed-operations-guide.md).
 
 ## Hybrid BM25/Vector Fusion
 

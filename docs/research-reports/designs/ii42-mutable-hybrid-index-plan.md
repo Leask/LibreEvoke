@@ -61,7 +61,8 @@ automatic or explicit ii42 maintenance is.
 
 ### Query
 
-`ii42_model_search(...)` is the product-facing string query. It encodes query
+`ii42_search(...)` is the product-facing string query. Index reloptions select
+the model route, which encodes query
 text through the shared runtime service and then uses the same model-backed
 base + semantic delta + tombstone ranking surface as direct atom queries.
 
@@ -110,6 +111,6 @@ The minimum regression surface for this design is:
 - runtime-service shared-worker smoke;
 - runtime-service privilege boundary smoke;
 - medium mutable lifecycle/performance smoke;
-- product path benchmark through `ii42_model_search(...)`;
+- product path benchmark through `ii42_search(...)`;
 - `scripts/test_product_convergence_inventory.py`;
 - documentation link checks.

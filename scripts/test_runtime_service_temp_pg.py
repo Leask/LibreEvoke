@@ -7,6 +7,7 @@ import concurrent.futures
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import psycopg
@@ -16,7 +17,7 @@ from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the final-shape runtime shared runtime-service smoke.',
+        description='Run the unified runtime-service product smoke.',
     )
     parser.add_argument(
         '--pg-bin',
@@ -75,29 +76,6 @@ def runtime_service_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA model_service;
-
-    SELECT ii42_model_create_table('model_service', 'models');
-    SELECT ii42_sae_generation_create_table('model_service', 'generations');
-    SELECT ii42_model_mutable_overlay_create_table(
-        'model_service',
-        'mutable_overlay'
-    );
-    SELECT ii42_model_semantic_debt_create_table(
-        'model_service',
-        'semantic_debt'
-    );
-    SELECT ii42_model_mutable_identity_create_table(
-        'model_service',
-        'document_identity'
-    );
-    SELECT ii42_model_register(
-        'model_service.models'::regclass,
-        'ii42_tiny_onnx',
-        '{escaped_path}',
-        '{{"purpose": "model-runtime-service-smoke"}}'::jsonb
-    );
-
     CREATE TABLE docs (
         id text PRIMARY KEY,
         body text NOT NULL
@@ -111,227 +89,122 @@ def runtime_service_sql(model_path: Path) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_tiny_onnx',
-        model_path = '{escaped_path}',
-        generation_table = 'model_service.generations',
-        generation_id = 'tiny_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1',
+        sae = true,
         consistency = eventual,
-        semantic_overlay_table = 'model_service.mutable_overlay',
-        semantic_debt_table = 'model_service.semantic_debt',
-        document_identity_table = 'model_service.document_identity',
-        document_id_column = 'id',
-        semantic_maintenance_max_rows = 8,
-        auto_rebuild_semantic_pending_docs = 1
-    );
-
-    SELECT ii42_model_generation_upsert(
-        'docs_body_idx'::regclass,
-        ii42_evidence_atom_build_generation(
-            3,
-            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
-            ARRAY[
-                'latent:gpu',
-                'token:cuda',
-                'token:optimization'
-            ]::text[],
-            ARRAY[1, 0, 0]::int2[],
-            ARRAY[0, 2, 4, 6]::int4[],
-            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
-            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
-            ARRAY[0, 3, 5, 6]::int4[],
-            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
-            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
-        ),
-        '{{
-            "purpose": "model-runtime-service-smoke",
-            "base_doc_ids_authoritative": true
-        }}'::jsonb
-    );
-
-    SELECT ii42_model_mutable_identity_sync(
-        'docs_body_idx'::regclass,
-        'docs'::regclass,
-        'id'
+        auto_rebuild_threshold = 1
     );
 
     CREATE ROLE ii42_app_user;
-    GRANT USAGE ON SCHEMA public, model_service TO ii42_app_user;
+    GRANT USAGE ON SCHEMA public TO ii42_app_user;
     GRANT SELECT ON TABLE docs TO ii42_app_user;
-    GRANT SELECT ON TABLE model_service.models TO ii42_app_user;
-    GRANT SELECT ON TABLE model_service.generations TO ii42_app_user;
-    GRANT SELECT ON TABLE model_service.mutable_overlay TO ii42_app_user;
-    GRANT SELECT ON TABLE model_service.semantic_debt TO ii42_app_user;
-    GRANT SELECT ON TABLE model_service.document_identity TO ii42_app_user;
 
     DO $$
     DECLARE
         service_status jsonb;
-        runtime_status jsonb;
-        deployment_status jsonb;
-        query_encoder_status jsonb;
-        maintain_status jsonb;
-        debt_status jsonb;
-        overlay_status jsonb;
+        options jsonb;
+        status jsonb;
+        generation jsonb;
         cache_state jsonb;
-        actual int[];
-        expected int[] := ARRAY[1, 0, 2]::int[];
-        retired_api text;
+        hit_count int;
+        legacy_executable int;
+        legacy_total int;
     BEGIN
-        SELECT ii42_runtime_service_status() INTO service_status;
-        IF (
-            service_status->>'shared_memory_available'
-        )::boolean IS DISTINCT FROM true
-            OR (
-                service_status->>'worker_ready'
-            )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'runtime service is not ready: %',
-                service_status;
-        END IF;
-        IF service_status->>'queue_policy' <> 'fifo_bounded'
+        service_status := ii42_runtime_service_status();
+        IF (service_status->>'shared_memory_available')::boolean
+                IS DISTINCT FROM true
+            OR (service_status->>'worker_ready')::boolean
+                IS DISTINCT FROM true
+            OR service_status->>'queue_policy' <> 'fifo_bounded'
             OR service_status->>'queue_timeout_policy' <> 'none'
             OR (service_status->>'queue_capacity')::int <= 0 THEN
-            RAISE EXCEPTION
-                'runtime FIFO queue policy mismatch: %',
+            RAISE EXCEPTION 'runtime service is not ready: %',
                 service_status;
         END IF;
         IF NOT (service_status ? 'canceled_requests')
             OR NOT (service_status ? 'orphan_responses')
             OR NOT (service_status ? 'worker_recoveries') THEN
-            RAISE EXCEPTION
-                'runtime recovery counters missing: %',
+            RAISE EXCEPTION 'runtime recovery counters missing: %',
                 service_status;
         END IF;
 
-        SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
-        INTO runtime_status;
-        IF (
-            runtime_status#>>'{{runtime,can_execute_in_this_build}}'
-        )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'runtime should execute through service: %',
-                runtime_status;
+        options := ii42_index_options('docs_body_idx'::regclass);
+        IF options->>'index_type' <> 'bm25s_sae'
+            OR options->>'model_path_source' <> 'environment'
+            OR options->>'model_path' <> '{escaped_path}'
+            OR options->>'model' <> 'ii42_tiny_onnx'
+            OR options->>'atom_space' <> 'ii42_tiny_atoms'
+            OR options->>'scoring_profile' <> 'bm25sae_v1'
+            OR options->>'payload_owner' <> 'index_relation'
+            OR options->>'lifecycle' <> 'postgresql_index' THEN
+            RAISE EXCEPTION 'unified SAE options mismatch: %', options;
         END IF;
 
-        SELECT ii42_model_deployment_status('docs_body_idx'::regclass)
-        INTO deployment_status;
-        IF (
-            deployment_status->>'text_query_ready'
-        )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'text query should be deployment-ready: %',
-                deployment_status;
+        status := ii42_index_status('docs_body_idx'::regclass);
+        generation := status->'generation';
+        IF status->>'api_version' <> 'ii42_index_v1'
+            OR (status->>'query_ready')::boolean IS DISTINCT FROM true
+            OR status->>'blocker' <> 'none'
+            OR (generation->>'atomic')::boolean IS DISTINCT FROM true
+            OR (generation->>'valid')::boolean IS DISTINCT FROM true
+            OR NULLIF(generation->>'generation_id', '') IS NULL
+            OR (generation#>>'{{lexical,pages}}')::int <= 0
+            OR (generation#>>'{{semantic,present}}')::boolean
+                IS DISTINCT FROM true
+            OR (generation#>>'{{semantic,active}}')::boolean
+                IS DISTINCT FROM true
+            OR (generation#>>'{{semantic,record_count}}')::int <> 3 THEN
+            RAISE EXCEPTION 'unified generation mismatch: %', status;
         END IF;
 
-        SELECT ii42_model_query_encoder_status('docs_body_idx'::regclass)
-        INTO query_encoder_status;
-        IF query_encoder_status->>'product_query_model_session_owner'
-                <> 'shared_runtime_service'
-            OR query_encoder_status->>'query_time_encoder_integration_path'
-                <> 'sql_and_c_spi_shared_runtime_service'
-            OR query_encoder_status->>'query_time_encoder_service_policy'
-                <> 'product_query_requires_shared_runtime_service' THEN
-            RAISE EXCEPTION
-                'query encoder holder boundary mismatch: %',
-                query_encoder_status;
-        END IF;
-
-        SELECT array_agg(doc_ord ORDER BY rank)
-        INTO actual
-        FROM ii42_model_search(
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_search(
             'docs_body_idx'::regclass,
             'semantic sparse atoms',
             3
         );
-        IF actual IS DISTINCT FROM expected THEN
-            RAISE EXCEPTION 'runtime product query mismatch: %', actual;
+        IF hit_count <> 3 THEN
+            RAISE EXCEPTION 'runtime product query mismatch: %', hit_count;
         END IF;
 
-        SELECT ii42_runtime_service_status() INTO service_status;
+        service_status := ii42_runtime_service_status();
         IF service_status->>'provider' <> 'cpu'
             OR service_status->>'active_provider' <> 'cpu' THEN
             RAISE EXCEPTION 'runtime service provider mismatch: %',
                 service_status;
         END IF;
 
-        SELECT ii42_onnxruntime_cache_state() INTO cache_state;
+        cache_state := ii42_onnxruntime_cache_state();
         IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
-                'direct-debug ONNX cache should stay empty: %',
-                cache_state;
+                'direct-debug ONNX cache should stay empty: %', cache_state;
         END IF;
 
-        PERFORM ii42_model_semantic_debt_record(
-            'model_service.semantic_debt'::regclass,
-            'docs_body_idx'::regclass,
-            'doc-b',
-            'encode',
-            (SELECT ctid FROM docs WHERE id = 'doc-b'),
-            'runtime worker shared sparse posting path',
-            NULL,
-            '{{"source": "model_runtime-final-shared-maintenance"}}'::jsonb
-        );
-        SELECT ii42_model_semantic_debt_maintain(
-            'docs_body_idx'::regclass,
-            8
-        )
-        INTO maintain_status;
-        IF maintain_status->>'operation' <> 'semantic_debt_maintain'
-            OR (maintain_status->>'encoded_rows')::int <> 1
-            OR maintain_status->>'semantic_debt_input_source'
-                <> 'sql_debt_ledger'
-            OR maintain_status::text LIKE '%native_semantic%' THEN
-            RAISE EXCEPTION 'shared sparse maintenance mismatch: %',
-                maintain_status;
+        SELECT
+            count(*) FILTER (
+                WHERE has_function_privilege(
+                    'ii42_app_user', proc.oid, 'EXECUTE'
+                )
+            ),
+            count(*)
+        INTO legacy_executable, legacy_total
+        FROM pg_catalog.pg_proc AS proc
+        JOIN pg_catalog.pg_namespace AS namespace
+          ON namespace.oid = proc.pronamespace
+        JOIN pg_catalog.pg_extension AS extension
+          ON extension.extnamespace = namespace.oid
+        WHERE extension.extname = 'ii42'
+          AND (
+              left(proc.proname, 11) = 'ii42_model_'
+              OR left(proc.proname, 9) = 'ii42_sae_'
+              OR left(proc.proname, 17) = 'ii42_index_model_'
+          );
+        IF legacy_total <> 0 OR legacy_executable <> 0 THEN
+            RAISE EXCEPTION
+                'retired split API remains in catalog: total=%, public=%',
+                legacy_total,
+                legacy_executable;
         END IF;
-
-        SELECT ii42_model_semantic_debt_status(
-            'model_service.semantic_debt'::regclass,
-            'docs_body_idx'::regclass
-        )
-        INTO debt_status;
-        IF (debt_status->>'pending_total_tuples')::int <> 0
-            OR (debt_status->>'encoded_tuples')::int <> 1
-            OR debt_status::text LIKE '%native_semantic%' THEN
-            RAISE EXCEPTION 'semantic debt status mismatch: %', debt_status;
-        END IF;
-
-        SELECT ii42_model_mutable_overlay_status(
-            'model_service.mutable_overlay'::regclass,
-            'docs_body_idx'::regclass
-        )
-        INTO overlay_status;
-        IF (overlay_status->>'delta_rows')::int < 1
-            OR overlay_status::text LIKE '%native_semantic%' THEN
-            RAISE EXCEPTION 'overlay status mismatch: %', overlay_status;
-        END IF;
-
-        FOREACH retired_api IN ARRAY ARRAY[
-            'ii42_model_semantic_debt_maintain_native(regclass,integer)',
-            'ii42_model_semantic_native_posting_writer_apply(regclass,integer)',
-            'ii42_index_native_semantic_delta_status(regclass)',
-            'ii42_evidence_atom_build_compact_generation_from_docs('
-                || 'integer,text[],text[],integer[],integer[],text[],'
-                || 'integer[],integer[],real[])',
-            'ii42_evidence_atom_merge_compact_generation('
-                || 'integer,bytea,integer[],text[],text[],integer[],'
-                || 'text[],text[],integer[],text[],integer[],text[],'
-                || 'text[],text[],integer[],integer[],text[],text[],'
-                || 'text[],integer[],integer[],text[],integer[],'
-                || 'integer[],real[])',
-            'ii42_evidence_atom_fold_generation('
-                || 'integer,bytea,bytea,integer[],text[],integer[],'
-                || 'text[],integer[])',
-            'ii42_sae_readonly_index_query('
-                || 'regclass,text,integer[],real[],integer,tid[])',
-            'ii42_sae_readonly_index_candidate_query('
-                || 'regclass,text,integer[],real[],integer,integer,'
-                || 'integer,tid[])'
-        ] LOOP
-            IF to_regprocedure(retired_api) IS NOT NULL THEN
-                RAISE EXCEPTION 'retired semantic public API still exists: %',
-                    retired_api;
-            END IF;
-        END LOOP;
     END;
     $$;
     '''
@@ -346,7 +219,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
                 cur.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_model_search(
+                    FROM ii42_search(
                         'docs_body_idx'::regclass,
                         %s,
                         3
@@ -397,31 +270,70 @@ def run_maintenance_lock_contention_probe(
         psycopg.connect(dsn, autocommit=False) as lock_conn,
         psycopg.connect(dsn, autocommit=True) as worker_conn,
     ):
-        with lock_conn.cursor() as lock_cur:
-            lock_cur.execute(
-                """
-                SELECT ii42_index_try_maintenance_lock(
-                    'docs_body_idx'::regclass
+        acquired = False
+        for _ in range(50):
+            with lock_conn.cursor() as lock_cur:
+                lock_cur.execute(
+                    """
+                    SELECT ii42_index_try_maintenance_lock(
+                        'docs_body_idx'::regclass
+                    )
+                    """,
                 )
-                """,
-            )
-            if lock_cur.fetchone()[0] is not True:
-                raise AssertionError('failed to acquire maintenance lock')
+                acquired = lock_cur.fetchone()[0] is True
+            if acquired:
+                break
+            lock_conn.rollback()
+            time.sleep(0.1)
+        if not acquired:
+            raise AssertionError('failed to acquire maintenance lock')
 
         try:
             with worker_conn.cursor() as worker_cur:
                 worker_cur.execute(
                     """
-                    SELECT ii42_model_semantic_debt_maintain(
-                        'docs_body_idx'::regclass,
-                        8
+                    SELECT ii42_index_status('docs_body_idx'::regclass)
+                    """,
+                )
+                before_status = worker_cur.fetchone()[0]
+                worker_cur.execute(
+                    """
+                    INSERT INTO docs (id, body)
+                    VALUES ('doc-d', 'lock protected semantic lifecycle')
+                    """,
+                )
+                worker_cur.execute(
+                    """
+                    SELECT ii42_index_try_maintain(
+                        'docs_body_idx'::regclass
                     )
                     """,
                 )
-                busy_status = worker_cur.fetchone()[0]
-            if busy_status['reason'] != 'maintenance_lock_busy':
+                busy_result = str(worker_cur.fetchone()[0])
+                worker_cur.execute(
+                    """
+                    SELECT ii42_index_status('docs_body_idx'::regclass)
+                    """,
+                )
+                pending_status = worker_cur.fetchone()[0]
+
+            if 'reason=lock_busy' not in busy_result:
                 raise AssertionError(
-                    f'maintenance lock did not block worker: {busy_status}',
+                    f'maintenance lock did not block worker: {busy_result}',
+                )
+            if pending_status['generation']['generation_id'] != (
+                before_status['generation']['generation_id']
+            ):
+                raise AssertionError(
+                    'blocked maintenance published a partial generation',
+                )
+            if int(pending_status['generation']['semantic']['record_count']) != 3:
+                raise AssertionError(
+                    f'blocked semantic generation changed: {pending_status}',
+                )
+            if int(pending_status['details']['pending_writes']) < 1:
+                raise AssertionError(
+                    f'insert did not enter unified lifecycle debt: {pending_status}',
                 )
         finally:
             with lock_conn.cursor() as lock_cur:
@@ -433,6 +345,50 @@ def run_maintenance_lock_contention_probe(
                     """,
                 )
             lock_conn.commit()
+
+        with worker_conn.cursor() as worker_cur:
+            worker_cur.execute(
+                """
+                SELECT ii42_index_maintain('docs_body_idx'::regclass)
+                """,
+            )
+            worker_cur.fetchone()
+            worker_cur.execute(
+                """
+                SELECT ii42_index_status('docs_body_idx'::regclass)
+                """,
+            )
+            converged_status = worker_cur.fetchone()[0]
+            worker_cur.execute(
+                """
+                SELECT source.id
+                FROM ii42_search(
+                    'docs_body_idx'::regclass,
+                    'lock protected semantic lifecycle',
+                    4
+                ) AS hit
+                JOIN docs AS source ON source.ctid = hit.ctid
+                """,
+            )
+            result_ids = {str(row[0]) for row in worker_cur.fetchall()}
+
+        generation = converged_status['generation']
+        if generation['generation_id'] == before_status['generation'][
+            'generation_id'
+        ]:
+            raise AssertionError('maintenance did not publish a generation')
+        if not generation['atomic'] or not generation['valid']:
+            raise AssertionError(
+                f'converged generation is not atomic: {converged_status}',
+            )
+        if int(generation['semantic']['record_count']) != 4:
+            raise AssertionError(
+                f'semantic section did not converge: {converged_status}',
+            )
+        if 'doc-d' not in result_ids:
+            raise AssertionError(
+                f'converged document is not queryable: {result_ids}',
+            )
 
 
 def run_app_role_product_query(
@@ -447,30 +403,23 @@ def run_app_role_product_query(
         """
         SET ROLE ii42_app_user;
         SELECT count(*)
-        FROM ii42_model_search(
+        FROM ii42_search(
             'docs_body_idx'::regclass,
             'ordinary app role shared runtime query',
             3
         );
         SELECT
-            ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'product_query_model_session_owner',
-            ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'query_time_encoder_integration_path',
-            ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'query_time_encoder_service_policy';
+            ii42_index_status('docs_body_idx'::regclass)->>'query_ready',
+            ii42_index_status('docs_body_idx'::regclass)
+                #>>'{generation,atomic}';
         RESET ROLE;
         """,
     ).splitlines()
 
     if not output or output[0] != '3':
         raise AssertionError(f'app role product query mismatch: {output}')
-    if len(output) < 2 or output[1] != (
-        'shared_runtime_service|'
-        'sql_and_c_spi_shared_runtime_service|'
-        'product_query_requires_shared_runtime_service'
-    ):
-        raise AssertionError(f'app role holder boundary mismatch: {output}')
+    if len(output) < 2 or output[1] != 'true|true':
+        raise AssertionError(f'app role lifecycle status mismatch: {output}')
 
 
 def main() -> None:
@@ -488,11 +437,13 @@ def main() -> None:
         port = 55432
         socket_dir.mkdir()
         model_path = create_tiny_fixture(root)
+        escaped_model_path = str(model_path).replace("'", "''")
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
             f.write("ii42.shared_generation_cache_size = '64MB'\n")
+            f.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
             f.write("listen_addresses = ''\n")
             f.write('max_worker_processes = 16\n')
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")

@@ -16,7 +16,7 @@ from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a medium II-42 BM25+SAE lifecycle/perf smoke.',
+        description='Run a medium native BM25+SAE lifecycle/perf smoke.',
     )
     parser.add_argument(
         '--pg-bin',
@@ -29,12 +29,7 @@ def parse_args() -> argparse.Namespace:
         default=50_000,
         help='Number of synthetic medium-corpus documents.',
     )
-    parser.add_argument(
-        '--port',
-        type=int,
-        default=55433,
-        help='Temporary PostgreSQL port.',
-    )
+    parser.add_argument('--port', type=int, default=55433)
     return parser.parse_args()
 
 
@@ -97,34 +92,11 @@ def setup_sql(model_path: Path, docs: int) -> str:
     return f'''
     CREATE EXTENSION ii42;
     CREATE SCHEMA medium;
-
-    SELECT ii42_model_create_table('medium', 'models');
-    SELECT ii42_sae_generation_create_table('medium', 'generations');
-    SELECT ii42_model_mutable_overlay_create_table(
-        'medium',
-        'mutable_overlay'
-    );
-    SELECT ii42_model_semantic_debt_create_table(
-        'medium',
-        'semantic_debt'
-    );
-    SELECT ii42_model_mutable_identity_create_table(
-        'medium',
-        'document_identity'
-    );
-    SELECT ii42_model_register(
-        'medium.models'::regclass,
-        'ii42_model_medium_onnx',
-        '{escaped_path}',
-        '{{"purpose": "model-medium-lifecycle"}}'::jsonb
-    );
-
-    CREATE TABLE docs (
+    CREATE TABLE medium.docs (
         id int PRIMARY KEY,
         body text NOT NULL
     );
-
-    INSERT INTO docs (id, body)
+    INSERT INTO medium.docs (id, body)
     SELECT
         i,
         concat_ws(
@@ -133,10 +105,10 @@ def setup_sql(model_path: Path, docs: int) -> str:
             CASE i % 6
                 WHEN 0 THEN 'cuda graph neural network optimization'
                 WHEN 1 THEN 'semantic sparse atoms evidence retrieval'
-                WHEN 2 THEN 'postgres maintenance worker eventual consistency'
-                WHEN 3 THEN 'bm25 lexical matching exact token ranking'
+                WHEN 2 THEN 'postgres maintenance eventual consistency'
+                WHEN 3 THEN 'bm25 lexical exact token ranking'
                 WHEN 4 THEN 'policy search memory extraction agent rag'
-                ELSE 'scientific article abstract latent concept index'
+                ELSE 'scientific article latent concept index'
             END,
             'topic', i % 997,
             'bucket', i % 127
@@ -144,106 +116,13 @@ def setup_sql(model_path: Path, docs: int) -> str:
     FROM generate_series(1, {docs}) AS i;
 
     CREATE INDEX docs_body_idx
-    ON docs
+    ON medium.docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_model_medium_onnx',
+        sae = true,
         model_path = '{escaped_path}',
-        generation_table = 'medium.generations',
-        generation_id = 'medium_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1',
         consistency = eventual,
-        semantic_overlay_table = 'medium.mutable_overlay',
-        semantic_debt_table = 'medium.semantic_debt',
-        document_identity_table = 'medium.document_identity',
-        document_id_column = 'id',
-        semantic_maintenance_max_rows = 256,
-        auto_rebuild_semantic_pending_docs = 1024
-    );
-
-    SELECT ii42_model_mutable_identity_sync(
-        'docs_body_idx'::regclass,
-        'docs'::regclass,
-        'id'
-    );
-    '''
-
-
-def publish_generation_sql(docs: int) -> str:
-    return f'''
-    CREATE TEMP TABLE query_atoms AS
-    SELECT
-        array_agg(value::int4 ORDER BY ordinality) AS atoms,
-        array_agg(ordinality::int4 ORDER BY ordinality) AS ords
-    FROM jsonb_array_elements_text(
-        ii42_model_encode_text(
-            'docs_body_idx'::regclass,
-            'cuda graph neural network optimization'
-        )->'atoms'
-    ) WITH ORDINALITY AS atom(value, ordinality);
-
-    CREATE TABLE doc_atoms (
-        doc_id text PRIMARY KEY,
-        atom_ids int4[] NOT NULL,
-        atom_impacts real[] NOT NULL
-    );
-
-    WITH candidates AS (
-        SELECT
-            d.id,
-            atom.atom_id,
-            max(atom.impact)::real AS impact,
-            min(atom.ord)::int4 AS ord
-        FROM docs AS d
-        CROSS JOIN query_atoms AS qa
-        CROSS JOIN LATERAL (
-            VALUES
-                (
-                    qa.atoms[1],
-                    CASE
-                        WHEN d.body LIKE '%cuda graph%' THEN 1.0
-                        ELSE 0.25
-                    END::real,
-                    1
-                ),
-                (
-                    qa.atoms[2],
-                    CASE
-                        WHEN d.body LIKE '%optimization%' THEN 0.9
-                        ELSE 0.2
-                    END::real,
-                    2
-                ),
-                ((d.id % 1024)::int4, 0.30::real, 3),
-                (((d.id * 17) % 1024)::int4, 0.25::real, 4),
-                (((d.id * 31) % 1024)::int4, 0.20::real, 5),
-                (((d.id * 43) % 1024)::int4, 0.15::real, 6)
-        ) AS atom(atom_id, impact, ord)
-        WHERE atom.atom_id IS NOT NULL
-        GROUP BY d.id, atom.atom_id
-    )
-    INSERT INTO doc_atoms (doc_id, atom_ids, atom_impacts)
-    SELECT
-        id::text,
-        array_agg(atom_id ORDER BY ord, atom_id),
-        array_agg(impact ORDER BY ord, atom_id)
-    FROM candidates
-    GROUP BY id;
-
-    SELECT ii42_model_generation_upsert_from_table(
-        'docs_body_idx'::regclass,
-        'doc_atoms'::regclass,
-        'doc_id'::name,
-        'atom_ids'::name,
-        'atom_impacts'::name,
-        64,
-        NULL::name,
-        jsonb_build_object(
-            'purpose', 'model-medium-lifecycle',
-            'docs', {docs},
-            'base_doc_ids_authoritative', true
-        )
+        auto_rebuild_threshold = 1
     );
     '''
 
@@ -253,125 +132,88 @@ def query_sql(query: str = 'cuda graph neural network optimization') -> str:
     return f'''
     WITH hits AS MATERIALIZED (
         SELECT *
-        FROM ii42_model_search(
-            'docs_body_idx'::regclass,
+        FROM ii42_search(
+            'medium.docs_body_idx'::regclass,
             '{escaped_query}',
             20
         )
     )
     SELECT jsonb_build_object(
         'count', count(*),
-        'top_rank', min(rank),
-        'max_score', max(score),
-        'candidate_docs', max(candidate_docs),
-        'candidate_postings', max(candidate_postings),
-        'rerank_doc_terms', max(rerank_doc_terms),
-        'memory_bytes', max(memory_bytes)
+        'max_score', max(score)
     )
     FROM hits;
+    '''
+
+
+def query_diagnostics_sql(
+    query: str = 'cuda graph neural network optimization',
+) -> str:
+    escaped_query = query.replace("'", "''")
+    return f'''
+    WITH encoded AS MATERIALIZED (
+        SELECT ii42_encode_text_internal(
+            'medium.docs_body_idx'::regclass,
+            '{escaped_query}'
+        ) AS value
+    ),
+    atoms AS MATERIALIZED (
+        SELECT
+            ARRAY(
+                SELECT atom.value::int4
+                FROM encoded,
+                     jsonb_array_elements_text(encoded.value->'atoms')
+                         AS atom(value)
+            ) AS dims,
+            ARRAY(
+                SELECT weight.value::real
+                FROM encoded,
+                     jsonb_array_elements_text(encoded.value->'weights')
+                         AS weight(value)
+            ) AS weights
+    ),
+    raw AS MATERIALIZED (
+        SELECT candidate.*
+        FROM atoms,
+             ii42_index_semantic_query_internal(
+                 'medium.docs_body_idx'::regclass,
+                 atoms.dims,
+                 atoms.weights,
+                 20
+             ) AS candidate
+    )
+    SELECT jsonb_build_object(
+        'raw_count', (SELECT count(*) FROM raw),
+        'joined_count', (
+            SELECT count(*)
+            FROM raw
+            JOIN medium.docs AS source ON source.ctid = raw.ctid
+        ),
+        'raw_tids', COALESCE(
+            (
+                SELECT jsonb_agg(sample.ctid::text ORDER BY sample.rank)
+                FROM (SELECT rank, ctid FROM raw ORDER BY rank LIMIT 5) AS sample
+            ),
+            '[]'::jsonb
+        ),
+        'status', ii42_index_status('medium.docs_body_idx'::regclass)
+    );
     '''
 
 
 def mutation_sql(docs: int) -> str:
     inserted_id = docs + 1
     return f'''
-    INSERT INTO docs (id, body)
+    INSERT INTO medium.docs (id, body)
     VALUES (
         {inserted_id},
         'new cuda graph optimization semantic atom document'
     );
-
-    UPDATE docs
+    UPDATE medium.docs
     SET body = body || ' updated semantic replacement'
     WHERE id = 1;
-
-    DELETE FROM docs WHERE id = 2;
-
-    SELECT ii42_model_mutable_identity_sync(
-        'docs_body_idx'::regclass,
-        'docs'::regclass,
-        'id'
-    );
-
-    SELECT ii42_model_semantic_debt_record_index_batch(
-        'docs_body_idx'::regclass,
-        ARRAY['{inserted_id}', '1']::text[],
-        'encode',
-        NULL::tid[],
-        ARRAY[
-            'new cuda graph optimization semantic atom document',
-            'document 1 updated semantic replacement'
-        ]::text[],
-        NULL::int4[],
-        '{{"source": "model-medium-lifecycle"}}'::jsonb
-    );
-
-    SELECT ii42_model_semantic_debt_record_index_batch(
-        'docs_body_idx'::regclass,
-        ARRAY['2']::text[],
-        'delete',
-        NULL::tid[],
-        NULL::text[],
-        ARRAY[1]::int4[],
-        '{{"source": "model-medium-lifecycle"}}'::jsonb
-    );
-    '''
-
-
-def assert_no_backend_local_semantic_delta_sql() -> str:
-    return '''
-    DO $$
-    DECLARE
-        status jsonb;
-        hit_count int4;
-    BEGIN
-        PERFORM ii42_model_mutable_delta_upsert(
-            'medium.mutable_overlay'::regclass,
-            'docs_body_idx'::regclass,
-            '6',
-            ARRAY[1, 3, 5]::int4[],
-            ARRAY[1.0, 0.5, 0.25]::real[],
-            NULL::tid,
-            ARRAY[1, 1, 1]::int2[],
-            '{"source": "model-semantic-delta-offload-probe"}'::jsonb
-        );
-
-        SELECT ii42_model_mutable_semantic_delta_status(
-            'docs_body_idx'::regclass
-        )
-        INTO status;
-
-        IF status->>'foreground_semantic_delta_query_source'
-                <> 'base_eventual_worker_wakeup'
-            OR (
-                status
-                ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
-            )::boolean IS DISTINCT FROM true
-            OR status ? 'fallback_local_build_possible'
-            OR status ? 'explicit_debug_local_fallback_available' THEN
-            RAISE EXCEPTION
-                'semantic delta offload policy mismatch: %',
-                status;
-        END IF;
-
-        SELECT count(*)
-        INTO hit_count
-        FROM ii42_model_search(
-            'docs_body_idx'::regclass,
-            'cuda graph neural network optimization',
-            5
-        );
-        IF hit_count <= 0 THEN
-            RAISE EXCEPTION
-                'product query returned no rows during semantic delta probe';
-        END IF;
-
-        DELETE FROM medium.mutable_overlay
-        WHERE index_oid = 'docs_body_idx'::regclass::oid
-          AND generation_id = 'medium_generation'
-          AND doc_key = '6';
-    END;
-    $$;
+    DELETE FROM medium.docs WHERE id = 2;
+    VACUUM medium.docs;
     '''
 
 
@@ -379,65 +221,54 @@ def assert_health_sql(docs: int) -> str:
     return f'''
     DO $$
     DECLARE
-        contract jsonb;
+        options jsonb;
         status jsonb;
-        encoder_status jsonb;
-        debt_status jsonb;
+        generation jsonb;
         cache_state jsonb;
         row_count int8;
+        sidecar_count int8;
     BEGIN
-        SELECT count(*) INTO row_count FROM docs;
+        SELECT count(*) INTO row_count FROM medium.docs;
         IF row_count <> {docs} THEN
-            RAISE EXCEPTION 'unexpected row count after insert/update/delete: %',
-                row_count;
+            RAISE EXCEPTION 'unexpected row count after CRUD: %', row_count;
         END IF;
 
-        SELECT ii42_model_mutable_maintenance_contract() INTO contract;
-        IF (
-            contract#>>'{{lifecycle_model,single_index_maintenance_lifecycle}}'
-        )::boolean IS DISTINCT FROM true
-            OR (
-                contract
-                #>>'{{lifecycle_model,lexical_and_semantic_share_sparse_posting_lifecycle}}'
-            )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'lifecycle contract mismatch: %', contract;
+        options := ii42_index_options('medium.docs_body_idx'::regclass);
+        status := ii42_index_status('medium.docs_body_idx'::regclass);
+        generation := status->'generation';
+        IF options->>'index_type' <> 'bm25s_sae'
+            OR options->>'payload_owner' <> 'index_relation'
+            OR options->>'lifecycle' <> 'postgresql_index'
+            OR (status->>'query_ready')::boolean IS DISTINCT FROM true
+            OR status->>'blocker' <> 'none'
+            OR (generation->>'atomic')::boolean IS DISTINCT FROM true
+            OR (generation->>'valid')::boolean IS DISTINCT FROM true
+            OR (generation#>>'{{lexical,pages}}')::int <= 0
+            OR (generation#>>'{{semantic,active}}')::boolean
+                IS DISTINCT FROM true
+            OR (generation#>>'{{semantic,record_count}}')::int <> {docs}
+            OR (status#>>'{{details,pending_writes}}')::int <> 0
+            OR (status#>>'{{details,pending_deletes}}')::int <> 0 THEN
+            RAISE EXCEPTION 'native lifecycle is not converged: %', status;
         END IF;
 
-        SELECT ii42_model_mutable_maintenance_status(
-            'docs_body_idx'::regclass
-        )
-        INTO status;
-        IF status->>'implementation_stage'
-                <> 'single_sparse_posting_lifecycle'
-            OR status::text LIKE '%native_semantic%' THEN
-            RAISE EXCEPTION 'maintenance status mismatch: %', status;
-        END IF;
-
-        SELECT ii42_model_query_encoder_status('docs_body_idx'::regclass)
-        INTO encoder_status;
-        IF encoder_status->>'product_query_model_session_owner'
-                <> 'shared_runtime_service'
-            OR encoder_status->>'query_time_encoder_integration_path'
-                <> 'sql_and_c_spi_shared_runtime_service'
-            OR encoder_status->>'query_time_encoder_service_policy'
-                <> 'product_query_requires_shared_runtime_service' THEN
-            RAISE EXCEPTION 'encoder holder mismatch: %', encoder_status;
-        END IF;
-
-        SELECT ii42_onnxruntime_cache_state() INTO cache_state;
+        cache_state := ii42_onnxruntime_cache_state();
         IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'direct-debug ONNX cache should be empty: %',
+            RAISE EXCEPTION 'backend-local model cache should be empty: %',
                 cache_state;
         END IF;
 
-        SELECT ii42_model_semantic_debt_status(
-            'medium.semantic_debt'::regclass,
-            'docs_body_idx'::regclass
-        )
-        INTO debt_status;
-        IF (debt_status->>'pending_total_tuples')::int <> 0
-            OR (debt_status->>'failed_tuples')::int <> 0 THEN
-            RAISE EXCEPTION 'semantic debt not healthy: %', debt_status;
+        SELECT count(*)
+        INTO sidecar_count
+        FROM pg_catalog.pg_class AS relation
+        JOIN pg_catalog.pg_namespace AS namespace
+          ON namespace.oid = relation.relnamespace
+        WHERE namespace.nspname = 'medium'
+          AND relation.relkind IN ('r', 'p')
+          AND relation.relname <> 'docs';
+        IF sidecar_count <> 0 THEN
+            RAISE EXCEPTION 'native lifecycle created sidecar tables: %',
+                sidecar_count;
         END IF;
     END;
     $$;
@@ -451,6 +282,20 @@ def scalar_json(output: str) -> dict[str, Any]:
     return json.loads(lines[-1])
 
 
+def require_query_rows(
+    label: str,
+    query_result: dict[str, Any],
+    diagnostics: dict[str, Any],
+    expected: int = 20,
+) -> None:
+    if query_result.get('count') == expected:
+        return
+    raise AssertionError(
+        f'{label} returned {query_result.get("count")} rows; '
+        f'expected {expected}; diagnostics={json.dumps(diagnostics, sort_keys=True)}'
+    )
+
+
 def main() -> None:
     args = parse_args()
     if args.docs < 1_000:
@@ -462,7 +307,7 @@ def main() -> None:
     psql_bin = pg_bin / 'psql'
     metrics: dict[str, Any] = {'docs': args.docs}
 
-    with tempfile.TemporaryDirectory(prefix='ii42_model_medium_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_native_medium_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -476,7 +321,7 @@ def main() -> None:
             f.write("ii42.shared_generation_cache_size = '256MB'\n")
             f.write("listen_addresses = ''\n")
             f.write('max_worker_processes = 16\n')
-            f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
+            f.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
 
         started = False
         try:
@@ -495,19 +340,11 @@ def main() -> None:
 
             timed(
                 metrics,
-                'setup_and_index_build',
+                'setup_and_native_index_build',
                 psql_bin,
                 socket_dir,
                 args.port,
                 setup_sql(model_path, args.docs),
-            )
-            timed(
-                metrics,
-                'generation_publish',
-                psql_bin,
-                socket_dir,
-                args.port,
-                publish_generation_sql(args.docs),
             )
             first_query = timed(
                 metrics,
@@ -525,36 +362,44 @@ def main() -> None:
                 args.port,
                 query_sql(),
             )
-            timed(
+            initial_diagnostics = scalar_json(timed(
                 metrics,
-                'no_backend_local_semantic_delta_assert',
+                'initial_query_diagnostics',
                 psql_bin,
                 socket_dir,
                 args.port,
-                assert_no_backend_local_semantic_delta_sql(),
+                query_diagnostics_sql(),
+            ))
+            first_query_result = scalar_json(first_query)
+            second_query_result = scalar_json(second_query)
+            require_query_rows(
+                'first query',
+                first_query_result,
+                initial_diagnostics,
+            )
+            require_query_rows(
+                'second query',
+                second_query_result,
+                initial_diagnostics,
             )
             timed(
                 metrics,
-                'mutation_record',
+                'batch_crud',
                 psql_bin,
                 socket_dir,
                 args.port,
                 mutation_sql(args.docs),
             )
-            timed(
+            maintain_result = timed(
                 metrics,
-                'semantic_debt_maintain',
+                'unified_maintain',
                 psql_bin,
                 socket_dir,
                 args.port,
-                """
-                SELECT ii42_model_semantic_debt_maintain(
-                    'docs_body_idx'::regclass,
-                    256
-                );
-                """,
+                "SELECT ii42_index_maintain("
+                "'medium.docs_body_idx'::regclass);",
             )
-            timed(
+            post_mutation_query = timed(
                 metrics,
                 'post_mutation_query',
                 psql_bin,
@@ -562,17 +407,39 @@ def main() -> None:
                 args.port,
                 query_sql(),
             )
+            post_mutation_diagnostics = scalar_json(timed(
+                metrics,
+                'post_mutation_query_diagnostics',
+                psql_bin,
+                socket_dir,
+                args.port,
+                query_diagnostics_sql(),
+            ))
+            post_mutation_query_result = scalar_json(post_mutation_query)
+            require_query_rows(
+                'post-mutation query',
+                post_mutation_query_result,
+                post_mutation_diagnostics,
+            )
+            timed(
+                metrics,
+                'health_after_maintain',
+                psql_bin,
+                socket_dir,
+                args.port,
+                assert_health_sql(args.docs),
+            )
             timed(
                 metrics,
                 'reindex',
                 psql_bin,
                 socket_dir,
                 args.port,
-                'REINDEX INDEX docs_body_idx;',
+                'REINDEX INDEX medium.docs_body_idx;',
             )
             timed(
                 metrics,
-                'health_assert',
+                'health_after_reindex',
                 psql_bin,
                 socket_dir,
                 args.port,
@@ -584,45 +451,25 @@ def main() -> None:
                 psql_bin,
                 socket_dir,
                 args.port,
-                '''
-                DO $$
-                DECLARE
-                    old_index_oid oid := 'docs_body_idx'::regclass::oid;
-                    result jsonb;
-                BEGIN
-                    result := ii42_model_drop_index(
-                        'docs_body_idx'::regclass
-                    );
-                    IF COALESCE(
-                        (result->>'index_dropped')::boolean,
-                        false
-                    ) IS NOT TRUE THEN
-                        RAISE EXCEPTION
-                            'model index teardown did not report success: %',
-                            result;
-                    END IF;
-                    IF to_regclass('docs_body_idx') IS NOT NULL
-                        OR EXISTS (
-                            SELECT 1 FROM medium.mutable_overlay
-                            WHERE index_oid = old_index_oid
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM medium.semantic_debt
-                            WHERE index_oid = old_index_oid
-                        )
-                        OR EXISTS (
-                            SELECT 1 FROM medium.document_identity
-                            WHERE index_oid = old_index_oid
-                        ) THEN
-                        RAISE EXCEPTION
-                            'model index teardown left owned lifecycle state';
-                    END IF;
-                END;
-                $$;
-                ''',
+                "SELECT ii42_index_drop("
+                "'medium.docs_body_idx'::regclass);",
             )
-            metrics['first_query'] = scalar_json(first_query)
-            metrics['second_query'] = scalar_json(second_query)
+            if psql(
+                psql_bin,
+                socket_dir,
+                args.port,
+                "SELECT to_regclass('medium.docs_body_idx') IS NULL;",
+            ) != 't':
+                raise AssertionError('ii42_index_drop left the index relation')
+
+            metrics['first_query'] = first_query_result
+            metrics['second_query'] = second_query_result
+            metrics['initial_query_diagnostics'] = initial_diagnostics
+            metrics['post_mutation_query'] = post_mutation_query_result
+            metrics['post_mutation_query_diagnostics'] = (
+                post_mutation_diagnostics
+            )
+            metrics['maintain_result'] = maintain_result
         except Exception:
             if log_path.exists():
                 print(log_path.read_text(encoding='utf-8'), file=sys.stderr)

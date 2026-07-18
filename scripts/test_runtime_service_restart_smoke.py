@@ -56,14 +56,17 @@ def setup_runtime_cluster(
     socket_dir: Path,
     port: int,
     log_path: Path,
+    model_path: Path,
 ) -> None:
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
 
     run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
+    escaped_model_path = str(model_path).replace("'", "''")
     with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
         handle.write("listen_addresses = ''\n")
         handle.write('max_worker_processes = 16\n')
         handle.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -120,13 +123,13 @@ def product_query_rows(
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT doc_ord
-            FROM ii42_model_search(
+            SELECT doc_id
+            FROM ii42_search(
                 'docs_body_idx'::regclass,
                 'semantic sparse atoms',
                 3
-            )
-            ORDER BY rank
+            ) WITH ORDINALITY AS hit(ctid, doc_id, score, ordinality)
+            ORDER BY ordinality
             """,
         )
         rows = cur.fetchall()
@@ -155,6 +158,7 @@ def main() -> None:
                 socket_dir,
                 args.port,
                 log_path,
+                model_path,
             )
             started = True
             dsn = (

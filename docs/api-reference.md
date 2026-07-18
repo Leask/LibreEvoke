@@ -23,7 +23,7 @@ They are also the recommended exact retrieval surface for multicolumn
 fusion indexes. See
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-## Raw Query Retrieval
+## String-First Product Retrieval
 
 Convenience retrieval over text-backed indexes:
 
@@ -32,15 +32,40 @@ Convenience retrieval over text-backed indexes:
 - `text`
 - `varchar`
 
-- `ii42_search(...)`
-- `ii42_query(...)`
+- `ii42_search(...)` is the application API. It dispatches from the index
+  `sae` contract to exact BM25 or semantic-enabled unified-posting search.
+- `ii42_query(...)` is the low-level exact-BM25 engine and diagnostic
+  implementation. It is not an alternate product route; applications do not
+  call it to select an index type.
 
-The optional tail arguments expose explicit query-time normalization:
+The product API matrix is deliberately identical for both index types:
+
+| Operation | API |
+| --- | --- |
+| Create | `CREATE INDEX ... USING ii42 ... WITH (sae = false/true, ...)` |
+| Search | `ii42_search(...)` |
+| Inspect | `ii42_index_options(...)`, `ii42_index_status(...)` |
+| Maintain | `ii42_index_refresh/maintain/try_maintain/maintain_due` |
+| Drop | `ii42_index_drop(...)` |
+
+`sae=false` is the default. `sae=true` uses `ii42.sae_model_path` unless the
+index supplies `model_path`. Model identity, atom space, runtime, and scorer
+defaults are resolved from the checkout manifest. Generation data is
+corpus-specific and remains owned by the index lifecycle. SAE options without
+an explicit `sae=true` are rejected rather than inferred.
+The index build stores its own ordinal-to-TID map, so no external identity
+configuration is required.
+
+For ordinary indexes, the optional tail arguments expose explicit query-time
+normalization:
 
 - `lowercase`
 - `stopwords`
 - `stem_english`
 - `fold_diacritics`
+
+Semantic-enabled indexes reject those BM25-only overrides. Their normalization
+and weighting are fixed by the model manifest and scoring profile.
 
 Prepared/index-bound query values:
 
@@ -299,6 +324,9 @@ Important:
 
 ## Introspection and Maintenance
 
+- `ii42_index_options(regclass)`
+- `ii42_index_status(regclass)`
+- `ii42_index_drop(regclass)`
 - `ii42_index_details(regclass)`
 - `ii42_index_policy_recommend(regclass, profile text)`
 - `ii42_index_refresh(regclass)`
@@ -309,6 +337,14 @@ Important:
 - `ii42_generation_cache_state(regclass)`
 - `ii42_generation_cache_state_json(regclass)`
 - `ii42_generation_cache_preload(regclass)`
+
+`ii42_index_options(...)` returns the effective `index_type`, `sae_enabled`,
+and route source. `ii42_index_status(...)` adds common physical readiness and,
+only when required by the stored contract, model deployment readiness.
+`ii42_index_status(...)` also reports the single atomic generation manifest,
+including its lexical, optional semantic, and mutable delta sections.
+`ii42_index_drop(...)` is the common teardown operation; no sidecar cleanup is
+required for SAE indexes.
 
 `ii42_index_maintain(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.
@@ -322,37 +358,21 @@ changes still return a retryable no-op result.
 
 `ii42_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is suitable
-for pg_cron, systemd timers, or application schedulers. Its priority surface is
-shared-holder aware: semantic shared-resident repair, hot shared-preload debt,
-stale/full-fold pressure, lexical publish/delete pressure, record/byte debt,
-preload priority, relation size, and OID all feed the ordering.
-The same hot-debt rule is used by the built-in C maintenance worker: once a
-base generation is already shared-resident, uncovered lexical or tombstone debt
-is due even when `auto_preload = 0`. `auto_preload` controls proactive warmup;
-it does not suppress convergence for a manually warmed or query-warmed hot
-holder entry. The C worker and SQL helper both treat `auto_preload > 0` as an
-ordering hint after hot shared-holder repair/publish/fold pressure, not as a
-condition for whether hot debt is eligible.
+for pg_cron, systemd timers, or application schedulers. Stale/full-fold
+pressure, pending record/byte debt, preload priority, relation size, and OID
+feed its ordering. The built-in C worker uses the same decision surface.
+`auto_preload` controls proactive warmup; it does not suppress convergence for
+a manually warmed or query-warmed index.
 On a standby or during crash recovery, maintenance helpers are explicit no-ops:
 shared preload can warm replicated generations, but refresh/maintain/try-maintain
 and maintain-due do not rebuild or publish maintenance state while PostgreSQL is
 in recovery.
-For shared-holder indexes, maintain-due uses the structured covered/publish-due
-state below: pending lexical counters that are already served by a current
-shared text-delta or tombstone generation do not by themselves make the index
-maintain-due. If those covered deltas cross the fold threshold, however,
-`covered_delta_fold_due` makes the index eligible for background convergence
-without changing foreground query behavior.
-Publish-due is intentionally a hot-index signal: the base generation must
-already be shared-holder resident before lexical or tombstone debt is promoted
-to shared-holder publish work. Cold eventual indexes with small pending debt
-remain eligible through stale/full rebuild thresholds, but they are not selected
-merely because no shared holder has been loaded yet.
-The same rule applies to model-backed semantic delta repair: a durable current
-semantic delta is only treated as shared-resident publish-due when the
-corresponding ii42 base index is already shared-holder resident. This keeps cold
-model-backed indexes from occupying shared arena capacity or worker priority
-until they actually become hot.
+For BM25-only indexes, a shared holder may serve lexical and tombstone delta
+sections before a later fold. For `sae=true`, there is no independently
+published semantic delta or repair generation: maintenance rebuilds and
+publishes the complete lexical, semantic, TID-map, and mutable-state manifest
+as one replacement generation. A failure before the metapage switch leaves the
+entire previous generation visible.
 
 `ii42_generation_cache_state_json(...)` is the scheduler-safe form of the
 generation-cache diagnostics. Its `shared_holder_effective` object separates
@@ -366,19 +386,11 @@ has crossed a fold/rebuild threshold and should be converged by background
 maintenance. Use these fields instead of inferring work from raw pending
 counters: a hot shared holder can have pending tuples that are already covered
 by a current shared delta/tombstone generation.
-The `shared_preload.generic_blob_*` fields report model/evidence generation
-bytes that live in the shared arena but are not relation-backed BM25 base,
-text-delta, or tombstone entries. These counters are the pressure diagnostics
-for shared-resident model blobs: unreferenced generic blobs can be evicted when a
-hot relation-backed generation needs the arena.
 The `maintenance.foreground_delta_offload_wakeups` and
-`maintenance.foreground_delta_local_builds` counters distinguish two very
-different lexical foreground outcomes: shared-holder resident queries that
-defer text/id delta work to maintenance, and bounded backend-local lexical
-delta overlay builds used only outside the hot shared-holder path. Model-backed
-SAE semantic deltas do not use a caller-backend generation route. Hot
-shared-holder deployments should see offload wakeups for uncovered debt but
-should not see local-build growth on the same path.
+`maintenance.foreground_delta_local_builds` counters distinguish shared-holder
+queries that defer BM25-only delta work from bounded backend-local lexical
+overlays. Semantic-enabled indexes never build or publish a caller-backend
+semantic generation.
 The same contract applies to field-aware multicolumn text indexes: weighted
 field-aware queries attach current shared text-delta and tombstone layers, and
 only wake maintenance when the debt is not yet published into the shared holder.
@@ -392,23 +404,6 @@ maintenance instead of constructing a private backend-local overlay.
 Masked token, field-aware, and raw helpers keep the same tombstone and wakeup
 contract, but they do not invent weights for fresh delta doc ids outside the
 base-sized mask.
-`ii42_model_mutable_maintenance_status(...)` mirrors the same lexical/tombstone
-readiness under `shared_holder_readiness` for model-backed operational checks.
-`ii42_unified_payload_query_by_id(...)` and
-`ii42_sae_block_max_query_generation_by_id(...)` also participate in the
-generation-table holder contract for research UBMX `block_max` payloads:
-they first try to attach resident bytes, then fall back to the durable
-generation table row when shared memory is unavailable or not yet populated.
-When a holder is available, durable fallback loads publish compact
-`evidence_atom`, standalone `block_max`, and UBMX unified generation bytes back
-into the shared arena so later pooled backends can attach the serialized
-generation instead of reading and parsing the table row independently. Explicit
-`ii42_sae_generation_publish_shared(...)` calls validate the payload kind before
-publishing: compact evidence generations must use the `EATMH002` magic, and
-`block_max` rows must use the standalone compact generation or UBMX unified
-payload magic. Invalid rows are left in durable storage but are not admitted to
-the shared holder.
-
 `ii42_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.
 
@@ -433,44 +428,40 @@ interrupted temp descriptors, old lock files, and shared-preload registry
 entries. It does not modify durable index contents; later readers can rebuild
 from the index relation.
 
-## Model-Backed Unified Posting Product
+## Semantic-Enabled Unified Posting Index
 
-`ii42_model_search(index_name, query_text, k, doc_tids)` is the only public
-model-backed query entrypoint. It encodes the query through the shared runtime
-service and scores semantic and lexical atoms through one unified posting
-index. It does not invoke a separate dense ANN index or the generic
-BM25/vector fusion API.
+`ii42_search(index_name, query_text, k)` is the only product
+entrypoint. It encodes the query through the shared runtime and scores the
+semantic payload stored in the named index relation. It never invokes a dense
+ANN index or an external corpus generation.
 
-Before routing traffic, inspect:
-
-```sql
-SELECT ii42_model_mutable_contract_status('docs_body_ii42_idx'::regclass);
-SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
-```
-
-An index with no mutable-only reloptions uses the immutable generation route.
-Setting any mutable-only reloption requests the complete mutable lifecycle:
-overlay, debt, and identity sidecars; a stable source document-ID column; and
-the semantic-maintenance settings. Partial or malformed configuration fails
-closed and never silently falls back to immutable search. The stable document
-ID must be `NOT NULL`, covered by an immediate one-column unique index, and
-must not be changed in place; represent an ID change as delete plus insert.
-
-Use the lifecycle owner for teardown:
+The complete deployment sequence is:
 
 ```sql
-SELECT ii42_model_drop_index('docs_body_ii42_idx'::regclass);
+CREATE INDEX docs_body_ii42_idx
+ON docs
+USING ii42 (body)
+WITH (sae = true);
+
+SELECT ii42_index_status('docs_body_ii42_idx'::regclass);
+
+SELECT *
+FROM ii42_search(
+    'docs_body_ii42_idx'::regclass,
+    'semantic retrieval',
+    20
+);
+
+SELECT ii42_index_drop('docs_body_ii42_idx'::regclass);
 ```
 
-This blocking operation drops the relation and atomically cleans sidecar rows
-owned by the old index OID and its derived semantic-delta generation. It keeps
-the immutable base generation because it may be shared or needed for rollback.
-Serialize this operation with other schema DDL on the same index. Plain
-`DROP INDEX` is not a complete model lifecycle operation.
+Corpus encoding happens inside `CREATE INDEX`, maintenance, and `REINDEX`.
+All encoded payloads and the TID map are owned by the index relation. The
+retired model-, SAE-, and corpus-generation API families are not installed on
+fresh databases.
 
-See [Model-Backed Query API](examples/model-backed-query-api-reference.md) and
-[Model-Backed Operations](examples/model-backed-operations-guide.md) for the
-complete contract and deployment sequence.
+See [Unified Query API](examples/model-backed-query-api-reference.md) and
+[Unified Index Operations](examples/model-backed-operations-guide.md).
 
 ## Advanced Diagnostics
 
@@ -504,15 +495,9 @@ available generation-cache tier for the current deployment. In a configured
 shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches an index; otherwise it warms the DSM tier for
 share-eligible generations or the selected backend-local path for small indexes.
-For model-backed mutable indexes, semantic freshness is tracked by the SQL debt
-ledger and converged by the same shared sparse-posting generation path as the
-lexical delta/tombstone layers.
-
-`ii42_sae_generation_shared_resident(generation_table, generation_id,
-payload_kind)` is a generation-specific residency probe. It returns `false`
-when the shared holder is unavailable, the generation is not resident, or the
-durable generation row has already been deleted; callers should not treat a
-post-cleanup missing row as an error.
+For semantic-enabled indexes, semantic freshness uses the same pending counters
+and complete generation rebuild as the lexical payload. The cache never exposes
+lexical and semantic sections from different publication ids.
 
 Indexes can also set `auto_preload = <priority>` as a reloption. The default
 priority is `0`, which disables automatic preload. Positive priorities are

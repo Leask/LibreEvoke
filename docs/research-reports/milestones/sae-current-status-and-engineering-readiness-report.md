@@ -19,7 +19,8 @@ string query -> shared text-to-atoms runtime -> unified BM25+SAE sparse index
 
 Current engineering status:
 
-- `ii42_model_search(...)` is the product-facing string query entrypoint.
+- `ii42_search(...)` is the product-facing string query entrypoint for both
+  ordinary and model-backed indexes.
 - Model sessions belong to the shared runtime holder, not caller backends.
 - Runtime encode requests use a bounded FIFO queue with cancellation,
   orphan-response, and worker-restart recovery counters.

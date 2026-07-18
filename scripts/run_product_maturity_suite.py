@@ -18,18 +18,19 @@ DEFAULT_OUTPUT = Path('/Volumes/Betty/Tmp/ii42_product_maturity_suite.json')
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the II-42 model-backed product maturity suite.',
+        description='Run the II-42 unified-index product maturity suite.',
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--lifecycle-docs', type=int, default=50_000)
-    parser.add_argument('--build-job-docs', type=int, default=1_024)
-    parser.add_argument('--build-restart-docs', type=int, default=2_048)
-    parser.add_argument('--build-job-chunk-rows', type=int, default=257)
-    parser.add_argument('--benchmark-bm25-docs', type=int, default=75_000)
-    parser.add_argument('--benchmark-sae-docs', type=int, default=12_000)
+    parser.add_argument('--benchmark-docs', type=int, default=75_000)
     parser.add_argument('--benchmark-repeats', type=int, default=4)
     parser.add_argument('--benchmark-concurrency', type=int, default=96)
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        help='Optional production model checkout for the benchmark.',
+    )
     parser.add_argument(
         '--skip-benchmark',
         action='store_true',
@@ -97,15 +98,12 @@ def main() -> int:
                 sys.executable,
                 '-m',
                 'py_compile',
-                'scripts/test_model_registry_smoke.py',
-                'scripts/test_model_parity_suite.py',
                 'scripts/test_onnxruntime_smoke.py',
+                'scripts/test_p2_mutable_lifecycle_smoke.py',
                 'scripts/test_runtime_service_required_smoke.py',
                 'scripts/test_runtime_service_temp_pg.py',
                 'scripts/test_runtime_service_privilege_smoke.py',
                 'scripts/test_runtime_service_restart_smoke.py',
-                'scripts/test_model_generation_build_job_smoke.py',
-                'scripts/test_model_generation_build_job_restart_smoke.py',
                 'scripts/test_model_lifecycle_medium_perf.py',
                 'scripts/benchmark_ii42_product_path.py',
                 'scripts/run_product_maturity_suite.py',
@@ -155,32 +153,6 @@ def main() -> int:
         )
     steps.extend([
         (
-            'generation build job smoke',
-            [
-                sys.executable,
-                'scripts/test_model_generation_build_job_smoke.py',
-                '--pg-bin',
-                args.pg_bin,
-                '--docs',
-                str(args.build_job_docs),
-                '--chunk-rows',
-                str(args.build_job_chunk_rows),
-            ],
-        ),
-        (
-            'generation build restart smoke',
-            [
-                sys.executable,
-                'scripts/test_model_generation_build_job_restart_smoke.py',
-                '--pg-bin',
-                args.pg_bin,
-                '--docs',
-                str(args.build_restart_docs),
-                '--chunk-rows',
-                str(args.build_job_chunk_rows),
-            ],
-        ),
-        (
             'mutable lifecycle medium smoke',
             [
                 sys.executable,
@@ -193,27 +165,23 @@ def main() -> int:
         ),
     ])
     if not args.skip_benchmark:
-        steps.append(
-            (
-                'product path benchmark',
-                [
-                    sys.executable,
-                    'scripts/benchmark_ii42_product_path.py',
-                    '--pg-bin',
-                    args.pg_bin,
-                    '--bm25-docs',
-                    str(args.benchmark_bm25_docs),
-                    '--sae-docs',
-                    str(args.benchmark_sae_docs),
-                    '--repeats',
-                    str(args.benchmark_repeats),
-                    '--concurrency',
-                    str(args.benchmark_concurrency),
-                    '--output',
-                    benchmark_output,
-                ],
-            )
-        )
+        benchmark_cmd: list[str | Path] = [
+            sys.executable,
+            'scripts/benchmark_ii42_product_path.py',
+            '--pg-bin',
+            args.pg_bin,
+            '--docs',
+            str(args.benchmark_docs),
+            '--repeats',
+            str(args.benchmark_repeats),
+            '--concurrency',
+            str(args.benchmark_concurrency),
+            '--output',
+            benchmark_output,
+        ]
+        if args.model_path is not None:
+            benchmark_cmd.extend(['--model-path', args.model_path])
+        steps.append(('product path benchmark', benchmark_cmd))
 
     results: list[dict[str, Any]] = []
     started = time.perf_counter()
@@ -223,7 +191,7 @@ def main() -> int:
             results.append(run_step(name, cmd))
     finally:
         suite = {
-            'api_version': 'ii42_model_v1',
+            'api_version': 'ii42_index_v1',
             'suite': 'ii42_product_maturity',
             'elapsed_ms': round((time.perf_counter() - started) * 1000.0, 3),
             'pg_bin': str(args.pg_bin),

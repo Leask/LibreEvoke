@@ -1,9 +1,32 @@
 # Query Semantics
 
-This page explains which surface defines the real BM25 contract and
-which surfaces are convenience or planner integration layers.
+This page separates the one product query from exact-BM25 support and planner
+integration layers.
 
 For a complete SQL function inventory, see [Functions](functions.md).
+
+## Product Query
+
+`ii42_search(index_name, query_text, k, ...)` is the only application route
+selector. It reads the index contract written by `CREATE INDEX`:
+
+- `sae=false` or omitted: exact BM25;
+- `sae=true`: semantic-enabled unified postings;
+
+SAE-only options without explicit `sae=true` are rejected. Applications do
+not select a model or BM25 implementation function; `ii42_query(...)` remains
+only as an exact-BM25 support and diagnostic surface.
+
+The same index also owns readiness, maintenance, and teardown:
+
+```sql
+SELECT ii42_index_status('docs_idx'::regclass);
+SELECT ii42_index_maintain('docs_idx'::regclass);
+SELECT ii42_index_drop('docs_idx'::regclass);
+```
+
+For `sae=true`, corpus encoding occurs during `CREATE INDEX` and rebuild. It is
+not a query-time source and has no separately published generation.
 
 ## Canonical BM25 Surface
 
@@ -23,8 +46,8 @@ For supported source-column types and their trade-offs, see
 
 ## Raw Query Retrieval
 
-`ii42_query(...)` is the SQL convenience surface for
-text-backed indexes:
+`ii42_query(...)` is the exact-BM25 SQL support surface for text-backed
+indexes:
 
 - `text[]`
 - `varchar[]`
@@ -68,9 +91,9 @@ The local match and score helpers are document-local helpers. They are
 useful for SQL composition and diagnostics, but they are not a
 replacement for the canonical top-k retrieval path.
 
-Use `ii42_query(...)` for direct raw-text retrieval, or
-`ii42_query_prepared(...)` when a prepared query value is
-already available.
+Use `ii42_search(...)` for application retrieval. Use `ii42_query(...)` only
+when explicitly testing exact BM25, or `ii42_query_prepared(...)` when SQL
+composition already owns an exact-BM25 prepared query value.
 
 For scalar `text` and `varchar`, these helper overloads are also the
 clearest non-index-scan way to apply explicit query normalization
@@ -271,8 +294,10 @@ the extension's intended behavior.
 When a caller needs "the rows for this query" and "the score for each
 row" together, the preferred SQL surface is:
 
-- `ii42_query(index_name, query_text, ...)`
-- `ii42_query_prepared(prepared_query, ...)`
+- `ii42_search(index_name, query_text, ...)`
+
+Exact-BM25 composition and diagnostics may instead use
+`ii42_query(...)` or `ii42_query_prepared(...)`.
 
 These return `ii42_result_hit` rows with:
 
