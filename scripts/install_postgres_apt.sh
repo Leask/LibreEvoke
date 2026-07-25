@@ -31,7 +31,8 @@ ${sudo_cmd} apt-get install -y \
     lsb-release \
     zip \
     build-essential \
-    cmake
+    cmake \
+    python3-psycopg
 
 ${sudo_cmd} install -d -m 0755 /etc/apt/keyrings
 

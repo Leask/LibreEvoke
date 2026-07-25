@@ -25,21 +25,26 @@ SELECT ii42_index_maintain('docs_idx'::regclass);
 SELECT ii42_index_drop('docs_idx'::regclass);
 ```
 
-For `sae=true`, corpus encoding occurs during `CREATE INDEX` and rebuild. It is
-not a query-time source and has no separately published generation.
+For `sae=true`, base corpus encoding occurs during `CREATE INDEX` and rebuild.
+Automatic-policy mutations compile complete unified rows into the same
+relation-owned delta. Query encoding remains immediate and there is no
+separately published semantic generation.
 
-## Canonical BM25 Surface
+## Exact BM25 Ground-Truth Surface
 
-The canonical exact BM25 contract is defined by:
+The exact BM25 diagnostic and benchmark contract is defined by:
 
 - `ii42_query_ids(...)`
 - `ii42_query_tokens(...)`
 
-These should be treated as the ground truth for:
+These should be treated as the BM25 ground truth for:
 
 - ranking semantics
 - benchmark comparisons
 - precise behavioral expectations
+
+They are not a second application route. `ii42_search(...)` remains the
+product API, and these helpers reject `sae=true` indexes.
 
 For supported source-column types and their trade-offs, see
 [Supported Input Types](input-types.md).

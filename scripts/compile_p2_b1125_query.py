@@ -85,8 +85,10 @@ def load_contract(checkout: Path) -> dict[str, Any]:
         manifest.get('model_format') == 'offline_p2_m1934_compiler'
         or (
             manifest.get('model_format') == 'onnx'
-            and manifest.get('runtime_abi')
-            == 'ii42_p2_unified_text_atoms_v1'
+            and manifest.get('runtime_abi') in {
+                'ii42_p2_unified_text_atoms_v1',
+                'ii42_p2_unified_text_atoms_v2',
+            }
         )
     )
     if not supported_checkout:

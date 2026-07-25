@@ -36,6 +36,17 @@ jobs:
             - name: Install PostgreSQL toolchain
               run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
 
+            - name: Install ONNX Runtime C SDK
+              run: |
+                  prefix="${RUNNER_TEMP}/onnxruntime"
+                  ./scripts/install_onnxruntime_c.sh \
+                    --version "$(cat packaging/onnxruntime.version)" \
+                    --prefix "${prefix}"
+                  echo "PKG_CONFIG_PATH=${prefix}/lib/pkgconfig" \
+                    >> "${GITHUB_ENV}"
+                  echo "LD_LIBRARY_PATH=${prefix}/lib" \
+                    >> "${GITHUB_ENV}"
+
             - name: Build release zip dry run
               run: |
                   ./scripts/build_release_zip.sh \
@@ -55,6 +66,10 @@ jobs:
                   checksum="${files[0]}.sha256"
                   test -s "${files[0]}"
                   test -s "${checksum}"
+                  unzip -l "${files[0]}" \
+                    | grep -q 'libonnxruntime\.so'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
                   sha256sum -c "${checksum}"
 
     docker-dry-run:
@@ -100,3 +115,15 @@ jobs:
                     psql -U postgres -d postgres -Atqc \
                     "SELECT extname FROM pg_extension WHERE extname = 'ii42';" \
                     | grep -x 'ii42'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_onnxruntime_build_info();" \
+                    | grep -q '^enabled:'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_onnxruntime_probe();" \
+                    | grep -q '^available:'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_runtime_service_status()->>'shared_memory_available';" \
+                    | grep -x 'true'

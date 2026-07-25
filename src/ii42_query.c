@@ -796,6 +796,13 @@ ii42_query_build_legacy_root(const ii42_query *query)
         return negative_root;
     }
 
+    /*
+     * Legacy SHOULD terms contribute scores but do not constrain a query that
+     * already has MUST terms. Their temporary AST is therefore not attached
+     * to the match predicate and must be released here.
+     */
+    ii42_query_node_free(should_root);
+
     return ii42_query_node_binary(
         II42_QUERY_NODE_AND,
         must_root,

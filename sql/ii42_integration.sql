@@ -3228,6 +3228,218 @@ COPY (
     )
 ) TO STDOUT;
 
+\set ECHO none
+
+CREATE TABLE evidence_heap_generations (
+    generation_id text PRIMARY KEY,
+    generation bytea NOT NULL
+);
+
+INSERT INTO evidence_heap_generations VALUES (
+    'synthetic-v1',
+    public.ii42_evidence_atom_build_compact_generation(
+        4,
+        6,
+        3,
+        ARRAY[0,2,3,4,6,7,9]::int4[],
+        ARRAY[0,1,0,1,0,1,2,0,1]::int4[],
+        ARRAY[1.0,0.5,0.8,2.0,1.0,1.0,3.0,0.2,0.3]::real[],
+        ARRAY[0,4,8,9]::int4[],
+        ARRAY[0,3,1,5,2,3,0,5,4]::int4[],
+        ARRAY[1.0,1.0,0.8,0.2,2.0,1.0,0.5,0.3,3.0]::real[]
+    )
+);
+
+CREATE TEMP TABLE evidence_heap_reference AS
+SELECT rank, doc_ord, score
+FROM public.ii42_evidence_atom_query(
+    (
+        SELECT generation
+        FROM evidence_heap_generations
+        WHERE generation_id = 'synthetic-v1'
+    ),
+    ARRAY[0,1]::int4[],
+    ARRAY[1.0,1.0]::real[],
+    3,
+    ARRAY[
+        '(0,1)'::tid,
+        '(0,2)'::tid,
+        '(0,3)'::tid,
+        '(0,4)'::tid,
+        '(0,5)'::tid,
+        '(0,6)'::tid
+    ]
+);
+
+CREATE TEMP TABLE evidence_heap_warm AS
+SELECT rank, doc_ord, score
+FROM public.ii42_evidence_atom_query_by_id(
+    'bm25_it.evidence_heap_generations'::regclass,
+    'synthetic-v1',
+    ARRAY[0,1]::int4[],
+    ARRAY[1.0,1.0]::real[],
+    3,
+    ARRAY[
+        '(0,1)'::tid,
+        '(0,2)'::tid,
+        '(0,3)'::tid,
+        '(0,4)'::tid,
+        '(0,5)'::tid,
+        '(0,6)'::tid
+    ]
+);
+
+CREATE TEMP TABLE evidence_heap_resident AS
+SELECT rank, doc_ord, score
+FROM public.ii42_evidence_atom_query_by_id(
+    'bm25_it.evidence_heap_generations'::regclass,
+    'synthetic-v1',
+    ARRAY[0,1]::int4[],
+    ARRAY[1.0,1.0]::real[],
+    3,
+    ARRAY[
+        '(0,1)'::tid,
+        '(0,2)'::tid,
+        '(0,3)'::tid,
+        '(0,4)'::tid,
+        '(0,5)'::tid,
+        '(0,6)'::tid
+    ]
+);
+
+COPY (
+    SELECT
+        (
+            SELECT array_agg(doc_ord ORDER BY rank)
+            FROM evidence_heap_resident
+        ) = ARRAY[2,3,0] AND
+        NOT EXISTS (
+            (SELECT * FROM evidence_heap_reference
+             EXCEPT ALL
+             SELECT * FROM evidence_heap_resident)
+            UNION ALL
+            (SELECT * FROM evidence_heap_resident
+             EXCEPT ALL
+             SELECT * FROM evidence_heap_reference)
+        ) AS resident_heap_matches_reference
+) TO STDOUT;
+
+CREATE TEMP TABLE evidence_heap_hidden_reference AS
+SELECT rank, doc_ord, score
+FROM public.ii42_evidence_atom_query(
+    (
+        SELECT generation
+        FROM evidence_heap_generations
+        WHERE generation_id = 'synthetic-v1'
+    ),
+    ARRAY[0,1]::int4[],
+    ARRAY[1.0,1.0]::real[],
+    3,
+    ARRAY[
+        '(0,1)'::tid,
+        '(0,2)'::tid,
+        NULL::tid,
+        '(0,4)'::tid,
+        '(0,5)'::tid,
+        '(0,6)'::tid
+    ]
+);
+
+CREATE TEMP TABLE evidence_heap_hidden_resident AS
+SELECT rank, doc_ord, score
+FROM public.ii42_evidence_atom_query_by_id(
+    'bm25_it.evidence_heap_generations'::regclass,
+    'synthetic-v1',
+    ARRAY[0,1]::int4[],
+    ARRAY[1.0,1.0]::real[],
+    3,
+    ARRAY[
+        '(0,1)'::tid,
+        '(0,2)'::tid,
+        NULL::tid,
+        '(0,4)'::tid,
+        '(0,5)'::tid,
+        '(0,6)'::tid
+    ]
+);
+
+COPY (
+    SELECT
+        (
+            SELECT array_agg(doc_ord ORDER BY rank)
+            FROM evidence_heap_hidden_resident
+        ) = ARRAY[3,0,1] AND
+        NOT EXISTS (
+            (SELECT * FROM evidence_heap_hidden_reference
+             EXCEPT ALL
+             SELECT * FROM evidence_heap_hidden_resident)
+            UNION ALL
+            (SELECT * FROM evidence_heap_hidden_resident
+             EXCEPT ALL
+             SELECT * FROM evidence_heap_hidden_reference)
+        ) AS resident_heap_skips_hidden_reference
+) TO STDOUT;
+
+\set ECHO all
+
+CREATE TABLE docs_partitioned (
+    id int primary key,
+    body text not null
+) PARTITION BY RANGE (id);
+
+CREATE TABLE docs_partitioned_p0 PARTITION OF docs_partitioned
+    FOR VALUES FROM (0) TO (10);
+CREATE TABLE docs_partitioned_p1 PARTITION OF docs_partitioned
+    FOR VALUES FROM (10) TO (20);
+
+INSERT INTO docs_partitioned VALUES
+    (1, 'partition alpha'),
+    (11, 'partition beta');
+
+CREATE INDEX docs_partitioned_bm25_idx
+    ON docs_partitioned USING ii42 (body);
+
+COPY (
+    SELECT
+        status->>'blocker',
+        status->>'query_ready',
+        jsonb_array_length(status#>'{details,child_indexes}')
+    FROM (
+        SELECT public.ii42_index_status(
+            'bm25_it.docs_partitioned_bm25_idx'::regclass
+        ) AS status
+    ) AS inspected
+) TO STDOUT;
+
+SELECT count(*)
+FROM public.ii42_search(
+    'bm25_it.docs_partitioned_bm25_idx'::regclass,
+    'partition',
+    10
+);
+
+COPY (
+    SELECT count(*)
+    FROM public.ii42_search(
+        'bm25_it.docs_partitioned_p0_body_idx'::regclass,
+        'partition',
+        10
+    )
+) TO STDOUT;
+
+COPY (
+    SELECT public.ii42_index_drop(
+        'bm25_it.docs_partitioned_bm25_idx'::regclass
+    )->>'index_dropped'
+) TO STDOUT;
+
+COPY (
+    SELECT
+        to_regclass('bm25_it.docs_partitioned_bm25_idx') IS NULL,
+        to_regclass('bm25_it.docs_partitioned_p0_body_idx') IS NULL,
+        to_regclass('bm25_it.docs_partitioned_p1_body_idx') IS NULL
+) TO STDOUT;
+
 COPY (
     SELECT current_setting('ii42.workspace_cache_bytes') IS NOT NULL
 ) TO STDOUT;
@@ -4479,9 +4691,12 @@ COPY (
         SELECT 1
         FROM pg_locks
         WHERE pid = pg_backend_pid()
-            AND relation =
-                'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass
-            AND mode = 'RowExclusiveLock'
+            AND locktype = 'advisory'
+            AND classid = 844317269::oid
+            AND objid =
+                'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass::oid
+            AND objsubid = 0
+            AND mode = 'ExclusiveLock'
             AND granted
     ) AS eventual_writer_marks_uncommitted_delta
 ) TO STDOUT;
@@ -4670,6 +4885,17 @@ FROM generate_series(1, 100) gs;
 CREATE INDEX docs_due_priority_small_bm25_idx
     ON docs_due_priority_small USING ii42 (tokens)
     WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+
+DO $$
+BEGIN
+    IF NOT public.ii42_index_try_maintenance_lock(
+        'bm25_it.docs_due_priority_small_bm25_idx'::regclass
+    ) THEN
+        RAISE EXCEPTION 'could not lock small priority index';
+    END IF;
+END;
+$$;
+
 INSERT INTO docs_due_priority_small VALUES
     (1001, ARRAY['small', 'tail']);
 
@@ -4682,6 +4908,17 @@ INSERT INTO docs_due_priority_big VALUES
 CREATE INDEX docs_due_priority_big_bm25_idx
     ON docs_due_priority_big USING ii42 (tokens)
     WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+
+DO $$
+BEGIN
+    IF NOT public.ii42_index_try_maintenance_lock(
+        'bm25_it.docs_due_priority_big_bm25_idx'::regclass
+    ) THEN
+        RAISE EXCEPTION 'could not lock big priority index';
+    END IF;
+END;
+$$;
+
 INSERT INTO docs_due_priority_big VALUES
     (2, ARRAY['big', 'tail']),
     (3, ARRAY['big', 'tail2']);
@@ -4699,6 +4936,17 @@ COPY (
     )
     ORDER BY ordinality
 ) TO STDOUT;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintenance_unlock(
+        'bm25_it.docs_due_priority_small_bm25_idx'::regclass
+    );
+    PERFORM public.ii42_index_maintenance_unlock(
+        'bm25_it.docs_due_priority_big_bm25_idx'::regclass
+    );
+END;
+$$;
 
 CREATE TABLE docs_text_segment_reuse (
     id int primary key,

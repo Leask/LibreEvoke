@@ -89,7 +89,11 @@ src/ii42_am.o src/ii42_sae_blockmax.o: \
     src/ii42_semantic.h \
     src/ii42_runtime_service.h
 
-DATA = $(wildcard sql/ii42--*.sql)
+II42_EXTENSION_VERSION := $(shell sed -n \
+    "s/^default_version = '\(.*\)'$$/\1/p" ii42.control)
+DATA = \
+    sql/ii42--$(II42_EXTENSION_VERSION).sql \
+    $(wildcard sql/ii42--*--*.sql)
 REGRESS = ii42_integration
 
 PG_CPPFLAGS += -I$(CURDIR)/src $(ICU_CPPFLAGS)
@@ -113,6 +117,7 @@ ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIB_DIRS := $(filter -L%,$(ONNXRUNTIME_LIBS))
 ONNXRUNTIME_LINK_LIBS := $(filter-out -L%,$(ONNXRUNTIME_LIBS))
+HOST_OS := $(shell uname -s)
 ifeq ($(strip $(ONNXRUNTIME_CPPFLAGS)),)
 $(error II42_ENABLE_ONNXRUNTIME=1 requires pkg-config libonnxruntime)
 endif
@@ -122,6 +127,12 @@ PG_CPPFLAGS += -DII42_ENABLE_ONNXRUNTIME=1 $(ONNXRUNTIME_CPPFLAGS)
 # /usr/lib; accelerator builds must not accidentally bind that library when a
 # CUDA/CoreML package is supplied through pkg-config.
 PG_LDFLAGS += $(ONNXRUNTIME_LIB_DIRS)
+ifeq ($(HOST_OS),Darwin)
+PG_LDFLAGS += -Wl,-rpath,@loader_path
+else
+# Release packages place libonnxruntime beside the extension in pkglibdir.
+PG_LDFLAGS += -Wl,-rpath,\$$ORIGIN
+endif
 SHLIB_LINK += $(ONNXRUNTIME_LINK_LIBS)
 endif
 

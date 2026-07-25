@@ -1,14 +1,15 @@
 # Connection Memory and Index Prewarming
 
 This page describes how `ii42` manages memory across PostgreSQL
-backends, how to size connection pools, and how to actively prewarm large BM25
-indexes.
+backends, how to size connection pools, and how to actively prewarm large
+BM25-only and model-backed indexes.
 
 The important split is:
 
-- Immutable generation payloads are the decoded BM25 index contents. Large
-  payloads are shared through DSM by default and can use an optional
-  `shared_preload_libraries` arena for the lowest fresh-backend cost.
+- Immutable generation payloads are either decoded BM25 contents or
+  relation-owned unified posting pages. Large BM25 payloads are shared through
+  DSM by default; unified posting pages use PostgreSQL's shared buffer cache.
+  Both modes can use optional shared-preload state for predictable warmup.
 - Mutable query workspace is backend-local scratch memory used while scoring
   and ranking. It is not shared, because it is tied to one query execution and
   one backend snapshot.
@@ -32,6 +33,37 @@ Resident memory tools can be misleading:
 - Private dirty/anonymous memory is the best signal for backend-local
   workspace growth.
 
+## Build And Rebuild Memory
+
+Build throughput and query latency use different runtime shapes. A model-backed
+`CREATE INDEX`, `REINDEX`, or full lifecycle rebuild sends checkout-bounded
+batches to the shared encoder. An application `ii42_search(...)` request sends
+one text immediately and never waits for a batch.
+
+The model-backed builder does not materialize the complete unified posting
+payload in backend memory:
+
+- the physical TID map and per-document posting starts remain O(documents);
+- document posting pairs, impact-head starts, impact-head pairs, and the final
+  compact payload use PostgreSQL temporary files;
+- impact-head ordering uses PostgreSQL `tuplesort`, so `work_mem` bounds its
+  in-memory portion and larger sorts spill automatically;
+- generation publication copies the final temporary payload page by page into
+  the same atomic relation-owned manifest.
+
+`ii42_generation_cache_state(...)` reports `rebuild_builder=semantic_stream`
+for this path. Its admission estimate includes retained document maps,
+`work_mem`, and a fixed allowance for bounded encoder/SPI state. It does not
+multiply the complete semantic payload size as though that payload were a
+backend allocation.
+
+This trades RAM for temporary I/O. Capacity planning must leave room in
+`temp_tablespaces` (or the PostgreSQL data volume when no temp tablespace is
+configured) for posting-pair streams, external-sort runs, and one compact
+payload. Explicit builds continue with the bounded path even when the automatic
+maintenance budget is exceeded; automatic maintenance preserves the readable
+generation and reports `reason=memory_budget` instead of forcing swap.
+
 ## Workspace Retention Settings
 
 These settings are ordinary PostgreSQL GUCs. Users do not need to configure
@@ -42,6 +74,7 @@ them for normal deployments.
 | `ii42.workspace_cache_bytes` | `32MB` | Maximum mutable query workspace retained by one backend after a query finishes. Workspaces larger than this are released at the end of the query. |
 | `ii42.workspace_idle_timeout` | `60s` | How long an idle backend may keep retained mutable workspace. Reclamation is lazy and happens the next time that backend touches a `ii42` index. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions for the shared runtime worker or a superuser direct-debug backend. Product query backends do not hold model sessions. `0` releases a session after each request; positive values retain a bounded LRU cache, capped at `16`. |
+| `ii42.onnxruntime_intra_op_threads` | `0` | CPU threads available inside one ONNX Runtime operation. `0` keeps the runtime default; a positive value caps model CPU fan-out so long index builds do not consume every available core. This is a postmaster setting and requires restart. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
 `workspace_cache_bytes = -1` keeps workspace without a size cap in the current
@@ -59,6 +92,10 @@ retain sessions in a superuser backend that calls the direct-debug
 `ii42_onnxruntime_query_atoms(...)` helper. Ordinary product query backends call
 the shared runtime worker and do not retain model sessions. Keep values above
 `1` small until the promoted model artifact defines real memory costs.
+
+`onnxruntime_intra_op_threads` is an operational QoS control and does not alter
+model output, posting layout, or the index contract signature. Size it from
+measured concurrent build/query load rather than from document batch size.
 
 `workspace_idle_timeout = -1` disables idle-time workspace release. If both
 `workspace_cache_bytes` and `workspace_idle_timeout` are set to `-1`, the
@@ -110,10 +147,12 @@ a shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches the index. This is an optional deployment hook:
 if a share-capable index is first queried before manual warmup, ii42
 still uses shared publication instead of privately loading one copy per backend.
-Without shared-preload it warms the DSM tier for share-eligible large
-generations. For model-backed mutable indexes, semantic freshness is tracked by
-the SQL debt ledger and converged through the shared sparse-posting generation
-path.
+Without shared-preload, BM25 generations can use DSM or backend-local cache.
+SAE generations stay in PostgreSQL's shared buffer cache; preload scans the
+identity and unified posting pages and stores only a generation marker in the
+optional preload arena. Their mutable freshness is tracked by the same index
+pending counters and maintenance scheduler as BM25, not by a separate SQL
+ledger or corpus-generation object.
 
 A simple warmup script can preload selected indexes after deploy or restart:
 

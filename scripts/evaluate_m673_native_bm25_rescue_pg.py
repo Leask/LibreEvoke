@@ -136,7 +136,7 @@ def query_native_hybrid_feature_rows(
         sql.SQL("""
             WITH semantic_hits AS (
                 SELECT q.rank, q.score, d.doc_ctid
-                FROM ii42_model_query_atoms(
+                FROM ii42_index_semantic_query_internal(
                     {}::regclass,
                     %s::int4[],
                     %s::real[],

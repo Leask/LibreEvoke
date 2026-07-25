@@ -1,18 +1,21 @@
+#!/usr/bin/env python3
+
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import Any, Callable
 
 import psycopg
 
-
-MODEL_DELTA_SIGNATURE = '0123456789abcdef0123456789abcdef'
+from test_onnxruntime_smoke import REPO_ROOT
 
 
 def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
@@ -21,6 +24,7 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
         check=True,
         capture_output=True,
         text=True,
+        cwd=REPO_ROOT,
         env=env,
     )
     return result.stdout
@@ -36,206 +40,224 @@ def append_lines(path: Path, lines: list[str]) -> None:
     content = path.read_text(encoding='utf-8')
     if not content.endswith('\n'):
         content += '\n'
-    content += '\n'.join(lines) + '\n'
-    path.write_text(content, encoding='utf-8')
+    path.write_text(content + '\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def wait_ready(dsn: str, timeout_s: float = 20.0) -> None:
-    deadline = time.time() + timeout_s
+def wait_ready(dsn: str, timeout_s: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout_s
     last_error: str | None = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             with psycopg.connect(dsn) as conn:
-                with conn.cursor() as cur:
-                    cur.execute('SELECT 1')
-                    return
-        except Exception as exc:  # pragma: no cover
+                conn.execute('SELECT 1')
+                return
+        except Exception as exc:  # pragma: no cover - timing dependent
             last_error = str(exc)
             time.sleep(0.25)
     raise RuntimeError(f'database not ready: {last_error}')
 
 
-def install_extension_via_sql(cur: psycopg.Cursor, sql_path: Path, module: str) -> None:
-    sql_text = sql_path.read_text(encoding='utf-8')
-    cur.execute('SET LOCAL check_function_bodies = off')
-    cur.execute(sql_text.replace('MODULE_PATHNAME', module))
-    cur.execute('SET LOCAL check_function_bodies = on')
-
-
-def standby_index_exists(cur: psycopg.Cursor, index_name: str) -> bool:
-    cur.execute('SELECT to_regclass(%s)', (f'public.{index_name}',))
-    return cur.fetchone()[0] is not None
-
-
-def relfilenode(cur: psycopg.Cursor, index_name: str) -> int | None:
-    cur.execute(
-        'SELECT relfilenode FROM pg_class WHERE oid = %s::regclass',
-        (f'public.{index_name}',),
-    )
-    row = cur.fetchone()
-    return None if row is None else int(row[0])
-
-
-def top_hit(
-    cur: psycopg.Cursor,
-    index_name: str,
-    table_name: str,
-    query_ids: list[int],
-) -> int | None:
-    cur.execute(
-        f'''
-        SELECT d.id
-        FROM public.ii42_query_ids(
-            '{index_name}'::regclass,
-            %s::int4[],
-            1,
-            NULL
-        ) h
-        JOIN {table_name} d ON d.ctid = h.ctid
-        ORDER BY h.score DESC, d.id
-        LIMIT 1
-        ''',
-        (query_ids,),
-    )
-    row = cur.fetchone()
-    return None if row is None else int(row[0])
-
-
-def index_is_stale(cur: psycopg.Cursor, index_name: str) -> bool:
-    cur.execute(
-        'SELECT stale FROM public.ii42_index_details(%s::regclass)',
-        (f'public.{index_name}',),
-    )
-    return bool(cur.fetchone()[0])
-
-
-def model_delta_digest(
-    cur: psycopg.Cursor,
-    index_name: str,
-) -> str | None:
-    cur.execute(
-        '''
-        WITH state AS (
-            SELECT public.ii42_index_model_delta_status(
-                %s::regclass
-            ) AS value
-        )
-        SELECT CASE
-            WHEN (value->>'present')::boolean
-            THEN public.ii42_bytea_sha256(
-                public.ii42_index_model_delta_load(
-                    %s::regclass,
-                    %s
-                )
-            )
-            ELSE NULL
-        END
-        FROM state
-        ''',
-        (
-            f'public.{index_name}',
-            f'public.{index_name}',
-            MODEL_DELTA_SIGNATURE,
-        ),
-    )
-    row = cur.fetchone()
-    if row is None or row[0] is None:
-        return None
-    if isinstance(row[0], bytes):
-        return row[0].decode('ascii')
-    return str(row[0])
-
-
-def wait_until(description: str, fn, timeout_s: float = 30.0):
-    deadline = time.time() + timeout_s
+def wait_until(
+    description: str,
+    fn: Callable[[], Any],
+    timeout_s: float = 45.0,
+) -> Any:
+    deadline = time.monotonic() + timeout_s
     last_error: str | None = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         try:
             value = fn()
             if value:
                 return value
-        except Exception as exc:  # pragma: no cover
+        except Exception as exc:  # pragma: no cover - timing dependent
             last_error = str(exc)
         time.sleep(0.25)
-    raise RuntimeError(
-        f'timeout waiting for {description}: {last_error}'
-    )
+    raise RuntimeError(f'timeout waiting for {description}: {last_error}')
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a primary/standby replication lifecycle smoke test.'
+        description=(
+            'Verify physical replication of unified ii42 index generations.'
+        ),
     )
     parser.add_argument(
-        '--pg-bindir',
-        default='/usr/lib/postgresql/17/bin',
-        help='PostgreSQL bindir containing initdb, pg_ctl, and pg_basebackup.',
+        '--pg-bin',
+        type=Path,
+        default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
+    parser.add_argument('--temp-root', type=Path, default=Path('/tmp'))
     parser.add_argument(
-        '--bootstrap-sql',
+        '--model-path',
+        type=Path,
         required=True,
-        help='SQL file used to bootstrap the extension manually.',
+        help='Production P2 runtime ABI v2 model checkout.',
     )
-    parser.add_argument(
-        '--module-path',
-        required=True,
-        help='Absolute path to ii42.so on the test host.',
-    )
-    parser.add_argument(
-        '--role',
-        default=None,
-        help='Role name to initialize and connect with. Defaults to $USER.',
-    )
-    parser.add_argument(
-        '--temp-root',
-        default='/tmp',
-        help='Directory where isolated primary/standby clusters are created.',
-    )
+    parser.add_argument('--output', type=Path)
     return parser.parse_args()
+
+
+def relation_exists(conn: psycopg.Connection[Any], name: str) -> bool:
+    row = conn.execute('SELECT to_regclass(%s)', (name,)).fetchone()
+    return row is not None and row[0] is not None
+
+
+def relation_filenode(conn: psycopg.Connection[Any], name: str) -> int:
+    row = conn.execute(
+        'SELECT relfilenode FROM pg_class WHERE oid = %s::regclass',
+        (name,),
+    ).fetchone()
+    if row is None:
+        raise RuntimeError(f'relation not found: {name}')
+    return int(row[0])
+
+
+def index_status(conn: psycopg.Connection[Any], name: str) -> dict[str, Any]:
+    row = conn.execute(
+        'SELECT ii42_index_status(%s::regclass)',
+        (name,),
+    ).fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise RuntimeError(f'index status unavailable: {name}')
+    return row[0]
+
+
+def generation_ready(
+    conn: psycopg.Connection[Any],
+    name: str,
+    *,
+    docs: int,
+    semantic: bool,
+) -> dict[str, Any] | None:
+    if not relation_exists(conn, name):
+        return None
+    status = index_status(conn, name)
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        return None
+    posting_state = generation.get('posting')
+    primary_state = generation.get('primary')
+    if not isinstance(posting_state, dict) or not isinstance(primary_state, dict):
+        return None
+    if (
+        status.get('query_ready') is not True
+        or status.get('blocker') != 'none'
+        or generation.get('atomic') is not True
+        or generation.get('valid') is not True
+        or int(generation.get('docs', -1)) != docs
+    ):
+        return None
+    if semantic:
+        if (
+            primary_state.get('role') != 'identity_map'
+            or int(primary_state.get('payload_bytes', -1)) != 0
+            or posting_state.get('role') != 'unified_posting'
+            or posting_state.get('active') is not True
+            or posting_state.get('valid') is not True
+            or int(posting_state.get('record_count', -1)) != docs
+        ):
+            return None
+    elif (
+        primary_state.get('role') != 'bm25s'
+        or int(primary_state.get('payload_bytes', 0)) <= 0
+        or posting_state.get('present') is not False
+    ):
+        return None
+    return status
+
+
+def bm25_top_hit(conn: psycopg.Connection[Any]) -> int | None:
+    row = conn.execute(
+        '''
+        SELECT docs.id
+        FROM ii42_query_ids(
+            'docs_bm25_idx'::regclass,
+            ARRAY[0, 4]::int4[],
+            1,
+            NULL
+        ) AS hit
+        JOIN docs_bm25 AS docs ON docs.ctid = hit.ctid
+        ORDER BY hit.score DESC, docs.id
+        LIMIT 1
+        ''',
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+def semantic_hits(
+    conn: psycopg.Connection[Any],
+    query: str,
+) -> list[tuple[int, float]]:
+    rows = conn.execute(
+        '''
+        SELECT docs.id, hit.score
+        FROM ii42_search(
+            'docs_semantic_idx'::regclass,
+            %s,
+            100
+        ) AS hit
+        JOIN docs_semantic AS docs ON docs.ctid = hit.ctid
+        ORDER BY hit.score DESC, docs.id
+        ''',
+        (query,),
+    ).fetchall()
+    return [(int(row[0]), float(row[1])) for row in rows]
+
+
+def write_cluster_config(data_dir: Path) -> None:
+    append_lines(
+        data_dir / 'postgresql.conf',
+        [
+            "shared_preload_libraries = 'ii42'",
+            'max_worker_processes = 16',
+            "wal_level = 'replica'",
+            'max_wal_senders = 5',
+            'hot_standby = on',
+        ],
+    )
 
 
 def main() -> None:
     args = parse_args()
-    role = args.role or os.environ.get('USER') or 'postgres'
-    pg_bindir = Path(args.pg_bindir)
-    initdb = pg_bindir / 'initdb'
-    pg_ctl = pg_bindir / 'pg_ctl'
-    pg_basebackup = pg_bindir / 'pg_basebackup'
-    bootstrap_sql = Path(args.bootstrap_sql)
-    module_path = args.module_path
+    pg_bin = args.pg_bin
+    initdb = pg_bin / 'initdb'
+    pg_ctl = pg_bin / 'pg_ctl'
+    pg_basebackup = pg_bin / 'pg_basebackup'
+    role = os.environ.get('USER') or 'postgres'
     env = os.environ.copy()
     env.setdefault('LC_ALL', 'C')
-
-    tempdir = Path(
+    root = Path(
         tempfile.mkdtemp(
-            prefix='ii42_repl_lifecycle_',
+            prefix='ii42_replication_',
             dir=args.temp_root,
         )
     )
-    primary_data = tempdir / 'primary'
-    standby_data = tempdir / 'standby'
-    primary_socket = tempdir / 'primary_socket'
-    standby_socket = tempdir / 'standby_socket'
-    primary_log = tempdir / 'primary.log'
-    standby_log = tempdir / 'standby.log'
+    primary_data = root / 'primary'
+    standby_data = root / 'standby'
+    primary_socket = root / 'primary_socket'
+    standby_socket = root / 'standby_socket'
+    primary_log = root / 'primary.log'
+    standby_log = root / 'standby.log'
     primary_socket.mkdir()
     standby_socket.mkdir()
     primary_port = find_free_port()
     standby_port = find_free_port()
     primary_dsn = (
-        f'dbname=postgres user={role} host={primary_socket} port={primary_port}'
+        f'dbname=postgres user={role} host={primary_socket} '
+        f'port={primary_port}'
     )
     standby_dsn = (
-        f'dbname=postgres user={role} host={standby_socket} port={standby_port}'
+        f'dbname=postgres user={role} host={standby_socket} '
+        f'port={standby_port}'
     )
-
-    summary: dict[str, object] = {
-        'result': 'ok',
-        'tempdir': str(tempdir),
-        'primary_port': primary_port,
-        'standby_port': standby_port,
-        'bootstrap_sql': str(bootstrap_sql),
-        'module_path': module_path,
+    model_path = args.model_path.expanduser().resolve()
+    if not (model_path / 'manifest.json').is_file():
+        raise FileNotFoundError(f'model manifest was not found: {model_path}')
+    primary_started = False
+    standby_started = False
+    summary: dict[str, Any] = {
+        'api_version': 'ii42_index_v1',
+        'suite': 'physical_replication_lifecycle',
         'checks': {},
     }
 
@@ -260,7 +282,7 @@ def main() -> None:
                 'host all all 127.0.0.1/32 trust',
             ],
         )
-
+        write_cluster_config(primary_data)
         run(
             [
                 str(pg_ctl),
@@ -269,57 +291,48 @@ def main() -> None:
                 '-l',
                 str(primary_log),
                 '-o',
-                ' '.join(
-                    [
-                        f"-k '{primary_socket}'",
-                        f'-p {primary_port}',
-                        "-c listen_addresses='127.0.0.1'",
-                        '-c wal_level=replica',
-                        '-c max_wal_senders=5',
-                        '-c hot_standby=on',
-                    ]
+                (
+                    f"-k '{primary_socket}' -p {primary_port} "
+                    "-c listen_addresses='127.0.0.1'"
                 ),
                 'start',
+                '-w',
             ],
             env=env,
         )
+        primary_started = True
         wait_ready(primary_dsn)
 
         with psycopg.connect(primary_dsn) as conn:
+            conn.execute('CREATE EXTENSION ii42')
+            conn.execute(
+                '''
+                CREATE TABLE docs_bm25 (
+                    id int PRIMARY KEY,
+                    token_ids int4[] NOT NULL
+                )
+                ''',
+            )
             with conn.cursor() as cur:
-                install_extension_via_sql(cur, bootstrap_sql, module_path)
-                cur.execute(
-                    '''
-                    CREATE TABLE docs_live (
-                        id int PRIMARY KEY,
-                        token_ids int4[] NOT NULL
-                    )
-                    '''
-                )
                 cur.executemany(
-                    'INSERT INTO docs_live (id, token_ids) VALUES (%s, %s)',
-                    [
-                        (1, [0, 4]),
-                        (2, [1, 2]),
-                        (3, [0]),
-                        (4, [3]),
-                    ],
+                    'INSERT INTO docs_bm25 (id, token_ids) VALUES (%s, %s)',
+                    [(1, [0, 4]), (2, [1, 2]), (3, [0])],
                 )
-                cur.execute(
-                    '''
-                    CREATE TABLE docs_manual (
-                        id int PRIMARY KEY,
-                        token_ids int4[] NOT NULL
-                    )
-                    '''
+            conn.execute(
+                '''
+                CREATE TABLE docs_semantic (
+                    id int PRIMARY KEY,
+                    body text NOT NULL
                 )
+                ''',
+            )
+            with conn.cursor() as cur:
                 cur.executemany(
-                    'INSERT INTO docs_manual (id, token_ids) VALUES (%s, %s)',
+                    'INSERT INTO docs_semantic (id, body) VALUES (%s, %s)',
                     [
-                        (1, [0, 4]),
-                        (2, [1]),
-                        (3, [0]),
-                        (4, [3]),
+                        (1, 'alpha runtime'),
+                        (2, 'semantic replication'),
+                        (3, 'unified posting'),
                     ],
                 )
             conn.commit()
@@ -349,264 +362,254 @@ def main() -> None:
                 '-l',
                 str(standby_log),
                 '-o',
-                ' '.join(
-                    [
-                        f"-k '{standby_socket}'",
-                        f'-p {standby_port}',
-                        "-c listen_addresses='127.0.0.1'",
-                        '-c hot_standby=on',
-                    ]
+                (
+                    f"-k '{standby_socket}' -p {standby_port} "
+                    "-c listen_addresses='127.0.0.1'"
                 ),
                 'start',
+                '-w',
             ],
             env=env,
         )
+        standby_started = True
         wait_ready(standby_dsn)
 
+        escaped_model_path = str(model_path).replace("'", "''")
         with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    '''
-                    CREATE INDEX docs_live_idx
-                    ON docs_live USING ii42 (token_ids)
-                    WITH (
-                        method = 'lucene',
-                        idf_method = 'lucene',
-                        auto_rebuild_threshold = 10
-                    )
-                    '''
+            conn.execute(
+                '''
+                CREATE INDEX docs_bm25_idx
+                ON docs_bm25 USING ii42 (token_ids)
+                WITH (sae = false, auto_rebuild_threshold = 1)
+                ''',
+            )
+            conn.execute(
+                f'''
+                CREATE INDEX docs_semantic_idx
+                ON docs_semantic USING ii42 (body)
+                WITH (
+                    sae = true,
+                    model_path = '{escaped_model_path}',
+                    consistency = realtime
                 )
+                ''',
+            )
             conn.commit()
 
-        def create_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    if not standby_index_exists(cur, 'docs_live_idx'):
-                        return False
-                    return (
-                        top_hit(cur, 'docs_live_idx', 'docs_live', [0, 4])
-                        == 1
-                    )
+        initial_semantic_query = 'alpha semantic replication'
+        with psycopg.connect(primary_dsn) as conn:
+            primary_initial_semantic_hits = semantic_hits(
+                conn,
+                initial_semantic_query,
+            )
+        if not any(
+            doc_id == 1 for doc_id, _score in primary_initial_semantic_hits
+        ):
+            raise RuntimeError(
+                'primary semantic query did not retrieve its lexical anchor'
+            )
 
-        wait_until('standby create index', create_check)
-        summary['checks']['create_index'] = 'ok'
+        def initial_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                bm25 = generation_ready(
+                    conn,
+                    'docs_bm25_idx',
+                    docs=3,
+                    semantic=False,
+                )
+                semantic = generation_ready(
+                    conn,
+                    'docs_semantic_idx',
+                    docs=3,
+                    semantic=True,
+                )
+                if (
+                    bm25 is None
+                    or semantic is None
+                    or bm25_top_hit(conn) != 1
+                    or semantic_hits(conn, initial_semantic_query)
+                    != primary_initial_semantic_hits
+                ):
+                    return None
+                return {
+                    'bm25': bm25,
+                    'semantic': semantic,
+                    'semantic_hits': primary_initial_semantic_hits,
+                }
+
+        initial = wait_until('initial unified generations', initial_replay)
+        summary['checks']['initial_replay'] = {
+            'bm25_generation': initial['bm25']['generation']['generation_id'],
+            'semantic_generation': (
+                initial['semantic']['generation']['generation_id']
+            ),
+            'semantic_hits': initial['semantic_hits'],
+        }
 
         with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    'UPDATE docs_live SET token_ids = %s WHERE id = %s',
-                    ([0, 4, 4, 4], 3),
-                )
+            conn.execute(
+                'UPDATE docs_bm25 SET token_ids = %s WHERE id = 3',
+                ([0, 4, 4, 4],),
+            )
+            conn.execute(
+                "INSERT INTO docs_semantic VALUES "
+                "(4, 'new semantic replication row')",
+            )
+            conn.execute(
+                "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
+            )
+            conn.execute(
+                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
+            )
             conn.commit()
 
-        def update_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return (
-                        top_hit(cur, 'docs_live_idx', 'docs_live', [0, 4])
-                        == 3
-                    )
+        updated_semantic_query = 'new semantic replication'
+        with psycopg.connect(primary_dsn) as conn:
+            primary_updated_semantic_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
+            )
+        if not any(
+            doc_id == 4 for doc_id, _score in primary_updated_semantic_hits
+        ):
+            raise RuntimeError(
+                'primary semantic update was not visible to native search'
+            )
 
-        wait_until('standby update overlay', update_check)
-        summary['checks']['update_index'] = 'ok'
+        def update_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                bm25 = generation_ready(
+                    conn,
+                    'docs_bm25_idx',
+                    docs=3,
+                    semantic=False,
+                )
+                semantic = generation_ready(
+                    conn,
+                    'docs_semantic_idx',
+                    docs=4,
+                    semantic=True,
+                )
+                hits = semantic_hits(conn, updated_semantic_query)
+                if (
+                    bm25 is None
+                    or semantic is None
+                    or bm25_top_hit(conn) != 3
+                    or hits != primary_updated_semantic_hits
+                ):
+                    return None
+                return {
+                    'bm25': bm25,
+                    'semantic': semantic,
+                    'semantic_hits': hits,
+                }
+
+        updated = wait_until('updated unified generations', update_replay)
+        summary['checks']['update_and_maintain'] = {
+            'semantic_hits': updated['semantic_hits'],
+        }
 
         with psycopg.connect(standby_dsn) as conn:
-            with conn.cursor() as cur:
-                before_relf = relfilenode(cur, 'docs_live_idx')
-
+            before = {
+                'bm25': relation_filenode(conn, 'docs_bm25_idx'),
+                'semantic': relation_filenode(conn, 'docs_semantic_idx'),
+            }
         with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute('REINDEX INDEX docs_live_idx')
+            conn.execute('REINDEX INDEX docs_bm25_idx')
+            conn.execute('REINDEX INDEX docs_semantic_idx')
             conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
+            primary_reindexed_semantic_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
+            )
 
-        def reindex_check():
+        def reindex_replay() -> dict[str, int] | None:
             with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    after_relf = relfilenode(cur, 'docs_live_idx')
-                    if before_relf is None or after_relf is None:
-                        return False
-                    if before_relf == after_relf:
-                        return False
-                    hit = top_hit(cur, 'docs_live_idx', 'docs_live', [0, 4])
-                    if hit != 3:
-                        return False
-                    return after_relf
+                after = {
+                    'bm25': relation_filenode(conn, 'docs_bm25_idx'),
+                    'semantic': relation_filenode(conn, 'docs_semantic_idx'),
+                }
+                if after == before:
+                    return None
+                if (
+                    after['bm25'] == before['bm25']
+                    or after['semantic'] == before['semantic']
+                    or generation_ready(
+                        conn,
+                        'docs_bm25_idx',
+                        docs=3,
+                        semantic=False,
+                    ) is None
+                    or generation_ready(
+                        conn,
+                        'docs_semantic_idx',
+                        docs=4,
+                        semantic=True,
+                    ) is None
+                    or bm25_top_hit(conn) != 3
+                    or semantic_hits(conn, updated_semantic_query)
+                    != primary_reindexed_semantic_hits
+                ):
+                    return None
+                return after
 
-        after_relf = wait_until('standby reindex', reindex_check)
+        after = wait_until('reindexed unified generations', reindex_replay)
         summary['checks']['reindex'] = {
-            'before_relfilenode': before_relf,
-            'after_relfilenode': after_relf,
+            'before': before,
+            'after': after,
+            'semantic_hits': primary_reindexed_semantic_hits,
         }
 
         with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    '''
-                    SELECT public.ii42_index_model_delta_store(
-                        'docs_live_idx'::regclass,
-                        public.ii42_evidence_atom_build_generation(
-                            1,
-                            ARRAY['delta-doc']::text[],
-                            ARRAY['latent:replication']::text[],
-                            ARRAY[1]::int2[],
-                            ARRAY[0, 1]::int4[],
-                            ARRAY[0]::int4[],
-                            ARRAY[1.0]::real[],
-                            ARRAY[0, 1]::int4[],
-                            ARRAY[0]::int4[],
-                            ARRAY[1.0]::real[]
-                        ),
-                        1,
-                        %s
-                    )
-                    ''',
-                    (MODEL_DELTA_SIGNATURE,),
-                )
-                primary_model_delta_digest = model_delta_digest(
-                    cur,
-                    'docs_live_idx',
-                )
+            conn.execute(
+                "SELECT ii42_index_drop('docs_bm25_idx'::regclass)",
+            )
+            conn.execute(
+                "SELECT ii42_index_drop('docs_semantic_idx'::regclass)",
+            )
             conn.commit()
 
-        def model_delta_publish_check():
+        def drop_replay() -> bool:
             with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return model_delta_digest(
-                        cur,
-                        'docs_live_idx',
-                    ) == primary_model_delta_digest
+                return not relation_exists(
+                    conn,
+                    'docs_bm25_idx',
+                ) and not relation_exists(conn, 'docs_semantic_idx')
 
-        wait_until(
-            'standby relation-owned model delta publish',
-            model_delta_publish_check,
-        )
-        summary['checks']['model_delta_publish'] = {
-            'sha256': primary_model_delta_digest,
-        }
-
-        with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT public.ii42_index_model_delta_clear("
-                    "'docs_live_idx'::regclass)"
-                )
-            conn.commit()
-
-        def model_delta_clear_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return model_delta_digest(cur, 'docs_live_idx') is None
-
-        wait_until(
-            'standby relation-owned model delta clear',
-            model_delta_clear_check,
-        )
-        summary['checks']['model_delta_clear'] = 'ok'
-
-        with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    '''
-                    CREATE INDEX docs_manual_idx
-                    ON docs_manual USING ii42 (token_ids)
-                    WITH (
-                        method = 'lucene',
-                        idf_method = 'lucene',
-                        consistency = 'manual'
-                    )
-                    '''
-                )
-            conn.commit()
-
-        def manual_create_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    if not standby_index_exists(cur, 'docs_manual_idx'):
-                        return False
-                    return (
-                        top_hit(cur, 'docs_manual_idx', 'docs_manual', [0, 4])
-                        == 1
-                    )
-
-        wait_until('standby manual create index', manual_create_check)
-
-        with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    'UPDATE docs_manual SET token_ids = %s WHERE id = %s',
-                    ([0, 4, 4, 4], 2),
-                )
-            conn.commit()
-
-        def stale_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return (
-                        index_is_stale(cur, 'docs_manual_idx')
-                        and top_hit(
-                            cur,
-                            'docs_manual_idx',
-                            'docs_manual',
-                            [0, 4],
-                        ) == 1
-                    )
-
-        wait_until('standby stale manual index', stale_check)
-
-        with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT public.ii42_index_refresh("
-                    "'docs_manual_idx'::regclass)"
-                )
-            conn.commit()
-
-        def refresh_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return (
-                        top_hit(cur, 'docs_manual_idx', 'docs_manual', [0, 4])
-                        == 2
-                    )
-
-        wait_until('standby refresh index', refresh_check)
-        summary['checks']['refresh_index'] = 'ok'
-
-        with psycopg.connect(primary_dsn) as conn:
-            with conn.cursor() as cur:
-                cur.execute('DROP INDEX docs_live_idx')
-            conn.commit()
-
-        def drop_check():
-            with psycopg.connect(standby_dsn) as conn:
-                with conn.cursor() as cur:
-                    return not standby_index_exists(cur, 'docs_live_idx')
-
-        wait_until('standby drop index', drop_check)
-        summary['checks']['drop_index'] = 'ok'
-
-        summary_path = tempdir / 'summary.json'
-        summary_path.write_text(
-            json.dumps(summary, indent=2),
-            encoding='utf-8',
-        )
-        print(summary_path)
-        print(json.dumps(summary, indent=2))
+        wait_until('unified index drops', drop_replay)
+        summary['checks']['drop'] = 'ok'
+        summary['passed'] = True
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(
+                json.dumps(summary, indent=2, sort_keys=True) + '\n',
+                encoding='utf-8',
+            )
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    except Exception:
+        for log_path in (primary_log, standby_log):
+            if log_path.exists():
+                print(log_path.read_text(encoding='utf-8'))
+        raise
     finally:
-        try:
-            run(
+        if standby_started:
+            subprocess.run(
                 [str(pg_ctl), '-D', str(standby_data), 'stop', '-m', 'fast'],
-                env=env,
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
             )
-        except Exception:
-            pass
-        try:
-            run(
+        if primary_started:
+            subprocess.run(
                 [str(pg_ctl), '-D', str(primary_data), 'stop', '-m', 'fast'],
-                env=env,
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
             )
-        except Exception:
-            pass
+        shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == '__main__':

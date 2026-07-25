@@ -85,3 +85,32 @@ def test_materialize_rejects_mismatched_expected_order(tmp_path: Path) -> None:
         assert 'do not match' in str(exc)
     else:
         raise AssertionError('mismatched ID order was accepted')
+
+
+def test_expected_id_set_mode_accepts_permutation(tmp_path: Path) -> None:
+    expected = tmp_path / 'ids.txt'
+    expected.write_text('d1\nd0\n', encoding='utf-8')
+    identity = MODULE.verify_expected_ids(
+        ('d0', 'd1'),
+        expected,
+        label='document',
+        mode='set',
+    )
+    assert identity is not None
+    assert identity['validation_mode'] == 'set'
+
+
+def test_expected_id_set_mode_rejects_different_corpus(tmp_path: Path) -> None:
+    expected = tmp_path / 'ids.txt'
+    expected.write_text('d0\nd2\n', encoding='utf-8')
+    try:
+        MODULE.verify_expected_ids(
+            ('d0', 'd1'),
+            expected,
+            label='document',
+            mode='set',
+        )
+    except ValueError as exc:
+        assert 'do not match' in str(exc)
+    else:
+        raise AssertionError('different ID set was accepted')

@@ -34,8 +34,8 @@ hybrid ranking experiments inside PostgreSQL:
 - Per-result debug arrays for source names, raw values, normalized scores,
   weighted scores, and source ranks.
 - Regression coverage that does not require a vector extension.
-- A non-`public` schema smoke test, including the `0.2.0` to current-version
-  upgrade path.
+- A non-`public` schema smoke test for fresh installation and schema-safe
+  helper resolution.
 - A local benchmark that compares the C fast path with the SQL reference.
 
 The core extension has no hard dependency on `pgvector`, VectorChord, or any
@@ -218,7 +218,7 @@ Current validation covers:
 - BM25 adapter output
 - C fast path versus SQL reference comparison
 - schema-qualified extension usage
-- upgrade from `0.2.0` to the current extension version
+- fresh installation in both `public` and non-`public` schemas
 - local C-versus-SQL benchmark results
 
 See also:

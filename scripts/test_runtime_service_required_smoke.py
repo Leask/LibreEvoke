@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT
 
 
 def parse_args() -> argparse.Namespace:
@@ -22,6 +22,12 @@ def parse_args() -> argparse.Namespace:
         '--pg-bin',
         default='/opt/homebrew/opt/postgresql@18/bin',
         help='Directory containing initdb, pg_ctl, and psql.',
+    )
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        required=True,
+        help='Production P2 runtime ABI v2 model checkout.',
     )
     return parser.parse_args()
 
@@ -190,7 +196,11 @@ def main() -> None:
         log_path = root / 'postgres.log'
         port = 55434
         socket_dir.mkdir()
-        model_path = create_tiny_fixture(root)
+        model_path = args.model_path.expanduser().resolve()
+        if not (model_path / 'manifest.json').is_file():
+            raise FileNotFoundError(
+                f'model manifest was not found: {model_path}'
+            )
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:

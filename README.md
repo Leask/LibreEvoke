@@ -53,7 +53,7 @@ Current mainline capabilities:
   - exact `INSERT` / `UPDATE`
   - exact delete cleanup through PostgreSQL heap cleanup and index
     maintenance
-  - bounded deferred overlays for lower write cost
+  - bounded BM25 deferred overlays for lower write cost
 - maintenance introspection and recommendation helpers
 - PostgreSQL-native durability and physical replication compatibility
 - weighted multi-index query fusion helpers for field-aware retrieval
@@ -159,25 +159,26 @@ Current matrix readout:
 
 You can get started in three common ways:
 
-### 1. Install from GitHub Releases
+### 1. Install a release ZIP
 
-Download the package that matches your PostgreSQL major, OS, and
-architecture from:
+The private development repository builds and validates ZIP packages for
+PostgreSQL 17 and 18. Team members can download those workflow artifacts, or
+build the same package locally with `scripts/build_release_zip.sh`.
 
-- <https://github.com/Intelligent-Internet/ii42/releases>
+The planned public repository, `Intelligent-Internet/ii42`, is not yet a
+published distribution surface. Do not automate installation against that URL
+until the repository and its release workflow have been provisioned.
 
 Each release `.zip` is built with the PostgreSQL extension files staged
 under their final install paths. A simple install flow is:
 
 ```bash
-curl -L -o ii42.zip \
-  https://github.com/Intelligent-Internet/ii42/releases/latest/download/<package>.zip
-unzip ii42.zip
+unzip /path/to/<package>.zip
 sudo rsync -a <package>/ /
 ```
 
 Replace `<package>` with the actual archive directory name from the
-release, for example `ii42-v0.1.0-linux-x86_64-pg18`.
+release, for example `ii42-v0.2.0-linux-x86_64-pg18`.
 
 After copying the files, restart PostgreSQL if needed, then enable the
 extension in the target database:
@@ -191,19 +192,24 @@ If you want a non-`public` extension schema, choose it at creation time with
 relocatable after creation because SQL helper functions capture the extension
 schema for safe wrapper resolution.
 
-### 2. Run the Docker image from GitHub Packages
+### 2. Run the PostgreSQL 18 Docker image
 
-Prebuilt PostgreSQL 18 images are published to:
-
-- <https://github.com/orgs/Intelligent-Internet/packages?repo_name=ii42>
-
-Pull either the floating PG18 tag or a versioned release tag:
+Build the same PostgreSQL 18 image used by the release dry run:
 
 ```bash
-docker pull ghcr.io/intelligent-internet/ii42:pg18
-# or:
-docker pull ghcr.io/intelligent-internet/ii42:pg18-v0.1.0
+scripts/build_release_docker_image.sh \
+  --version 0.2.0 \
+  --image-tag ii42:local-pg18
 ```
+
+The planned GHCR target is `ghcr.io/intelligent-internet/ii42`; it is not a
+published distribution surface until the public repository is provisioned.
+
+The PostgreSQL 18 image includes the official ONNX Runtime CPU C library
+and enables the `ii42` shared runtime worker at cluster initialization.
+Semantic indexes still require a compatible model checkout mounted into the
+container and selected with `ii42.sae_model_path` or the index `model_path`
+option. BM25-only indexes require no model checkout.
 
 Start PostgreSQL with the extension preinstalled:
 
@@ -212,7 +218,7 @@ docker run -d \
   --name ii42-pg18 \
   -e POSTGRES_PASSWORD=postgres \
   -p 5432:5432 \
-  ghcr.io/intelligent-internet/ii42:pg18
+  ii42:local-pg18
 ```
 
 The image init scripts create `ii42` in `postgres`, `template1`,
@@ -222,6 +228,14 @@ and the optional `POSTGRES_DB` database on first boot.
 
 For source builds, local validation, and release workflow notes, see
 [Contribution](docs/contribution.md).
+
+ONNX Runtime is optional for ordinary development builds but required for
+`sae=true` and release artifacts. Install its C SDK so `pkg-config
+libonnxruntime` resolves before building. Release zip files bundle the pinned
+CPU shared library beside `ii42` in PostgreSQL's library directory. The Docker
+image contains the same pinned runtime. The SDK installer verifies each
+download against `packaging/onnxruntime.sha256`; release `BUILD-INFO.txt`
+records both the source commit and whether the source tree was clean.
 
 After installing the extension, open `psql` and run the smallest useful
 example: insert rows, index a `text` column with default options, and
@@ -289,9 +303,11 @@ Applications and operators use the same entrypoints for both index types:
 `sae=false` is the default and can be omitted. `sae=true` uses the deployment
 checkout configured by `ii42.sae_model_path`; `model_path` is an optional
 per-index override. Model identity, atom space, runtime, and scorer defaults
-come from the checkout manifest. Corpus generation remains owned by the index,
-so status reports it as pending until materialization completes. Every later
-operation dispatches automatically from the stored `sae` flag.
+come from the checkout manifest. `CREATE INDEX` publishes one relation-owned
+generation; there is no separate corpus generation or publish step. A BM25
+index stores its exact BM25 payload, while an SAE index stores one merged
+lexical/model posting payload and does not duplicate exact BM25 bytes. Every
+later operation dispatches automatically from the stored `sae` flag.
 
 ## Query Model
 
@@ -312,8 +328,9 @@ application route selector:
 `ii42_search(...)` dispatches from the index contract established by
 `CREATE INDEX`: `sae=false` uses exact BM25, while `sae=true` uses the
 unified-posting runtime and scorer. Applications never select an internal
-scorer. Exact BM25 rowset APIs remain available for engine diagnostics,
-operator composition, and benchmark isolation.
+scorer. Exact BM25 rowset APIs remain available for BM25-only engine
+diagnostics, operator composition, and benchmark isolation. They reject SAE
+indexes rather than silently searching a second physical payload.
 
 Important semantic boundaries:
 
@@ -351,11 +368,18 @@ BM25-only query overrides are rejected for semantic-enabled indexes; model
 normalization and weighting belong to the registered manifest and scoring
 profile. No model- or SAE-prefixed lifecycle API is installed.
 
-There are no mutable semantic sidecars. Lexical pages, optional semantic pages,
-the TID map, and mutable delta pages are sections of one relation-owned
-generation. `ii42_index_drop(...)` removes either index type through the same
-PostgreSQL `DROP INDEX` lifecycle. Model-specific status, search, and drop
-helpers are not supported application entrypoints.
+Execution-provider selection is also part of the model contract. CPU is the
+portable fallback. `auto` selects CUDA or CoreML only when the checkout's
+semantic runtime records successful validation for that provider and the
+provider is available. An explicit unvalidated provider is rejected before an
+ONNX Runtime session is created.
+
+There are no mutable semantic sidecars and no duplicate exact-BM25 copy inside
+an SAE index. Its identity map, unified posting pages, and lightweight pending
+maintenance counters belong to one relation-owned lifecycle. `ii42_index_drop(...)`
+removes either index type through the same PostgreSQL `DROP INDEX` lifecycle.
+Model-specific status, search, and drop helpers are not supported application
+entrypoints.
 
 See [Unified Query API](docs/examples/model-backed-query-api-reference.md)
 and [Unified Index Operations](docs/examples/model-backed-operations-guide.md).

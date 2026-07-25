@@ -89,6 +89,21 @@ bool ii42_parse_method(
     ii42_method *method_out
 );
 const char *ii42_method_name(ii42_method method);
+bool ii42_method_requires_nonoccurrence(ii42_method method);
+double ii42_score_tfc(
+    ii42_method method,
+    double tf,
+    double doc_length,
+    double average_doc_length,
+    double k1,
+    double b,
+    double delta
+);
+double ii42_score_idf(
+    ii42_method method,
+    double document_frequency,
+    double document_count
+);
 const char *ii42_active_simd_path(void);
 void ii42_index_init(ii42_index *index);
 void ii42_index_free(ii42_index *index);

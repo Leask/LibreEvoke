@@ -28,6 +28,16 @@ if [ -z "$version" ]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+control_version="$(sed -n \
+    "s/^default_version = '\(.*\)'$/\1/p" \
+    "${repo_root}/ii42.control")"
+if [ "$version" != "$control_version" ]; then
+    echo "Docker version ${version} does not match ii42.control " \
+        "version ${control_version}" >&2
+    exit 1
+fi
+onnxruntime_version="$(tr -d '[:space:]' \
+    <"${repo_root}/packaging/onnxruntime.version")"
 arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
 
@@ -46,6 +56,7 @@ mkdir -p "$dist_dir"
 docker build \
     --pull \
     --build-arg "II42_VERSION=${version}" \
+    --build-arg "ONNXRUNTIME_VERSION=${onnxruntime_version}" \
     --file "${repo_root}/packaging/docker/postgres18/Dockerfile" \
     --tag "${image_tag}" \
     "${repo_root}"

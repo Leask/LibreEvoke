@@ -32,6 +32,21 @@ def test_corrected_order_protects_head_and_reorders_tail() -> None:
     ) == ['d0', 'd1', 'd3', 'd2']
 
 
+def test_corrected_order_cannot_promote_outside_window() -> None:
+    doc_ids = ['d0', 'd1', 'd2', 'd3', 'd4']
+    baseline = np.asarray([5.0, 4.0, 3.0, 2.0, 1.0], dtype=np.float32)
+    correction_indices = np.asarray([0, 1, 2], dtype=np.int64)
+    correction = np.asarray([0.0, 0.0, 10.0], dtype=np.float32)
+    assert MODULE.corrected_order(
+        doc_ids,
+        baseline,
+        correction,
+        weight=5.0,
+        protected_head=1,
+        correction_indices=correction_indices,
+    ) == ['d0', 'd2', 'd1', 'd3', 'd4']
+
+
 def test_metric_delta_is_explicit_for_all_metrics() -> None:
     baseline = {name: 0.5 for name in MODULE.METRICS}
     candidate = {name: 0.6 for name in MODULE.METRICS}

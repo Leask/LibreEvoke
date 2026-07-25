@@ -3,7 +3,7 @@
 II-42 is one PostgreSQL inverted-index access method with two build modes:
 
 - `sae = false`: exact BM25;
-- `sae = true`: lexical and model-generated semantic postings in one index.
+- `sae = true`: one merged lexical/model posting space in the same index.
 
 Both modes have the same SQL API and PostgreSQL lifecycle.
 
@@ -23,6 +23,11 @@ Applications do not publish corpus generations, maintain semantic sidecars, or
 choose a model query function. The index reloptions are the only route
 selection authority.
 
+For `sae=true`, the active generation also binds the canonical validated model
+manifest. A model-path, manifest, or artifact change cannot silently pair a new
+query encoder with old document postings: status and query execution fail
+closed until the index is rebuilt through the same lifecycle.
+
 ## Physical Generation
 
 An active generation contains:
@@ -31,32 +36,45 @@ An active generation contains:
 ii42 index relation
     metapage
       -> one generation manifest and publication id
-      -> contiguous lexical pages and ordinal-to-heap-TID map
-      -> contiguous semantic pages when sae=true
-      -> mutable delta pages and maintenance counters
+      -> primary section
+           BM25: ordinal-to-TID map + exact BM25 payload
+           SAE:  ordinal-to-TID identity map only
+      -> unified posting pages when sae=true
+      -> one relation-owned mutation delta
+           sae=false: lexical posting map
+           sae=true: complete lexical + semantic posting map
+      -> tombstones for deleted or replaced rows
 ```
 
-The sections remain contiguous so each scorer can read them efficiently, but
-only the metapage manifest makes them visible. Its single switch publishes all
-fields atomically. A query cannot combine lexical pages, semantic pages, or a
-TID map from different generations. The publication id combines physical file,
-cache epoch, and page generation so relation replacement and in-place swaps
-remain observable without a sidecar version table. Index pages follow
+The sections remain contiguous so the selected scorer can read them
+efficiently, but only the metapage manifest makes them visible. Its single
+switch publishes all fields atomically. An SAE generation does not retain a
+second exact-BM25 payload: lexical and model-generated impacts are already
+compiled into its unified posting map. Mutable SAE rows use the same delta
+record as their lexical evidence; there is no semantic-only journal or
+generation. The publication id combines physical file, cache epoch, page
+generation, page ranges, and generation-contract signature so a reader cannot
+attach pages from another generation. Index pages follow
 PostgreSQL WAL, crash recovery, physical replication, backup, restore,
 `REINDEX`, and `DROP INDEX`.
 
 ## Build Lifecycle
 
-`CREATE INDEX` and every full rebuild scan the source heap once. The normal
-BM25 builder tokenizes each row while the semantic builder passes the same row
-text through the configured encoder. Publication occurs only after both
-builders finish and validate.
+`CREATE INDEX` and every full rebuild scan the source heap once. Exactly one
+builder owns each index mode. The BM25 builder tokenizes rows into an exact
+BM25 payload. The SAE compiler encodes each row directly into the merged
+posting namespace and emits the identity map needed to resolve document
+ordinals. During `CREATE INDEX` and full rebuilds only, it groups consecutive
+rows into manifest-bounded inference batches. A batch preserves heap scan
+order and flushes before any document boundary, so TID ordinals and posting
+payloads are unchanged. Publication occurs only after the selected builder
+validates.
 
 ```text
 heap row
-    -> lexical tokenizer -> BM25 posting builder
-    -> model encoder     -> semantic posting builder
-    -> shared TID ordinal
+    -> sae=false: lexical tokenizer -> exact BM25 payload
+    -> sae=true:  model compiler -> merged lexical/model posting payload
+    -> physical TID ordinal
     -> one generation publish
 ```
 
@@ -68,28 +86,45 @@ There is no separate corpus-generation lifecycle.
 
 1. BM25-only indexes execute exact lexical retrieval.
 2. Semantic-enabled indexes encode the query through the validated checkout.
-3. The relation-owned semantic scorer returns ranked physical TIDs.
+3. The relation-owned unified posting scorer returns ranked physical TIDs.
 4. The wrapper joins those TIDs to the source heap, filtering committed rows
    deleted since the last eventual rebuild.
 5. Results use the same `ii42_result_hit` shape in both modes.
 
 The model route does not call pgvector, VectorChord, or another ANN index.
+Query encoding always submits one FIFO runtime request immediately. It never
+waits to form a micro-batch; build batching therefore changes throughput but
+not query latency, cancellation, or queue semantics.
 
 ## Mutation Lifecycle
 
-`INSERT`, indexed-column `UPDATE`, and `DELETE` enter the existing ii42 pending
-counter and delta lifecycle. Semantic work does not maintain another overlay,
-debt ledger, identity relation, or scheduler.
+`INSERT`, indexed-column `UPDATE`, and `DELETE` enter the existing ii42
+maintenance lifecycle. Automatic BM25-only policies may publish exact lexical
+source records and tombstones. Automatic semantic-enabled policies publish one
+complete lexical-plus-semantic posting record into the same relation-owned
+delta and use the same tombstone stream. There is no semantic side overlay,
+journal, identity relation, scheduler, or generation.
 
-- `realtime`: transaction completion rebuilds and publishes both payloads;
-- `eventual`: the regular worker or `ii42_index_maintain(...)` rebuilds both
-  payloads when the ordinary thresholds are due;
-- `manual`: only explicit maintenance converges pending changes.
+SAE write debt and refresh intent are transaction-scoped. Top-level aborts
+discard both, while savepoint commit reparents them to the parent transaction
+and savepoint rollback discards them. A complete generation can publish only
+during top-level pre-commit, so it cannot encode rolled-back heap rows.
 
-`VACUUM` removes dead TIDs and republishes a coherent generation. `REINDEX`
-uses the same complete build path. SAE indexes reject the BM25-only lightweight
-fold because it could otherwise publish lexical state without matching
-semantic state.
+- `realtime`: a changed semantic-enabled row is compiled atomically and
+  transaction completion publishes or compacts the unified generation;
+- `eventual`: committed complete unified records are queryable immediately and
+  the regular worker later compacts them at the count threshold;
+- `manual`: like manual BM25, writes mark the base stale without a queryable
+  delta and only explicit maintenance rebuilds it.
+
+Candidate traversal validates TIDs against the active PostgreSQL snapshot, so
+committed deletes cannot occupy returned top-k slots before VACUUM.
+Automatic-policy `VACUUM` materializes tombstones and the selected policy later
+compacts a coherent generation. Online eventual rebuilds stage both physical
+sections together, carry complete concurrent delta/tombstone tails, reuse
+retired front pages when safe, and truncate obsolete tails. `REINDEX` uses the same
+complete build path. SAE indexes reject exact-BM25 low-level queries because no
+duplicate BM25 payload exists.
 
 ## Runtime Ownership
 
@@ -114,7 +149,7 @@ The supported lifecycle surface is intentionally small:
 | --- | --- |
 | Route and configuration | index reloptions |
 | Corpus content | source heap |
-| Lexical and semantic postings | index relation |
+| Exact BM25 or unified postings | index relation |
 | Mutable freshness | normal ii42 pending counters |
 | Query | `ii42_search(...)` |
 | Readiness | `ii42_index_status(...)` |

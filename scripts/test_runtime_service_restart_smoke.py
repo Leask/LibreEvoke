@@ -13,7 +13,7 @@ from typing import Any
 
 import psycopg
 
-from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT
 from test_runtime_service_temp_pg import runtime_service_sql, run
 
 
@@ -31,6 +31,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=55435,
         help='Temporary PostgreSQL port.',
+    )
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        required=True,
+        help='Production P2 runtime ABI v2 model checkout.',
     )
     parser.add_argument(
         '--restart-wait-seconds',
@@ -126,7 +132,7 @@ def product_query_rows(
             SELECT doc_id
             FROM ii42_search(
                 'docs_body_idx'::regclass,
-                'semantic sparse atoms',
+                'alpha semantic optimization runtime restart',
                 3
             ) WITH ORDINALITY AS hit(ctid, doc_id, score, ordinality)
             ORDER BY ordinality
@@ -148,7 +154,11 @@ def main() -> None:
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
-        model_path = create_tiny_fixture(root)
+        model_path = args.model_path.expanduser().resolve()
+        if not (model_path / 'manifest.json').is_file():
+            raise FileNotFoundError(
+                f'model manifest was not found: {model_path}'
+            )
 
         started = False
         try:

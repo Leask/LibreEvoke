@@ -27,10 +27,13 @@ jobs:
     sync-public-main:
         runs-on: ubuntu-24.04
         if: >-
-            github.event_name == 'workflow_dispatch' ||
+            vars.PUBLIC_REPO_SYNC_ENABLED == 'true' &&
             (
-              github.event.workflow_run.conclusion == 'success' &&
-              github.event.workflow_run.head_branch == 'release'
+              github.event_name == 'workflow_dispatch' ||
+              (
+                github.event.workflow_run.conclusion == 'success' &&
+                github.event.workflow_run.head_branch == 'release'
+              )
             )
 
         steps:

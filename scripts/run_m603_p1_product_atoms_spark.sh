@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Batch P1/M549U product-atom generation.
+# Batch P1/M549U research-atom generation.
 #
-# This is a data preparation runner only.  It calls the single-file M549U
-# encoder runner with EMIT_PRODUCT_ATOMS=1 and writes JSONL files consumed by
-# load_p1_atom_jsonl_to_pg.py / ii42_model_generation_upsert_from_table.
+# This historical data-preparation runner does not publish an index. The
+# product path encodes rows and writes lexical and semantic pages together
+# during CREATE INDEX or relation-owned maintenance.
 
 export PYTHONPATH="${PYTHONPATH:-scripts}"
 

@@ -7,12 +7,19 @@
 #include "utils/timestamp.h"
 
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 4
+#define II42_RUNTIME_SERVICE_VERSION 6
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
 #define II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES 32
 #define II42_RUNTIME_SERVICE_QUEUE_CAPACITY 64
+#define II42_RUNTIME_SERVICE_MAX_BATCH_SIZE 32
+
+typedef enum ii42_runtime_request_kind
+{
+    II42_RUNTIME_REQUEST_QUERY = 1,
+    II42_RUNTIME_REQUEST_DOCUMENT = 2
+} ii42_runtime_request_kind;
 
 typedef struct ii42_runtime_service_request
 {
@@ -21,8 +28,12 @@ typedef struct ii42_runtime_service_request
     uint64 request_id;
     pid_t caller_pid;
     double enqueued_ms;
+    uint32 request_kind;
+    bool batch_response;
+    uint32 batch_count;
     Size query_len;
     char model_path[MAXPGPATH];
+    uint32 text_offsets[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE + 1];
     char query_text[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
 } ii42_runtime_service_request;
 
@@ -40,6 +51,7 @@ typedef struct ii42_runtime_service_control
     pid_t worker_pid;
     pid_t processing_owner_pid;
     pid_t response_owner_pid;
+    uint32 processing_batch_count;
     uint64 request_id;
     uint64 processing_request_id;
     uint64 completed_request_id;
@@ -53,6 +65,13 @@ typedef struct ii42_runtime_service_control
     uint64 queue_waits;
     uint64 queue_total_wait_ms;
     uint64 queue_max_wait_ms;
+    uint64 runtime_runs;
+    uint64 runtime_total_us;
+    uint64 runtime_max_us;
+    uint64 encoded_texts;
+    uint64 batch_successes;
+    uint32 last_batch_size;
+    uint32 max_observed_batch_size;
     uint32 queue_head;
     uint32 queue_tail;
     uint32 queue_count;

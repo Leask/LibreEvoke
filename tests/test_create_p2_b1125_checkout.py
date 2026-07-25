@@ -1,4 +1,5 @@
 import json
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -43,12 +44,17 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
             '4',
             '--model-id',
             'ii42_p2_test',
+            '--max-batch-size',
+            '8',
         ],
         check=True,
     )
 
     manifest = read_json(output / 'manifest.json')
     scoring = read_json(output / 'calibration/scoring_profile.json')
+    assert scoring['document_compiler']['semantic_encoder'][
+        'score_scale'
+    ] == 1.0
     atom_space = read_json(output / 'sae/atom_space.json')
     contract = read_json(output / 'provenance/p2_contract.json')
 
@@ -56,7 +62,9 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
     assert manifest['latent_dims'] == 7
     assert manifest['runtime'] == 'offline_precomputed_atoms'
     assert manifest['runtime_parameters']['direct_atom_query_ready'] is True
+    assert manifest['runtime_parameters']['max_batch_size'] == 8
     assert manifest['runtime_parameters']['model_only_index_required'] is True
+    assert manifest['runtime_parameters']['provider'] == 'cpu'
     assert manifest['runtime_parameters']['query_compiler_ready'] is False
     assert manifest['runtime_parameters']['text_query_runtime_ready'] is False
     assert manifest['index_compatibility']['scoring'] == (
@@ -91,6 +99,7 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     vocabulary = tmp_path / 'vocabulary.json'
     queries = tmp_path / 'queries.jsonl'
     runtime = tmp_path / 'runtime'
+    calibration = tmp_path / 'query_calibration_rms.f32'
     output = tmp_path / 'p2_native_checkout'
     vocabulary.write_text(json.dumps(['alpha', 'beta']) + '\n')
     queries.write_text(json.dumps({
@@ -99,9 +108,12 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
         'id': 'query-a',
     }) + '\n')
     runtime.mkdir()
+    (runtime / 'semantic_document_compiler.onnx').write_bytes(
+        b'document-onnx-fixture',
+    )
     (runtime / 'semantic_query_compiler.onnx').write_bytes(b'onnx-fixture')
     (runtime / 'semantic_runtime.json').write_text(json.dumps({
-        'abi': 'ii42_p2_semantic_onnx_v1',
+        'abi': 'ii42_p2_semantic_onnx_v2',
     }) + '\n')
     for name in (
         'merges.txt',
@@ -110,6 +122,19 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
         'vocab.json',
     ):
         (runtime / name).write_text('{}\n')
+    calibration.write_bytes(struct.pack(
+        '<8sIIQ6f',
+        b'II42P2R1',
+        1,
+        6,
+        2,
+        1.0,
+        0.5,
+        0.25,
+        0.125,
+        0.0,
+        2.0,
+    ))
 
     subprocess.run(
         [
@@ -125,6 +150,8 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
             str(queries),
             '--semantic-runtime-dir',
             str(runtime),
+            '--query-calibration-runtime',
+            str(calibration),
             '--semantic-dims',
             '4',
             '--model-id',
@@ -136,15 +163,29 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     manifest = read_json(output / 'manifest.json')
     assert manifest['model_format'] == 'onnx'
     assert manifest['runtime'] == 'onnxruntime'
-    assert manifest['runtime_abi'] == 'ii42_p2_unified_text_atoms_v1'
+    assert manifest['runtime_abi'] == 'ii42_p2_unified_text_atoms_v2'
+    assert manifest['runtime_parameters']['provider'] == 'cpu'
+    assert manifest['runtime_parameters']['query_compiler_ready'] is True
+    assert manifest['runtime_parameters']['text_query_runtime_ready'] is True
     assert manifest['runtime_io'] == {
         'attention_mask': 'attention_mask',
         'input_ids': 'input_ids',
         'semantic_ids': 'semantic_ids',
         'semantic_weights': 'semantic_weights',
     }
-    assert manifest['artifacts']['encoder']['path'] == (
+    assert manifest['artifacts']['query_encoder']['path'] == (
         'encoder/semantic_query_compiler.onnx'
+    )
+    assert manifest['artifacts']['document_encoder']['path'] == (
+        'encoder/semantic_document_compiler.onnx'
+    )
+    assert manifest['runtime_output']['query_semantic_max_atoms'] == 50
+    assert manifest['runtime_output']['document_semantic_max_atoms'] == 192
+    assert manifest['runtime_output']['lexical_dims'] == 2
+    assert manifest['runtime_output']['semantic_dims'] == 4
+    assert (
+        manifest['runtime_output']['document_semantic_budget_ratio']
+        == 1.125
     )
     assert manifest['artifacts']['tokenizer_vocabulary']['path'] == (
         'encoder/vocab.json'
@@ -152,3 +193,100 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     assert manifest['artifacts']['tokenizer_merges']['path'] == (
         'encoder/merges.txt'
     )
+    assert manifest['artifacts']['query_calibration_runtime']['path'] == (
+        'calibration/query_calibration_rms.f32'
+    )
+    scoring = read_json(output / 'calibration/scoring_profile.json')
+    assert scoring['query_compiler']['corpus_statistics'] == {
+        'active_dimensions': 5,
+        'document_count': 2,
+        'method': 'column_rms_over_all_documents',
+        'runtime_artifact': 'calibration/query_calibration_rms.f32',
+    }
+
+
+def test_create_p2_b1125_runtime_requires_calibration(tmp_path: Path) -> None:
+    vocabulary = tmp_path / 'vocabulary.json'
+    queries = tmp_path / 'queries.jsonl'
+    runtime = tmp_path / 'runtime'
+    output = tmp_path / 'p2_native_checkout'
+    vocabulary.write_text(json.dumps(['alpha']) + '\n')
+    queries.write_text(json.dumps({
+        'atom_ids': [0],
+        'atom_impacts': [1.0],
+        'id': 'query-a',
+    }) + '\n')
+    runtime.mkdir()
+    for name in (
+        'semantic_document_compiler.onnx',
+        'semantic_query_compiler.onnx',
+        'semantic_runtime.json',
+        'merges.txt',
+        'tokenizer.json',
+        'tokenizer_config.json',
+        'vocab.json',
+    ):
+        payload = {'abi': 'ii42_p2_semantic_onnx_v2'} if (
+            name == 'semantic_runtime.json'
+        ) else {}
+        (runtime / name).write_text(json.dumps(payload) + '\n')
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            'scripts/create_p2_b1125_checkout.py',
+            '--output',
+            str(output),
+            '--dataset',
+            'smoke',
+            '--lexical-vocabulary',
+            str(vocabulary),
+            '--query-atoms',
+            str(queries),
+            '--semantic-runtime-dir',
+            str(runtime),
+            '--semantic-dims',
+            '1',
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert '--query-calibration-runtime is required' in result.stderr
+
+
+def test_create_p2_b1125_rejects_invalid_batch_size(tmp_path: Path) -> None:
+    vocabulary = tmp_path / 'vocabulary.json'
+    queries = tmp_path / 'queries.jsonl'
+    output = tmp_path / 'p2_checkout'
+    vocabulary.write_text(json.dumps(['alpha']) + '\n', encoding='utf-8')
+    queries.write_text(json.dumps({
+        'atom_ids': [0],
+        'atom_impacts': [1.0],
+        'id': 'query-a',
+    }) + '\n', encoding='utf-8')
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            'scripts/create_p2_b1125_checkout.py',
+            '--output',
+            str(output),
+            '--dataset',
+            'smoke',
+            '--lexical-vocabulary',
+            str(vocabulary),
+            '--query-atoms',
+            str(queries),
+            '--semantic-dims',
+            '1',
+            '--max-batch-size',
+            '33',
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert '--max-batch-size must be between 1 and 32' in result.stderr

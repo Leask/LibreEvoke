@@ -1,9 +1,10 @@
 # Unified Model Index Quickstart
 
 An II-42 model index is an ordinary PostgreSQL index with `sae = true`.
-Creating the index encodes the source corpus and writes both lexical and
-semantic payloads into the same physical index relation. There is no registry,
-generation table, overlay, debt table, or corpus-publication step.
+Creating the index encodes the source corpus into one merged lexical/model
+posting payload plus its physical TID identity map. It does not retain a second
+exact-BM25 payload. There is no registry, generation table, searchable overlay,
+debt table, or corpus-publication step.
 
 ## Configure The Model
 
@@ -42,8 +43,10 @@ WITH (
 ```
 
 `CREATE INDEX` performs corpus encoding as part of the normal index build. The
-operation succeeds only after both payloads are valid and atomically
-published.
+operation succeeds only after the identity map and unified posting payload are
+valid and atomically published.
+Use `CREATE INDEX CONCURRENTLY` with the same definition when the populated
+source table must remain writable during a long initial build.
 
 ## Search
 
@@ -69,7 +72,7 @@ SELECT ii42_index_maintain('docs_search_idx'::regclass);
 ```
 
 `INSERT`, indexed-column `UPDATE`, `DELETE`, `VACUUM`, `REINDEX`, crash
-recovery, and restart use the same lifecycle as the BM25 payload. Realtime
+recovery, and restart use the same lifecycle as a BM25-only index. Realtime
 indexes publish after each committing write transaction. Eventual indexes use
 the ordinary pending counters and maintenance worker; operators can request
 deterministic convergence with `ii42_index_maintain(...)`.
@@ -80,4 +83,5 @@ deterministic convergence with `ii42_index_maintain(...)`.
 SELECT ii42_index_drop('docs_search_idx'::regclass);
 ```
 
-Dropping the relation removes both payloads. The source table is unchanged.
+Dropping the relation removes the identity map and unified posting payload.
+The source table is unchanged.

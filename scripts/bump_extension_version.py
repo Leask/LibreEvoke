@@ -13,8 +13,8 @@ import sys
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Create a release version only when the SQL surface is unchanged. '
-            'Schema or function changes require a reviewed upgrade script.'
+            'Copy the current install SQL and add a versioned extension '
+            'upgrade when the SQL surface is unchanged.'
         ),
     )
     group = parser.add_mutually_exclusive_group(required=True)
@@ -78,9 +78,9 @@ def main() -> int:
     args = parse_args()
     if not args.sql_unchanged:
         raise RuntimeError(
-            'refusing to generate an empty extension upgrade without '
-            '--sql-unchanged; create reviewed install and upgrade SQL for '
-            'any SQL surface change'
+            'refusing to move the current extension SQL without '
+            '--sql-unchanged; update and review the install SQL first when '
+            'the SQL surface changes'
         )
 
     root = repo_root()
@@ -99,19 +99,20 @@ def main() -> int:
 
     current_sql = sql_dir / f'ii42--{current_version}.sql'
     next_sql = sql_dir / f'ii42--{next_version}.sql'
-    update_sql = sql_dir / (
+    upgrade_sql = sql_dir / (
         f'ii42--{current_version}--{next_version}.sql'
     )
-
     if not current_sql.exists():
         raise RuntimeError(f'missing install script: {current_sql.name}')
-    if next_sql.exists() or update_sql.exists():
-        raise RuntimeError('target version files already exist')
+    if next_sql.exists():
+        raise RuntimeError('target version file already exists')
+    if upgrade_sql.exists():
+        raise RuntimeError('target upgrade file already exists')
 
-    shutil.copyfile(current_sql, next_sql)
-    update_sql.write_text(
-        '-- generated release upgrade\n'
-        f'-- SQL surface unchanged from {current_version} to {next_version}\n',
+    shutil.copy2(current_sql, next_sql)
+    upgrade_sql.write_text(
+        f'-- ii42 {current_version} -> {next_version}\n'
+        '-- No SQL catalog changes in this release.\n',
         encoding='utf-8',
     )
     replace_default_version(control_path, next_version)

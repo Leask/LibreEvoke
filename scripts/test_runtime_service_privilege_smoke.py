@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT
 
 
 def parse_args() -> argparse.Namespace:
@@ -19,6 +19,12 @@ def parse_args() -> argparse.Namespace:
         '--pg-bin',
         default='/opt/homebrew/opt/postgresql@18/bin',
         help='Directory containing initdb, pg_ctl, and psql.',
+    )
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        required=True,
+        help='Production P2 runtime ABI v2 model checkout.',
     )
     return parser.parse_args()
 
@@ -87,7 +93,72 @@ def privilege_sql(model_path: Path) -> str:
         model_path = '{escaped_path}'
     );
 
+    CREATE TABLE rls_bm25_docs (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO rls_bm25_docs (id, body) VALUES
+        (1, 'visible alpha token'),
+        (2, 'hidden omega sentinel');
+    CREATE INDEX rls_bm25_docs_idx
+    ON rls_bm25_docs USING ii42 (body);
+
+    CREATE TABLE rls_model_docs (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO rls_model_docs (id, body) VALUES
+        (1, 'visible alpha token'),
+        (2, 'hidden omega sentinel');
+    CREATE INDEX rls_model_docs_idx
+    ON rls_model_docs
+    USING ii42 (body)
+    WITH (
+        sae = true,
+        model_path = '{escaped_path}'
+    );
+
+    CREATE TABLE partitioned_docs (
+        id int NOT NULL,
+        body text NOT NULL
+    ) PARTITION BY RANGE (id);
+    CREATE TABLE partitioned_docs_p0
+        PARTITION OF partitioned_docs FOR VALUES FROM (0) TO (100);
+    INSERT INTO partitioned_docs (id, body) VALUES
+        (1, 'partition visible alpha token'),
+        (2, 'partition hidden omega sentinel');
+    CREATE INDEX partitioned_docs_idx
+        ON partitioned_docs USING ii42 (body);
+
+    CREATE TABLE rls_partitioned_docs (
+        id int NOT NULL,
+        body text NOT NULL
+    ) PARTITION BY RANGE (id);
+    CREATE TABLE rls_partitioned_docs_p0
+        PARTITION OF rls_partitioned_docs FOR VALUES FROM (0) TO (100);
+    INSERT INTO rls_partitioned_docs (id, body) VALUES
+        (1, 'partition visible alpha token'),
+        (2, 'partition hidden omega sentinel');
+    CREATE INDEX rls_partitioned_docs_idx
+        ON rls_partitioned_docs USING ii42 (body);
+
+    ALTER TABLE rls_bm25_docs ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE rls_model_docs ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE rls_partitioned_docs ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY rls_bm25_visible ON rls_bm25_docs
+        FOR SELECT TO ii42_model_app USING (id = 1);
+    CREATE POLICY rls_model_visible ON rls_model_docs
+        FOR SELECT TO ii42_model_app USING (id = 1);
+    CREATE POLICY rls_partitioned_visible ON rls_partitioned_docs
+        FOR SELECT TO ii42_model_app USING (id = 1);
+
     GRANT SELECT ON docs TO ii42_model_app;
+    GRANT SELECT ON
+        rls_bm25_docs,
+        rls_model_docs,
+        partitioned_docs,
+        rls_partitioned_docs
+    TO ii42_model_app;
     CREATE SCHEMA app_owned AUTHORIZATION ii42_model_app;
 
     DO $$
@@ -121,6 +192,119 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
+        PERFORM ii42_index_options('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'index options should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_status('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'index status should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_options('partitioned_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'partition options should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_status('partitioned_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'partition status should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_encode_text_internal(
+            'docs_body_idx'::regclass,
+            'direct encoder without source table access'
+        );
+        RAISE EXCEPTION
+            'direct encoder should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_encode_document_batch_internal(
+            'docs_body_idx'::regclass,
+            ARRAY['batch encoder without source table access']
+        );
+        RAISE EXCEPTION
+            'batch encoder should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_generation_cache_state('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'cache state should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_shared_preload_resident(
+            'docs_body_idx'::regclass
+        );
+        RAISE EXCEPTION
+            'cache residency should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM * FROM ii42_index_details('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'index details should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_index_policy_recommend(
+            'docs_body_idx'::regclass,
+            'balanced'
+        );
+        RAISE EXCEPTION
+            'index policy should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
         PERFORM *
         FROM ii42_search(
             'docs_body_idx'::regclass,
@@ -134,9 +318,96 @@ def privilege_sql(model_path: Path) -> str:
     END;
     $$;
 
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_query(
+            'docs_body_idx'::regclass,
+            'direct BM25 query without source table access',
+            3
+        );
+        RAISE EXCEPTION
+            'direct BM25 query should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_index_semantic_query_internal(
+            'docs_body_idx'::regclass,
+            ARRAY[0]::int4[],
+            ARRAY[1.0]::real[],
+            1
+        );
+        RAISE EXCEPTION
+            'direct semantic scorer should require source table SELECT';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
     RESET ROLE;
 
     SET ROLE ii42_model_app;
+
+    DO $$
+    DECLARE
+        function_signature text;
+        restricted_functions text[] := ARRAY[
+            'ii42_generation_cache_clear()',
+            'ii42_index_touch_maintenance()',
+            'ii42_index_maintain_due(integer)',
+            'ii42_index_try_maintenance_lock(regclass)',
+            'ii42_index_maintenance_unlock(regclass)',
+            'ii42_index_maintenance_lock_held(regclass)',
+            'ii42_onnxruntime_query_atoms(text,text)',
+            'ii42_runtime_service_query_atoms(text,text)',
+            'ii42_runtime_service_query_atoms_batch(text,text[])',
+            'ii42_runtime_service_status()',
+            'ii42_index_runtime_plan_internal(text,jsonb)',
+            'ii42_index_options_internal(regclass)',
+            'ii42_index_runtime_signature_internal(regclass)',
+            'ii42_index_generation_signature_internal(regclass)',
+            'ii42_index_generation_status_internal(regclass)',
+            'ii42_evidence_atom_validate(bytea)'
+        ];
+    BEGIN
+        IF NOT has_function_privilege(
+            current_user,
+            'ii42_search(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
+            'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION 'application role cannot execute ii42_search';
+        END IF;
+        FOREACH function_signature IN ARRAY restricted_functions
+        LOOP
+            IF has_function_privilege(
+                current_user,
+                function_signature,
+                'EXECUTE'
+            ) THEN
+                RAISE EXCEPTION
+                    'application role can execute restricted function %',
+                    function_signature;
+            END IF;
+        END LOOP;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_generation_cache_preload(
+            'docs_body_idx'::regclass
+        );
+        RAISE EXCEPTION
+            'non-owner application role unexpectedly preloaded index cache';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
 
     DO $$
     BEGIN
@@ -153,7 +424,24 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         hit_count int;
+        index_options jsonb;
+        index_status jsonb;
     BEGIN
+        SELECT ii42_index_options('docs_body_idx'::regclass)
+        INTO index_options;
+        SELECT ii42_index_status('docs_body_idx'::regclass)
+        INTO index_status;
+        IF index_options->>'index_type' <> 'bm25s_sae'
+            OR (index_status->>'query_ready')::boolean IS DISTINCT FROM true
+            OR (
+                index_status->>'runtime_signature_matches'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'authorized product inspection is not ready: %, %',
+                index_options,
+                index_status;
+        END IF;
+
         SELECT count(*)
         INTO hit_count
         FROM ii42_search(
@@ -166,6 +454,150 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'authorized unified product query returned no rows';
         END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_search(
+            'rls_bm25_docs_idx'::regclass,
+            'hidden omega sentinel',
+            10
+        );
+        RAISE EXCEPTION
+            'BM25 product search should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        IF position('row-level security' IN SQLERRM) = 0 THEN
+            RAISE EXCEPTION 'unexpected BM25 RLS error: %', SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_query(
+            'rls_bm25_docs_idx'::regclass,
+            'hidden omega sentinel',
+            10
+        );
+        RAISE EXCEPTION
+            'direct BM25 query should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_search(
+            'rls_model_docs_idx'::regclass,
+            'hidden omega sentinel',
+            10
+        );
+        RAISE EXCEPTION
+            'model product search should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        IF position('row-level security' IN SQLERRM) = 0 THEN
+            RAISE EXCEPTION 'unexpected model RLS error: %', SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_index_semantic_query_internal(
+            'rls_model_docs_idx'::regclass,
+            ARRAY[0]::int4[],
+            ARRAY[1.0]::real[],
+            10
+        );
+        RAISE EXCEPTION
+            'direct semantic query should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_status('rls_model_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'model status should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    DECLARE
+        partition_status jsonb;
+    BEGIN
+        SELECT ii42_index_status('partitioned_docs_idx'::regclass)
+        INTO partition_status;
+        IF partition_status->>'blocker'
+                <> 'partitioned_parent_not_supported'
+            OR (partition_status->>'query_ready')::boolean IS DISTINCT FROM
+                false THEN
+            RAISE EXCEPTION
+                'partition parent status contract changed: %',
+                partition_status;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_options('partitioned_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'partition parent options should fail closed';
+    EXCEPTION WHEN feature_not_supported THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_status('rls_partitioned_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'partition status should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        IF position('row-level security' IN SQLERRM) = 0 THEN
+            RAISE EXCEPTION
+                'unexpected partition RLS status error: %',
+                SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_options('rls_partitioned_docs_idx'::regclass);
+        RAISE EXCEPTION
+            'partition options should reject row-level security';
+    EXCEPTION WHEN feature_not_supported THEN
+        IF position('row-level security' IN SQLERRM) = 0 THEN
+            RAISE EXCEPTION
+                'unexpected partition RLS options error: %',
+                SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_encode_document_batch_internal(
+            'docs_body_idx'::regclass,
+            ARRAY['application role bulk runtime attempt']
+        );
+        RAISE EXCEPTION
+            'application role should not use the build-only batch encoder';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
     END;
     $$;
 
@@ -225,7 +657,11 @@ def main() -> None:
         log_path = root / 'postgres.log'
         port = 55433
         socket_dir.mkdir()
-        model_path = create_tiny_fixture(root)
+        model_path = args.model_path.expanduser().resolve()
+        if not (model_path / 'manifest.json').is_file():
+            raise FileNotFoundError(
+                f'model manifest was not found: {model_path}'
+            )
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:

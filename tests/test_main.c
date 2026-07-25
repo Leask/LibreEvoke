@@ -437,12 +437,6 @@ test_compact_builders_reject_invalid_inputs(void)
     ) == II42_ERR_INVALID);
     ASSERT_TRUE(ii42_build_index_from_tokens_compact(
         empty_docs,
-        0,
-        &params,
-        &index
-    ) == II42_ERR_INVALID);
-    ASSERT_TRUE(ii42_build_index_from_tokens_compact(
-        empty_docs,
         1,
         &params,
         &index
@@ -475,6 +469,156 @@ test_compact_builders_reject_invalid_inputs(void)
         NULL,
         &index
     ) == II42_ERR_RANGE);
+    ASSERT_TRUE(ii42_build_index_from_term_entries(
+        &entry,
+        1,
+        NULL,
+        0,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_term_entry_reader(
+        1,
+        limited_term_entry_read,
+        limited_term_entry_rewind,
+        &short_reader,
+        NULL,
+        0,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+}
+
+static void
+test_empty_index_builders_and_roundtrip(void)
+{
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_LUCENE,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index index;
+    ii42_index restored;
+    ii42_topk_result topk;
+    uint8_t *serialized = NULL;
+    size_t serialized_len = 0;
+    float *scores = (float *) 1;
+
+    ii42_index_init(&index);
+    ii42_index_init(&restored);
+    memset(&topk, 0, sizeof(topk));
+
+    ASSERT_TRUE(ii42_build_index_from_tokens(
+        NULL,
+        0,
+        &params,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.num_docs == 0);
+    ASSERT_TRUE(index.vocab_size == 0);
+    ASSERT_TRUE(index.data_len == 0);
+    ASSERT_TRUE(index.indptr != NULL);
+    ASSERT_TRUE(index.indptr[0] == 0);
+    ASSERT_TRUE(ii42_scores_from_ids(
+        &index,
+        NULL,
+        0,
+        NULL,
+        &scores
+    ) == II42_OK);
+    ASSERT_TRUE(scores == NULL);
+    ASSERT_TRUE(ii42_scores_from_ids_exact_stats(
+        &index,
+        NULL,
+        0,
+        NULL,
+        &scores
+    ) == II42_OK);
+    ASSERT_TRUE(scores == NULL);
+    ASSERT_TRUE(ii42_topk(NULL, 0, 0, true, &topk) == II42_OK);
+    ASSERT_TRUE(topk.len == 0);
+
+    ASSERT_TRUE(ii42_serialize_index(
+        &index,
+        &serialized,
+        &serialized_len
+    ) == II42_OK);
+    ASSERT_TRUE(serialized != NULL);
+    ASSERT_TRUE(ii42_deserialize_index(
+        serialized,
+        serialized_len,
+        &restored
+    ) == II42_OK);
+    ASSERT_TRUE(restored.num_docs == 0);
+    ASSERT_TRUE(restored.vocab_size == 0);
+    ASSERT_TRUE(restored.data_len == 0);
+    ASSERT_TRUE(restored.indptr != NULL);
+    ASSERT_TRUE(restored.indptr[0] == 0);
+
+    ii42_index_free(&restored);
+    ii42_index_free(&index);
+    free(serialized);
+
+    ii42_index_init(&index);
+    ASSERT_TRUE(ii42_build_index_from_tokens_compact(
+        NULL,
+        0,
+        &params,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.indptr != NULL);
+    ii42_index_free(&index);
+
+    ii42_index_init(&index);
+    ASSERT_TRUE(ii42_build_index_from_ids(
+        NULL,
+        0,
+        &params,
+        false,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.indptr != NULL);
+    ii42_index_free(&index);
+
+    ii42_index_init(&index);
+    ASSERT_TRUE(ii42_build_index_from_ids_compact(
+        NULL,
+        0,
+        &params,
+        false,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.indptr != NULL);
+    ii42_index_free(&index);
+
+    ii42_index_init(&index);
+    ASSERT_TRUE(ii42_build_index_from_term_entries(
+        NULL,
+        0,
+        NULL,
+        0,
+        0,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.indptr != NULL);
+    ii42_index_free(&index);
 }
 
 static void
@@ -1415,6 +1559,7 @@ main(void)
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();
     test_compact_builders_reject_invalid_inputs();
+    test_empty_index_builders_and_roundtrip();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();
     test_exact_stats_scoring_matches_dense_ids();

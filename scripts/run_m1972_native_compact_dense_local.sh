@@ -16,6 +16,8 @@ POSTINGS="${POSTINGS:-ii42_m1960.latent_postings_${SAFE_DATASET}}"
 DOCS="${DOCS:-${BASE_SCHEMA}.docs_${SAFE_DATASET}}"
 BM25_INDEX="${BM25_INDEX:-${BASE_SCHEMA}.docs_${SAFE_DATASET}_bm25_idx}"
 PAYLOAD="${PAYLOAD:-${PAYLOAD_SCHEMA}.compact_dense_${SAFE_DATASET}}"
+CORRECTION_DEPTH="${CORRECTION_DEPTH:-0}"
+LIMIT_QUERIES="${LIMIT_QUERIES:-0}"
 
 for path in "${ARTIFACT_DIR}/manifest.json" "${QUERY_ATOMS}"; do
     if [[ ! -s "${path}" ]]; then
@@ -55,6 +57,8 @@ python3 scripts/evaluate_m1972_native_compact_dense_pg.py \
     --bm25-weight 0.5 \
     --compact-weight 0.5 \
     --protected-head 20 \
+    --correction-depth "${CORRECTION_DEPTH}" \
+    --limit-queries "${LIMIT_QUERIES}" \
     --top-k 100 \
     --output-json "${OUTPUT_DIR}/summary.json" \
     --output-md "${OUTPUT_DIR}/summary.md"

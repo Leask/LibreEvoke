@@ -481,7 +481,9 @@ def compile_surface(args: argparse.Namespace) -> dict[str, Any]:
         'macro_by_split': macro_by_split(rows),
         'manifest': {
             'baseline_source': 'native PostgreSQL BM25 and VectorChord',
-            'native_source': 'ii42_model_query_atoms plus hybrid fusion',
+            'native_source': (
+                'ii42_index_semantic_query_internal plus hybrid fusion'
+            ),
             'schema': 'm603_native_surface_matrix_v2',
         },
         'query_count_consistency': query_count_consistency(macro),

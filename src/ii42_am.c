@@ -35,9 +35,11 @@
 #include "executor/tuptable.h"
 #include "fmgr.h"
 #include "funcapi.h"
+#include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "nodes/parsenodes.h"
 #include "nodes/tidbitmap.h"
+#include "parser/parse_oper.h"
 #include "portability/instr_time.h"
 #include "postmaster/bgworker.h"
 #include "storage/bufmgr.h"
@@ -70,12 +72,14 @@
 #include "utils/selfuncs.h"
 #include "utils/syscache.h"
 #include "utils/timestamp.h"
+#include "utils/tuplesort.h"
 #include "utils/typcache.h"
 
 #include "common/cryptohash.h"
 #include "common/sha2.h"
 
 #include "ii42_core.h"
+#include "ii42_p2_runtime.h"
 #include "ii42_semantic.h"
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
@@ -106,6 +110,10 @@
 #define II42_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS INT_MAX
 #define II42_AM_GENERATION_MAGIC UINT32_C(0x47323542)
 #define II42_AM_GENERATION_VERSION 1
+#define II42_AM_GENERATION_CONTRACT_LEGACY_VERSION 1U
+#define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
+#define II42_AM_UNIFIED_DELTA_MAGIC UINT32_C(0x44325549)
+#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(2)
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
 #define II42_STORAGE_CURRENT_VERSION 2U
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
@@ -123,6 +131,7 @@
 #define II42_AM_GENERATION_ADVISORY_LOCK 1
 #define II42_AM_GENERATION_LOCK_TAG UINT32_C(0x32534247)
 #define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
+#define II42_AM_MUTATION_LOCK_TAG UINT32_C(0x32534255)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define II42_AM_SHARED_PRELOAD_VERSION 7
@@ -147,6 +156,8 @@
     (UINT64_C(1024) * 1024 * 1024)
 #define II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES \
     (UINT64_C(512) * 1024 * 1024)
+#define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
+    (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 #define II42_AM_WORKER_LAUNCH_RESERVATION_TIMEOUT_MS 30000
 #define II42_AM_MALLOC_TRIM_THRESHOLD (64 * 1024 * 1024)
@@ -226,7 +237,8 @@ typedef enum ii42_am_rebuild_builder
 {
     II42_AM_REBUILD_BUILDER_STANDARD = 0,
     II42_AM_REBUILD_BUILDER_COMPACT,
-    II42_AM_REBUILD_BUILDER_SPILL
+    II42_AM_REBUILD_BUILDER_SPILL,
+    II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
 } ii42_am_rebuild_builder;
 
 typedef enum ii42_am_consistency
@@ -287,24 +299,64 @@ typedef struct ii42_am_semantic_pair
 
 typedef struct ii42_am_semantic_head_pair
 {
-    uint32 atom_id;
     uint32 doc_ord;
     float4 impact;
 } ii42_am_semantic_head_pair;
 
+typedef struct ii42_am_lexical_pair
+{
+    uint32 atom_id;
+    float4 impact;
+    uint32 term_frequency;
+} ii42_am_lexical_pair;
+
+typedef struct ii42_am_semantic_payload_writer
+{
+    BufFile *file;
+    size_t bytes_written;
+} ii42_am_semantic_payload_writer;
+
+typedef struct ii42_am_doc_pair_file
+{
+    BufFile *file;
+    uint32 *starts;
+    uint32 pair_count;
+} ii42_am_doc_pair_file;
+
 typedef struct ii42_am_semantic_builder
 {
+    MemoryContext memory_context;
     SPIPlanPtr encode_plan;
+    Oid index_oid;
+    char *pending_texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    size_t pending_count;
+    size_t pending_bytes;
     uint32 *doc_starts;
     size_t doc_starts_len;
     size_t doc_starts_cap;
-    uint32 *atom_ids;
-    float4 *impacts;
+    BufFile *doc_pairs;
+    BufFile *lexical_pairs;
+    uint32 *lexical_starts;
+    uint32 lexical_pair_count;
+    BufFile *semantic_frontier_pairs;
+    uint32 *semantic_frontier_starts;
+    uint32 semantic_frontier_pair_count;
+    BufFile *head_pairs;
+    Tuplesortstate *head_sort;
+    TupleDesc head_sort_desc;
+    TupleTableSlot *head_sort_input_slot;
+    TupleTableSlot *head_sort_output_slot;
     size_t pair_len;
-    size_t pair_cap;
     uint32 max_atom_id;
     bool has_atoms;
     bool spi_connected;
+    char *lexical_vocabulary_path;
+    char *calibration_path;
+    int32 lexical_dims;
+    int32 semantic_dims;
+    int32 total_dims;
+    double semantic_budget_ratio;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 } ii42_am_semantic_builder;
 
 typedef struct ii42_am_options
@@ -464,6 +516,28 @@ typedef struct ii42_am_delta_record_header
     uint32 value_bytes_len;
 } ii42_am_delta_record_header;
 
+typedef struct ii42_am_unified_delta_header
+{
+    uint32 magic;
+    uint16 version;
+    uint16 flags;
+    uint32 doc_length;
+    uint32 lexical_atom_count;
+    uint32 semantic_atom_count;
+} ii42_am_unified_delta_header;
+
+typedef struct ii42_am_unified_delta_pair
+{
+    uint32 atom_id;
+    float4 impact;
+} ii42_am_unified_delta_pair;
+
+typedef struct ii42_am_unified_delta_lexical_pair
+{
+    uint32 atom_id;
+    uint32 term_frequency;
+} ii42_am_unified_delta_lexical_pair;
+
 typedef struct ii42_am_payload
 {
     ii42_am_meta_page meta;
@@ -480,7 +554,9 @@ typedef struct ii42_am_replacement
     uint8_t *index_bytes;
     size_t index_bytes_len;
     uint8_t *semantic_bytes;
+    BufFile *semantic_file;
     size_t semantic_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     ii42_index index;
     bool index_valid;
     double heap_tuples;
@@ -509,15 +585,18 @@ typedef struct ii42_am_staged_generation
     bool reused_retired_segment;
     BlockNumber start_blkno;
     uint32 data_pages;
+    BlockNumber semantic_start_blkno;
+    uint32 semantic_data_pages;
     uint64 rebuild_count;
     uint32 generation;
     uint16 cache_epoch;
 } ii42_am_staged_generation;
 
 /*
- * One durable generation manifest owns every physical section. Lexical,
- * semantic, and mutable delta pages stay contiguous within their own section
- * for efficient reads, but only this manifest can make them visible.
+ * One durable generation manifest owns every physical section. The primary
+ * section stores exact BM25 plus TIDs for ordinary indexes and only TIDs for
+ * SAE indexes. Unified posting and mutable delta pages stay contiguous within
+ * their own section, but only this manifest can make them visible.
  */
 typedef struct ii42_am_generation_manifest
 {
@@ -530,11 +609,12 @@ typedef struct ii42_am_generation_manifest
     uint32 pending_deletes;
     uint64 rebuild_count;
     uint32 generation;
-    BlockNumber lexical_start_blkno;
-    uint32 lexical_data_pages;
+    BlockNumber primary_start_blkno;
+    uint32 primary_data_pages;
     BlockNumber semantic_start_blkno;
     uint32 semantic_data_pages;
     uint64 semantic_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     BlockNumber delta_start_blkno;
     uint32 delta_data_pages;
     uint32 delta_records;
@@ -718,8 +798,9 @@ typedef enum ii42_am_shared_generation_kind
 {
     II42_AM_SHARED_GENERATION_BASE = 0,
     II42_AM_SHARED_GENERATION_TEXT_DELTA = 1,
-    II42_AM_SHARED_GENERATION_SEMANTIC_DELTA = 2,
-    II42_AM_SHARED_GENERATION_TOMBSTONE = 3
+    II42_AM_SHARED_GENERATION_GENERIC_BLOB = 2,
+    II42_AM_SHARED_GENERATION_TOMBSTONE = 3,
+    II42_AM_SHARED_GENERATION_UNIFIED_WARM = 4
 } ii42_am_shared_generation_kind;
 
 typedef struct ii42_am_cache_generation
@@ -816,9 +897,16 @@ typedef struct ii42_am_insert_state
 typedef struct ii42_am_pending_activity
 {
     Oid index_oid;
+    SubTransactionId subxid;
     uint32 pending_writes;
     uint32 pending_deletes;
 } ii42_am_pending_activity;
+
+typedef struct ii42_am_scoped_index
+{
+    Oid index_oid;
+    SubTransactionId subxid;
+} ii42_am_scoped_index;
 
 typedef struct ii42_am_vacuum_stats
 {
@@ -907,6 +995,10 @@ static bool ii42_am_try_truncate_retired_tail(
     ii42_am_meta_page *meta_inout
 );
 static void ii42_am_prewarm_delta_pages(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
+static uint32 ii42_am_prewarm_unified_generation_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
@@ -1122,18 +1214,16 @@ static void ii42_am_write_semantic_pages(
     const uint8_t *semantic_bytes,
     size_t semantic_bytes_len,
     uint32 generation,
-    uint32 record_count,
     BlockNumber *start_blkno_out,
     uint32 *data_pages_out
 );
 static void ii42_am_set_semantic_meta(
-    Relation indexRelation,
     ii42_am_meta_page *meta,
     BlockNumber start_blkno,
     uint32 data_pages,
-    uint32 generation,
     uint32 record_count,
-    uint64 bytes_len
+    uint64 bytes_len,
+    const char *signature
 );
 static char *ii42_am_semantic_input_text_from_values(
     Relation indexRelation,
@@ -1141,12 +1231,16 @@ static char *ii42_am_semantic_input_text_from_values(
     bool *isnull
 );
 static bool ii42_am_rebuild_memory_budget_choose(
+    bool semantic_streaming,
     const ii42_am_meta_page *meta,
     ii42_am_rebuild_builder *builder_out,
     uint64 *standard_estimated_bytes_out,
     uint64 *compact_estimated_bytes_out,
     uint64 *spill_estimated_bytes_out,
     uint64 *budget_bytes_out
+);
+static const char *ii42_am_rebuild_builder_name(
+    ii42_am_rebuild_builder builder
 );
 static ii42_am_rebuild_builder
 ii42_am_choose_explicit_build_builder(
@@ -1173,6 +1267,12 @@ static IndexBuildResult *ii42_am_build_common(
     IndexInfo *indexInfo
 );
 static void ii42_am_xact_callback(XactEvent event, void *arg);
+static void ii42_am_subxact_callback(
+    SubXactEvent event,
+    SubTransactionId mySubid,
+    SubTransactionId parentSubid,
+    void *arg
+);
 static bool ii42_am_should_defer_foreground_refresh_oid(Oid index_oid);
 static bool ii42_am_can_use_delta_overlay(
     const ii42_am_meta_page *meta
@@ -1243,7 +1343,32 @@ static void ii42_am_cache_load_overlay(
 );
 static void ii42_am_require_index_relation(Relation indexRelation);
 static void ii42_am_require_index_owner(Relation indexRelation);
+static void ii42_am_require_semantic_index_superuser_owner(
+    Relation indexRelation
+);
 static void ii42_am_require_index_read(Relation indexRelation);
+static bool ii42_am_sae_enabled(Relation indexRelation);
+static Oid ii42_am_source_type(Relation indexRelation);
+static bool ii42_am_source_type_is_scalar_text(Oid source_type);
+static void ii42_am_runtime_signature_for_contract(
+    Relation indexRelation,
+    uint32 contract_version,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+);
+static void ii42_am_runtime_signature(
+    Relation indexRelation,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+);
+static void ii42_am_runtime_signature_for_generation(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+);
+static bool ii42_am_bm25_generation_contract_matches(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
+static void ii42_am_require_exact_bm25_index(Relation indexRelation);
 static text *ii42_am_describe_relation(Relation indexRelation);
 static int ii42_am_auto_preload_priority(Relation indexRelation);
 static void ii42_am_mark_replaced_docs(
@@ -1349,12 +1474,13 @@ PGDLLEXPORT Datum ii42_touch_maintenance(PG_FUNCTION_ARGS);
 static relopt_kind ii42_relopt_kind = RELOPT_KIND_LOCAL;
 static bool ii42_relopts_initialized = false;
 static ii42_am_cache_state ii42_am_cache = {0};
-static List *ii42_am_pending_refresh_oids = NIL;
-static List *ii42_am_pinned_maintenance_oids = NIL;
+static List *ii42_am_pending_refreshes = NIL;
+static List *ii42_am_pinned_maintenances = NIL;
 static List *ii42_am_pending_maintenance_activity = NIL;
 static List *ii42_am_background_launch_stamps = NIL;
 static bool ii42_am_pending_background_maintenance = false;
 static bool ii42_am_xact_callback_registered = false;
+static bool ii42_am_subxact_callback_registered = false;
 static bool ii42_am_flush_running = false;
 static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
@@ -1384,6 +1510,7 @@ static int ii42_workspace_cache_bytes =
 static int ii42_workspace_idle_timeout_ms =
     II42_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS;
 extern int ii42_onnxruntime_session_cache_size;
+extern int ii42_onnxruntime_intra_op_threads;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
@@ -2577,11 +2704,10 @@ ii42_am_generation_identity_matches(
     }
 
     /*
-     * Shared generation blocks contain the immutable base BM25 payload.
-     * Eventual-consistency delta counters and stale flags live outside that
-     * payload and can change on every write. Including them here invalidates
-     * shared-preload/DSM cache entries during normal ingest and forces query
-     * backends to rebuild multi-GB generations.
+     * Shared generation entries represent either the immutable BM25 payload
+     * or the relation-owned unified posting generation. Eventual-consistency
+     * debt is intentionally excluded because it may change on every write;
+     * the published base identity and posting signature are immutable.
      *
      * Storage version is part of the identity because a resident payload must
      * never be reused across on-disk generation layout changes.
@@ -2592,9 +2718,21 @@ ii42_am_generation_identity_matches(
         cached->cache_epoch == current->cache_epoch &&
         cached->storage_version == current->storage_version &&
         cached->source_type == current->source_type &&
+        cached->active_generation == current->active_generation &&
+        cached->active_start_blkno == current->active_start_blkno &&
+        cached->active_data_pages == current->active_data_pages &&
         cached->num_docs == current->num_docs &&
         cached->tid_bytes_len == current->tid_bytes_len &&
-        cached->index_bytes_len == current->index_bytes_len;
+        cached->index_bytes_len == current->index_bytes_len &&
+        cached->semantic_start_blkno == current->semantic_start_blkno &&
+        cached->semantic_data_pages == current->semantic_data_pages &&
+        cached->semantic_record_count == current->semantic_record_count &&
+        cached->semantic_bytes_len == current->semantic_bytes_len &&
+        memcmp(
+            cached->semantic_signature,
+            current->semantic_signature,
+            sizeof(cached->semantic_signature)
+        ) == 0;
 }
 
 static bool
@@ -2841,7 +2979,12 @@ ii42_am_try_maintenance_lock(Oid index_oid)
         index_oid,
         0
     );
-    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    /*
+     * This lock spans independent SQL statements for lifecycle coordination
+     * and is always released explicitly. Session scope prevents transaction
+     * cleanup from trying to release an already-unlocked lock.
+     */
+    result = LockAcquire(&tag, ExclusiveLock, true, true);
     return result != LOCKACQUIRE_NOT_AVAIL;
 }
 
@@ -2926,7 +3069,7 @@ ii42_am_maintenance_unlock(Oid index_oid)
         index_oid,
         0
     );
-    LockRelease(&tag, ExclusiveLock, false);
+    LockRelease(&tag, ExclusiveLock, true);
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_try_maintenance_lock);
@@ -4217,19 +4360,20 @@ ii42_am_shared_preload_entry_same_kind_generation(
     switch (kind)
     {
         case II42_AM_SHARED_GENERATION_BASE:
+        case II42_AM_SHARED_GENERATION_UNIFIED_WARM:
             identity_matches = ii42_am_generation_identity_matches(
                 &shared_entry->meta,
                 meta
             );
             break;
         case II42_AM_SHARED_GENERATION_TEXT_DELTA:
-        case II42_AM_SHARED_GENERATION_SEMANTIC_DELTA:
         case II42_AM_SHARED_GENERATION_TOMBSTONE:
             identity_matches = ii42_am_delta_generation_identity_matches(
                 &shared_entry->meta,
                 meta
             );
             break;
+        case II42_AM_SHARED_GENERATION_GENERIC_BLOB:
         default:
             identity_matches = false;
             break;
@@ -4248,6 +4392,10 @@ ii42_am_shared_preload_entry_same_kind_generation(
     {
         return shared_entry->mapped_size > 0 &&
             shared_entry->mapped_size % sizeof(uint32_t) == 0;
+    }
+    if (kind == II42_AM_SHARED_GENERATION_UNIFIED_WARM)
+    {
+        return shared_entry->mapped_size == 1;
     }
     return shared_entry->mapped_size >
         sizeof(ii42_am_generation_block_header);
@@ -4573,21 +4721,6 @@ ii42_shared_resident_evict_any_unref_generic_locked(void)
 }
 
 static bool
-ii42_am_shared_preload_entry_same_base_generation(
-    const ii42_am_shared_preload_entry *entry,
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-)
-{
-    return ii42_am_shared_preload_entry_same_kind_generation(
-        entry,
-        indexRelation,
-        meta,
-        II42_AM_SHARED_GENERATION_BASE
-    );
-}
-
-static bool
 ii42_am_shared_preload_entry_relation_evictable(
     const ii42_am_shared_preload_entry *entry,
     Relation indexRelation,
@@ -4600,7 +4733,8 @@ ii42_am_shared_preload_entry_relation_evictable(
         entry->obsolete ||
         !entry->ready ||
         entry->generic_blob ||
-        entry->generation_kind != II42_AM_SHARED_GENERATION_BASE ||
+        (entry->generation_kind != II42_AM_SHARED_GENERATION_BASE &&
+         entry->generation_kind != II42_AM_SHARED_GENERATION_UNIFIED_WARM) ||
         entry->refcount != 0 ||
         entry->database_oid != MyDatabaseId)
     {
@@ -4610,10 +4744,11 @@ ii42_am_shared_preload_entry_relation_evictable(
     {
         return false;
     }
-    if (ii42_am_shared_preload_entry_same_base_generation(
+    if (ii42_am_shared_preload_entry_same_kind_generation(
             entry,
             indexRelation,
-            meta))
+            meta,
+            (ii42_am_shared_generation_kind) entry->generation_kind))
     {
         return false;
     }
@@ -4785,6 +4920,7 @@ ii42_shared_resident_attach_generation(
     uint32 i;
     int slot = -1;
     char *arena_base;
+    ii42_am_shared_preload_control *shared_preload = ii42_shared_preload;
 
     if (view == NULL)
     {
@@ -4792,7 +4928,8 @@ ii42_shared_resident_attach_generation(
     }
     memset(view, 0, sizeof(*view));
     view->slot = -1;
-    if (!ii42_am_shared_preload_cache_available() ||
+    if (shared_preload == NULL ||
+        !ii42_am_shared_preload_cache_available() ||
         generation_id == NULL ||
         revision == NULL ||
         !ii42_shared_resident_digest_key(
@@ -4805,11 +4942,11 @@ ii42_shared_resident_attach_generation(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    SpinLockAcquire(&shared_preload->mutex);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *entry =
-            &ii42_shared_preload->entries[i];
+            &shared_preload->entries[i];
 
         if (!entry->generic_blob ||
             !entry->in_use ||
@@ -4836,7 +4973,7 @@ ii42_shared_resident_attach_generation(
         slot = (int) i;
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    SpinLockRelease(&shared_preload->mutex);
 
     if (slot < 0 || mapped_size == 0)
     {
@@ -4844,8 +4981,8 @@ ii42_shared_resident_attach_generation(
     }
     arena_base = ii42_am_shared_preload_arena_base();
     if (arena_base == NULL ||
-        offset > ii42_shared_preload->arena_size ||
-        mapped_size > ii42_shared_preload->arena_size - offset)
+        offset > shared_preload->arena_size ||
+        mapped_size > shared_preload->arena_size - offset)
     {
         ii42_am_shared_preload_release_ref(slot);
         return false;
@@ -5002,7 +5139,7 @@ retry_allocate:
     ii42_shared_preload->entries[free_slot].ready = false;
     ii42_shared_preload->entries[free_slot].generic_blob = true;
     ii42_shared_preload->entries[free_slot].generation_kind =
-        II42_AM_SHARED_GENERATION_SEMANTIC_DELTA;
+        II42_AM_SHARED_GENERATION_GENERIC_BLOB;
     ii42_shared_preload->entries[free_slot].generic_payload_kind =
         payload_kind;
     ii42_shared_preload->entries[free_slot].database_oid = MyDatabaseId;
@@ -5122,18 +5259,19 @@ ii42_am_generation_attach_shared_kind(
     void *block;
     uint32 i;
     int slot = -1;
+    ii42_am_shared_preload_control *shared_preload = ii42_shared_preload;
 
-    if (!ii42_am_shared_preload_available())
+    if (shared_preload == NULL || !ii42_am_shared_preload_available())
     {
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    SpinLockAcquire(&shared_preload->mutex);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
 
-        shared_entry = &ii42_shared_preload->entries[i];
+        shared_entry = &shared_preload->entries[i];
         if (ii42_am_shared_preload_entry_matches_kind(
                 shared_entry,
                 indexRelation,
@@ -5152,7 +5290,7 @@ ii42_am_generation_attach_shared_kind(
             break;
         }
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    SpinLockRelease(&shared_preload->mutex);
 
     if (mapped_size == 0)
     {
@@ -5161,8 +5299,8 @@ ii42_am_generation_attach_shared_kind(
 
     arena_base = ii42_am_shared_preload_arena_base();
     if (arena_base == NULL ||
-        offset > ii42_shared_preload->arena_size ||
-        mapped_size > ii42_shared_preload->arena_size - offset)
+        offset > shared_preload->arena_size ||
+        mapped_size > shared_preload->arena_size - offset)
     {
         ii42_am_shared_preload_release_ref(slot);
         return false;
@@ -5255,6 +5393,62 @@ ii42_am_shared_preload_index_state(
         {
             loading = true;
         }
+        break;
+    }
+    SpinLockRelease(&ii42_shared_preload->mutex);
+
+    if (resident_out != NULL)
+    {
+        *resident_out = resident;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = loading;
+    }
+    return resident || loading;
+}
+
+static bool
+ii42_am_shared_unified_warm_state(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    bool *resident_out,
+    bool *loading_out
+)
+{
+    uint32 i;
+    bool resident = false;
+    bool loading = false;
+
+    if (resident_out != NULL)
+    {
+        *resident_out = false;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = false;
+    }
+    if (!ii42_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&ii42_shared_preload->mutex);
+    for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
+    {
+        ii42_am_shared_preload_entry *entry =
+            &ii42_shared_preload->entries[i];
+
+        if (!ii42_am_shared_preload_entry_same_kind_generation(
+                entry,
+                indexRelation,
+                meta,
+                II42_AM_SHARED_GENERATION_UNIFIED_WARM))
+        {
+            continue;
+        }
+        resident = entry->ready;
+        loading = !entry->ready;
         break;
     }
     SpinLockRelease(&ii42_shared_preload->mutex);
@@ -5406,6 +5600,7 @@ ii42_am_attach_shared_tombstone_delta(
     char *arena_base;
     uint32 i;
     int slot = -1;
+    ii42_am_shared_preload_control *shared_preload = ii42_shared_preload;
 
     if (view == NULL)
     {
@@ -5413,18 +5608,18 @@ ii42_am_attach_shared_tombstone_delta(
     }
     memset(view, 0, sizeof(*view));
     view->shared_slot = -1;
-    if (indexRelation == NULL || meta == NULL ||
+    if (shared_preload == NULL || indexRelation == NULL || meta == NULL ||
         !ii42_am_shared_preload_available())
     {
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    SpinLockAcquire(&shared_preload->mutex);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
 
-        shared_entry = &ii42_shared_preload->entries[i];
+        shared_entry = &shared_preload->entries[i];
         if (!ii42_am_shared_preload_entry_matches_kind(
                 shared_entry,
                 indexRelation,
@@ -5444,7 +5639,7 @@ ii42_am_attach_shared_tombstone_delta(
         slot = (int) i;
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    SpinLockRelease(&shared_preload->mutex);
 
     if (mapped_size == 0)
     {
@@ -5452,8 +5647,8 @@ ii42_am_attach_shared_tombstone_delta(
     }
     arena_base = ii42_am_shared_preload_arena_base();
     if (arena_base == NULL ||
-        offset > ii42_shared_preload->arena_size ||
-        mapped_size > ii42_shared_preload->arena_size - offset ||
+        offset > shared_preload->arena_size ||
+        mapped_size > shared_preload->arena_size - offset ||
         mapped_size % sizeof(uint32_t) != 0)
     {
         ii42_am_shared_preload_release_ref(slot);
@@ -5848,6 +6043,109 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
         ii42_am_shared_preload_try_rewind_locked();
     }
     SpinLockRelease(&ii42_shared_preload->mutex);
+}
+
+static ii42_am_auto_preload_attempt
+ii42_am_prewarm_unified_generation(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    uint32 *pages_warmed_out
+)
+{
+    Size offset = 0;
+    int slot = -1;
+    bool resident = false;
+    bool loading = false;
+    bool reserved_new = false;
+    bool existing_loading = false;
+    char *arena_base;
+    uint32 pages_warmed = 0;
+
+    if (pages_warmed_out != NULL)
+    {
+        *pages_warmed_out = 0;
+    }
+    if (indexRelation == NULL || meta == NULL ||
+        !ii42_am_sae_enabled(indexRelation))
+    {
+        return II42_AM_AUTO_PRELOAD_NONE;
+    }
+    if (!ii42_am_shared_preload_available())
+    {
+        pages_warmed = ii42_am_prewarm_unified_generation_pages(
+            indexRelation,
+            meta
+        );
+        if (pages_warmed_out != NULL)
+        {
+            *pages_warmed_out = pages_warmed;
+        }
+        return II42_AM_AUTO_PRELOAD_DONE;
+    }
+    ii42_am_shared_unified_warm_state(
+        indexRelation,
+        meta,
+        &resident,
+        &loading
+    );
+    if (resident)
+    {
+        return II42_AM_AUTO_PRELOAD_NONE;
+    }
+    if (loading)
+    {
+        return II42_AM_AUTO_PRELOAD_BUSY;
+    }
+    if (!ii42_am_shared_preload_reserve_entry(
+            indexRelation,
+            meta,
+            II42_AM_SHARED_GENERATION_UNIFIED_WARM,
+            1,
+            &offset,
+            &slot,
+            &reserved_new,
+            &existing_loading))
+    {
+        return II42_AM_AUTO_PRELOAD_BUSY;
+    }
+    if (existing_loading)
+    {
+        return II42_AM_AUTO_PRELOAD_BUSY;
+    }
+    if (!reserved_new)
+    {
+        return II42_AM_AUTO_PRELOAD_NONE;
+    }
+
+    ii42_am_reserved_preload_slot = slot;
+    PG_TRY();
+    {
+        pages_warmed = ii42_am_prewarm_unified_generation_pages(
+            indexRelation,
+            meta
+        );
+        arena_base = ii42_am_shared_preload_arena_base();
+        if (arena_base == NULL)
+        {
+            ereport(ERROR, (errmsg("ii42 preload arena is unavailable")));
+        }
+        arena_base[offset] = 1;
+        ii42_am_shared_preload_entry_publish(slot, true);
+        ii42_am_shared_preload_release_ref(slot);
+        ii42_am_reserved_preload_slot = -1;
+    }
+    PG_CATCH();
+    {
+        ii42_am_cleanup_reserved_preload_slot();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    if (pages_warmed_out != NULL)
+    {
+        *pages_warmed_out = pages_warmed;
+    }
+    return II42_AM_AUTO_PRELOAD_DONE;
 }
 
 static void
@@ -6992,6 +7290,10 @@ ii42_am_replacement_free(ii42_am_replacement *replacement)
     {
         pfree(replacement->semantic_bytes);
     }
+    if (replacement->semantic_file != NULL)
+    {
+        BufFileClose(replacement->semantic_file);
+    }
     if (replacement->index_valid)
     {
         ii42_index_free(&replacement->index);
@@ -7135,45 +7437,69 @@ ii42_am_saturating_add_u32(uint32 lhs, uint32 rhs)
 static bool
 ii42_am_should_batch_refresh(void)
 {
-    return IsTransactionState() && GetCurrentTransactionNestLevel() == 1;
+    return IsTransactionState();
 }
 
 static bool
 ii42_am_has_pending_refresh(Oid index_oid)
 {
-    return list_member_oid(ii42_am_pending_refresh_oids, index_oid);
+    ListCell *cell;
+
+    foreach (cell, ii42_am_pending_refreshes)
+    {
+        const ii42_am_scoped_index *entry = lfirst(cell);
+
+        if (entry != NULL && entry->index_oid == index_oid)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool
 ii42_am_has_pinned_maintenance(Oid index_oid)
 {
-    return list_member_oid(ii42_am_pinned_maintenance_oids, index_oid);
+    ListCell *cell;
+
+    foreach (cell, ii42_am_pinned_maintenances)
+    {
+        const ii42_am_scoped_index *entry = lfirst(cell);
+
+        if (entry != NULL && entry->index_oid == index_oid)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void
 ii42_am_unschedule_refresh(Oid index_oid)
 {
-    if (ii42_am_pending_refresh_oids == NIL)
-    {
-        return;
-    }
+    ListCell *cell;
 
-    ii42_am_pending_refresh_oids = list_delete_oid(
-        ii42_am_pending_refresh_oids,
-        index_oid
-    );
+    foreach (cell, ii42_am_pending_refreshes)
+    {
+        ii42_am_scoped_index *entry = lfirst(cell);
+
+        if (entry != NULL && entry->index_oid == index_oid)
+        {
+            entry->index_oid = InvalidOid;
+        }
+    }
 }
 
 static void
 ii42_am_clear_pending_refreshes(void)
 {
-    ii42_am_pending_refresh_oids = NIL;
+    ii42_am_pending_refreshes = NIL;
 }
 
 static void
 ii42_am_clear_pinned_maintenances(void)
 {
-    ii42_am_pinned_maintenance_oids = NIL;
+    ii42_am_pinned_maintenances = NIL;
 }
 
 static void
@@ -7195,7 +7521,10 @@ ii42_am_clear_pending_maintenance_activity(void)
 }
 
 static ii42_am_pending_activity *
-ii42_am_find_pending_maintenance_activity(Oid index_oid)
+ii42_am_find_pending_maintenance_activity(
+    Oid index_oid,
+    SubTransactionId subxid
+)
 {
     ListCell *cell;
 
@@ -7203,7 +7532,7 @@ ii42_am_find_pending_maintenance_activity(Oid index_oid)
     {
         ii42_am_pending_activity *entry = lfirst(cell);
 
-        if (entry->index_oid == index_oid)
+        if (entry->index_oid == index_oid && entry->subxid == subxid)
         {
             return entry;
         }
@@ -7221,6 +7550,7 @@ ii42_am_note_pending_maintenance_activity(
     MemoryContext oldcontext;
     ii42_am_pending_activity *entry;
     Oid index_oid;
+    SubTransactionId subxid;
 
     if (!IsTransactionState())
     {
@@ -7234,12 +7564,14 @@ ii42_am_note_pending_maintenance_activity(
     }
 
     index_oid = RelationGetRelid(indexRelation);
-    entry = ii42_am_find_pending_maintenance_activity(index_oid);
+    subxid = GetCurrentSubTransactionId();
+    entry = ii42_am_find_pending_maintenance_activity(index_oid, subxid);
     if (entry == NULL)
     {
         oldcontext = MemoryContextSwitchTo(TopTransactionContext);
         entry = palloc0(sizeof(*entry));
         entry->index_oid = index_oid;
+        entry->subxid = subxid;
         ii42_am_pending_maintenance_activity = lappend(
             ii42_am_pending_maintenance_activity,
             entry
@@ -7273,6 +7605,7 @@ ii42_am_flush_pending_maintenance_activity(void)
         Relation indexRelation;
 
         if (entry == NULL ||
+            !OidIsValid(entry->index_oid) ||
             (entry->pending_writes == 0 && entry->pending_deletes == 0) ||
             !SearchSysCacheExists1(RELOID, ObjectIdGetDatum(entry->index_oid)))
         {
@@ -7311,6 +7644,7 @@ static void
 ii42_am_schedule_refresh(Relation indexRelation)
 {
     MemoryContext oldcontext;
+    ii42_am_scoped_index *entry;
     Oid index_oid;
 
     if (!ii42_am_should_batch_refresh())
@@ -7325,9 +7659,12 @@ ii42_am_schedule_refresh(Relation indexRelation)
     }
 
     oldcontext = MemoryContextSwitchTo(TopTransactionContext);
-    ii42_am_pending_refresh_oids = lappend_oid(
-        ii42_am_pending_refresh_oids,
-        index_oid
+    entry = palloc0(sizeof(*entry));
+    entry->index_oid = index_oid;
+    entry->subxid = GetCurrentSubTransactionId();
+    ii42_am_pending_refreshes = lappend(
+        ii42_am_pending_refreshes,
+        entry
     );
     MemoryContextSwitchTo(oldcontext);
 }
@@ -7336,6 +7673,7 @@ static void
 ii42_am_pin_maintenance_xact(Relation indexRelation)
 {
     MemoryContext oldcontext;
+    ii42_am_scoped_index *entry;
     Oid index_oid;
 
     if (!IsTransactionState())
@@ -7350,30 +7688,21 @@ ii42_am_pin_maintenance_xact(Relation indexRelation)
     }
 
     /*
-     * Eventual indexes append delta records before heap transaction commit.
-     * Online maintenance must not start from a base metapage that already
-     * includes an uncommitted delta, otherwise a replacement built from an MVCC
-     * snapshot could miss that heap tuple and clear the delta debt. Use a
-     * transaction-long RowExclusive marker for eventual writers: it is
-     * compatible with other writers, but lets maintenance take a brief ShareLock
-     * gate before reading start_meta. Realtime/manual paths keep the historical
-     * ShareUpdateExclusive pin because their foreground rebuild semantics rely
-     * on the stronger relation-level exclusion.
+     * Pin the private mutation lock until transaction end. PostgreSQL does not
+     * guarantee a transaction-long index RowExclusiveLock for every AM write,
+     * so maintenance cannot use that relation lock as an uncommitted-delta
+     * marker. The advisory lock is shared by delta publication and compaction,
+     * but does not enter REINDEX CONCURRENTLY's old/new relation lock graph.
      */
-    if (ii42_am_eventual_policy_enabled(indexRelation) &&
-        !ii42_am_foreground_maintenance_enabled(indexRelation))
-    {
-        LockRelation(indexRelation, RowExclusiveLock);
-    }
-    else
-    {
-        LockRelation(indexRelation, ShareUpdateExclusiveLock);
-    }
+    ii42_am_lock_maintenance(indexRelation);
 
     oldcontext = MemoryContextSwitchTo(TopTransactionContext);
-    ii42_am_pinned_maintenance_oids = lappend_oid(
-        ii42_am_pinned_maintenance_oids,
-        index_oid
+    entry = palloc0(sizeof(*entry));
+    entry->index_oid = index_oid;
+    entry->subxid = GetCurrentSubTransactionId();
+    ii42_am_pinned_maintenances = lappend(
+        ii42_am_pinned_maintenances,
+        entry
     );
     MemoryContextSwitchTo(oldcontext);
 }
@@ -7403,8 +7732,8 @@ ii42_am_wait_for_pending_maintenance(
 
     if (block)
     {
-        LockRelation(indexRelation, ShareUpdateExclusiveLock);
-        UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+        ii42_am_lock_maintenance(indexRelation);
+        ii42_am_unlock_maintenance(indexRelation);
         return true;
     }
 
@@ -8733,6 +9062,22 @@ ii42_am_init_gucs(void)
     }
 
     DefineCustomIntVariable(
+        "ii42.onnxruntime_intra_op_threads",
+        "Sets the ONNX Runtime CPU intra-operation thread limit.",
+        "Set to 0 to use the ONNX Runtime default. Positive values cap "
+        "CPU threads inside one model operation. The setting applies to "
+        "the shared runtime worker and requires a PostgreSQL restart.",
+        &ii42_onnxruntime_intra_op_threads,
+        0,
+        0,
+        256,
+        PGC_POSTMASTER,
+        0,
+        NULL,
+        NULL,
+        NULL
+    );
+    DefineCustomIntVariable(
         "ii42.shared_generation_cache_size",
         "Sets the optional shared-preload generation cache size.",
         "When ii42 is loaded through shared_preload_libraries, this "
@@ -8804,6 +9149,11 @@ _PG_init(void)
     {
         RegisterXactCallback(ii42_am_xact_callback, NULL);
         ii42_am_xact_callback_registered = true;
+    }
+    if (!ii42_am_subxact_callback_registered)
+    {
+        RegisterSubXactCallback(ii42_am_subxact_callback, NULL);
+        ii42_am_subxact_callback_registered = true;
     }
 }
 
@@ -8887,6 +9237,24 @@ ii42_am_validate_policy_reloptions(
         "atom_space",
         "scoring_profile"
     };
+    static const char *bm25_option_names[] = {
+        "method",
+        "idf_method",
+        "k1",
+        "b",
+        "delta",
+        "create_empty_token",
+        "text_lowercase",
+        "text_stopwords",
+        "text_stem_english",
+        "text_fold_diacritics",
+        "field_aware"
+    };
+    static const char *unified_overlay_option_names[] = {
+        "auto_rebuild_delta_bytes",
+        "query_overlay_max_records",
+        "query_overlay_max_bytes"
+    };
     bool sae_is_explicit;
     bool has_sae_options = false;
     int i;
@@ -8925,6 +9293,91 @@ ii42_am_validate_policy_reloptions(
                 )
             )
         );
+    }
+    if (options->sae)
+    {
+        for (i = 0; i < lengthof(bm25_option_names); i++)
+        {
+            if (ii42_am_reloptions_have_name(
+                    reloption_defs,
+                    bm25_option_names[i]
+                ))
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg(
+                            "ii42 reloption \"%s\" is not valid with "
+                            "sae=true",
+                            bm25_option_names[i]
+                        ),
+                        errhint(
+                            "Configure semantic normalization and scoring "
+                            "in the model checkout manifest."
+                        )
+                    )
+                );
+            }
+        }
+        for (i = 0; i < lengthof(unified_overlay_option_names); i++)
+        {
+            if (ii42_am_reloptions_have_name(
+                    reloption_defs,
+                    unified_overlay_option_names[i]
+                ))
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                        errmsg(
+                            "ii42 reloption \"%s\" is not valid with "
+                            "sae=true",
+                            unified_overlay_option_names[i]
+                        ),
+                        errhint(
+                            "SAE indexes publish one unified generation and "
+                            "do not expose a lexical delta overlay."
+                        )
+                    )
+                );
+            }
+        }
+        if (options->consistency == II42_AM_CONSISTENCY_REALTIME)
+        {
+            static const char *semantic_realtime_option_names[] = {
+                "auto_rebuild_threshold",
+                "auto_rebuild_churn_ratio"
+            };
+
+            for (i = 0;
+                 i < lengthof(semantic_realtime_option_names);
+                 i++)
+            {
+                if (ii42_am_reloptions_have_name(
+                        reloption_defs,
+                        semantic_realtime_option_names[i]
+                    ))
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                            errmsg(
+                                "ii42 reloption \"%s\" is not valid with "
+                                "sae=true and consistency='realtime'",
+                                semantic_realtime_option_names[i]
+                            ),
+                            errhint(
+                                "Realtime SAE indexes rebuild the unified "
+                                "generation for every committed change."
+                            )
+                        )
+                    );
+                }
+            }
+        }
     }
     switch (options->consistency)
     {
@@ -9100,6 +9553,229 @@ ii42_am_sae_enabled(Relation indexRelation)
     return options != NULL && options->sae;
 }
 
+static void
+ii42_am_append_contract_string(
+    StringInfo contract,
+    const char *key,
+    const char *value
+)
+{
+    size_t value_len = value == NULL ? 0 : strlen(value);
+
+    appendStringInfo(contract, "%s=%zu:", key, value_len);
+    if (value_len > 0)
+    {
+        appendBinaryStringInfo(contract, value, value_len);
+    }
+    appendStringInfoChar(contract, ';');
+}
+
+static void
+ii42_am_runtime_signature_for_contract(
+    Relation indexRelation,
+    uint32 contract_version,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+)
+{
+    ii42_am_options *options;
+    ii42_params params;
+    ii42_text_options text_options;
+    char **stopwords = NULL;
+    size_t stopword_len = 0;
+    size_t i;
+    bool create_empty_token;
+    bool sae_enabled;
+    Oid source_type;
+    int natts;
+    const char *model_path = NULL;
+    char checkout_signature[II42_MODEL_SIGNATURE_HEX_LEN + 1];
+    StringInfoData contract;
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    uint32 k1_bits;
+    uint32 b_bits;
+    uint32 delta_bits;
+
+    if (indexRelation == NULL || signature_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime signature requires an index")));
+    }
+    if (contract_version != II42_AM_GENERATION_CONTRACT_LEGACY_VERSION &&
+        contract_version != II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported ii42 generation contract version"))
+        );
+    }
+    options = (ii42_am_options *) indexRelation->rd_options;
+    source_type = ii42_am_source_type(indexRelation);
+    natts = ii42_am_index_natts(indexRelation);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    initStringInfo(&contract);
+    appendStringInfo(
+        &contract,
+        "contract=%u;sae=%u;source=%u;natts=%d;",
+        contract_version,
+        sae_enabled ? 1U : 0U,
+        source_type,
+        natts
+    );
+
+    if (sae_enabled && options != NULL && options->model_path != 0)
+    {
+        model_path = GET_STRING_RELOPTION(options, model_path);
+    }
+    if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
+    {
+        model_path = ii42_sae_model_path;
+    }
+    if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE model checkout is not configured"),
+                errhint(
+                    "Set model_path on the index or configure "
+                    "ii42.sae_model_path before building it."
+                )
+            )
+        );
+    }
+
+    if (sae_enabled)
+    {
+        ii42_model_checkout_signature(model_path, checkout_signature);
+        ii42_am_append_contract_string(
+            &contract,
+            "checkout",
+            checkout_signature
+        );
+    }
+    if (!sae_enabled ||
+        contract_version == II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION)
+    {
+        ii42_am_read_params(
+            indexRelation,
+            &params,
+            &create_empty_token
+        );
+        memcpy(&k1_bits, &params.k1, sizeof(k1_bits));
+        memcpy(&b_bits, &params.b, sizeof(b_bits));
+        memcpy(&delta_bits, &params.delta, sizeof(delta_bits));
+        appendStringInfo(
+            &contract,
+            "method=%u;idf=%u;k1=%08x;b=%08x;delta=%08x;empty=%u;"
+            "field_aware=%u;",
+            (unsigned int) params.method,
+            (unsigned int) params.idf_method,
+            (unsigned int) k1_bits,
+            (unsigned int) b_bits,
+            (unsigned int) delta_bits,
+            create_empty_token ? 1U : 0U,
+            ii42_am_field_aware_enabled(indexRelation) ? 1U : 0U
+        );
+        if (ii42_am_source_type_is_scalar_text(source_type))
+        {
+            ii42_am_read_index_text_options(
+                indexRelation,
+                &text_options,
+                &stopwords,
+                &stopword_len
+            );
+            appendStringInfo(
+                &contract,
+                "lower=%u;stem=%u;fold=%u;stopwords=%zu;",
+                text_options.lowercase ? 1U : 0U,
+                text_options.stem_english ? 1U : 0U,
+                text_options.fold_diacritics ? 1U : 0U,
+                stopword_len
+            );
+            for (i = 0; i < stopword_len; i++)
+            {
+                ii42_am_append_contract_string(
+                    &contract,
+                    "stopword",
+                    stopwords[i]
+                );
+            }
+        }
+    }
+
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0 ||
+        pg_cryptohash_update(
+            ctx,
+            (const uint8 *) contract.data,
+            contract.len
+        ) < 0 ||
+        pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
+    {
+        char *detail = ctx == NULL
+            ? pstrdup("unable to allocate SHA-256 context")
+            : pstrdup(pg_cryptohash_error(ctx));
+
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        ii42_am_free_query_tokens(stopwords, stopword_len);
+        pfree(contract.data);
+        ereport(
+            ERROR,
+            (
+                errmsg("failed to compute ii42 generation contract"),
+                errdetail("%s", detail)
+            )
+        );
+    }
+    pg_cryptohash_free(ctx);
+    ii42_am_free_query_tokens(stopwords, stopword_len);
+    pfree(contract.data);
+    for (i = 0; i < II42_AM_SEMANTIC_SIGNATURE_LEN / 2; i++)
+    {
+        snprintf(signature_out + i * 2, 3, "%02x", digest[i]);
+    }
+    signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN] = '\0';
+}
+
+static void
+ii42_am_runtime_signature(
+    Relation indexRelation,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+)
+{
+    uint32 contract_version = ii42_am_sae_enabled(indexRelation)
+        ? II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION
+        : II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
+
+    ii42_am_runtime_signature_for_contract(
+        indexRelation,
+        contract_version,
+        signature_out
+    );
+}
+
+static bool
+ii42_am_bm25_generation_contract_matches(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+
+    if (indexRelation == NULL || meta == NULL ||
+        ii42_am_sae_enabled(indexRelation) ||
+        !ii42_am_semantic_signature_valid(meta->semantic_signature))
+    {
+        return false;
+    }
+    ii42_am_runtime_signature(indexRelation, runtime_signature);
+    return strcmp(runtime_signature, meta->semantic_signature) == 0;
+}
+
 static bool
 ii42_am_is_multicol_index(Relation indexRelation)
 {
@@ -9198,6 +9874,17 @@ ii42_am_source_type_supports_shared_lexical_delta(Oid source_type)
 {
     return source_type == INT4ARRAYOID ||
         ii42_am_source_type_is_textlike(source_type);
+}
+
+static bool
+ii42_am_index_supports_shared_lexical_delta(
+    Relation indexRelation,
+    Oid source_type
+)
+{
+    return indexRelation != NULL &&
+        !ii42_am_sae_enabled(indexRelation) &&
+        ii42_am_source_type_supports_shared_lexical_delta(source_type);
 }
 
 static ii42_am_build_mode
@@ -10031,19 +10718,11 @@ ii42_am_semantic_pair_cmp(const void *left, const void *right)
 }
 
 static int
-ii42_am_semantic_head_pair_cmp(const void *left, const void *right)
+ii42_am_semantic_pair_weight_cmp(const void *left, const void *right)
 {
-    const ii42_am_semantic_head_pair *a = left;
-    const ii42_am_semantic_head_pair *b = right;
+    const ii42_am_semantic_pair *a = left;
+    const ii42_am_semantic_pair *b = right;
 
-    if (a->atom_id < b->atom_id)
-    {
-        return -1;
-    }
-    if (a->atom_id > b->atom_id)
-    {
-        return 1;
-    }
     if (a->impact > b->impact)
     {
         return -1;
@@ -10052,15 +10731,34 @@ ii42_am_semantic_head_pair_cmp(const void *left, const void *right)
     {
         return 1;
     }
-    if (a->doc_ord < b->doc_ord)
+    return ii42_am_semantic_pair_cmp(left, right);
+}
+
+static void
+ii42_am_semantic_head_add(
+    ii42_am_semantic_builder *builder,
+    uint32 doc_ord,
+    const ii42_am_semantic_pair *pair
+)
+{
+    if (doc_ord > INT_MAX || pair->atom_id > INT_MAX ||
+        !isfinite(pair->impact) || pair->impact <= 0.0f)
     {
-        return -1;
+        ereport(ERROR, (errmsg("ii42 unified posting pair is invalid")));
     }
-    if (a->doc_ord > b->doc_ord)
-    {
-        return 1;
-    }
-    return 0;
+    ExecClearTuple(builder->head_sort_input_slot);
+    builder->head_sort_input_slot->tts_values[0] = Int32GetDatum(
+        (int32) pair->atom_id
+    );
+    builder->head_sort_input_slot->tts_values[1] = Float4GetDatum(pair->impact);
+    builder->head_sort_input_slot->tts_values[2] = Int32GetDatum(
+        (int32) doc_ord
+    );
+    builder->head_sort_input_slot->tts_isnull[0] = false;
+    builder->head_sort_input_slot->tts_isnull[1] = false;
+    builder->head_sort_input_slot->tts_isnull[2] = false;
+    ExecStoreVirtualTuple(builder->head_sort_input_slot);
+    tuplesort_puttupleslot(builder->head_sort, builder->head_sort_input_slot);
 }
 
 static void
@@ -10101,44 +10799,140 @@ ii42_am_semantic_reserve_doc_starts(
 }
 
 static void
-ii42_am_semantic_reserve_pairs(
+ii42_am_semantic_builder_load_contract(
     ii42_am_semantic_builder *builder,
-    size_t required
+    const char *schema_name
 )
 {
-    size_t new_cap;
+    Oid argtypes[1] = {OIDOID};
+    Datum values[1] = {ObjectIdGetDatum(builder->index_oid)};
+    char nulls[1] = {' '};
+    char *query;
+    char *runtime_abi;
+    char *model_path;
+    char *vocabulary_relpath;
+    char *calibration_relpath;
+    MemoryContext old_context;
+    bool isnull;
+    Datum value;
+    int ret;
 
-    if (required <= builder->pair_cap)
+    query = psprintf(
+        "SELECT config#>>'{manifest,runtime_abi}', "
+        "config->>'model_path', "
+        "config#>>'{manifest,artifacts,lexical_vocabulary,path}', "
+        "config#>>'{manifest,artifacts,query_calibration_runtime,path}', "
+        "NULLIF(config#>>'{manifest,runtime_output,lexical_dims}', '')::int4, "
+        "NULLIF(config#>>'{manifest,runtime_output,semantic_dims}', '')::int4, "
+        "NULLIF(config#>>'{manifest,runtime_output,"
+        "document_semantic_budget_ratio}', '')::float8 "
+        "FROM (SELECT %s.ii42_index_runtime_options_internal("
+        "$1::oid::regclass) AS config) AS runtime",
+        quote_identifier(schema_name)
+    );
+    ret = SPI_execute_with_args(
+        query,
+        1,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1
+    );
+    pfree(query);
+    if (ret != SPI_OK_SELECT || SPI_processed != 1)
     {
-        return;
+        ereport(ERROR, (errmsg("could not load P2 document contract")));
     }
-    new_cap = builder->pair_cap == 0 ? 256 : builder->pair_cap;
-    while (new_cap < required)
+    runtime_abi = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1
+    );
+    model_path = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        2
+    );
+    vocabulary_relpath = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        3
+    );
+    calibration_relpath = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        4
+    );
+    if (runtime_abi == NULL ||
+        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
     {
-        if (new_cap > MaxAllocSize / 2 / sizeof(*builder->atom_ids) ||
-            new_cap > MaxAllocSize / 2 / sizeof(*builder->impacts))
-        {
-            ereport(ERROR, (errmsg("semantic posting set is too large")));
-        }
-        new_cap *= 2;
-    }
-    if (builder->atom_ids == NULL)
-    {
-        builder->atom_ids = palloc(new_cap * sizeof(*builder->atom_ids));
-        builder->impacts = palloc(new_cap * sizeof(*builder->impacts));
-    }
-    else
-    {
-        builder->atom_ids = repalloc(
-            builder->atom_ids,
-            new_cap * sizeof(*builder->atom_ids)
+        ereport(
+            ERROR,
+            (errmsg("P2 document indexing requires runtime ABI v2"))
         );
-        builder->impacts = repalloc(
-            builder->impacts,
-            new_cap * sizeof(*builder->impacts)
-        );
     }
-    builder->pair_cap = new_cap;
+    if (model_path == NULL || vocabulary_relpath == NULL ||
+        calibration_relpath == NULL)
+    {
+        ereport(ERROR, (errmsg("P2 document contract paths are incomplete")));
+    }
+
+    value = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        5,
+        &isnull
+    );
+    if (isnull)
+    {
+        ereport(ERROR, (errmsg("P2 lexical dimension contract is missing")));
+    }
+    builder->lexical_dims = DatumGetInt32(value);
+    value = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        6,
+        &isnull
+    );
+    if (isnull)
+    {
+        ereport(ERROR, (errmsg("P2 semantic dimension contract is missing")));
+    }
+    builder->semantic_dims = DatumGetInt32(value);
+    value = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        7,
+        &isnull
+    );
+    if (isnull)
+    {
+        ereport(ERROR, (errmsg("P2 semantic budget contract is missing")));
+    }
+    builder->semantic_budget_ratio = DatumGetFloat8(value);
+    if (builder->lexical_dims <= 0 || builder->semantic_dims <= 0 ||
+        builder->lexical_dims > PG_INT32_MAX - builder->semantic_dims ||
+        !isfinite(builder->semantic_budget_ratio) ||
+        builder->semantic_budget_ratio <= 0.0)
+    {
+        ereport(ERROR, (errmsg("P2 document contract is invalid")));
+    }
+    builder->total_dims = builder->lexical_dims + builder->semantic_dims;
+    old_context = MemoryContextSwitchTo(
+        builder->memory_context
+    );
+    builder->lexical_vocabulary_path = psprintf(
+        "%s/%s",
+        model_path,
+        vocabulary_relpath
+    );
+    builder->calibration_path = psprintf(
+        "%s/%s",
+        model_path,
+        calibration_relpath
+    );
+    MemoryContextSwitchTo(old_context);
 }
 
 static void
@@ -10149,8 +10943,14 @@ ii42_am_semantic_builder_begin(
 {
     ii42_am_semantic_builder *builder;
     char *schema_name = NULL;
+    char *schema_name_value;
     char *query;
-    Oid argtypes[2] = {OIDOID, TEXTOID};
+    MemoryContext old_context;
+    Oid argtypes[2] = {OIDOID, TEXTARRAYOID};
+    AttrNumber sort_attnums[3] = {1, 2, 3};
+    Oid sort_operators[3];
+    Oid sort_collations[3] = {InvalidOid, InvalidOid, InvalidOid};
+    bool nulls_first[3] = {false, false, false};
     int ret;
 
     if (!ii42_am_sae_enabled(indexRelation))
@@ -10163,13 +10963,86 @@ ii42_am_semantic_builder_begin(
     }
 
     builder = palloc0(sizeof(*builder));
+    builder->memory_context = CurrentMemoryContext;
+    builder->index_oid = RelationGetRelid(indexRelation);
+    ii42_am_runtime_signature(
+        indexRelation,
+        builder->runtime_signature
+    );
     ii42_am_semantic_reserve_doc_starts(builder, 1);
     /*
-     * Seed persistent buffers before SPI_connect changes CurrentMemoryContext.
-     * Later repalloc calls retain this context, so SPI_finish cannot release
-     * the document atoms before the compact payload is assembled.
+     * Keep only the O(documents) start map in backend memory. Document pairs
+     * are written in scan order to a PostgreSQL temporary file, while the
+     * impact head uses tuplesort so work_mem governs memory and large builds
+     * transparently switch to an external sort.
      */
-    ii42_am_semantic_reserve_pairs(builder, 256);
+    builder->doc_pairs = BufFileCreateTemp(false);
+    builder->head_sort_desc = CreateTemplateTupleDesc(3);
+    TupleDescInitEntry(
+        builder->head_sort_desc,
+        1,
+        "atom_id",
+        INT4OID,
+        -1,
+        0
+    );
+    TupleDescInitEntry(
+        builder->head_sort_desc,
+        2,
+        "impact",
+        FLOAT4OID,
+        -1,
+        0
+    );
+    TupleDescInitEntry(
+        builder->head_sort_desc,
+        3,
+        "doc_ord",
+        INT4OID,
+        -1,
+        0
+    );
+    BlessTupleDesc(builder->head_sort_desc);
+    builder->head_sort_input_slot = MakeSingleTupleTableSlot(
+        builder->head_sort_desc,
+        &TTSOpsVirtual
+    );
+    builder->head_sort_output_slot = MakeSingleTupleTableSlot(
+        builder->head_sort_desc,
+        &TTSOpsMinimalTuple
+    );
+    get_sort_group_operators(
+        INT4OID,
+        true,
+        false,
+        false,
+        &sort_operators[0],
+        NULL,
+        NULL,
+        NULL
+    );
+    get_sort_group_operators(
+        FLOAT4OID,
+        false,
+        false,
+        true,
+        NULL,
+        NULL,
+        &sort_operators[1],
+        NULL
+    );
+    sort_operators[2] = sort_operators[0];
+    builder->head_sort = tuplesort_begin_heap(
+        builder->head_sort_desc,
+        3,
+        sort_attnums,
+        sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
     builder->doc_starts[0] = 0;
     builder->doc_starts_len = 1;
     build_state->semantic_builder = builder;
@@ -10192,26 +11065,27 @@ ii42_am_semantic_builder_begin(
     {
         ereport(ERROR, (errmsg("ii42 extension schema could not be resolved")));
     }
-    schema_name = SPI_getvalue(
+    schema_name_value = SPI_getvalue(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
         1
     );
-    if (schema_name == NULL)
+    if (schema_name_value == NULL)
     {
         ereport(ERROR, (errmsg("ii42 extension schema could not be resolved")));
     }
+    old_context = MemoryContextSwitchTo(
+        builder->memory_context
+    );
+    schema_name = pstrdup(schema_name_value);
+    MemoryContextSwitchTo(old_context);
+    ii42_am_semantic_builder_load_contract(builder, schema_name);
 
     query = psprintf(
-        "WITH encoded AS ("
-        "  SELECT %s.ii42_encode_text_internal($1::oid::regclass, $2) AS value"
-        ") SELECT "
-        "  ARRAY(SELECT item::int4 FROM encoded, "
-        "    jsonb_array_elements_text(value->'atoms') WITH ORDINALITY "
-        "    AS atom(item, ord) ORDER BY ord), "
-        "  ARRAY(SELECT item::real FROM encoded, "
-        "    jsonb_array_elements_text(value->'weights') WITH ORDINALITY "
-        "    AS weight(item, ord) ORDER BY ord)",
+        "SELECT row_ordinal, atom_ids, atom_weights "
+        "FROM %s.ii42_encode_document_batch_internal("
+        "  $1::oid::regclass, $2) "
+        "ORDER BY row_ordinal",
         quote_identifier(schema_name)
     );
     builder->encode_plan = SPI_prepare(query, 2, argtypes);
@@ -10220,89 +11094,26 @@ ii42_am_semantic_builder_begin(
     {
         ereport(ERROR, (errmsg("failed to prepare ii42 semantic encoder")));
     }
+    pfree(schema_name);
 }
 
 static void
-ii42_am_semantic_builder_append(
-    Relation indexRelation,
-    ii42_am_build_state *build_state,
-    Datum *values,
-    bool *isnull
+ii42_am_semantic_builder_append_arrays(
+    ii42_am_semantic_builder *builder,
+    ArrayType *atoms_array,
+    ArrayType *impacts_array
 )
 {
-    ii42_am_semantic_builder *builder = build_state->semantic_builder;
-    char *input;
-    text *input_text;
-    Datum args[2];
-    char nulls[2] = {' ', ' '};
-    int ret;
-    bool atoms_isnull;
-    bool impacts_isnull;
-    ArrayType *atoms_array;
-    ArrayType *impacts_array;
-    Datum *atom_datums;
-    Datum *impact_datums;
-    bool *atom_nulls;
-    bool *impact_nulls;
+    Datum *atom_datums = NULL;
+    Datum *impact_datums = NULL;
+    bool *atom_nulls = NULL;
+    bool *impact_nulls = NULL;
     int atom_count;
     int impact_count;
     ii42_am_semantic_pair *pairs;
     size_t kept = 0;
-    int i;
+    size_t unique_count = 0;
 
-    if (builder == NULL)
-    {
-        return;
-    }
-    input = ii42_am_semantic_input_text_from_values(
-        indexRelation,
-        values,
-        isnull
-    );
-    if (input == NULL)
-    {
-        ii42_am_semantic_reserve_doc_starts(
-            builder,
-            builder->doc_starts_len + 1
-        );
-        builder->doc_starts[builder->doc_starts_len++] =
-            (uint32) builder->pair_len;
-        return;
-    }
-
-    input_text = cstring_to_text(input);
-    args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
-    args[1] = PointerGetDatum(input_text);
-    ret = SPI_execute_plan(
-        builder->encode_plan,
-        args,
-        nulls,
-        true,
-        1
-    );
-    pfree(input_text);
-    pfree(input);
-    if (ret != SPI_OK_SELECT || SPI_processed != 1)
-    {
-        ereport(ERROR, (errmsg("ii42 semantic encoder invocation failed")));
-    }
-
-    atoms_array = DatumGetArrayTypeP(SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        1,
-        &atoms_isnull
-    ));
-    impacts_array = DatumGetArrayTypeP(SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        2,
-        &impacts_isnull
-    ));
-    if (atoms_isnull || impacts_isnull)
-    {
-        ereport(ERROR, (errmsg("ii42 semantic encoder returned null arrays")));
-    }
     deconstruct_array(
         atoms_array,
         INT4OID,
@@ -10331,7 +11142,7 @@ ii42_am_semantic_builder_append(
     pairs = atom_count == 0
         ? NULL
         : palloc(sizeof(*pairs) * (size_t) atom_count);
-    for (i = 0; i < atom_count; i++)
+    for (int i = 0; i < atom_count; i++)
     {
         int32 atom_id;
         float4 impact;
@@ -10343,7 +11154,9 @@ ii42_am_semantic_builder_append(
         }
         atom_id = DatumGetInt32(atom_datums[i]);
         impact = DatumGetFloat4(impact_datums[i]);
-        if (atom_id < 0 || !isfinite(impact) || impact < 0.0f)
+        if (atom_id < builder->lexical_dims ||
+            atom_id >= builder->total_dims ||
+            !isfinite(impact) || impact < 0.0f)
         {
             ereport(ERROR, (errmsg("ii42 semantic atom output is invalid")));
         }
@@ -10359,16 +11172,36 @@ ii42_am_semantic_builder_append(
     {
         qsort(pairs, kept, sizeof(*pairs), ii42_am_semantic_pair_cmp);
     }
-    ii42_am_semantic_reserve_pairs(builder, builder->pair_len + kept);
-    for (i = 0; i < (int) kept; i++)
+    for (size_t i = 0; i < kept; i++)
     {
-        if (i > 0 && pairs[i].atom_id == pairs[i - 1].atom_id)
+        if (unique_count > 0 &&
+            pairs[i].atom_id == pairs[unique_count - 1].atom_id)
         {
-            builder->impacts[builder->pair_len - 1] += pairs[i].impact;
+            pairs[unique_count - 1].impact += pairs[i].impact;
+            if (!isfinite(pairs[unique_count - 1].impact))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic atom impact overflow"))
+                );
+            }
             continue;
         }
-        builder->atom_ids[builder->pair_len] = pairs[i].atom_id;
-        builder->impacts[builder->pair_len] = pairs[i].impact;
+        pairs[unique_count++] = pairs[i];
+    }
+    kept = unique_count;
+
+    if (builder->doc_starts_len - 1 > INT_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document count is too large")));
+    }
+    for (size_t i = 0; i < kept; i++)
+    {
+        if (builder->pair_len >= UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic posting count is too large")));
+        }
+        BufFileWrite(builder->doc_pairs, &pairs[i], sizeof(pairs[i]));
         builder->pair_len++;
         builder->has_atoms = true;
         builder->max_atom_id = Max(builder->max_atom_id, pairs[i].atom_id);
@@ -10377,18 +11210,21 @@ ii42_am_semantic_builder_append(
         builder,
         builder->doc_starts_len + 1
     );
-    if (builder->pair_len > UINT32_MAX)
-    {
-        ereport(ERROR, (errmsg("ii42 semantic posting count is too large")));
-    }
     builder->doc_starts[builder->doc_starts_len++] =
         (uint32) builder->pair_len;
+
     if (pairs != NULL)
     {
         pfree(pairs);
     }
-    pfree(atom_datums);
-    pfree(impact_datums);
+    if (atom_datums != NULL)
+    {
+        pfree(atom_datums);
+    }
+    if (impact_datums != NULL)
+    {
+        pfree(impact_datums);
+    }
     if (atom_nulls != NULL)
     {
         pfree(atom_nulls);
@@ -10400,34 +11236,955 @@ ii42_am_semantic_builder_append(
 }
 
 static void
+ii42_am_semantic_builder_flush(ii42_am_semantic_builder *builder)
+{
+    Datum text_datums[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    text *text_values[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    Datum args[2];
+    char nulls[2] = {' ', ' '};
+    ArrayType *input_array;
+    int ret;
+
+    if (builder == NULL || builder->pending_count == 0)
+    {
+        return;
+    }
+    for (size_t i = 0; i < builder->pending_count; i++)
+    {
+        text_values[i] = cstring_to_text(builder->pending_texts[i]);
+        text_datums[i] = PointerGetDatum(text_values[i]);
+    }
+    input_array = construct_array(
+        text_datums,
+        (int) builder->pending_count,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT
+    );
+    for (size_t i = 0; i < builder->pending_count; i++)
+    {
+        pfree(text_values[i]);
+    }
+
+    args[0] = ObjectIdGetDatum(builder->index_oid);
+    args[1] = PointerGetDatum(input_array);
+    ret = SPI_execute_plan(
+        builder->encode_plan,
+        args,
+        nulls,
+        true,
+        (long) builder->pending_count
+    );
+    pfree(input_array);
+    if (ret != SPI_OK_SELECT || SPI_processed != builder->pending_count)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 semantic batch encoder invocation failed"),
+                errdetail(
+                    "expected=%zu returned=%llu status=%d",
+                    builder->pending_count,
+                    (unsigned long long) SPI_processed,
+                    ret
+                )
+            )
+        );
+    }
+
+    for (size_t i = 0; i < builder->pending_count; i++)
+    {
+        bool ordinal_isnull;
+        bool atoms_isnull;
+        bool impacts_isnull;
+        Datum ordinal_datum;
+        Datum atoms_datum;
+        Datum impacts_datum;
+
+        ordinal_datum = SPI_getbinval(
+            SPI_tuptable->vals[i],
+            SPI_tuptable->tupdesc,
+            1,
+            &ordinal_isnull
+        );
+        atoms_datum = SPI_getbinval(
+            SPI_tuptable->vals[i],
+            SPI_tuptable->tupdesc,
+            2,
+            &atoms_isnull
+        );
+        impacts_datum = SPI_getbinval(
+            SPI_tuptable->vals[i],
+            SPI_tuptable->tupdesc,
+            3,
+            &impacts_isnull
+        );
+        if (ordinal_isnull || atoms_isnull || impacts_isnull ||
+            DatumGetInt32(ordinal_datum) != (int32) i + 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic batch encoder returned invalid rows"))
+            );
+        }
+        ii42_am_semantic_builder_append_arrays(
+            builder,
+            DatumGetArrayTypeP(atoms_datum),
+            DatumGetArrayTypeP(impacts_datum)
+        );
+    }
+
+    for (size_t i = 0; i < builder->pending_count; i++)
+    {
+        pfree(builder->pending_texts[i]);
+        builder->pending_texts[i] = NULL;
+    }
+    builder->pending_count = 0;
+    builder->pending_bytes = 0;
+}
+
+static void
+ii42_am_semantic_builder_append(
+    Relation indexRelation,
+    ii42_am_build_state *build_state,
+    Datum *values,
+    bool *isnull
+)
+{
+    ii42_am_semantic_builder *builder = build_state->semantic_builder;
+    char *input;
+    size_t input_bytes;
+
+    if (builder == NULL)
+    {
+        return;
+    }
+    input = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    if (input == NULL)
+    {
+        ii42_am_semantic_builder_flush(builder);
+        ii42_am_semantic_reserve_doc_starts(
+            builder,
+            builder->doc_starts_len + 1
+        );
+        builder->doc_starts[builder->doc_starts_len++] =
+            (uint32) builder->pair_len;
+        return;
+    }
+
+    input_bytes = strlen(input) + 1;
+    if (input_bytes > II42_RUNTIME_SERVICE_TEXT_MAX_BYTES)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 semantic input exceeds the runtime text limit"),
+                errdetail(
+                    "input_bytes=%zu limit=%u",
+                    input_bytes,
+                    II42_RUNTIME_SERVICE_TEXT_MAX_BYTES
+                )
+            )
+        );
+    }
+    if (builder->pending_count > 0 &&
+        builder->pending_bytes >
+            II42_RUNTIME_SERVICE_TEXT_MAX_BYTES - input_bytes)
+    {
+        ii42_am_semantic_builder_flush(builder);
+    }
+    builder->pending_texts[builder->pending_count++] = input;
+    builder->pending_bytes += input_bytes;
+    if (builder->pending_count == II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    {
+        ii42_am_semantic_builder_flush(builder);
+    }
+}
+
+static void
+ii42_am_semantic_file_rewind(BufFile *file, const char *description)
+{
+    if (file == NULL || BufFileSeek(file, 0, 0, SEEK_SET) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("could not rewind ii42 semantic temporary file"),
+                errdetail("Temporary file contains %s.", description)
+            )
+        );
+    }
+}
+
+static bool
+ii42_am_semantic_doc_pair_read(
+    void *context,
+    uint32 *atom_id_out,
+    float4 *impact_out
+)
+{
+    ii42_am_semantic_pair pair;
+
+    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
+    *atom_id_out = pair.atom_id;
+    *impact_out = pair.impact;
+    return true;
+}
+
+static bool
+ii42_am_semantic_lexical_pair_read(
+    void *context,
+    uint32 *atom_id_out,
+    uint32 *term_frequency_out
+)
+{
+    ii42_am_lexical_pair pair;
+
+    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
+    *atom_id_out = pair.atom_id;
+    *term_frequency_out = pair.term_frequency;
+    return true;
+}
+
+static bool
+ii42_am_semantic_head_pair_read(
+    void *context,
+    uint32 *doc_ord_out,
+    float4 *impact_out
+)
+{
+    ii42_am_semantic_head_pair pair;
+
+    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
+    *doc_ord_out = pair.doc_ord;
+    *impact_out = pair.impact;
+    return true;
+}
+
+static bool
+ii42_am_semantic_u32_read(void *context, uint32 *value_out)
+{
+    BufFileReadExact((BufFile *) context, value_out, sizeof(*value_out));
+    return true;
+}
+
+static void
+ii42_am_semantic_payload_write(
+    void *context,
+    const uint8 *bytes,
+    size_t length
+)
+{
+    ii42_am_semantic_payload_writer *writer = context;
+
+    if (length > SIZE_MAX - writer->bytes_written)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic payload is too large")));
+    }
+    BufFileWrite(writer->file, bytes, length);
+    writer->bytes_written += length;
+}
+
+static void
+ii42_am_semantic_doc_pair_file_close(ii42_am_doc_pair_file *pairs)
+{
+    if (pairs == NULL)
+    {
+        return;
+    }
+    if (pairs->file != NULL)
+    {
+        BufFileClose(pairs->file);
+        pairs->file = NULL;
+    }
+    if (pairs->starts != NULL)
+    {
+        pfree(pairs->starts);
+        pairs->starts = NULL;
+    }
+    pairs->pair_count = 0;
+}
+
+static ii42_am_doc_pair_file
+ii42_am_semantic_build_lexical_rows(
+    ii42_am_semantic_builder *builder,
+    const ii42_index *index,
+    uint32 doc_count
+)
+{
+    ii42_am_doc_pair_file result = {0};
+    AttrNumber sort_attnums[2] = {1, 2};
+    Oid sort_operators[2];
+    Oid sort_collations[2] = {InvalidOid, InvalidOid};
+    bool nulls_first[2] = {false, false};
+    TupleDesc sort_desc;
+    TupleTableSlot *input_slot;
+    TupleTableSlot *output_slot;
+    Tuplesortstate *sort;
+    uint64 unmapped_postings = 0;
+    uint32 next_doc = 0;
+    bool have_pending = false;
+    uint32 pending_doc = 0;
+    uint32 pending_atom = 0;
+    double pending_impact = 0.0;
+    uint64 pending_term_frequency = 0;
+
+    if (index == NULL || index->num_docs != doc_count)
+    {
+        ereport(ERROR, (errmsg("P2 lexical and semantic rows diverged")));
+    }
+    if (index->data_len > 0 &&
+        (index->data == NULL || index->indices == NULL ||
+         index->indptr == NULL || index->vocab == NULL ||
+         index->term_frequencies == NULL))
+    {
+        ereport(ERROR, (errmsg("P2 lexical index payload is incomplete")));
+    }
+
+    sort_desc = CreateTemplateTupleDesc(4);
+    TupleDescInitEntry(sort_desc, 1, "doc_ord", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 2, "atom_id", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 3, "impact", FLOAT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 4, "term_frequency", INT8OID, -1, 0);
+    BlessTupleDesc(sort_desc);
+    input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
+    output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
+    get_sort_group_operators(
+        INT4OID,
+        true,
+        false,
+        false,
+        &sort_operators[0],
+        NULL,
+        NULL,
+        NULL
+    );
+    sort_operators[1] = sort_operators[0];
+    sort = tuplesort_begin_heap(
+        sort_desc,
+        2,
+        sort_attnums,
+        sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
+
+    for (uint32 term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        uint32 atom_id;
+        const char *token;
+        uint64 start;
+        uint64 end;
+
+        if (index->has_empty_token && term_id == index->empty_token_id)
+        {
+            continue;
+        }
+        token = index->vocab == NULL ? NULL : index->vocab[term_id];
+        start = index->indptr == NULL ? 0 : index->indptr[term_id];
+        end = index->indptr == NULL ? 0 : index->indptr[term_id + 1];
+        if (end < start || end > index->data_len)
+        {
+            ereport(ERROR, (errmsg("P2 lexical posting range is invalid")));
+        }
+        if (!ii42_p2_lookup_lexical_atom_id(
+                builder->lexical_vocabulary_path,
+                builder->calibration_path,
+                builder->lexical_dims,
+                builder->total_dims,
+                token,
+                &atom_id))
+        {
+            unmapped_postings += end - start;
+            continue;
+        }
+        if (atom_id >= (uint32) builder->lexical_dims)
+        {
+            ereport(ERROR, (errmsg("P2 lexical atom id is out of range")));
+        }
+        for (uint64 cursor = start; cursor < end; cursor++)
+        {
+            uint32 doc_ord = index->indices[cursor];
+            float4 impact = index->data[cursor];
+            uint32 term_frequency = index->term_frequencies[cursor];
+
+            if (doc_ord >= doc_count || !isfinite(impact) ||
+                impact <= 0.0f || term_frequency == 0)
+            {
+                ereport(ERROR, (errmsg("P2 lexical posting is invalid")));
+            }
+            ExecClearTuple(input_slot);
+            input_slot->tts_values[0] = Int32GetDatum((int32) doc_ord);
+            input_slot->tts_values[1] = Int32GetDatum((int32) atom_id);
+            input_slot->tts_values[2] = Float4GetDatum(impact);
+            input_slot->tts_values[3] = Int64GetDatum(
+                (int64) term_frequency
+            );
+            input_slot->tts_isnull[0] = false;
+            input_slot->tts_isnull[1] = false;
+            input_slot->tts_isnull[2] = false;
+            input_slot->tts_isnull[3] = false;
+            ExecStoreVirtualTuple(input_slot);
+            tuplesort_puttupleslot(sort, input_slot);
+        }
+    }
+
+    result.file = BufFileCreateTemp(false);
+    result.starts = palloc0(
+        sizeof(*result.starts) * ((Size) doc_count + 1)
+    );
+    tuplesort_performsort(sort);
+    while (tuplesort_gettupleslot(
+        sort,
+        true,
+        false,
+        output_slot,
+        NULL
+    ))
+    {
+        bool doc_isnull;
+        bool atom_isnull;
+        bool impact_isnull;
+        bool term_frequency_isnull;
+        Datum datum;
+        int32 doc_ord;
+        int32 atom_id;
+        float4 impact;
+        int64 term_frequency;
+
+        datum = slot_getattr(output_slot, 1, &doc_isnull);
+        doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(output_slot, 2, &atom_isnull);
+        atom_id = atom_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(output_slot, 3, &impact_isnull);
+        impact = impact_isnull ? 0.0f : DatumGetFloat4(datum);
+        datum = slot_getattr(output_slot, 4, &term_frequency_isnull);
+        term_frequency = term_frequency_isnull ? 0 : DatumGetInt64(datum);
+        if (doc_ord < 0 || (uint32) doc_ord >= doc_count || atom_id < 0 ||
+            atom_id >= builder->lexical_dims || !isfinite(impact) ||
+            impact <= 0.0f || term_frequency <= 0 ||
+            (uint64) term_frequency > UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("sorted P2 lexical posting is invalid")));
+        }
+
+        if (have_pending &&
+            ((uint32) doc_ord != pending_doc ||
+             (uint32) atom_id != pending_atom))
+        {
+            ii42_am_lexical_pair pair;
+
+            while (next_doc < pending_doc)
+            {
+                result.starts[next_doc + 1] = result.pair_count;
+                next_doc++;
+            }
+            if (result.pair_count == UINT32_MAX ||
+                !isfinite(pending_impact) || pending_impact <= 0.0 ||
+                pending_impact > FLT_MAX ||
+                pending_term_frequency == 0 ||
+                pending_term_frequency > UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("P2 lexical posting count overflow")));
+            }
+            pair.atom_id = pending_atom;
+            pair.impact = (float4) pending_impact;
+            pair.term_frequency = (uint32) pending_term_frequency;
+            BufFileWrite(result.file, &pair, sizeof(pair));
+            result.pair_count++;
+            have_pending = false;
+        }
+        if (!have_pending)
+        {
+            pending_doc = (uint32) doc_ord;
+            pending_atom = (uint32) atom_id;
+            pending_impact = (double) impact;
+            pending_term_frequency = (uint64) term_frequency;
+            have_pending = true;
+        }
+        else
+        {
+            pending_impact += (double) impact;
+            pending_term_frequency += (uint64) term_frequency;
+        }
+        ExecClearTuple(output_slot);
+    }
+    if (have_pending)
+    {
+        ii42_am_lexical_pair pair;
+
+        while (next_doc < pending_doc)
+        {
+            result.starts[next_doc + 1] = result.pair_count;
+            next_doc++;
+        }
+        if (result.pair_count == UINT32_MAX ||
+            !isfinite(pending_impact) || pending_impact <= 0.0 ||
+            pending_impact > FLT_MAX ||
+            pending_term_frequency == 0 ||
+            pending_term_frequency > UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("P2 lexical posting count overflow")));
+        }
+        pair.atom_id = pending_atom;
+        pair.impact = (float4) pending_impact;
+        pair.term_frequency = (uint32) pending_term_frequency;
+        BufFileWrite(result.file, &pair, sizeof(pair));
+        result.pair_count++;
+    }
+    while (next_doc < doc_count)
+    {
+        result.starts[next_doc + 1] = result.pair_count;
+        next_doc++;
+    }
+
+    tuplesort_end(sort);
+    ExecDropSingleTupleTableSlot(input_slot);
+    ExecDropSingleTupleTableSlot(output_slot);
+    FreeTupleDesc(sort_desc);
+    ii42_am_semantic_file_rewind(result.file, "lexical document pairs");
+    if (unmapped_postings > 0)
+    {
+        ereport(
+            DEBUG1,
+            (
+                errmsg("P2 skipped lexical postings outside fixed vocabulary"),
+                errdetail("unmapped_postings=%llu",
+                          (unsigned long long) unmapped_postings)
+            )
+        );
+    }
+    return result;
+}
+
+static uint32
+ii42_am_semantic_base_pruning_count(
+    const ii42_am_semantic_builder *builder,
+    uint32 doc_count,
+    uint32 target
+)
+{
+    uint32 low = 0;
+    uint32 high = 0;
+
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 length = builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+
+        high = Max(high, length);
+    }
+    while (low < high)
+    {
+        uint32 middle = low + (high - low + 1) / 2;
+        uint64 required = 0;
+
+        for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+        {
+            uint32 length = builder->doc_starts[doc_ord + 1] -
+                builder->doc_starts[doc_ord];
+
+            required += Min(length, middle);
+            if (required > target)
+            {
+                break;
+            }
+        }
+        if (required <= target)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+static uint32 *
+ii42_am_semantic_prune_keep_counts(
+    ii42_am_semantic_builder *builder,
+    uint32 doc_count,
+    uint32 target
+)
+{
+    uint32 *keep_counts;
+    uint32 max_row_length = 0;
+    uint32 base_k;
+    uint64 base_count = 0;
+    uint32 remainder;
+    ii42_am_semantic_pair *row_pairs = NULL;
+    AttrNumber sort_attnums[3] = {1, 2, 3};
+    Oid sort_operators[3];
+    Oid sort_collations[3] = {InvalidOid, InvalidOid, InvalidOid};
+    bool nulls_first[3] = {false, false, false};
+    TupleDesc sort_desc;
+    TupleTableSlot *input_slot;
+    TupleTableSlot *output_slot;
+    Tuplesortstate *sort;
+    uint32 selected_extras = 0;
+
+    keep_counts = palloc0(sizeof(*keep_counts) * (Size) doc_count);
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 length = builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+
+        max_row_length = Max(max_row_length, length);
+        if (target >= builder->pair_len)
+        {
+            keep_counts[doc_ord] = length;
+        }
+    }
+    if (target >= builder->pair_len || target == 0)
+    {
+        return keep_counts;
+    }
+
+    base_k = ii42_am_semantic_base_pruning_count(
+        builder,
+        doc_count,
+        target
+    );
+    if (max_row_length > 0)
+    {
+        row_pairs = palloc(sizeof(*row_pairs) * (Size) max_row_length);
+    }
+    sort_desc = CreateTemplateTupleDesc(3);
+    TupleDescInitEntry(sort_desc, 1, "impact", FLOAT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 2, "doc_ord", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 3, "atom_id", INT4OID, -1, 0);
+    BlessTupleDesc(sort_desc);
+    input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
+    output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
+    get_sort_group_operators(
+        FLOAT4OID,
+        false,
+        false,
+        true,
+        NULL,
+        NULL,
+        &sort_operators[0],
+        NULL
+    );
+    get_sort_group_operators(
+        INT4OID,
+        true,
+        false,
+        false,
+        &sort_operators[1],
+        NULL,
+        NULL,
+        NULL
+    );
+    sort_operators[2] = sort_operators[1];
+    sort = tuplesort_begin_heap(
+        sort_desc,
+        3,
+        sort_attnums,
+        sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
+
+    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 row_length = builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+        uint32 keep = Min(base_k, row_length);
+
+        for (uint32 offset = 0; offset < row_length; offset++)
+        {
+            BufFileReadExact(
+                builder->doc_pairs,
+                &row_pairs[offset],
+                sizeof(*row_pairs)
+            );
+        }
+        if (row_length > 1)
+        {
+            qsort(
+                row_pairs,
+                row_length,
+                sizeof(*row_pairs),
+                ii42_am_semantic_pair_weight_cmp
+            );
+        }
+        keep_counts[doc_ord] = keep;
+        base_count += keep;
+        if (row_length > keep)
+        {
+            const ii42_am_semantic_pair *candidate = &row_pairs[keep];
+
+            ExecClearTuple(input_slot);
+            input_slot->tts_values[0] = Float4GetDatum(candidate->impact);
+            input_slot->tts_values[1] = Int32GetDatum((int32) doc_ord);
+            input_slot->tts_values[2] = Int32GetDatum(
+                (int32) candidate->atom_id
+            );
+            input_slot->tts_isnull[0] = false;
+            input_slot->tts_isnull[1] = false;
+            input_slot->tts_isnull[2] = false;
+            ExecStoreVirtualTuple(input_slot);
+            tuplesort_puttupleslot(sort, input_slot);
+        }
+    }
+    if (base_count > target)
+    {
+        ereport(ERROR, (errmsg("P2 semantic base budget overflow")));
+    }
+    remainder = target - (uint32) base_count;
+    tuplesort_performsort(sort);
+    while (selected_extras < remainder && tuplesort_gettupleslot(
+        sort,
+        true,
+        false,
+        output_slot,
+        NULL
+    ))
+    {
+        bool doc_isnull;
+        Datum datum = slot_getattr(output_slot, 2, &doc_isnull);
+        int32 doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
+
+        if (doc_ord < 0 || (uint32) doc_ord >= doc_count ||
+            keep_counts[doc_ord] >=
+                builder->doc_starts[doc_ord + 1] -
+                builder->doc_starts[doc_ord])
+        {
+            ereport(ERROR, (errmsg("P2 semantic extra row is invalid")));
+        }
+        keep_counts[doc_ord]++;
+        selected_extras++;
+        ExecClearTuple(output_slot);
+    }
+    if (selected_extras != remainder)
+    {
+        ereport(ERROR, (errmsg("P2 semantic budget cannot be satisfied")));
+    }
+
+    tuplesort_end(sort);
+    ExecDropSingleTupleTableSlot(input_slot);
+    ExecDropSingleTupleTableSlot(output_slot);
+    FreeTupleDesc(sort_desc);
+    if (row_pairs != NULL)
+    {
+        pfree(row_pairs);
+    }
+    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
+    return keep_counts;
+}
+
+static void
+ii42_am_semantic_merge_unified_rows(
+    ii42_am_semantic_builder *builder,
+    const ii42_index *lexical_index,
+    uint32 doc_count
+)
+{
+    ii42_am_doc_pair_file lexical;
+    uint32 *semantic_keep;
+    uint32 max_semantic_row = 0;
+    ii42_am_semantic_pair *semantic_pairs = NULL;
+    BufFile *semantic_frontier_file = builder->doc_pairs;
+    uint32 *semantic_frontier_starts = builder->doc_starts;
+    uint32 semantic_frontier_count;
+    BufFile *unified_file;
+    uint32 *unified_starts;
+    uint32 unified_count = 0;
+    uint32 semantic_target = 0;
+    double requested_semantic;
+
+    if (builder->pair_len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("P2 semantic frontier is too large")));
+    }
+    semantic_frontier_count = (uint32) builder->pair_len;
+
+    lexical = ii42_am_semantic_build_lexical_rows(
+        builder,
+        lexical_index,
+        doc_count
+    );
+    requested_semantic = rint(
+        (double) lexical.pair_count * builder->semantic_budget_ratio
+    );
+    if (builder->pair_len > 0)
+    {
+        requested_semantic = Max(1.0, requested_semantic);
+        semantic_target = requested_semantic >= (double) builder->pair_len
+            ? (uint32) builder->pair_len
+            : (uint32) requested_semantic;
+    }
+    semantic_keep = ii42_am_semantic_prune_keep_counts(
+        builder,
+        doc_count,
+        semantic_target
+    );
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 row_length = builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+
+        max_semantic_row = Max(max_semantic_row, row_length);
+    }
+    if (max_semantic_row > 0)
+    {
+        semantic_pairs = palloc(
+            sizeof(*semantic_pairs) * (Size) max_semantic_row
+        );
+    }
+    unified_file = BufFileCreateTemp(false);
+    unified_starts = palloc0(
+        sizeof(*unified_starts) * ((Size) doc_count + 1)
+    );
+    ii42_am_semantic_file_rewind(lexical.file, "lexical document pairs");
+    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
+    builder->has_atoms = false;
+    builder->max_atom_id = 0;
+
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 lexical_length = lexical.starts[doc_ord + 1] -
+            lexical.starts[doc_ord];
+        uint32 semantic_length = builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+        uint32 keep = semantic_keep[doc_ord];
+
+        for (uint32 offset = 0; offset < lexical_length; offset++)
+        {
+            ii42_am_lexical_pair lexical_pair;
+            ii42_am_semantic_pair pair;
+
+            BufFileReadExact(
+                lexical.file,
+                &lexical_pair,
+                sizeof(lexical_pair)
+            );
+            pair.atom_id = lexical_pair.atom_id;
+            pair.impact = lexical_pair.impact;
+            if (unified_count == UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("P2 unified posting count overflow")));
+            }
+            BufFileWrite(unified_file, &pair, sizeof(pair));
+            ii42_am_semantic_head_add(builder, doc_ord, &pair);
+            builder->has_atoms = true;
+            builder->max_atom_id = Max(builder->max_atom_id, pair.atom_id);
+            unified_count++;
+        }
+        for (uint32 offset = 0; offset < semantic_length; offset++)
+        {
+            BufFileReadExact(
+                builder->doc_pairs,
+                &semantic_pairs[offset],
+                sizeof(*semantic_pairs)
+            );
+        }
+        if (semantic_length > 1)
+        {
+            qsort(
+                semantic_pairs,
+                semantic_length,
+                sizeof(*semantic_pairs),
+                ii42_am_semantic_pair_weight_cmp
+            );
+        }
+        if (keep > 1)
+        {
+            qsort(
+                semantic_pairs,
+                keep,
+                sizeof(*semantic_pairs),
+                ii42_am_semantic_pair_cmp
+            );
+        }
+        for (uint32 offset = 0; offset < keep; offset++)
+        {
+            const ii42_am_semantic_pair *pair = &semantic_pairs[offset];
+
+            if (unified_count == UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("P2 unified posting count overflow")));
+            }
+            BufFileWrite(unified_file, pair, sizeof(*pair));
+            ii42_am_semantic_head_add(builder, doc_ord, pair);
+            builder->has_atoms = true;
+            builder->max_atom_id = Max(builder->max_atom_id, pair->atom_id);
+            unified_count++;
+        }
+        unified_starts[doc_ord + 1] = unified_count;
+    }
+    if (unified_count != lexical.pair_count + semantic_target)
+    {
+        ereport(ERROR, (errmsg("P2 unified posting budget diverged")));
+    }
+
+    builder->lexical_pairs = lexical.file;
+    builder->lexical_starts = lexical.starts;
+    builder->lexical_pair_count = lexical.pair_count;
+    lexical.file = NULL;
+    lexical.starts = NULL;
+    builder->semantic_frontier_pairs = semantic_frontier_file;
+    builder->semantic_frontier_starts = semantic_frontier_starts;
+    builder->semantic_frontier_pair_count = semantic_frontier_count;
+    builder->doc_pairs = unified_file;
+    builder->doc_starts = unified_starts;
+    builder->doc_starts_len = (size_t) doc_count + 1;
+    builder->doc_starts_cap = builder->doc_starts_len;
+    builder->pair_len = unified_count;
+    ii42_am_semantic_file_rewind(builder->doc_pairs, "unified document pairs");
+
+    ii42_am_semantic_doc_pair_file_close(&lexical);
+    pfree(semantic_keep);
+    if (semantic_pairs != NULL)
+    {
+        pfree(semantic_pairs);
+    }
+}
+
+static void
 ii42_am_semantic_builder_finish(
     ii42_am_build_state *build_state,
+    const ii42_index *lexical_index,
     MemoryContext output_context,
-    uint8_t **bytes_out,
+    BufFile **file_out,
     size_t *bytes_len_out
 )
 {
     ii42_am_semantic_builder *builder = build_state->semantic_builder;
-    ii42_am_semantic_head_pair *pairs = NULL;
-    uint32 *head_starts;
-    uint32 *head_doc_ords = NULL;
-    float4 *head_impacts = NULL;
     uint32 atom_count;
     uint32 doc_count;
     uint32 head_pair_count = 0;
-    uint32 i;
-    uint32 atom;
+    uint32 next_head_start_atom = 0;
     uint32 current_atom = UINT32_MAX;
     uint32 current_atom_count = 0;
-    bytea *payload;
+    BufFile *payload_file;
+    BufFile *head_starts_file;
+    ii42_am_semantic_payload_writer payload_writer;
+    Ii42SemanticUnifiedPayloadInput unified_input;
     MemoryContext old_context;
 
-    *bytes_out = NULL;
+    *file_out = NULL;
     *bytes_len_out = 0;
     if (builder == NULL)
     {
         return;
     }
+    ii42_am_semantic_builder_flush(builder);
     if (builder->spi_connected)
     {
         SPI_finish();
@@ -10444,95 +12201,188 @@ ii42_am_semantic_builder_finish(
     {
         ereport(ERROR, (errmsg("ii42 lexical and semantic document maps diverged")));
     }
-    atom_count = builder->has_atoms ? builder->max_atom_id + 1 : 0;
+    ii42_am_semantic_merge_unified_rows(
+        builder,
+        lexical_index,
+        doc_count
+    );
+    atom_count = (uint32) builder->total_dims;
 
-    if (builder->pair_len > 0)
+    head_starts_file = BufFileCreateTemp(false);
+    builder->head_pairs = BufFileCreateTemp(false);
+    tuplesort_performsort(builder->head_sort);
+    while (tuplesort_gettupleslot(
+        builder->head_sort,
+        true,
+        false,
+        builder->head_sort_output_slot,
+        NULL
+    ))
     {
-        pairs = palloc(sizeof(*pairs) * builder->pair_len);
-        for (i = 0; i < doc_count; i++)
-        {
-            uint32 pos;
+        bool atom_isnull;
+        bool impact_isnull;
+        bool doc_ord_isnull;
+        int32 atom_id;
+        int32 doc_ord;
+        float4 impact;
+        Datum datum;
 
-            for (pos = builder->doc_starts[i];
-                 pos < builder->doc_starts[i + 1];
-                 pos++)
-            {
-                pairs[pos].atom_id = builder->atom_ids[pos];
-                pairs[pos].doc_ord = i;
-                pairs[pos].impact = builder->impacts[pos];
-            }
-        }
-        qsort(
-            pairs,
-            builder->pair_len,
-            sizeof(*pairs),
-            ii42_am_semantic_head_pair_cmp
+        datum = slot_getattr(
+            builder->head_sort_output_slot,
+            1,
+            &atom_isnull
         );
-        head_doc_ords = palloc(
-            sizeof(*head_doc_ords) * builder->pair_len
+        atom_id = atom_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(
+            builder->head_sort_output_slot,
+            2,
+            &impact_isnull
         );
-        head_impacts = palloc(sizeof(*head_impacts) * builder->pair_len);
-        for (i = 0; i < builder->pair_len; i++)
+        impact = impact_isnull ? 0.0f : DatumGetFloat4(datum);
+        datum = slot_getattr(
+            builder->head_sort_output_slot,
+            3,
+            &doc_ord_isnull
+        );
+        doc_ord = doc_ord_isnull ? -1 : DatumGetInt32(datum);
+        if (atom_id < 0 || (uint32) atom_id >= atom_count ||
+            doc_ord < 0 || (uint32) doc_ord >= doc_count ||
+            !isfinite(impact) || impact <= 0.0f)
         {
-            if (pairs[i].atom_id != current_atom)
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic impact-head pair is invalid"))
+            );
+        }
+
+        if ((uint32) atom_id != current_atom)
+        {
+            while (next_head_start_atom <= (uint32) atom_id)
             {
-                current_atom = pairs[i].atom_id;
-                current_atom_count = 0;
+                BufFileWrite(
+                    head_starts_file,
+                    &head_pair_count,
+                    sizeof(head_pair_count)
+                );
+                next_head_start_atom++;
             }
-            if (current_atom_count >= II42_AM_SEMANTIC_IMPACT_HEAD_SIZE)
+            current_atom = (uint32) atom_id;
+            current_atom_count = 0;
+        }
+        if (current_atom_count < II42_AM_SEMANTIC_IMPACT_HEAD_SIZE)
+        {
+            ii42_am_semantic_head_pair pair;
+
+            if (head_pair_count == UINT32_MAX)
             {
-                continue;
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic impact head is too large"))
+                );
             }
-            pairs[head_pair_count] = pairs[i];
-            head_doc_ords[head_pair_count] = pairs[i].doc_ord;
-            head_impacts[head_pair_count] = pairs[i].impact;
+            pair.doc_ord = (uint32) doc_ord;
+            pair.impact = impact;
+            BufFileWrite(builder->head_pairs, &pair, sizeof(pair));
             head_pair_count++;
             current_atom_count++;
         }
+        ExecClearTuple(builder->head_sort_output_slot);
     }
-
-    head_starts = palloc0(sizeof(*head_starts) * ((size_t) atom_count + 1));
-    i = 0;
-    for (atom = 0; atom < atom_count; atom++)
+    while (next_head_start_atom <= atom_count)
     {
-        head_starts[atom] = i;
-        while (i < head_pair_count && pairs[i].atom_id == atom)
-        {
-            i++;
-        }
+        BufFileWrite(
+            head_starts_file,
+            &head_pair_count,
+            sizeof(head_pair_count)
+        );
+        next_head_start_atom++;
     }
-    head_starts[atom_count] = head_pair_count;
 
-    payload = ii42_semantic_build_compact_payload(
-        II42_AM_SEMANTIC_IMPACT_HEAD_SIZE,
-        doc_count,
-        atom_count,
-        builder->doc_starts,
-        builder->atom_ids,
-        builder->impacts,
-        (uint32) builder->pair_len,
-        head_starts,
-        head_doc_ords,
-        head_impacts,
-        head_pair_count
+    tuplesort_end(builder->head_sort);
+    builder->head_sort = NULL;
+    ExecDropSingleTupleTableSlot(builder->head_sort_input_slot);
+    builder->head_sort_input_slot = NULL;
+    ExecDropSingleTupleTableSlot(builder->head_sort_output_slot);
+    builder->head_sort_output_slot = NULL;
+    FreeTupleDesc(builder->head_sort_desc);
+    builder->head_sort_desc = NULL;
+    ii42_am_semantic_file_rewind(builder->doc_pairs, "document pairs");
+    ii42_am_semantic_file_rewind(
+        builder->lexical_pairs,
+        "raw lexical document pairs"
     );
-    *bytes_len_out = VARSIZE_ANY_EXHDR(payload);
-    old_context = MemoryContextSwitchTo(output_context);
-    if (*bytes_len_out > 0)
-    {
-        *bytes_out = palloc(*bytes_len_out);
-        memcpy(*bytes_out, VARDATA_ANY(payload), *bytes_len_out);
-    }
-    MemoryContextSwitchTo(old_context);
+    ii42_am_semantic_file_rewind(
+        builder->semantic_frontier_pairs,
+        "semantic frontier document pairs"
+    );
+    ii42_am_semantic_file_rewind(
+        head_starts_file,
+        "impact-head starts"
+    );
+    ii42_am_semantic_file_rewind(builder->head_pairs, "impact-head pairs");
 
-    pfree(payload);
-    pfree(head_starts);
-    if (pairs != NULL)
+    old_context = MemoryContextSwitchTo(output_context);
+    payload_file = BufFileCreateTemp(false);
+    MemoryContextSwitchTo(old_context);
+    payload_writer.file = payload_file;
+    payload_writer.bytes_written = 0;
+    memset(&unified_input, 0, sizeof(unified_input));
+    unified_input.impact_head_size = II42_AM_SEMANTIC_IMPACT_HEAD_SIZE;
+    unified_input.doc_count = doc_count;
+    unified_input.atom_count = atom_count;
+    unified_input.lexical_dims = (uint32) builder->lexical_dims;
+    unified_input.method = (uint32) lexical_index->params.method;
+    unified_input.idf_method = (uint32) lexical_index->params.idf_method;
+    unified_input.k1 = lexical_index->params.k1;
+    unified_input.b = lexical_index->params.b;
+    unified_input.delta = lexical_index->params.delta;
+    unified_input.semantic_budget_ratio =
+        (float4) builder->semantic_budget_ratio;
+    unified_input.doc_lengths = lexical_index->doc_lengths;
+    unified_input.doc_starts = builder->doc_starts;
+    unified_input.doc_pair_read = ii42_am_semantic_doc_pair_read;
+    unified_input.doc_pair_context = builder->doc_pairs;
+    unified_input.doc_pair_count = (uint32) builder->pair_len;
+    unified_input.lexical_starts = builder->lexical_starts;
+    unified_input.lexical_pair_read = ii42_am_semantic_lexical_pair_read;
+    unified_input.lexical_pair_context = builder->lexical_pairs;
+    unified_input.lexical_pair_count = builder->lexical_pair_count;
+    unified_input.semantic_frontier_starts =
+        builder->semantic_frontier_starts;
+    unified_input.semantic_frontier_pair_read =
+        ii42_am_semantic_doc_pair_read;
+    unified_input.semantic_frontier_pair_context =
+        builder->semantic_frontier_pairs;
+    unified_input.semantic_frontier_pair_count =
+        builder->semantic_frontier_pair_count;
+    unified_input.head_start_read = ii42_am_semantic_u32_read;
+    unified_input.head_start_context = head_starts_file;
+    unified_input.head_pair_read = ii42_am_semantic_head_pair_read;
+    unified_input.head_pair_context = builder->head_pairs;
+    unified_input.head_pair_count = head_pair_count;
+    ii42_semantic_write_unified_payload(
+        &unified_input,
+        ii42_am_semantic_payload_write,
+        &payload_writer
+    );
+    if (payload_writer.bytes_written == 0)
     {
-        pfree(pairs);
-        pfree(head_doc_ords);
-        pfree(head_impacts);
+        BufFileClose(payload_file);
+        ereport(ERROR, (errmsg("ii42 semantic payload size is invalid")));
     }
+    ii42_am_semantic_file_rewind(payload_file, "compact payload");
+    *file_out = payload_file;
+    *bytes_len_out = payload_writer.bytes_written;
+
+    BufFileClose(builder->doc_pairs);
+    builder->doc_pairs = NULL;
+    BufFileClose(builder->lexical_pairs);
+    builder->lexical_pairs = NULL;
+    BufFileClose(builder->semantic_frontier_pairs);
+    builder->semantic_frontier_pairs = NULL;
+    BufFileClose(head_starts_file);
+    BufFileClose(builder->head_pairs);
+    builder->head_pairs = NULL;
 }
 
 static void
@@ -10544,6 +12394,46 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
     {
         SPI_finish();
         builder->spi_connected = false;
+    }
+    if (builder != NULL && builder->head_sort != NULL)
+    {
+        tuplesort_end(builder->head_sort);
+        builder->head_sort = NULL;
+    }
+    if (builder != NULL && builder->head_sort_input_slot != NULL)
+    {
+        ExecDropSingleTupleTableSlot(builder->head_sort_input_slot);
+        builder->head_sort_input_slot = NULL;
+    }
+    if (builder != NULL && builder->head_sort_output_slot != NULL)
+    {
+        ExecDropSingleTupleTableSlot(builder->head_sort_output_slot);
+        builder->head_sort_output_slot = NULL;
+    }
+    if (builder != NULL && builder->head_sort_desc != NULL)
+    {
+        FreeTupleDesc(builder->head_sort_desc);
+        builder->head_sort_desc = NULL;
+    }
+    if (builder != NULL && builder->doc_pairs != NULL)
+    {
+        BufFileClose(builder->doc_pairs);
+        builder->doc_pairs = NULL;
+    }
+    if (builder != NULL && builder->lexical_pairs != NULL)
+    {
+        BufFileClose(builder->lexical_pairs);
+        builder->lexical_pairs = NULL;
+    }
+    if (builder != NULL && builder->semantic_frontier_pairs != NULL)
+    {
+        BufFileClose(builder->semantic_frontier_pairs);
+        builder->semantic_frontier_pairs = NULL;
+    }
+    if (builder != NULL && builder->head_pairs != NULL)
+    {
+        BufFileClose(builder->head_pairs);
+        builder->head_pairs = NULL;
     }
 }
 
@@ -10822,6 +12712,20 @@ ii42_am_delta_record_bytes(uint32 value_bytes_len)
 }
 
 static void
+ii42_am_mark_buffer_dirty_with_wal(
+    Relation indexRelation,
+    Buffer buffer
+)
+{
+    Assert(CritSectionCount > 0);
+    MarkBufferDirty(buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        (void) log_newpage_buffer(buffer, false);
+    }
+}
+
+static void
 ii42_am_write_page_at(
     Relation indexRelation,
     BlockNumber blkno,
@@ -10860,21 +12764,66 @@ ii42_am_write_page_at(
     }
     LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
     page = BufferGetPage(buffer);
+    START_CRIT_SECTION();
+    PageInit(page, BLCKSZ, 0);
+    memcpy(PageGetContents(page), contents, len);
+    /* Custom payload pages do not use the standard item-page layout. */
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+    END_CRIT_SECTION();
+    UnlockReleaseBuffer(buffer);
+}
+
+static void
+ii42_am_write_init_page_at(
+    Relation indexRelation,
+    BlockNumber blkno,
+    const void *contents,
+    Size len
+)
+{
+    Buffer buffer;
+    BlockNumber nblocks;
+    Page page;
+
+    nblocks = RelationGetNumberOfBlocksInFork(
+        indexRelation,
+        INIT_FORKNUM
+    );
+    if (blkno != nblocks)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 initialization fork write is not contiguous"))
+        );
+    }
+
+    /*
+     * PostgreSQL copies this fork over MAIN after crash recovery for an
+     * UNLOGGED relation.  The fork must therefore contain a complete, valid
+     * empty generation and, unlike ordinary UNLOGGED pages, be WAL-logged.
+     */
+    buffer = ExtendBufferedRel(
+        BMR_REL(indexRelation),
+        INIT_FORKNUM,
+        NULL,
+        EB_LOCK_FIRST | EB_SKIP_EXTENSION_LOCK
+    );
+    if (BufferGetBlockNumber(buffer) != blkno)
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(
+            ERROR,
+            (errmsg("unexpected ii42 initialization fork size"))
+        );
+    }
+
+    page = BufferGetPage(buffer);
+    START_CRIT_SECTION();
     PageInit(page, BLCKSZ, 0);
     memcpy(PageGetContents(page), contents, len);
     MarkBufferDirty(buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        /*
-         * These pages store raw custom payload in PageGetContents() and do
-         * not maintain the standard pd_lower/pd_upper item layout, so WAL
-         * must treat them as non-standard full-page images.
-         */
-        recptr = log_newpage_buffer(buffer, false);
-        PageSetLSN(page, recptr);
-    }
+    (void) log_newpage_buffer(buffer, false);
+    END_CRIT_SECTION();
     UnlockReleaseBuffer(buffer);
 }
 
@@ -10892,18 +12841,47 @@ ii42_am_write_new_page(Relation indexRelation, const void *contents, Size len)
 static void
 ii42_am_lock_maintenance(Relation indexRelation)
 {
+    LOCKTAG tag;
+
     /*
-     * Serialize custom maintenance writers and rebuilds without blocking
-     * ordinary read scans. We rely on this to keep metapage and delta
-     * updates from racing with vacuum-driven full rewrites.
+     * Serialize metapage, delta, and generation mutations without adding a
+     * heavyweight relation lock to PostgreSQL's CREATE/REINDEX lock graph.
+     * Core relation locks still protect relation lifetime and visibility.
      */
-    LockRelation(indexRelation, ShareUpdateExclusiveLock);
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_MUTATION_LOCK_TAG,
+        RelationGetRelid(indexRelation),
+        0
+    );
+    if (LockHeldByMe(&tag, ExclusiveLock, false))
+    {
+        return;
+    }
+    LockAcquire(&tag, ExclusiveLock, false, false);
 }
 
 static void
 ii42_am_unlock_maintenance(Relation indexRelation)
 {
-    UnlockRelation(indexRelation, ShareUpdateExclusiveLock);
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_MUTATION_LOCK_TAG,
+        RelationGetRelid(indexRelation),
+        0
+    );
+    if (ii42_am_has_pinned_maintenance(RelationGetRelid(indexRelation)))
+    {
+        return;
+    }
+    if (LockHeldByMe(&tag, ExclusiveLock, false))
+    {
+        LockRelease(&tag, ExclusiveLock, false);
+    }
 }
 
 static bool
@@ -11019,6 +12997,8 @@ ii42_am_note_delta_record(
     const Size required_bytes = ii42_am_delta_record_bytes(value_bytes_len);
     char page_contents[BLCKSZ - SizeOfPageHeaderData];
     ii42_am_data_page page_header;
+    BlockNumber next_delta_start_blkno;
+    uint32 next_delta_data_pages;
     bool appended = false;
 
     if (RelationGetNumberOfBlocks(indexRelation) == 0)
@@ -11067,6 +13047,9 @@ ii42_am_note_delta_record(
         );
     }
 
+    next_delta_start_blkno = meta->delta_start_blkno;
+    next_delta_data_pages = meta->delta_data_pages;
+
     nblocks = RelationGetNumberOfBlocks(indexRelation);
     if (meta->delta_data_pages > 0)
     {
@@ -11112,6 +13095,7 @@ ii42_am_note_delta_record(
             record_header.heap_tid = *heap_tid;
             record_header.value_bytes_len = value_bytes_len;
             page_data = (char *) PageGetContents(page);
+            START_CRIT_SECTION();
             memcpy(page_data + offset, &record_header, sizeof(record_header));
             if (record_header_size > sizeof(record_header))
             {
@@ -11131,11 +13115,8 @@ ii42_am_note_delta_record(
                 );
             }
             existing->used_bytes += (uint32) required_bytes;
-            MarkBufferDirty(buffer);
-            if (RelationNeedsWAL(indexRelation))
-            {
-                log_newpage_buffer(buffer, false);
-            }
+            ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+            END_CRIT_SECTION();
             UnlockReleaseBuffer(buffer);
             appended = true;
         }
@@ -11180,8 +13161,8 @@ ii42_am_note_delta_record(
                 MAXALIGN(value_bytes_len) - value_bytes_len
             );
         }
-        delta_blkno = meta->delta_start_blkno +
-            (BlockNumber) meta->delta_data_pages;
+        delta_blkno = next_delta_start_blkno +
+            (BlockNumber) next_delta_data_pages;
         if (delta_blkno < RelationGetNumberOfBlocks(indexRelation))
         {
             BlockNumber old_delta_start = meta->delta_start_blkno;
@@ -11237,7 +13218,7 @@ ii42_am_note_delta_record(
                     (errmsg("ii42 delta metapage changed during copy"))
                 );
             }
-            meta->delta_start_blkno = new_delta_start;
+            next_delta_start_blkno = new_delta_start;
             delta_blkno = new_delta_end;
         }
         ii42_am_write_page_at(
@@ -11246,9 +13227,12 @@ ii42_am_note_delta_record(
             page_contents,
             header_size + required_bytes
         );
-        meta->delta_data_pages++;
+        next_delta_data_pages++;
     }
 
+    START_CRIT_SECTION();
+    meta->delta_start_blkno = next_delta_start_blkno;
+    meta->delta_data_pages = next_delta_data_pages;
     meta->delta_record_count = ii42_am_saturating_add_u32(
         meta->delta_record_count,
         1
@@ -11259,16 +13243,10 @@ ii42_am_note_delta_record(
     }
     else
     {
-    meta->delta_bytes_len += (uint64) value_bytes_len;
+        meta->delta_bytes_len += (uint64) value_bytes_len;
     }
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, meta_buffer);
+    END_CRIT_SECTION();
     UnlockReleaseBuffer(meta_buffer);
     ii42_am_unlock_maintenance(indexRelation);
 }
@@ -11437,51 +13415,105 @@ ii42_am_write_semantic_pages_at(
 }
 
 static void
-ii42_am_semantic_signature(
+ii42_am_write_init_payload_pages(
     Relation indexRelation,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    uint16 page_kind,
     uint32 generation,
-    uint32 record_count,
-    uint64 bytes_len,
-    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+    BlockNumber expected_start_blkno,
+    uint32 expected_data_pages
 )
 {
-    int written;
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    size_t offset = 0;
+    uint32 ordinal = 0;
 
-    written = snprintf(
-        signature_out,
-        II42_AM_SEMANTIC_SIGNATURE_LEN + 1,
-        "%08x%08x%016llx",
-        RelationGetRelid(indexRelation),
-        generation ^ record_count,
-        (unsigned long long) bytes_len
-    );
-    if (written != II42_AM_SEMANTIC_SIGNATURE_LEN)
+    if (bytes == NULL || bytes_len == 0 || expected_data_pages == 0)
     {
-        ereport(ERROR, (errmsg("failed to identify ii42 semantic payload")));
+        ereport(ERROR, (errmsg("ii42 initialization payload is empty")));
+    }
+    if (page_kind != II42_AM_PAGE_GENERATION_DATA &&
+        page_kind != II42_AM_PAGE_SEMANTIC_DATA)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 initialization payload type"))
+        );
+    }
+    if (RelationGetNumberOfBlocksInFork(
+            indexRelation,
+            INIT_FORKNUM) != expected_start_blkno)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unexpected ii42 initialization payload start"))
+        );
+    }
+
+    while (offset < bytes_len)
+    {
+        ii42_am_generation_data_page page_header;
+        char page_contents[BLCKSZ - SizeOfPageHeaderData];
+        size_t copy_len = Min((size_t) max_payload, bytes_len - offset);
+
+        memset(page_contents, 0, sizeof(page_contents));
+        memset(&page_header, 0, sizeof(page_header));
+        page_header.magic = II42_AM_MAGIC;
+        page_header.version = II42_AM_VERSION;
+        page_header.page_kind = page_kind;
+        page_header.used_bytes = (uint32) copy_len;
+        page_header.generation = generation;
+        page_header.ordinal = ordinal;
+        memcpy(page_contents, &page_header, sizeof(page_header));
+        memcpy(page_contents + header_size, bytes + offset, copy_len);
+        ii42_am_write_init_page_at(
+            indexRelation,
+            expected_start_blkno + (BlockNumber) ordinal,
+            page_contents,
+            header_size + copy_len
+        );
+        ordinal++;
+        offset += copy_len;
+    }
+
+    if (ordinal != expected_data_pages)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 initialization payload page count mismatch"))
+        );
     }
 }
 
 static void
 ii42_am_set_semantic_meta(
-    Relation indexRelation,
     ii42_am_meta_page *meta,
     BlockNumber start_blkno,
     uint32 data_pages,
-    uint32 generation,
     uint32 record_count,
-    uint64 bytes_len
+    uint64 bytes_len,
+    const char *signature
 )
 {
     meta->semantic_start_blkno = 0;
     meta->semantic_data_pages = 0;
     meta->semantic_record_count = 0;
     meta->semantic_bytes_len = 0;
-    memset(
+    if (!ii42_am_semantic_signature_valid(signature))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 generation contract signature is invalid"))
+        );
+    }
+    memcpy(
         meta->semantic_signature,
-        0,
-        sizeof(meta->semantic_signature)
+        signature,
+        II42_AM_SEMANTIC_SIGNATURE_LEN + 1
     );
-    if (data_pages == 0 || record_count == 0 || bytes_len == 0)
+    if (data_pages == 0 || bytes_len == 0)
     {
         return;
     }
@@ -11490,13 +13522,6 @@ ii42_am_set_semantic_meta(
     meta->semantic_data_pages = data_pages;
     meta->semantic_record_count = record_count;
     meta->semantic_bytes_len = bytes_len;
-    ii42_am_semantic_signature(
-        indexRelation,
-        generation,
-        record_count,
-        bytes_len,
-        meta->semantic_signature
-    );
 }
 
 static void
@@ -11505,15 +13530,13 @@ ii42_am_write_semantic_pages(
     const uint8_t *semantic_bytes,
     size_t semantic_bytes_len,
     uint32 generation,
-    uint32 record_count,
     BlockNumber *start_blkno_out,
     uint32 *data_pages_out
 )
 {
     *start_blkno_out = 0;
     *data_pages_out = 0;
-    if (semantic_bytes == NULL || semantic_bytes_len == 0 ||
-        record_count == 0)
+    if (semantic_bytes == NULL || semantic_bytes_len == 0)
     {
         return;
     }
@@ -11522,6 +13545,87 @@ ii42_am_write_semantic_pages(
     ii42_am_write_semantic_pages_at(
         indexRelation,
         semantic_bytes,
+        semantic_bytes_len,
+        generation,
+        *start_blkno_out,
+        data_pages_out
+    );
+}
+
+static void
+ii42_am_write_semantic_file_pages_at(
+    Relation indexRelation,
+    BufFile *semantic_file,
+    size_t semantic_bytes_len,
+    uint32 generation,
+    BlockNumber target_start_blkno,
+    uint32 *data_pages_out
+)
+{
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    size_t remaining = semantic_bytes_len;
+    uint32 ordinal = 0;
+
+    *data_pages_out = 0;
+    if (semantic_file == NULL || semantic_bytes_len == 0)
+    {
+        return;
+    }
+
+    ii42_am_semantic_file_rewind(semantic_file, "compact payload");
+    while (remaining > 0)
+    {
+        ii42_am_generation_data_page page_header;
+        char page_contents[BLCKSZ - SizeOfPageHeaderData];
+        size_t copy_len = Min((size_t) max_payload, remaining);
+
+        memset(page_contents, 0, sizeof(page_contents));
+        memset(&page_header, 0, sizeof(page_header));
+        page_header.magic = II42_AM_MAGIC;
+        page_header.version = II42_AM_VERSION;
+        page_header.page_kind = II42_AM_PAGE_SEMANTIC_DATA;
+        page_header.used_bytes = (uint32) copy_len;
+        page_header.generation = generation;
+        page_header.ordinal = ordinal++;
+        memcpy(page_contents, &page_header, sizeof(page_header));
+        BufFileReadExact(
+            semantic_file,
+            page_contents + header_size,
+            copy_len
+        );
+        ii42_am_write_page_at(
+            indexRelation,
+            target_start_blkno + (BlockNumber) *data_pages_out,
+            page_contents,
+            header_size + copy_len
+        );
+        (*data_pages_out)++;
+        remaining -= copy_len;
+    }
+}
+
+static void
+ii42_am_write_semantic_file_pages(
+    Relation indexRelation,
+    BufFile *semantic_file,
+    size_t semantic_bytes_len,
+    uint32 generation,
+    BlockNumber *start_blkno_out,
+    uint32 *data_pages_out
+)
+{
+    *start_blkno_out = 0;
+    *data_pages_out = 0;
+    if (semantic_file == NULL || semantic_bytes_len == 0)
+    {
+        return;
+    }
+
+    *start_blkno_out = RelationGetNumberOfBlocks(indexRelation);
+    ii42_am_write_semantic_file_pages_at(
+        indexRelation,
+        semantic_file,
         semantic_bytes_len,
         generation,
         *start_blkno_out,
@@ -11628,6 +13732,7 @@ ii42_am_publish_segmented_meta(
     Buffer meta_buffer;
     Page meta_page_raw;
     ii42_am_meta_page *meta;
+    ii42_am_meta_page next_meta;
     size_t tid_bytes_len;
 
     if (manifest == NULL)
@@ -11654,40 +13759,36 @@ ii42_am_publish_segmented_meta(
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
-    meta->flags = manifest->flags;
-    meta->cache_epoch = manifest->cache_epoch;
-    meta->source_type = manifest->source_type;
-    meta->num_docs = (uint32) manifest->num_docs;
-    meta->tid_bytes_len = tid_bytes_len;
-    meta->index_bytes_len = manifest->index_bytes_len;
-    meta->delta_record_count = manifest->delta_records;
-    meta->delta_bytes_len = manifest->delta_bytes;
-    meta->pending_write_tuples = manifest->pending_writes;
-    meta->pending_delete_tuples = manifest->pending_deletes;
-    meta->rebuild_count = manifest->rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
-    meta->active_generation = manifest->generation;
-    meta->active_start_blkno = manifest->lexical_start_blkno;
-    meta->active_data_pages = manifest->lexical_data_pages;
-    meta->delta_start_blkno = manifest->delta_start_blkno;
-    meta->delta_data_pages = manifest->delta_data_pages;
+    next_meta = *meta;
+    next_meta.flags = manifest->flags;
+    next_meta.cache_epoch = manifest->cache_epoch;
+    next_meta.source_type = manifest->source_type;
+    next_meta.num_docs = (uint32) manifest->num_docs;
+    next_meta.tid_bytes_len = tid_bytes_len;
+    next_meta.index_bytes_len = manifest->index_bytes_len;
+    next_meta.delta_record_count = manifest->delta_records;
+    next_meta.delta_bytes_len = manifest->delta_bytes;
+    next_meta.pending_write_tuples = manifest->pending_writes;
+    next_meta.pending_delete_tuples = manifest->pending_deletes;
+    next_meta.rebuild_count = manifest->rebuild_count;
+    next_meta.storage_version = II42_AM_STORAGE_SEGMENTED;
+    next_meta.active_generation = manifest->generation;
+    next_meta.active_start_blkno = manifest->primary_start_blkno;
+    next_meta.active_data_pages = manifest->primary_data_pages;
+    next_meta.delta_start_blkno = manifest->delta_start_blkno;
+    next_meta.delta_data_pages = manifest->delta_data_pages;
     ii42_am_set_semantic_meta(
-        indexRelation,
-        meta,
+        &next_meta,
         manifest->semantic_start_blkno,
         manifest->semantic_data_pages,
-        manifest->generation,
         (uint32) manifest->num_docs,
-        manifest->semantic_bytes_len
+        manifest->semantic_bytes_len,
+        manifest->semantic_signature
     );
-    MarkBufferDirty(meta_buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(meta_buffer, false);
-        PageSetLSN(meta_page_raw, recptr);
-    }
+    START_CRIT_SECTION();
+    *meta = next_meta;
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, meta_buffer);
+    END_CRIT_SECTION();
     UnlockReleaseBuffer(meta_buffer);
 }
 
@@ -11716,15 +13817,23 @@ ii42_am_publish_replacement_generation(
     {
         ereport(ERROR, (errmsg("ii42 generation id must be positive")));
     }
+    if (!ii42_am_semantic_signature_valid(
+            replacement->semantic_signature))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 replacement generation contract is invalid"))
+        );
+    }
     generation = rebuild_count > UINT32_MAX
         ? UINT32_MAX
         : (uint32) rebuild_count;
     memset(&manifest, 0, sizeof(manifest));
 
     /*
-     * Keep the lexical and semantic sections contiguous for independent fast
-     * reads. Neither section is visible until the single manifest below is
-     * written to the metapage.
+     * Keep the primary and unified-posting sections contiguous for independent
+     * fast reads. Neither section is visible until the single manifest below
+     * is written to the metapage.
      */
     if (replacement->index_valid)
     {
@@ -11768,8 +13877,8 @@ ii42_am_publish_replacement_generation(
             );
         }
         ii42_am_generation_stream_flush(&writer);
-        manifest.lexical_start_blkno = writer.start_blkno;
-        manifest.lexical_data_pages = writer.data_pages;
+        manifest.primary_start_blkno = writer.start_blkno;
+        manifest.primary_data_pages = writer.data_pages;
         manifest.index_bytes_len = index_bytes_len;
     }
     else
@@ -11781,21 +13890,41 @@ ii42_am_publish_replacement_generation(
             replacement->index_bytes,
             replacement->index_bytes_len,
             generation,
-            &manifest.lexical_start_blkno,
-            &manifest.lexical_data_pages
+            &manifest.primary_start_blkno,
+            &manifest.primary_data_pages
         );
         manifest.index_bytes_len = replacement->index_bytes_len;
     }
 
-    ii42_am_write_semantic_pages(
-        indexRelation,
-        replacement->semantic_bytes,
-        replacement->semantic_bytes_len,
-        generation,
-        (uint32) replacement->num_docs,
-        &manifest.semantic_start_blkno,
-        &manifest.semantic_data_pages
-    );
+    if (replacement->semantic_file != NULL)
+    {
+        if (replacement->semantic_bytes != NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 replacement has duplicate semantic payloads"))
+            );
+        }
+        ii42_am_write_semantic_file_pages(
+            indexRelation,
+            replacement->semantic_file,
+            replacement->semantic_bytes_len,
+            generation,
+            &manifest.semantic_start_blkno,
+            &manifest.semantic_data_pages
+        );
+    }
+    else
+    {
+        ii42_am_write_semantic_pages(
+            indexRelation,
+            replacement->semantic_bytes,
+            replacement->semantic_bytes_len,
+            generation,
+            &manifest.semantic_start_blkno,
+            &manifest.semantic_data_pages
+        );
+    }
 
     manifest.source_type = replacement->source_type;
     manifest.num_docs = replacement->num_docs;
@@ -11806,6 +13935,11 @@ ii42_am_publish_replacement_generation(
     manifest.rebuild_count = rebuild_count;
     manifest.generation = generation;
     manifest.semantic_bytes_len = replacement->semantic_bytes_len;
+    memcpy(
+        manifest.semantic_signature,
+        replacement->semantic_signature,
+        sizeof(manifest.semantic_signature)
+    );
     manifest.delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
 
     ii42_am_publish_segmented_meta(indexRelation, &manifest);
@@ -11943,6 +14077,67 @@ ii42_am_rebuild_index_oid(Oid index_oid)
         pfree(indexInfo);
     }
     index_close(indexRelation, AccessExclusiveLock);
+}
+
+static bool
+ii42_am_try_rebuild_index_oid(Oid index_oid)
+{
+    Relation indexRelation;
+    IndexInfo *indexInfo;
+    bool pushed_snapshot = false;
+
+    if (!SearchSysCacheExists1(RELOID, ObjectIdGetDatum(index_oid)))
+    {
+        return true;
+    }
+    if (!ConditionalLockRelationOid(index_oid, AccessExclusiveLock))
+    {
+        return false;
+    }
+
+    indexRelation = index_open(index_oid, NoLock);
+    if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
+        indexRelation->rd_rel->relam != get_am_oid("ii42", false))
+    {
+        index_close(indexRelation, AccessExclusiveLock);
+        return true;
+    }
+
+    indexInfo = BuildIndexInfo(indexRelation);
+    CommandCounterIncrement();
+    if (!ActiveSnapshotSet())
+    {
+        PushActiveSnapshot(GetTransactionSnapshot());
+        pushed_snapshot = true;
+    }
+    PG_TRY();
+    {
+        ii42_am_reindex_relation(indexRelation, indexInfo);
+    }
+    PG_CATCH();
+    {
+        if (pushed_snapshot)
+        {
+            PopActiveSnapshot();
+        }
+        if (indexInfo != NULL)
+        {
+            pfree(indexInfo);
+        }
+        index_close(indexRelation, AccessExclusiveLock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    if (pushed_snapshot)
+    {
+        PopActiveSnapshot();
+    }
+    if (indexInfo != NULL)
+    {
+        pfree(indexInfo);
+    }
+    index_close(indexRelation, AccessExclusiveLock);
+    return true;
 }
 
 static bool
@@ -12792,16 +14987,11 @@ ii42_am_try_truncate_retired_tail(
             UnlockRelation(indexRelation, AccessExclusiveLock);
             return false;
         }
+        START_CRIT_SECTION();
         meta->delta_start_blkno = active_end;
+        ii42_am_mark_buffer_dirty_with_wal(indexRelation, meta_buffer);
+        END_CRIT_SECTION();
         *meta_inout = *meta;
-        MarkBufferDirty(meta_buffer);
-        if (RelationNeedsWAL(indexRelation))
-        {
-            XLogRecPtr recptr;
-
-            recptr = log_newpage_buffer(meta_buffer, false);
-            PageSetLSN(meta_page_raw, recptr);
-        }
         UnlockReleaseBuffer(meta_buffer);
     }
     if (keep_blocks < nblocks)
@@ -12867,6 +15057,55 @@ ii42_am_try_front_retired_segment(
         return false;
     }
     UnlockRelation(indexRelation, AccessExclusiveLock);
+    return true;
+}
+
+static bool
+ii42_am_try_front_retired_full_generation(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    uint32 required_pages,
+    BlockNumber *target_start_out
+)
+{
+    BlockNumber live_start;
+
+    if (meta == NULL || target_start_out == NULL || required_pages == 0)
+    {
+        return false;
+    }
+
+    live_start = ii42_am_relation_nblocks(indexRelation);
+    if (meta->active_data_pages > 0)
+    {
+        live_start = Min(live_start, meta->active_start_blkno);
+    }
+    if (meta->semantic_data_pages > 0)
+    {
+        live_start = Min(live_start, meta->semantic_start_blkno);
+    }
+    if (meta->delta_data_pages > 0)
+    {
+        live_start = Min(live_start, meta->delta_start_blkno);
+    }
+    if (live_start <= 1 ||
+        live_start - 1 < (BlockNumber) required_pages)
+    {
+        return false;
+    }
+
+    /*
+     * The complete unified generation is staged only in pages retired before
+     * every currently visible section. The fence proves that no pre-publish
+     * reader can still be using those pages; readers starting afterwards use
+     * the current metapage and never touch the retired prefix.
+     */
+    if (!ConditionalLockRelation(indexRelation, AccessExclusiveLock))
+    {
+        return false;
+    }
+    UnlockRelation(indexRelation, AccessExclusiveLock);
+    *target_start_out = 1;
     return true;
 }
 
@@ -12991,6 +15230,104 @@ ii42_am_stage_generation_from_index(
     staged_out->valid = true;
 }
 
+static void
+ii42_am_stage_unified_generation(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const ii42_am_replacement *replacement,
+    ii42_am_staged_generation *staged_out
+)
+{
+    size_t tid_bytes_len;
+    uint32 primary_pages;
+    uint32 semantic_pages;
+    uint64 required_pages;
+    BlockNumber target_start;
+
+    memset(staged_out, 0, sizeof(*staged_out));
+    if (replacement == NULL || replacement->semantic_bytes_len == 0)
+    {
+        return;
+    }
+    if (replacement->semantic_file == NULL &&
+        replacement->semantic_bytes == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 unified posting payload is missing")));
+    }
+
+    tid_bytes_len = sizeof(*replacement->doc_tids) * replacement->num_docs;
+    primary_pages = ii42_am_generation_data_pages_required(
+        tid_bytes_len,
+        replacement->index_bytes_len
+    );
+    semantic_pages = ii42_am_generation_data_pages_required(
+        replacement->semantic_bytes_len,
+        0
+    );
+    required_pages = (uint64) primary_pages + (uint64) semantic_pages;
+    if (required_pages == 0 || required_pages > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 unified generation page count overflow")));
+    }
+
+    staged_out->rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+    staged_out->generation = staged_out->rebuild_count > UINT32_MAX
+        ? UINT32_MAX
+        : (uint32) staged_out->rebuild_count;
+    staged_out->cache_epoch = ii42_am_next_cache_epoch(indexRelation);
+    if (!ii42_am_try_front_retired_full_generation(
+            indexRelation,
+            meta,
+            (uint32) required_pages,
+            &target_start))
+    {
+        return;
+    }
+
+    ii42_am_write_generation_pages_at(
+        indexRelation,
+        replacement->doc_tids,
+        replacement->num_docs,
+        replacement->index_bytes,
+        replacement->index_bytes_len,
+        staged_out->generation,
+        target_start,
+        &staged_out->start_blkno,
+        &staged_out->data_pages
+    );
+    staged_out->semantic_start_blkno =
+        target_start + (BlockNumber) staged_out->data_pages;
+    if (replacement->semantic_file != NULL)
+    {
+        ii42_am_write_semantic_file_pages_at(
+            indexRelation,
+            replacement->semantic_file,
+            replacement->semantic_bytes_len,
+            staged_out->generation,
+            staged_out->semantic_start_blkno,
+            &staged_out->semantic_data_pages
+        );
+    }
+    else
+    {
+        ii42_am_write_semantic_pages_at(
+            indexRelation,
+            replacement->semantic_bytes,
+            replacement->semantic_bytes_len,
+            staged_out->generation,
+            staged_out->semantic_start_blkno,
+            &staged_out->semantic_data_pages
+        );
+    }
+    if (staged_out->data_pages != primary_pages ||
+        staged_out->semantic_data_pages != semantic_pages)
+    {
+        ereport(ERROR, (errmsg("ii42 unified generation staging mismatch")));
+    }
+    staged_out->reused_retired_segment = true;
+    staged_out->valid = true;
+}
+
 static text *
 ii42_am_online_maintain_relation(
     Relation indexRelation,
@@ -13025,11 +15362,10 @@ ii42_am_online_maintain_relation(
     memset(&tail, 0, sizeof(tail));
     memset(&staged, 0, sizeof(staged));
     /*
-     * Writers mark transactions that may have uncommitted delta records with a
-     * RowExclusive relation lock. Take a short ShareLock before reading
-     * start_meta so online maintenance only folds deltas that are visible to the
-     * heap snapshot it is about to build from. The lock is released before the
-     * heap scan; concurrent writes after start_meta are handled by tail carry.
+     * The caller holds the mutation advisory lock, so start_meta cannot include
+     * an uncommitted writer's delta. Keep this short ShareLock only as a schema
+     * and relation-rewrite gate. Concurrent writes after it is released are
+     * preserved by tail carry.
      */
     if (!ConditionalLockRelation(indexRelation, ShareLock))
     {
@@ -13069,6 +15405,7 @@ ii42_am_online_maintain_relation(
         uint64 budget_bytes;
 
         if (!ii42_am_rebuild_memory_budget_choose(
+                ii42_am_sae_enabled(indexRelation),
                 &start_meta,
                 &builder,
                 &standard_estimated_bytes,
@@ -13144,7 +15481,7 @@ ii42_am_online_maintain_relation(
      * whole function. That lock serializes maintenance writers before front
      * segment staging can reuse retired pages, while still letting ordinary
      * RowExclusive delta writers move until the publish/tail-carry section
-     * takes ShareUpdateExclusiveLock below.
+     * takes its short schema gate and mutation advisory lock below.
      */
     if (!ii42_am_sae_enabled(indexRelation) && replacement.index_valid)
     {
@@ -13170,6 +15507,15 @@ ii42_am_online_maintain_relation(
             &staged
         );
     }
+    else
+    {
+        ii42_am_stage_unified_generation(
+            indexRelation,
+            &start_meta,
+            &replacement,
+            &staged
+        );
+    }
 
     if (!ConditionalLockRelation(indexRelation, ShareUpdateExclusiveLock))
     {
@@ -13185,9 +15531,9 @@ ii42_am_online_maintain_relation(
     {
         /*
          * Relation ShareUpdateExclusiveLock does not block concurrent writers.
-         * Delta writers serialize through this advisory maintenance lock, so
-         * generation publish and tail carry-forward must use
-         * the same lock to avoid appending deltas against an obsolete metapage.
+         * Delta writers serialize through the mutation advisory lock, so
+         * generation publish and tail carry-forward must use that same lock to
+         * avoid appending deltas against an obsolete metapage.
          */
         ii42_am_lock_maintenance(indexRelation);
         maintenance_locked = true;
@@ -13279,23 +15625,17 @@ ii42_am_online_maintain_relation(
                 pending_writes = tail_pending_writes;
                 pending_deletes = tail_pending_deletes;
             }
-            if (staged.valid && ii42_am_sae_enabled(indexRelation))
-            {
-                ereport(
-                    ERROR,
-                    (errmsg(
-                        "ii42 SAE generation cannot use lexical-only staging"
-                    ))
-                );
-            }
             if (staged.valid)
             {
                 ii42_am_generation_manifest manifest;
+                bool sae_enabled = ii42_am_sae_enabled(indexRelation);
                 uint32 delta_pages = 0;
                 uint32 delta_records = 0;
                 uint64 delta_bytes = 0;
-                BlockNumber front_delta_start =
-                    staged.start_blkno + (BlockNumber) staged.data_pages;
+                BlockNumber front_delta_start = sae_enabled
+                    ? staged.semantic_start_blkno +
+                        (BlockNumber) staged.semantic_data_pages
+                    : staged.start_blkno + (BlockNumber) staged.data_pages;
                 BlockNumber delta_start_blkno = front_delta_start;
                 bool front_delta_safe =
                     front_delta_start < current_meta.active_start_blkno;
@@ -13350,8 +15690,22 @@ ii42_am_online_maintain_relation(
                 manifest.pending_deletes = pending_deletes;
                 manifest.rebuild_count = staged.rebuild_count;
                 manifest.generation = staged.generation;
-                manifest.lexical_start_blkno = staged.start_blkno;
-                manifest.lexical_data_pages = staged.data_pages;
+                manifest.primary_start_blkno = staged.start_blkno;
+                manifest.primary_data_pages = staged.data_pages;
+                if (sae_enabled)
+                {
+                    manifest.semantic_start_blkno =
+                        staged.semantic_start_blkno;
+                    manifest.semantic_data_pages =
+                        staged.semantic_data_pages;
+                    manifest.semantic_bytes_len =
+                        replacement.semantic_bytes_len;
+                }
+                memcpy(
+                    manifest.semantic_signature,
+                    replacement.semantic_signature,
+                    sizeof(manifest.semantic_signature)
+                );
                 manifest.delta_start_blkno = delta_start_blkno;
                 manifest.delta_data_pages = delta_pages;
                 manifest.delta_records = delta_records;
@@ -13425,11 +15779,7 @@ ii42_am_online_maintain_relation(
                 "tail_carried=%s, tail_records=%zu, "
                 "segment_reused=%s, retired_tail_truncated=%s, "
                 "shared_preload_published=%s)",
-                builder == II42_AM_REBUILD_BUILDER_COMPACT
-                    ? "compact"
-                    : builder == II42_AM_REBUILD_BUILDER_SPILL
-                    ? "spill"
-                    : "standard",
+                ii42_am_rebuild_builder_name(builder),
                 replacement.num_docs,
                 (publish_flags & II42_AM_FLAG_STALE) != 0
                     ? "true"
@@ -13438,7 +15788,7 @@ ii42_am_online_maintain_relation(
                 pending_deletes,
                 tail_carried ? "true" : "false",
                 tail.len,
-                used_staged_generation ? "true" : "false",
+                staged.reused_retired_segment ? "true" : "false",
                 retired_tail_truncated ? "true" : "false",
                 shared_preload_published ? "true" : "false"
             ));
@@ -13560,8 +15910,19 @@ ii42_am_flush_pending_refresh_oid(Oid index_oid)
     ii42_am_flush_running = true;
     PG_TRY();
     {
-        ii42_am_rebuild_index_oid(index_oid);
+        bool rebuilt = ii42_am_try_rebuild_index_oid(index_oid);
+
         ii42_am_unschedule_refresh(index_oid);
+        if (!rebuilt)
+        {
+            /*
+             * Concurrent DDL owns the relation lock. Waiting here while the
+             * writer still owns PostgreSQL's old/new index locks can deadlock
+             * REINDEX CONCURRENTLY. The committed maintenance debt remains in
+             * the metapage and wakes the background worker after DDL exits.
+             */
+            ii42_am_note_pending_background_maintenance();
+        }
         ii42_am_flush_running = false;
     }
     PG_CATCH();
@@ -13603,6 +15964,7 @@ ii42_am_should_flush_scheduled_oid(Oid index_oid)
 {
     Relation indexRelation;
     ii42_am_meta_page meta;
+    bool semantic_realtime;
     int threshold;
     int delta_bytes_threshold;
     double churn_ratio_threshold;
@@ -13631,10 +15993,16 @@ ii42_am_should_flush_scheduled_oid(Oid index_oid)
         ii42_am_rebuild_delta_bytes_threshold(indexRelation);
     churn_ratio_threshold =
         ii42_am_rebuild_churn_ratio_threshold(indexRelation);
+    semantic_realtime = ii42_am_sae_enabled(indexRelation) &&
+        ii42_am_foreground_maintenance_enabled(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     index_close(indexRelation, AccessShareLock);
 
     if ((meta.flags & II42_AM_FLAG_STALE) != 0)
+    {
+        return true;
+    }
+    if (semantic_realtime)
     {
         return true;
     }
@@ -13956,6 +16324,332 @@ ii42_am_load_delta_state(
     ii42_am_free_query_tokens(text_stopwords, text_stopword_len);
 }
 
+static Size
+ii42_am_unified_delta_payload_size(
+    uint32 lexical_atom_count,
+    uint32 semantic_atom_count
+)
+{
+    Size lexical_bytes;
+    Size semantic_bytes;
+
+    if ((Size) lexical_atom_count >
+        (SIZE_MAX - sizeof(ii42_am_unified_delta_header)) /
+            sizeof(ii42_am_unified_delta_lexical_pair))
+    {
+        ereport(ERROR, (errmsg("ii42 unified delta payload is too large")));
+    }
+    lexical_bytes = (Size) lexical_atom_count *
+        sizeof(ii42_am_unified_delta_lexical_pair);
+    if ((Size) semantic_atom_count >
+        (SIZE_MAX - sizeof(ii42_am_unified_delta_header) - lexical_bytes) /
+            sizeof(ii42_am_unified_delta_pair))
+    {
+        ereport(ERROR, (errmsg("ii42 unified delta payload is too large")));
+    }
+    semantic_bytes = (Size) semantic_atom_count *
+        sizeof(ii42_am_unified_delta_pair);
+    return sizeof(ii42_am_unified_delta_header) + lexical_bytes +
+        semantic_bytes;
+}
+
+static void
+ii42_am_unified_delta_document_from_payload(
+    const ItemPointerData *heap_tid,
+    uint32 doc_ord,
+    const char *value_ptr,
+    uint32 value_bytes_len,
+    Ii42UnifiedDeltaDocument *document_out
+)
+{
+    ii42_am_unified_delta_header header;
+    Size expected_size;
+    uint32 previous_atom_id = 0;
+
+    if (value_bytes_len < sizeof(header))
+    {
+        ereport(ERROR, (errmsg("truncated ii42 unified delta payload")));
+    }
+    memcpy(&header, value_ptr, sizeof(header));
+    if (header.magic != II42_AM_UNIFIED_DELTA_MAGIC ||
+        header.version != II42_AM_UNIFIED_DELTA_VERSION ||
+        header.flags != 0)
+    {
+        ereport(ERROR, (errmsg("unsupported ii42 unified delta payload")));
+    }
+    expected_size = ii42_am_unified_delta_payload_size(
+        header.lexical_atom_count,
+        header.semantic_atom_count
+    );
+    if (expected_size != (Size) value_bytes_len)
+    {
+        ereport(ERROR, (errmsg("corrupt ii42 unified delta payload")));
+    }
+
+    memset(document_out, 0, sizeof(*document_out));
+    document_out->heap_tid = *heap_tid;
+    document_out->doc_ord = doc_ord;
+    document_out->doc_length = header.doc_length;
+    document_out->lexical_atom_count = header.lexical_atom_count;
+    document_out->semantic_atom_count = header.semantic_atom_count;
+    if (header.lexical_atom_count > 0)
+    {
+        document_out->lexical_atom_ids = palloc(
+            sizeof(*document_out->lexical_atom_ids) *
+                (Size) header.lexical_atom_count
+        );
+        document_out->lexical_term_frequencies = palloc(
+            sizeof(*document_out->lexical_term_frequencies) *
+                (Size) header.lexical_atom_count
+        );
+    }
+    for (uint32 i = 0; i < header.lexical_atom_count; i++)
+    {
+        ii42_am_unified_delta_lexical_pair pair;
+        Size offset = sizeof(header) +
+            (Size) i * sizeof(ii42_am_unified_delta_lexical_pair);
+
+        memcpy(&pair, value_ptr + offset, sizeof(pair));
+        if (pair.atom_id > (uint32) PG_INT32_MAX ||
+            pair.term_frequency == 0 ||
+            (i > 0 && pair.atom_id <= previous_atom_id))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 unified lexical delta atom")));
+        }
+        document_out->lexical_atom_ids[i] = pair.atom_id;
+        document_out->lexical_term_frequencies[i] = pair.term_frequency;
+        previous_atom_id = pair.atom_id;
+    }
+    if (header.semantic_atom_count > 0)
+    {
+        document_out->semantic_atom_ids = palloc(
+            sizeof(*document_out->semantic_atom_ids) *
+                (Size) header.semantic_atom_count
+        );
+        document_out->semantic_atom_weights = palloc(
+            sizeof(*document_out->semantic_atom_weights) *
+                (Size) header.semantic_atom_count
+        );
+    }
+    previous_atom_id = 0;
+    for (uint32 i = 0; i < header.semantic_atom_count; i++)
+    {
+        ii42_am_unified_delta_pair pair;
+        Size offset = sizeof(header) +
+            (Size) header.lexical_atom_count *
+                sizeof(ii42_am_unified_delta_lexical_pair) +
+            (Size) i * sizeof(ii42_am_unified_delta_pair);
+
+        memcpy(&pair, value_ptr + offset, sizeof(pair));
+        if (pair.atom_id > (uint32) PG_INT32_MAX ||
+            !isfinite((double) pair.impact) || pair.impact <= 0.0f ||
+            (i > 0 && pair.atom_id <= previous_atom_id))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 unified semantic delta atom")));
+        }
+        document_out->semantic_atom_ids[i] = pair.atom_id;
+        document_out->semantic_atom_weights[i] = pair.impact;
+        previous_atom_id = pair.atom_id;
+    }
+}
+
+void
+ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out)
+{
+    Relation index_relation;
+    ii42_am_meta_page meta;
+    BlockNumber nblocks;
+    BlockNumber blkno;
+    uint32 record_index = 0;
+    uint32 document_index = 0;
+    uint32 delta_document_index = 0;
+    const Size page_header_size = ii42_am_delta_page_header_size();
+    const Size record_header_size = ii42_am_delta_record_header_size();
+
+    if (delta_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 unified delta output is required")));
+    }
+    memset(delta_out, 0, sizeof(*delta_out));
+    index_relation = index_open(index_oid, AccessShareLock);
+
+    PG_TRY();
+    {
+        if (!ii42_am_sae_enabled(index_relation))
+        {
+            ereport(ERROR, (errmsg("ii42 index is not SAE-enabled")));
+        }
+        ii42_am_read_meta(index_relation, &meta);
+        if (!ii42_am_meta_uses_segmented_storage(&meta))
+        {
+            ereport(ERROR, (errmsg("unsupported ii42 index storage layout")));
+        }
+        delta_out->record_count = meta.delta_record_count;
+        delta_out->payload_bytes = meta.delta_bytes_len;
+        if (meta.delta_record_count > 0)
+        {
+            delta_out->documents = palloc0(
+                sizeof(*delta_out->documents) *
+                    (Size) meta.delta_record_count
+            );
+            nblocks = ii42_am_relation_nblocks(index_relation);
+            for (blkno = meta.delta_start_blkno;
+                 blkno < ii42_am_delta_end_blkno(&meta, nblocks);
+                 blkno++)
+            {
+                Buffer buffer;
+                Page page;
+                ii42_am_data_page *page_header;
+                const char *page_data;
+                Size offset;
+                Size limit;
+
+                buffer = ReadBufferExtended(
+                    index_relation,
+                    MAIN_FORKNUM,
+                    blkno,
+                    RBM_NORMAL,
+                    NULL
+                );
+                LockBuffer(buffer, BUFFER_LOCK_SHARE);
+                page = BufferGetPage(buffer);
+                page_header = (ii42_am_data_page *) PageGetContents(page);
+                if (page_header->magic != II42_AM_MAGIC ||
+                    page_header->version != II42_AM_VERSION ||
+                    page_header->page_kind != II42_AM_PAGE_DELTA ||
+                    page_header->used_bytes >
+                        (uint32) ii42_am_delta_page_max_payload())
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(ERROR, (errmsg("invalid ii42 delta page")));
+                }
+
+                page_data = (const char *) PageGetContents(page);
+                offset = page_header_size;
+                limit = page_header_size + (Size) page_header->used_bytes;
+                while (offset < limit &&
+                       record_index < meta.delta_record_count)
+                {
+                    ii42_am_delta_record_header record_header;
+                    Size aligned_value_len;
+                    const char *value_ptr;
+
+                    if (limit - offset < record_header_size)
+                    {
+                        UnlockReleaseBuffer(buffer);
+                        ereport(
+                            ERROR,
+                            (errmsg("truncated ii42 delta record"))
+                        );
+                    }
+                    memcpy(
+                        &record_header,
+                        page_data + offset,
+                        sizeof(record_header)
+                    );
+                    aligned_value_len = MAXALIGN(
+                        (Size) record_header.value_bytes_len
+                    );
+                    if (record_header.value_bytes_len == 0 ||
+                        limit - offset <
+                            record_header_size + aligned_value_len)
+                    {
+                        UnlockReleaseBuffer(buffer);
+                        ereport(
+                            ERROR,
+                            (errmsg("corrupt ii42 delta record"))
+                        );
+                    }
+
+                    value_ptr = page_data + offset + record_header_size;
+                    if (ItemPointerIsValid(&record_header.heap_tid))
+                    {
+                        uint64 doc_ord = (uint64) meta.num_docs +
+                            (uint64) delta_document_index;
+
+                        if (doc_ord > UINT32_MAX)
+                        {
+                            UnlockReleaseBuffer(buffer);
+                            ereport(
+                                ERROR,
+                                (errmsg("ii42 delta doc ordinal overflow"))
+                            );
+                        }
+                        ii42_am_unified_delta_document_from_payload(
+                            &record_header.heap_tid,
+                            (uint32) doc_ord,
+                            value_ptr,
+                            record_header.value_bytes_len,
+                            &delta_out->documents[document_index]
+                        );
+                        document_index++;
+                        delta_out->document_count = document_index;
+                        delta_document_index++;
+                    }
+                    else if (record_header.value_bytes_len != sizeof(uint32_t))
+                    {
+                        UnlockReleaseBuffer(buffer);
+                        ereport(
+                            ERROR,
+                            (errmsg("corrupt ii42 tombstone record"))
+                        );
+                    }
+
+                    record_index++;
+                    offset += record_header_size + aligned_value_len;
+                }
+                UnlockReleaseBuffer(buffer);
+            }
+            if (record_index != meta.delta_record_count)
+            {
+                ereport(ERROR, (errmsg("ii42 delta record count mismatch")));
+            }
+        }
+    }
+    PG_CATCH();
+    {
+        index_close(index_relation, AccessShareLock);
+        ii42_unified_delta_free(delta_out);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    index_close(index_relation, AccessShareLock);
+}
+
+void
+ii42_unified_delta_free(Ii42UnifiedDelta *delta)
+{
+    if (delta == NULL)
+    {
+        return;
+    }
+    for (uint32 i = 0; i < delta->document_count; i++)
+    {
+        if (delta->documents[i].lexical_atom_ids != NULL)
+        {
+            pfree(delta->documents[i].lexical_atom_ids);
+        }
+        if (delta->documents[i].lexical_term_frequencies != NULL)
+        {
+            pfree(delta->documents[i].lexical_term_frequencies);
+        }
+        if (delta->documents[i].semantic_atom_ids != NULL)
+        {
+            pfree(delta->documents[i].semantic_atom_ids);
+        }
+        if (delta->documents[i].semantic_atom_weights != NULL)
+        {
+            pfree(delta->documents[i].semantic_atom_weights);
+        }
+    }
+    if (delta->documents != NULL)
+    {
+        pfree(delta->documents);
+    }
+    memset(delta, 0, sizeof(*delta));
+}
+
 static void
 ii42_am_reconstruct_ids_from_index(
     const ii42_index *index,
@@ -14095,7 +16789,9 @@ ii42_am_shared_holder_covers_textlike_debt(
     }
     if (!ii42_am_shared_preload_cache_available() ||
         !ii42_am_eventual_policy_enabled(indexRelation) ||
-        !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
+        !ii42_am_index_supports_shared_lexical_delta(
+            indexRelation,
+            meta->source_type))
     {
         return false;
     }
@@ -14153,7 +16849,9 @@ ii42_am_should_defer_text_delta_to_shared_worker(
     {
         return false;
     }
-    if (!ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
+    if (!ii42_am_index_supports_shared_lexical_delta(
+            indexRelation,
+            meta->source_type))
     {
         return false;
     }
@@ -14176,7 +16874,9 @@ ii42_am_should_defer_lexical_delta_to_shared_worker_meta(
     }
     if (!ii42_am_shared_preload_cache_available() ||
         !ii42_am_eventual_policy_enabled(indexRelation) ||
-        !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
+        !ii42_am_index_supports_shared_lexical_delta(
+            indexRelation,
+            meta->source_type))
     {
         return false;
     }
@@ -14237,7 +16937,9 @@ ii42_am_attach_shared_text_delta_entry(
 
     if (entry == NULL || meta == NULL ||
         !entry->generation.shared_preload_attached ||
-        !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
+        !ii42_am_index_supports_shared_lexical_delta(
+            indexRelation,
+            meta->source_type))
     {
         return NULL;
     }
@@ -14442,7 +17144,9 @@ ii42_am_try_publish_shared_text_delta(
 
     if (indexRelation == NULL || meta == NULL ||
         !ii42_am_shared_preload_cache_available() ||
-        !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type) ||
+        !ii42_am_index_supports_shared_lexical_delta(
+            indexRelation,
+            meta->source_type) ||
         !ii42_am_can_use_delta_overlay(meta))
     {
         return false;
@@ -14702,6 +17406,7 @@ ii42_am_try_publish_shared_delta_layers(
     ii42_am_shared_delta_publish_result result = {0};
 
     if (indexRelation == NULL || meta == NULL ||
+        ii42_am_sae_enabled(indexRelation) ||
         !ii42_am_shared_preload_cache_available())
     {
         return false;
@@ -15047,6 +17752,16 @@ ii42_am_lightweight_multi_delta_fold_eligible(
         }
         return false;
     }
+    if (!ii42_am_bm25_generation_contract_matches(
+            indexRelation,
+            meta))
+    {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "generation_contract_mismatch";
+        }
+        return false;
+    }
     if (health->corrupt || health->rebuild_required ||
         (meta->flags & II42_AM_FLAG_STALE) != 0)
     {
@@ -15201,8 +17916,13 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     manifest.cache_epoch = staged.cache_epoch;
                     manifest.rebuild_count = staged.rebuild_count;
                     manifest.generation = staged.generation;
-                    manifest.lexical_start_blkno = staged.start_blkno;
-                    manifest.lexical_data_pages = staged.data_pages;
+                    manifest.primary_start_blkno = staged.start_blkno;
+                    manifest.primary_data_pages = staged.data_pages;
+                    memcpy(
+                        manifest.semantic_signature,
+                        start_meta.semantic_signature,
+                        sizeof(manifest.semantic_signature)
+                    );
                     manifest.delta_start_blkno = delta_start_blkno;
                     ii42_am_publish_segmented_meta(
                         indexRelation,
@@ -15222,6 +17942,11 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     fold_replacement.index = fold_entry.generation.index;
                     fold_replacement.index_valid = true;
                     fold_replacement.index_bytes_len = index_bytes_len;
+                    memcpy(
+                        fold_replacement.semantic_signature,
+                        start_meta.semantic_signature,
+                        sizeof(fold_replacement.semantic_signature)
+                    );
                     ii42_am_publish_replacement_generation(
                         indexRelation,
                         &fold_replacement,
@@ -15428,6 +18153,116 @@ ii42_am_mark_replaced_docs(
 }
 
 static void
+ii42_am_reparent_scoped_indexes(
+    List *entries,
+    SubTransactionId mySubid,
+    SubTransactionId parentSubid,
+    bool aborting
+)
+{
+    ListCell *cell;
+
+    foreach (cell, entries)
+    {
+        ii42_am_scoped_index *entry = lfirst(cell);
+
+        if (entry == NULL || entry->subxid != mySubid)
+        {
+            continue;
+        }
+        if (aborting)
+        {
+            entry->index_oid = InvalidOid;
+        }
+        else
+        {
+            entry->subxid = parentSubid;
+        }
+    }
+}
+
+static void
+ii42_am_reparent_pending_maintenance_activity(
+    SubTransactionId mySubid,
+    SubTransactionId parentSubid,
+    bool aborting
+)
+{
+    ListCell *cell;
+
+    foreach (cell, ii42_am_pending_maintenance_activity)
+    {
+        ii42_am_pending_activity *entry = lfirst(cell);
+        ii42_am_pending_activity *parent;
+
+        if (entry == NULL || entry->subxid != mySubid)
+        {
+            continue;
+        }
+        if (aborting)
+        {
+            entry->index_oid = InvalidOid;
+            continue;
+        }
+
+        parent = ii42_am_find_pending_maintenance_activity(
+            entry->index_oid,
+            parentSubid
+        );
+        if (parent == NULL || parent == entry)
+        {
+            entry->subxid = parentSubid;
+            continue;
+        }
+        parent->pending_writes = ii42_am_saturating_add_u32(
+            parent->pending_writes,
+            entry->pending_writes
+        );
+        parent->pending_deletes = ii42_am_saturating_add_u32(
+            parent->pending_deletes,
+            entry->pending_deletes
+        );
+        entry->index_oid = InvalidOid;
+    }
+}
+
+static void
+ii42_am_subxact_callback(
+    SubXactEvent event,
+    SubTransactionId mySubid,
+    SubTransactionId parentSubid,
+    void *arg
+)
+{
+    bool aborting;
+
+    (void) arg;
+    if (event != SUBXACT_EVENT_COMMIT_SUB &&
+        event != SUBXACT_EVENT_ABORT_SUB)
+    {
+        return;
+    }
+    aborting = event == SUBXACT_EVENT_ABORT_SUB;
+    ii42_am_reparent_scoped_indexes(
+        ii42_am_pending_refreshes,
+        mySubid,
+        parentSubid,
+        aborting
+    );
+    ii42_am_reparent_scoped_indexes(
+        ii42_am_pinned_maintenances,
+        mySubid,
+        parentSubid,
+        aborting
+    );
+    ii42_am_reparent_pending_maintenance_activity(
+        mySubid,
+        parentSubid,
+        aborting
+    );
+}
+
+static void
 ii42_am_xact_callback(XactEvent event, void *arg)
 {
     (void) arg;
@@ -15441,10 +18276,17 @@ ii42_am_xact_callback(XactEvent event, void *arg)
             ListCell *cell;
 
             ii42_am_flush_pending_maintenance_activity();
-            pending_oids = list_copy(ii42_am_pending_refresh_oids);
+            pending_oids = list_copy(ii42_am_pending_refreshes);
             foreach (cell, pending_oids)
             {
-                Oid index_oid = lfirst_oid(cell);
+                const ii42_am_scoped_index *entry = lfirst(cell);
+                Oid index_oid;
+
+                if (entry == NULL || !OidIsValid(entry->index_oid))
+                {
+                    continue;
+                }
+                index_oid = entry->index_oid;
 
                 if (ii42_am_should_flush_scheduled_oid(index_oid))
                 {
@@ -15582,7 +18424,6 @@ ii42_am_semantic_metadata_valid(
     }
     if (meta->semantic_start_blkno == 0 ||
         meta->active_generation == 0 ||
-        meta->semantic_record_count == 0 ||
         meta->semantic_bytes_len < 8 ||
         !ii42_am_semantic_signature_valid(meta->semantic_signature))
     {
@@ -15612,6 +18453,93 @@ ii42_am_semantic_metadata_valid(
         return false;
     }
     return true;
+}
+
+static uint32
+ii42_am_semantic_generation_contract_version(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    const Size header_size = ii42_am_generation_page_header_size();
+    Buffer buffer;
+    Page page;
+    ii42_am_generation_data_page *page_header;
+    const char *page_data;
+    const char *reason;
+    char magic[8];
+
+    if (!ii42_am_sae_enabled(indexRelation))
+    {
+        return II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
+    }
+    if (meta == NULL || meta->semantic_data_pages == 0)
+    {
+        return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
+    }
+    if (!ii42_am_semantic_metadata_valid(indexRelation, meta, &reason))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 semantic generation contract"),
+                errdetail("Validation failed: %s.", reason)
+            )
+        );
+    }
+
+    buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        meta->semantic_start_blkno,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    page_header = (ii42_am_generation_data_page *) PageGetContents(page);
+    page_data = (const char *) PageGetContents(page) + header_size;
+    if (page_header->magic != II42_AM_MAGIC ||
+        page_header->version != II42_AM_VERSION ||
+        page_header->page_kind != II42_AM_PAGE_SEMANTIC_DATA ||
+        page_header->generation != meta->active_generation ||
+        page_header->ordinal != 0 ||
+        page_header->used_bytes < sizeof(magic))
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("invalid ii42 semantic generation header")));
+    }
+    memcpy(magic, page_data, sizeof(magic));
+    UnlockReleaseBuffer(buffer);
+
+    if (memcmp(magic, "EATMH003", sizeof(magic)) == 0)
+    {
+        return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
+    }
+    if (memcmp(magic, "EATMH001", sizeof(magic)) == 0 ||
+        memcmp(magic, "EATMH002", sizeof(magic)) == 0)
+    {
+        return II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
+    }
+    ereport(
+        ERROR,
+        (errmsg("unsupported ii42 semantic generation contract"))
+    );
+    pg_unreachable();
+}
+
+static void
+ii42_am_runtime_signature_for_generation(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+)
+{
+    ii42_am_runtime_signature_for_contract(
+        indexRelation,
+        ii42_am_semantic_generation_contract_version(indexRelation, meta),
+        signature_out
+    );
 }
 
 static bool
@@ -15672,7 +18600,8 @@ ii42_am_semantic_pages_valid(
         }
         if (ordinal == 0 &&
             memcmp(page_data, "EATMH001", 8) != 0 &&
-            memcmp(page_data, "EATMH002", 8) != 0)
+            memcmp(page_data, "EATMH002", 8) != 0 &&
+            memcmp(page_data, "EATMH003", 8) != 0)
         {
             UnlockReleaseBuffer(buffer);
             *reason_out = "unsupported_semantic_payload";
@@ -15846,11 +18775,15 @@ ii42_semantic_reader_open_expected(
         reader->num_docs = meta.num_docs;
         reader->max_payload = ii42_am_generation_page_max_payload();
         ii42_semantic_reader_copy(reader, 0, magic, sizeof(magic));
-        if (memcmp(magic, "EATMH002", sizeof(magic)) != 0)
+        if (memcmp(magic, "EATMH002", sizeof(magic)) != 0 &&
+            memcmp(magic, "EATMH003", sizeof(magic)) != 0)
         {
             ereport(
                 ERROR,
-                (errmsg("direct ii42 semantic section reads require EATMH002"))
+                (errmsg(
+                    "direct ii42 semantic section reads require "
+                    "EATMH002/EATMH003"
+                ))
             );
         }
     }
@@ -15870,8 +18803,7 @@ ii42_semantic_reader_open(Oid index_oid)
 
     reader = ii42_semantic_reader_open_expected(index_oid, NULL, 0);
     if (reader->generation != reader->active_generation ||
-        reader->record_count != reader->num_docs ||
-        reader->num_docs == 0)
+        reader->record_count != reader->num_docs)
     {
         ii42_semantic_reader_close(reader);
         ereport(
@@ -15896,6 +18828,80 @@ uint32
 ii42_semantic_reader_doc_count(const Ii42SemanticReader *reader)
 {
     return reader == NULL ? 0 : reader->num_docs;
+}
+
+bool
+ii42_semantic_reader_read_tid(
+    Ii42SemanticReader *reader,
+    uint32 doc_ord,
+    ItemPointerData *destination
+)
+{
+    uint64 offset;
+    char *destination_bytes;
+    Size remaining;
+
+    if (reader == NULL || destination == NULL || doc_ord >= reader->num_docs)
+    {
+        return false;
+    }
+
+    offset = (uint64) doc_ord * sizeof(*destination);
+    destination_bytes = (char *) destination;
+    remaining = sizeof(*destination);
+    while (remaining > 0)
+    {
+        uint32 ordinal = (uint32) (
+            offset / (uint64) reader->max_payload
+        );
+        Size page_offset = (Size) (
+            offset % (uint64) reader->max_payload
+        );
+        Size copy_length;
+        Buffer buffer;
+        Page page;
+        ii42_am_generation_data_page *page_header;
+        const char *page_data;
+
+        if (ordinal >= reader->active_data_pages)
+        {
+            ereport(ERROR, (errmsg("truncated ii42 semantic TID map")));
+        }
+        buffer = ReadBufferExtended(
+            reader->index_relation,
+            MAIN_FORKNUM,
+            reader->active_start_blkno + (BlockNumber) ordinal,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (ii42_am_generation_data_page *) PageGetContents(page);
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_GENERATION_DATA ||
+            page_header->generation != reader->active_generation ||
+            page_header->ordinal != ordinal ||
+            page_header->used_bytes > reader->max_payload ||
+            page_offset >= (Size) page_header->used_bytes)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid ii42 semantic TID map page")));
+        }
+        copy_length = Min(
+            remaining,
+            (Size) page_header->used_bytes - page_offset
+        );
+        page_data = (const char *) PageGetContents(page) +
+            ii42_am_generation_page_header_size();
+        memcpy(destination_bytes, page_data + page_offset, copy_length);
+        UnlockReleaseBuffer(buffer);
+
+        destination_bytes += copy_length;
+        offset += (uint64) copy_length;
+        remaining -= copy_length;
+    }
+    return ItemPointerIsValid(destination);
 }
 
 void
@@ -16053,7 +19059,13 @@ ii42_am_generation_status_datum(
         );
     bool semantic_active = semantic_valid &&
         meta->semantic_record_count == meta->num_docs;
+    bool sae_enabled;
+    bool layout_matches;
     bool generation_valid;
+    const char *requested_mode;
+    const char *physical_mode;
+    const char *primary_role;
+    const char *posting_role;
     char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     char *json;
 
@@ -16061,17 +19073,37 @@ ii42_am_generation_status_datum(
     {
         ereport(ERROR, (errmsg("ii42 generation metadata is required")));
     }
-    ii42_am_payload_health(indexRelation, meta, &health);
-    generation_valid = !health.corrupt && (!present || semantic_valid);
-    memset(signature, 0, sizeof(signature));
-    if (present)
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    requested_mode = sae_enabled ? "bm25s_sae" : "bm25s";
+    if (meta->index_bytes_len == 0 && present)
     {
-        memcpy(
-            signature,
-            meta->semantic_signature,
-            II42_AM_SEMANTIC_SIGNATURE_LEN
-        );
+        physical_mode = "bm25s_sae";
+        primary_role = "identity_map";
+        posting_role = "unified_posting";
     }
+    else if (meta->index_bytes_len > 0 && !present)
+    {
+        physical_mode = "bm25s";
+        primary_role = "bm25s";
+        posting_role = "none";
+    }
+    else
+    {
+        physical_mode = "invalid";
+        primary_role = "invalid";
+        posting_role = present ? "unified_posting" : "none";
+    }
+    layout_matches = strcmp(requested_mode, physical_mode) == 0;
+    ii42_am_payload_health(indexRelation, meta, &health);
+    generation_valid = !health.corrupt && layout_matches &&
+        ii42_am_semantic_signature_valid(meta->semantic_signature) &&
+        (!present || semantic_valid) && (!sae_enabled || semantic_active);
+    memset(signature, 0, sizeof(signature));
+    memcpy(
+        signature,
+        meta->semantic_signature,
+        II42_AM_SEMANTIC_SIGNATURE_LEN
+    );
     if (!present)
     {
         semantic_reason = "absent";
@@ -16080,11 +19112,18 @@ ii42_am_generation_status_datum(
         "{\"generation_id\":\"%u/%u/%u\","
         "\"generation\":%u,\"cache_epoch\":%u,"
         "\"atomic\":true,\"valid\":%s,"
+        "\"contract_signature\":\"%s\","
         "\"health\":\"%s\",\"health_reason\":\"%s\","
+        "\"layout\":{\"requested\":\"%s\","
+        "\"physical\":\"%s\",\"matches\":%s},"
         "\"docs\":%u,\"rebuilds\":" UINT64_FORMAT ","
-        "\"lexical\":{\"start_block\":%u,\"pages\":%u,"
+        "\"primary\":{\"role\":\"%s\","
+        "\"start_block\":%u,\"pages\":%u,"
+        "\"tid_bytes\":" UINT64_FORMAT ","
+        "\"payload_bytes\":" UINT64_FORMAT ","
         "\"bytes\":" UINT64_FORMAT "},"
-        "\"semantic\":{\"present\":%s,\"valid\":%s,"
+        "\"posting\":{\"role\":\"%s\","
+        "\"present\":%s,\"valid\":%s,"
         "\"active\":%s,\"reason\":\"%s\","
         "\"record_count\":%u,\"bytes\":" UINT64_FORMAT ","
         "\"pages\":%u,\"start_block\":%u,"
@@ -16097,13 +19136,21 @@ ii42_am_generation_status_datum(
         meta->active_generation,
         meta->cache_epoch,
         generation_valid ? "true" : "false",
+        signature,
         health.status,
         health.reason,
+        requested_mode,
+        physical_mode,
+        layout_matches ? "true" : "false",
         meta->num_docs,
         meta->rebuild_count,
+        primary_role,
         meta->active_start_blkno,
         meta->active_data_pages,
+        meta->tid_bytes_len,
         meta->index_bytes_len,
+        health.expected_bytes,
+        posting_role,
         present ? "true" : "false",
         semantic_valid ? "true" : "false",
         semantic_active ? "true" : "false",
@@ -16112,7 +19159,7 @@ ii42_am_generation_status_datum(
         meta->semantic_bytes_len,
         meta->semantic_data_pages,
         meta->semantic_start_blkno,
-        signature,
+        present ? signature : "",
         meta->delta_record_count,
         meta->delta_bytes_len,
         meta->delta_data_pages,
@@ -16172,7 +19219,9 @@ ii42_am_normalize_meta_storage(
         if (meta->semantic_start_blkno != 0 ||
             meta->semantic_record_count != 0 ||
             meta->semantic_bytes_len != 0 ||
-            meta->semantic_signature[0] != '\0')
+            !ii42_am_semantic_signature_valid(
+                meta->semantic_signature
+            ))
         {
             meta->flags |= II42_AM_FLAG_CORRUPT |
                 II42_AM_FLAG_REBUILD_REQUIRED;
@@ -16184,7 +19233,6 @@ ii42_am_normalize_meta_storage(
         (uint64) meta->semantic_data_pages;
     if (meta->semantic_start_blkno == 0 ||
         meta->semantic_bytes_len == 0 ||
-        meta->semantic_record_count == 0 ||
         semantic_end_blkno > (uint64) nblocks ||
         ii42_am_block_ranges_overlap(
             meta->semantic_start_blkno,
@@ -16346,6 +19394,111 @@ ii42_am_prewarm_delta_pages(
     }
 }
 
+static uint32
+ii42_am_prewarm_unified_generation_pages(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    const uint64 primary_bytes = meta == NULL ? 0 : meta->tid_bytes_len;
+    const char *semantic_reason = "ok";
+    uint64 bytes_seen = 0;
+    uint32 ordinal;
+
+    if (indexRelation == NULL || meta == NULL ||
+        !ii42_am_sae_enabled(indexRelation))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified generation preload requires an SAE index"))
+        );
+    }
+    if (meta->index_bytes_len != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE generation contains a duplicate BM25 payload"),
+                errhint("REINDEX the relation to publish the unified layout.")
+            )
+        );
+    }
+    if (meta->active_data_pages !=
+        ii42_am_generation_data_pages_required(primary_bytes, 0))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified identity-map page count is invalid"))
+        );
+    }
+
+    for (ordinal = 0; ordinal < meta->active_data_pages; ordinal++)
+    {
+        Buffer buffer;
+        Page page;
+        ii42_am_generation_data_page *page_header;
+        uint64 remaining = primary_bytes - bytes_seen;
+        uint32 expected_used_bytes = (uint32) Min(
+            remaining,
+            (uint64) max_payload
+        );
+
+        CHECK_FOR_INTERRUPTS();
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            meta->active_start_blkno + (BlockNumber) ordinal,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (ii42_am_generation_data_page *) PageGetContents(page);
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_GENERATION_DATA ||
+            page_header->generation != meta->active_generation ||
+            page_header->ordinal != ordinal ||
+            page_header->used_bytes != expected_used_bytes)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 unified identity-map page"))
+            );
+        }
+        bytes_seen += page_header->used_bytes;
+        UnlockReleaseBuffer(buffer);
+    }
+    if (bytes_seen != primary_bytes)
+    {
+        ereport(ERROR, (errmsg("truncated ii42 unified identity map")));
+    }
+    if (!ii42_am_semantic_pages_valid(
+            indexRelation,
+            meta,
+            &semantic_reason))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 unified posting payload"),
+                errdetail("Validation failed: %s.", semantic_reason)
+            )
+        );
+    }
+    if (meta->semantic_data_pages == 0 ||
+        meta->semantic_record_count != meta->num_docs)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified posting payload is not query ready"))
+        );
+    }
+    return meta->active_data_pages + meta->semantic_data_pages;
+}
+
 static void
 ii42_am_payload_health(
     Relation indexRelation,
@@ -16380,6 +19533,14 @@ ii42_am_payload_health(
         return;
     }
 
+    if (meta->tid_bytes_len > UINT64_MAX - meta->index_bytes_len)
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = "payload_length_overflow";
+        return;
+    }
     expected_bytes = meta->tid_bytes_len + meta->index_bytes_len;
     health_out->expected_bytes = expected_bytes;
     nblocks = ii42_am_relation_nblocks(indexRelation);
@@ -16418,7 +19579,6 @@ ii42_am_payload_health(
         (!ii42_am_semantic_signature_valid(
              meta->semantic_signature) ||
          meta->active_generation == 0 ||
-         meta->semantic_record_count == 0 ||
          meta->semantic_bytes_len < 8 ||
          1 + (meta->semantic_bytes_len - 1) /
              (uint64) max_payload != meta->semantic_data_pages))
@@ -16427,6 +19587,14 @@ ii42_am_payload_health(
         health_out->rebuild_required = true;
         health_out->status = "corrupt";
         health_out->reason = "invalid_semantic_metadata";
+        return;
+    }
+    if (!ii42_am_semantic_signature_valid(meta->semantic_signature))
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = "invalid_generation_contract";
         return;
     }
 
@@ -16480,6 +19648,33 @@ ii42_am_rebuild_estimate(
 }
 
 static uint64
+ii42_am_rebuild_estimate_add(uint64 left, uint64 right)
+{
+    if (left > UINT64_MAX - right)
+    {
+        return UINT64_MAX;
+    }
+    return left + right;
+}
+
+static const char *
+ii42_am_rebuild_builder_name(ii42_am_rebuild_builder builder)
+{
+    switch (builder)
+    {
+        case II42_AM_REBUILD_BUILDER_COMPACT:
+            return "compact";
+        case II42_AM_REBUILD_BUILDER_SPILL:
+            return "spill";
+        case II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM:
+            return "semantic_stream";
+        case II42_AM_REBUILD_BUILDER_STANDARD:
+        default:
+            return "standard";
+    }
+}
+
+static uint64
 ii42_am_budget_headroom_limit(
     uint64 budget_bytes,
     uint64 numerator,
@@ -16499,6 +19694,7 @@ ii42_am_budget_headroom_limit(
 
 static bool
 ii42_am_rebuild_memory_budget_choose(
+    bool semantic_streaming,
     const ii42_am_meta_page *meta,
     ii42_am_rebuild_builder *builder_out,
     uint64 *standard_estimated_bytes_out,
@@ -16519,7 +19715,9 @@ ii42_am_rebuild_memory_budget_choose(
 
     if (builder_out != NULL)
     {
-        *builder_out = II42_AM_REBUILD_BUILDER_STANDARD;
+        *builder_out = semantic_streaming
+            ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
+            : II42_AM_REBUILD_BUILDER_STANDARD;
     }
     if (standard_estimated_bytes_out != NULL)
     {
@@ -16543,13 +19741,74 @@ ii42_am_rebuild_memory_budget_choose(
         return true;
     }
 
-    payload_bytes = meta->tid_bytes_len + meta->index_bytes_len;
+    budget_bytes = (uint64) ii42_maintenance_rebuild_memory_budget_mb *
+        1024ULL * 1024ULL;
+    if (budget_bytes_out != NULL)
+    {
+        *budget_bytes_out = budget_bytes;
+    }
+    if (semantic_streaming)
+    {
+        uint64 doc_start_bytes = ii42_am_rebuild_estimate(
+            (uint64) meta->num_docs + 1,
+            sizeof(uint32)
+        );
+        uint64 identity_workspace = ii42_am_rebuild_estimate_add(
+            meta->tid_bytes_len,
+            doc_start_bytes
+        );
+        uint64 sort_workspace = ii42_am_rebuild_estimate(
+            (uint64) Max(work_mem, 0),
+            1024
+        );
+
+        /* Account for power-of-two growth in both retained document maps. */
+        identity_workspace = ii42_am_rebuild_estimate(
+            identity_workspace,
+            2
+        );
+        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
+            identity_workspace,
+            sort_workspace
+        );
+        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
+            spill_estimated_bytes,
+            II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES
+        );
+        if (spill_estimated_bytes_out != NULL)
+        {
+            *spill_estimated_bytes_out = spill_estimated_bytes;
+        }
+        return spill_estimated_bytes <= budget_bytes;
+    }
+
+    if (meta->tid_bytes_len > UINT64_MAX - meta->index_bytes_len)
+    {
+        payload_bytes = UINT64_MAX;
+    }
+    else
+    {
+        payload_bytes = meta->tid_bytes_len + meta->index_bytes_len;
+    }
+    if (payload_bytes != UINT64_MAX)
+    {
+        if (meta->semantic_bytes_len > UINT64_MAX - payload_bytes)
+        {
+            payload_bytes = UINT64_MAX;
+        }
+        else
+        {
+            payload_bytes += meta->semantic_bytes_len;
+        }
+    }
     /*
-     * The standard builder keeps raw docs, term stats, COO arrays, CSC arrays,
-     * and serialized bytes live at overlapping points. The compact builder
-     * removes the doc_terms/COO overlap. The spill builder moves term entries
-     * to PostgreSQL temp files and streams publish, leaving final arrays as the
-     * main memory consumer.
+     * BM25 standard keeps raw docs, term stats, COO arrays, CSC arrays, and
+     * serialized bytes live at overlapping points. Compact removes the
+     * doc_terms/COO overlap. Spill moves term entries to PostgreSQL temp files
+     * and streams publish, leaving final arrays as the main memory consumer.
+     * SAE builds return above: posting pairs and impact-head starts spill for
+     * every builder, so only document maps, work_mem, and bounded batch state
+     * count toward backend memory admission.
      */
     standard_estimated_bytes = ii42_am_rebuild_estimate(
         payload_bytes,
@@ -16567,8 +19826,6 @@ ii42_am_rebuild_memory_budget_choose(
         payload_bytes <= II42_AM_STANDARD_REBUILD_MAX_PAYLOAD_BYTES;
     compact_safe =
         payload_bytes <= II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES;
-    budget_bytes = (uint64) ii42_maintenance_rebuild_memory_budget_mb *
-        1024ULL * 1024ULL;
     standard_budget_limit = ii42_am_budget_headroom_limit(
         budget_bytes,
         II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_NUM,
@@ -16590,10 +19847,6 @@ ii42_am_rebuild_memory_budget_choose(
     if (spill_estimated_bytes_out != NULL)
     {
         *spill_estimated_bytes_out = spill_estimated_bytes;
-    }
-    if (budget_bytes_out != NULL)
-    {
-        *budget_bytes_out = budget_bytes;
     }
     /*
      * Automatic rebuilds optimize for steady query service, not fastest build
@@ -16638,7 +19891,9 @@ ii42_am_choose_explicit_build_builder(
 )
 {
     ii42_am_rebuild_builder builder =
-        II42_AM_REBUILD_BUILDER_STANDARD;
+        ii42_am_sae_enabled(indexRelation)
+            ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
+            : II42_AM_REBUILD_BUILDER_STANDARD;
     ii42_am_meta_page estimate_meta;
     bool has_estimate = false;
     uint64 standard_estimated_bytes = 0;
@@ -16672,7 +19927,14 @@ ii42_am_choose_explicit_build_builder(
          * choose the safer compact/spill path rather than risking the first
          * build on a large table.
          */
-        estimate_meta.index_bytes_len = heap_bytes;
+        if (ii42_am_sae_enabled(indexRelation))
+        {
+            estimate_meta.tid_bytes_len = heap_bytes;
+        }
+        else
+        {
+            estimate_meta.index_bytes_len = heap_bytes;
+        }
         has_estimate = heap_bytes > 0;
     }
 
@@ -16683,6 +19945,7 @@ ii42_am_choose_explicit_build_builder(
     }
 
     admitted = ii42_am_rebuild_memory_budget_choose(
+        ii42_am_sae_enabled(indexRelation),
         &estimate_meta,
         &builder,
         &standard_estimated_bytes,
@@ -16707,7 +19970,7 @@ ii42_am_choose_explicit_build_builder(
         (
             errmsg(
                 "ii42 explicit build exceeds rebuild memory budget; "
-                "using spill builder"
+                "using bounded builder"
             ),
             errdetail(
                 "standard_estimated_bytes=%llu, "
@@ -16720,7 +19983,9 @@ ii42_am_choose_explicit_build_builder(
             )
         )
     );
-    return II42_AM_REBUILD_BUILDER_SPILL;
+    return ii42_am_sae_enabled(indexRelation)
+        ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
+        : II42_AM_REBUILD_BUILDER_SPILL;
 }
 
 static void
@@ -16945,15 +20210,10 @@ ii42_am_set_meta_flags(
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
+    START_CRIT_SECTION();
     meta->flags = flags;
-    MarkBufferDirty(buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(buffer, false);
-        PageSetLSN(page, recptr);
-    }
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+    END_CRIT_SECTION();
     UnlockReleaseBuffer(buffer);
     ii42_am_unlock_maintenance(indexRelation);
 }
@@ -16990,6 +20250,7 @@ ii42_am_note_maintenance_activity(
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
+    START_CRIT_SECTION();
     meta->pending_write_tuples = ii42_am_saturating_add_u32(
         meta->pending_write_tuples,
         pending_write_add
@@ -16998,14 +20259,8 @@ ii42_am_note_maintenance_activity(
         meta->pending_delete_tuples,
         pending_delete_add
     );
-    MarkBufferDirty(buffer);
-    if (RelationNeedsWAL(indexRelation))
-    {
-        XLogRecPtr recptr;
-
-        recptr = log_newpage_buffer(buffer, false);
-        PageSetLSN(page, recptr);
-    }
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+    END_CRIT_SECTION();
     UnlockReleaseBuffer(buffer);
     ii42_am_unlock_maintenance(indexRelation);
 }
@@ -17056,6 +20311,7 @@ ii42_am_eventual_background_maintenance_due(
      * shared layer instead of pushing the work into foreground queries.
      */
     if (pending_total > 0 &&
+        !ii42_am_sae_enabled(indexRelation) &&
         ii42_am_shared_preload_cache_available())
     {
         ii42_am_shared_preload_index_state(
@@ -17132,6 +20388,7 @@ ii42_am_get_cached_index_internal(
     volatile int generation_lock_fd = -1;
     volatile bool cache_load_locked = false;
 
+    ii42_am_require_exact_bm25_index(indexRelation);
     eventual_policy =
         ii42_am_eventual_policy_enabled(indexRelation);
     ii42_am_flush_pending_refresh_oid(RelationGetRelid(indexRelation));
@@ -17625,6 +20882,29 @@ ii42_am_require_index_relation(Relation indexRelation)
     Oid am_oid;
 
     am_oid = get_am_oid("ii42", false);
+    if (indexRelation->rd_rel->relkind == RELKIND_PARTITIONED_INDEX &&
+        indexRelation->rd_rel->relam == am_oid)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "ii42 partitioned parent indexes do not own a "
+                    "searchable generation"
+                ),
+                errdetail(
+                    "Each child index has an independent corpus, document "
+                    "ordinal space, score calibration, and physical TID space."
+                ),
+                errhint(
+                    "Use an unpartitioned search table for one globally "
+                    "ranked ii42 index. Child indexes remain independently "
+                    "queryable."
+                )
+            )
+        );
+    }
     if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
         indexRelation->rd_rel->relam != am_oid)
     {
@@ -17650,10 +20930,36 @@ ii42_am_require_index_owner(Relation indexRelation)
 }
 
 static void
+ii42_am_require_semantic_index_superuser_owner(Relation indexRelation)
+{
+    if (!superuser_arg(indexRelation->rd_rel->relowner))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg(
+                    "SAE indexes using server-local models must be owned "
+                    "by a superuser"
+                ),
+                errhint(
+                    "Create the SAE index as a superuser, then grant "
+                    "ordinary roles access to the indexed table and search "
+                    "functions."
+                )
+            )
+        );
+    }
+}
+
+static void
 ii42_am_require_index_read(Relation indexRelation)
 {
     Oid heap_oid;
     AclResult acl_result;
+    HeapTuple class_tuple;
+    Form_pg_class class_form;
+    bool row_security_enabled;
 
     heap_oid = IndexGetRelation(RelationGetRelid(indexRelation), false);
     acl_result = pg_class_aclcheck(heap_oid, GetUserId(), ACL_SELECT);
@@ -17661,6 +20967,95 @@ ii42_am_require_index_read(Relation indexRelation)
     {
         aclcheck_error(acl_result, OBJECT_TABLE, get_rel_name(heap_oid));
     }
+
+    class_tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(heap_oid));
+    if (!HeapTupleIsValid(class_tuple))
+    {
+        ereport(ERROR, (errmsg("ii42 indexed relation does not exist")));
+    }
+    class_form = (Form_pg_class) GETSTRUCT(class_tuple);
+    row_security_enabled = class_form->relrowsecurity;
+    ReleaseSysCache(class_tuple);
+
+    if (row_security_enabled)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "ii42 search does not support row-level security on "
+                    "relation %s",
+                    get_rel_name(heap_oid)
+                ),
+                errdetail(
+                    "Filtering an already ranked top-k result cannot preserve "
+                    "correct row-level-security ranking semantics."
+                ),
+                errhint(
+                    "Use a non-RLS search table or a security-filtered "
+                    "materialized search relation."
+                )
+            )
+        );
+    }
+}
+
+static void
+ii42_am_require_exact_bm25_index(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+
+    ii42_am_read_meta(indexRelation, &meta);
+    if (!ii42_am_sae_enabled(indexRelation) &&
+        meta.index_bytes_len > 0 &&
+        meta.semantic_data_pages == 0 &&
+        meta.semantic_bytes_len == 0)
+    {
+        ii42_am_runtime_signature(indexRelation, runtime_signature);
+        if (!ii42_am_semantic_signature_valid(meta.semantic_signature) ||
+            strcmp(runtime_signature, meta.semantic_signature) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg(
+                        "ii42 index generation does not match the "
+                        "configured index options"
+                    ),
+                    errdetail(
+                        "Generation signature %s, runtime signature %s.",
+                        ii42_am_semantic_signature_valid(
+                            meta.semantic_signature
+                        ) ? meta.semantic_signature : "<missing>",
+                        runtime_signature
+                    ),
+                    errhint(
+                        "REINDEX the ii42 index after changing scoring, "
+                        "tokenization, field, or index-type options."
+                    )
+                )
+            );
+        }
+        return;
+    }
+
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+            errmsg(
+                "exact BM25 access is unavailable for this ii42 generation"
+            ),
+            errdetail(
+                "The index stores one unified posting payload, not a duplicate "
+                "exact-BM25 payload."
+            ),
+            errhint("Use ii42_search(index_name, query_text, k).")
+        )
+    );
 }
 
 static text *
@@ -17669,17 +21064,22 @@ ii42_am_describe_relation(Relation indexRelation)
     ii42_am_meta_page meta;
     ii42_am_payload_health_state health;
     BlockNumber pages;
+    uint64 index_bytes;
     char *result;
 
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     pages = RelationGetNumberOfBlocks(indexRelation);
+    index_bytes = ii42_am_rebuild_estimate_add(
+        meta.index_bytes_len,
+        meta.semantic_bytes_len
+    );
     result = psprintf(
         "ii42_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, "
         "stale=%s, payload_health=%s, rebuild_required=%s)",
         format_type_be(meta.source_type),
         meta.num_docs,
-        (unsigned long long) meta.index_bytes_len,
+        (unsigned long long) index_bytes,
         pages,
         (meta.flags & II42_AM_FLAG_STALE) != 0 ? "true" : "false",
         health.status,
@@ -17719,8 +21119,10 @@ ii42_am_describe_maintenance_policy(Relation indexRelation)
 {
     char *result;
     int consistency;
+    bool sae_enabled;
 
     consistency = ii42_am_get_consistency(indexRelation);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
     if (consistency == II42_AM_CONSISTENCY_MANUAL)
     {
         result = psprintf(
@@ -17729,11 +21131,28 @@ ii42_am_describe_maintenance_policy(Relation indexRelation)
     }
     else if (consistency == II42_AM_CONSISTENCY_EVENTUAL)
     {
+        if (sae_enabled)
+        {
+            result = psprintf(
+                "ii42_maintenance_policy(consistency=eventual, "
+                "auto_rebuild_threshold=%d)",
+                ii42_am_rebuild_threshold(indexRelation)
+            );
+        }
+        else
+        {
+            result = psprintf(
+                "ii42_maintenance_policy(consistency=eventual, "
+                "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d)",
+                ii42_am_rebuild_threshold(indexRelation),
+                ii42_am_rebuild_delta_bytes_threshold(indexRelation)
+            );
+        }
+    }
+    else if (sae_enabled)
+    {
         result = psprintf(
-            "ii42_maintenance_policy(consistency=eventual, "
-            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d)",
-            ii42_am_rebuild_threshold(indexRelation),
-            ii42_am_rebuild_delta_bytes_threshold(indexRelation)
+            "ii42_maintenance_policy(consistency=realtime)"
         );
     }
     else
@@ -17755,8 +21174,10 @@ ii42_am_describe_maintenance_policy_details(Relation indexRelation)
 {
     char *result;
     int consistency;
+    bool sae_enabled;
 
     consistency = ii42_am_get_consistency(indexRelation);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
     if (consistency == II42_AM_CONSISTENCY_MANUAL)
     {
         result = psprintf(
@@ -17765,14 +21186,31 @@ ii42_am_describe_maintenance_policy_details(Relation indexRelation)
     }
     else if (consistency == II42_AM_CONSISTENCY_EVENTUAL)
     {
+        if (sae_enabled)
+        {
+            result = psprintf(
+                "ii42_maintenance_policy(consistency=eventual, "
+                "auto_rebuild_threshold=%d)",
+                ii42_am_rebuild_threshold(indexRelation)
+            );
+        }
+        else
+        {
+            result = psprintf(
+                "ii42_maintenance_policy(consistency=eventual, "
+                "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, "
+                "query_overlay_max_records=%d, query_overlay_max_bytes=%d)",
+                ii42_am_rebuild_threshold(indexRelation),
+                ii42_am_rebuild_delta_bytes_threshold(indexRelation),
+                ii42_am_query_overlay_max_records(indexRelation),
+                ii42_am_query_overlay_max_bytes(indexRelation)
+            );
+        }
+    }
+    else if (sae_enabled)
+    {
         result = psprintf(
-            "ii42_maintenance_policy(consistency=eventual, "
-            "auto_rebuild_threshold=%d, auto_rebuild_delta_bytes=%d, "
-            "query_overlay_max_records=%d, query_overlay_max_bytes=%d)",
-            ii42_am_rebuild_threshold(indexRelation),
-            ii42_am_rebuild_delta_bytes_threshold(indexRelation),
-            ii42_am_query_overlay_max_records(indexRelation),
-            ii42_am_query_overlay_max_bytes(indexRelation)
+            "ii42_maintenance_policy(consistency=realtime)"
         );
     }
     else
@@ -17829,6 +21267,7 @@ ii42_am_get_policy_recommendation(
     int threshold;
     int delta_bytes_threshold;
     double churn_ratio_threshold;
+    bool sae_enabled;
 
     memset(recommendation, 0, sizeof(*recommendation));
     ii42_am_read_meta(indexRelation, &meta);
@@ -17842,6 +21281,68 @@ ii42_am_get_policy_recommendation(
         (uint64) meta.pending_delete_tuples;
     recommendation->refresh_now =
         (meta.flags & II42_AM_FLAG_STALE) != 0;
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+
+    if (sae_enabled)
+    {
+        if (profile == NULL || *profile == '\0' ||
+            pg_strcasecmp(profile, "balanced") == 0)
+        {
+            recommendation->profile = "balanced";
+            recommendation->recommended_options =
+                "WITH (consistency = 'realtime')";
+            recommendation->recommended_consistency = "realtime";
+            recommendation->reason =
+                "realtime SAE republishes one unified generation for every "
+                "committed change and has no lexical delta overlay";
+            recommendation->confidence = "high";
+            recommendation->matches_current =
+                ii42_am_get_consistency(indexRelation) ==
+                II42_AM_CONSISTENCY_REALTIME;
+            return;
+        }
+        if (pg_strcasecmp(profile, "query_first") == 0 ||
+            pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
+            pg_strcasecmp(profile, "write_first") == 0)
+        {
+            recommendation->profile =
+                pg_strcasecmp(profile, "query_first") == 0 ?
+                "query_first" : "write_tolerant_query_first";
+            recommendation->recommended_options =
+                "WITH (consistency = 'eventual', "
+                "auto_rebuild_threshold = 50000)";
+            recommendation->recommended_consistency = "eventual";
+            recommendation->recommended_auto_rebuild_threshold =
+                II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+            recommendation->has_recommended_auto_rebuild_threshold = true;
+            recommendation->reason =
+                "eventual SAE records lightweight lifecycle debt and "
+                "publishes one unified generation at the count threshold";
+            recommendation->confidence = "high";
+            recommendation->matches_current =
+                ii42_am_get_consistency(indexRelation) ==
+                II42_AM_CONSISTENCY_EVENTUAL &&
+                threshold == II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+            return;
+        }
+
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg(
+                    "maintenance recommendation profile \"%s\" applies "
+                    "only to sae=false indexes",
+                    profile
+                ),
+                errhint(
+                    "Use \"balanced\", \"query_first\", or "
+                    "\"write_tolerant_query_first\" for SAE indexes."
+                )
+            )
+        );
+        pg_unreachable();
+    }
 
     if (profile == NULL || *profile == '\0' ||
         pg_strcasecmp(profile, "balanced") == 0)
@@ -18080,10 +21581,11 @@ ii42_am_build_replacement(
     ii42_params params;
     bool create_empty_token;
     ii42_index index;
-    ii42_status status;
+    ii42_status status = II42_OK;
+    bool sae_enabled;
     uint8_t *index_bytes = NULL;
     size_t index_bytes_len = 0;
-    uint8_t *semantic_bytes = NULL;
+    BufFile *semantic_file = NULL;
     size_t semantic_bytes_len = 0;
     double heap_tuples;
     ItemPointerData *replacement_tids = NULL;
@@ -18109,6 +21611,11 @@ ii42_am_build_replacement(
         source_type,
         build_state.natts
     );
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    if (sae_enabled)
+    {
+        ii42_am_require_semantic_index_superuser_owner(indexRelation);
+    }
     if (ii42_am_field_aware_enabled(indexRelation))
     {
         if (build_state.natts <= 1)
@@ -18204,7 +21711,8 @@ ii42_am_build_replacement(
                     vocab_size = empty_token_id + 1;
                 }
             }
-            if (!build_state.has_terms && !create_empty_token)
+            if (build_state.doc_lengths.len > 0 &&
+                !build_state.has_terms && !create_empty_token)
             {
                 status = II42_ERR_INVALID;
                 goto compact_built;
@@ -18318,20 +21826,21 @@ compact_built:
     }
     ii42_am_semantic_builder_finish(
         &build_state,
+        &index,
         caller_context,
-        &semantic_bytes,
+        &semantic_file,
         &semantic_bytes_len
     );
 
-    if (keep_index_for_streaming)
+    if (!sae_enabled && keep_index_for_streaming)
     {
         status = ii42_serialized_index_size(&index, &index_bytes_len);
         if (status != II42_OK)
         {
             ii42_index_free(&index);
-            if (semantic_bytes != NULL)
+            if (semantic_file != NULL)
             {
-                pfree(semantic_bytes);
+                BufFileClose(semantic_file);
             }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
@@ -18340,7 +21849,7 @@ compact_built:
                                    ii42_strerror(status))));
         }
     }
-    else
+    else if (!sae_enabled)
     {
         status = ii42_serialize_index(
             &index,
@@ -18350,9 +21859,9 @@ compact_built:
         if (status != II42_OK)
         {
             ii42_index_free(&index);
-            if (semantic_bytes != NULL)
+            if (semantic_file != NULL)
             {
-                pfree(semantic_bytes);
+                BufFileClose(semantic_file);
             }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
@@ -18372,9 +21881,9 @@ compact_built:
         {
             ii42_index_free(&index);
             free(index_bytes);
-            if (semantic_bytes != NULL)
+            if (semantic_file != NULL)
             {
-                pfree(semantic_bytes);
+                BufFileClose(semantic_file);
             }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
@@ -18392,9 +21901,24 @@ compact_built:
     replacement_out->num_docs = build_state.tids.len;
     replacement_out->index_bytes = index_bytes;
     replacement_out->index_bytes_len = index_bytes_len;
-    replacement_out->semantic_bytes = semantic_bytes;
+    replacement_out->semantic_file = semantic_file;
     replacement_out->semantic_bytes_len = semantic_bytes_len;
-    if (keep_index_for_streaming)
+    if (build_state.semantic_builder != NULL)
+    {
+        memcpy(
+            replacement_out->semantic_signature,
+            build_state.semantic_builder->runtime_signature,
+            sizeof(replacement_out->semantic_signature)
+        );
+    }
+    else
+    {
+        ii42_am_runtime_signature(
+            indexRelation,
+            replacement_out->semantic_signature
+        );
+    }
+    if (!sae_enabled && keep_index_for_streaming)
     {
         replacement_out->index = index;
         replacement_out->index_valid = true;
@@ -18406,7 +21930,7 @@ compact_built:
     build_state.tids.len = 0;
     build_state.tids.capacity = 0;
     index_bytes = NULL;
-    semantic_bytes = NULL;
+    semantic_file = NULL;
 
     ii42_index_free(&index);
     ii42_tid_builder_free(&build_state.tids);
@@ -18481,17 +22005,688 @@ ii42_ambuild(
 static void
 ii42_ambuildempty(Relation indexRelation)
 {
-    ii42_am_replacement replacement;
+    ii42_am_meta_page meta;
+    ii42_params params;
+    ii42_index index;
+    ii42_status status;
+    Oid source_type;
+    bool create_empty_token;
+    bool sae_enabled;
+    uint8_t *index_bytes = NULL;
+    size_t index_bytes_len = 0;
+    bytea *semantic_payload = NULL;
+    const uint8_t *semantic_bytes = NULL;
+    size_t semantic_bytes_len = 0;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1] = {0};
+    uint32 empty_starts[1] = {0};
+    uint32 primary_data_pages;
+    uint32 semantic_data_pages;
+    BlockNumber semantic_start_blkno;
+    BlockNumber expected_blocks;
 
     ii42_init_reloptions();
-    memset(&replacement, 0, sizeof(replacement));
-    replacement.source_type = ii42_am_source_type(indexRelation);
-    ii42_am_write_replacement_relation(
+    if (RelationGetNumberOfBlocksInFork(
+            indexRelation,
+            INIT_FORKNUM) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("cannot initialize non-empty ii42 index fork"))
+        );
+    }
+
+    source_type = ii42_am_source_type(indexRelation);
+    ii42_am_validate_source_type(source_type);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    ii42_am_read_params(
         indexRelation,
-        &replacement,
-        1,
-        II42_AM_FLAG_STALE
+        &params,
+        &create_empty_token
     );
+    ii42_index_init(&index);
+
+    PG_TRY();
+    {
+        if (!sae_enabled && source_type == INT4ARRAYOID)
+        {
+            status = ii42_build_index_from_ids(
+                NULL,
+                0,
+                &params,
+                create_empty_token,
+                &index
+            );
+        }
+        else if (!sae_enabled)
+        {
+            status = ii42_build_index_from_tokens(
+                NULL,
+                0,
+                &params,
+                &index
+            );
+        }
+        if (!sae_enabled && status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg(
+                    "failed to build empty ii42 index: %s",
+                    ii42_strerror(status)
+                ))
+            );
+        }
+
+        if (!sae_enabled)
+        {
+            status = ii42_serialize_index(
+                &index,
+                &index_bytes,
+                &index_bytes_len
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg(
+                        "failed to serialize empty ii42 index: %s",
+                        ii42_strerror(status)
+                    ))
+                );
+            }
+        }
+
+        /*
+         * The unlogged-init fork still uses the empty EATMH002 payload. Keep
+         * its signature on the legacy contract until the first ordinary
+         * rebuild publishes an EATMH003 unified generation.
+         */
+        ii42_am_runtime_signature_for_contract(
+            indexRelation,
+            II42_AM_GENERATION_CONTRACT_LEGACY_VERSION,
+            semantic_signature
+        );
+        if (sae_enabled)
+        {
+            semantic_payload = ii42_semantic_build_compact_payload(
+                II42_AM_SEMANTIC_IMPACT_HEAD_SIZE,
+                0,
+                0,
+                empty_starts,
+                NULL,
+                NULL,
+                0,
+                empty_starts,
+                NULL,
+                NULL,
+                0
+            );
+            semantic_bytes = (const uint8_t *) VARDATA_ANY(
+                semantic_payload
+            );
+            semantic_bytes_len = VARSIZE_ANY_EXHDR(semantic_payload);
+        }
+
+        primary_data_pages = ii42_am_generation_data_pages_required(
+            0,
+            index_bytes_len
+        );
+        semantic_data_pages = ii42_am_generation_data_pages_required(
+            0,
+            semantic_bytes_len
+        );
+        if (!sae_enabled && primary_data_pages == 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("empty ii42 index serialization has no pages"))
+            );
+        }
+
+        memset(&meta, 0, sizeof(meta));
+        meta.magic = II42_AM_MAGIC;
+        meta.version = II42_AM_VERSION;
+        meta.page_kind = II42_AM_PAGE_META;
+        meta.cache_epoch = 1;
+        meta.source_type = source_type;
+        meta.index_bytes_len = index_bytes_len;
+        meta.rebuild_count = 1;
+        meta.storage_version = II42_AM_STORAGE_SEGMENTED;
+        meta.active_generation = 1;
+        meta.active_start_blkno = 1;
+        meta.active_data_pages = primary_data_pages;
+        semantic_start_blkno = 1 + (BlockNumber) primary_data_pages;
+        expected_blocks = semantic_start_blkno +
+            (BlockNumber) semantic_data_pages;
+        meta.delta_start_blkno = expected_blocks;
+        ii42_am_set_semantic_meta(
+            &meta,
+            semantic_start_blkno,
+            semantic_data_pages,
+            0,
+            semantic_bytes_len,
+            semantic_signature
+        );
+
+        ii42_am_write_init_page_at(
+            indexRelation,
+            0,
+            &meta,
+            sizeof(meta)
+        );
+        if (primary_data_pages > 0)
+        {
+            ii42_am_write_init_payload_pages(
+                indexRelation,
+                index_bytes,
+                index_bytes_len,
+                II42_AM_PAGE_GENERATION_DATA,
+                1,
+                meta.active_start_blkno,
+                primary_data_pages
+            );
+        }
+        if (semantic_data_pages > 0)
+        {
+            ii42_am_write_init_payload_pages(
+                indexRelation,
+                semantic_bytes,
+                semantic_bytes_len,
+                II42_AM_PAGE_SEMANTIC_DATA,
+                1,
+                semantic_start_blkno,
+                semantic_data_pages
+            );
+        }
+        if (RelationGetNumberOfBlocksInFork(
+                indexRelation,
+                INIT_FORKNUM) != expected_blocks)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 initialization fork size mismatch"))
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_index_free(&index);
+        if (index_bytes != NULL)
+        {
+            free(index_bytes);
+        }
+        if (semantic_payload != NULL)
+        {
+            pfree(semantic_payload);
+        }
+    }
+    PG_END_TRY();
+}
+
+static char *
+ii42_am_compile_unified_delta_document_query(const char *schema_name)
+{
+    return psprintf(
+        "SELECT atom_ids, atom_weights "
+        "FROM %s.ii42_encode_document_batch_internal("
+        "    $1::oid::regclass, ARRAY[$2]::text[]) "
+        "WHERE row_ordinal = 1",
+        quote_identifier(schema_name)
+    );
+}
+
+static int
+ii42_am_unified_delta_pair_cmp(const void *left, const void *right)
+{
+    const ii42_am_unified_delta_pair *left_pair = left;
+    const ii42_am_unified_delta_pair *right_pair = right;
+
+    if (left_pair->atom_id < right_pair->atom_id)
+    {
+        return -1;
+    }
+    if (left_pair->atom_id > right_pair->atom_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ii42_am_unified_delta_lexical_pair_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_unified_delta_lexical_pair *left_pair = left;
+    const ii42_am_unified_delta_lexical_pair *right_pair = right;
+
+    if (left_pair->atom_id < right_pair->atom_id)
+    {
+        return -1;
+    }
+    if (left_pair->atom_id > right_pair->atom_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static uint8 *
+ii42_am_unified_delta_payload_from_parts(
+    const ii42_am_unified_delta_lexical_pair *lexical_pairs,
+    uint32 lexical_atom_count,
+    uint32 doc_length,
+    ArrayType *semantic_atoms_array,
+    ArrayType *semantic_weights_array,
+    int32 lexical_dims,
+    int32 total_dims,
+    uint32 *payload_len_out
+)
+{
+    Datum *atom_datums = NULL;
+    Datum *weight_datums = NULL;
+    bool *atom_nulls = NULL;
+    bool *weight_nulls = NULL;
+    int atom_count = 0;
+    int weight_count = 0;
+    ii42_am_unified_delta_pair *pairs;
+    uint32 kept = 0;
+    uint32 unique_count = 0;
+    Size payload_size;
+    uint8 *payload;
+    ii42_am_unified_delta_header header;
+
+    if ((semantic_atoms_array == NULL) != (semantic_weights_array == NULL))
+    {
+        ereport(ERROR, (errmsg("ii42 semantic posting arrays do not match")));
+    }
+    if (semantic_atoms_array != NULL)
+    {
+        deconstruct_array(
+            semantic_atoms_array,
+            INT4OID,
+            sizeof(int32),
+            true,
+            TYPALIGN_INT,
+            &atom_datums,
+            &atom_nulls,
+            &atom_count
+        );
+        deconstruct_array(
+            semantic_weights_array,
+            FLOAT4OID,
+            sizeof(float4),
+            true,
+            TYPALIGN_INT,
+            &weight_datums,
+            &weight_nulls,
+            &weight_count
+        );
+    }
+    if (atom_count != weight_count || atom_count < 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic posting arrays do not match")));
+    }
+
+    pairs = atom_count == 0
+        ? NULL
+        : palloc(sizeof(*pairs) * (Size) atom_count);
+    for (int i = 0; i < atom_count; i++)
+    {
+        int32 atom_id;
+        float4 impact;
+
+        if ((atom_nulls != NULL && atom_nulls[i]) ||
+            (weight_nulls != NULL && weight_nulls[i]))
+        {
+            ereport(ERROR, (errmsg("ii42 semantic posting arrays contain nulls")));
+        }
+        atom_id = DatumGetInt32(atom_datums[i]);
+        impact = DatumGetFloat4(weight_datums[i]);
+        if (atom_id < lexical_dims || atom_id >= total_dims ||
+            !isfinite((double) impact) || impact < 0.0f)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic posting output is invalid")));
+        }
+        if (impact == 0.0f)
+        {
+            continue;
+        }
+        pairs[kept].atom_id = (uint32) atom_id;
+        pairs[kept].impact = impact;
+        kept++;
+    }
+    if (kept > 1)
+    {
+        qsort(
+            pairs,
+            (size_t) kept,
+            sizeof(*pairs),
+            ii42_am_unified_delta_pair_cmp
+        );
+    }
+    for (uint32 i = 0; i < kept; i++)
+    {
+        if (unique_count > 0 &&
+            pairs[i].atom_id == pairs[unique_count - 1].atom_id)
+        {
+            pairs[unique_count - 1].impact += pairs[i].impact;
+            if (!isfinite((double) pairs[unique_count - 1].impact))
+            {
+                ereport(ERROR, (errmsg("ii42 semantic posting impact overflow")));
+            }
+            continue;
+        }
+        pairs[unique_count++] = pairs[i];
+    }
+
+    payload_size = ii42_am_unified_delta_payload_size(
+        lexical_atom_count,
+        unique_count
+    );
+    if (payload_size > UINT32_MAX ||
+        !ii42_am_delta_record_value_fits((uint32) payload_size))
+    {
+        ereport(ERROR, (errmsg("ii42 unified delta record is too large")));
+    }
+    payload = palloc0(payload_size);
+    memset(&header, 0, sizeof(header));
+    header.magic = II42_AM_UNIFIED_DELTA_MAGIC;
+    header.version = II42_AM_UNIFIED_DELTA_VERSION;
+    header.doc_length = doc_length;
+    header.lexical_atom_count = lexical_atom_count;
+    header.semantic_atom_count = unique_count;
+    memcpy(payload, &header, sizeof(header));
+    if (lexical_atom_count > 0)
+    {
+        memcpy(
+            payload + sizeof(header),
+            lexical_pairs,
+            sizeof(*lexical_pairs) * (Size) lexical_atom_count
+        );
+    }
+    if (unique_count > 0)
+    {
+        memcpy(
+            payload + sizeof(header) +
+                sizeof(*lexical_pairs) * (Size) lexical_atom_count,
+            pairs,
+            sizeof(*pairs) * (Size) unique_count
+        );
+    }
+    *payload_len_out = (uint32) payload_size;
+
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+    }
+    if (atom_datums != NULL)
+    {
+        pfree(atom_datums);
+    }
+    if (weight_datums != NULL)
+    {
+        pfree(weight_datums);
+    }
+    if (atom_nulls != NULL)
+    {
+        pfree(atom_nulls);
+    }
+    if (weight_nulls != NULL)
+    {
+        pfree(weight_nulls);
+    }
+    return payload;
+}
+
+static uint8 *
+ii42_am_compile_unified_delta_payload(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    const char *input_text,
+    uint32 *payload_len_out
+)
+{
+    MemoryContext caller_context = CurrentMemoryContext;
+    Oid argtypes[2] = {OIDOID, TEXTOID};
+    Datum args[2];
+    char nulls[2] = {' ', ' '};
+    bool atoms_isnull;
+    bool weights_isnull;
+    Datum atoms_datum;
+    Datum weights_datum;
+    char *schema_name = NULL;
+    char *query = NULL;
+    uint8 *payload = NULL;
+    ii42_doc_tokens lexical_doc = {0};
+    ii42_am_unified_delta_lexical_pair *lexical_pairs = NULL;
+    uint32 lexical_kept = 0;
+    uint32 lexical_unique = 0;
+    ii42_am_semantic_builder contract;
+    ii42_text_options text_options;
+    char **text_stopwords = NULL;
+    size_t text_stopword_len = 0;
+    Oid source_type;
+    int natts;
+    bool spi_connected = false;
+    int ret;
+
+    memset(&contract, 0, sizeof(contract));
+    contract.memory_context = caller_context;
+    contract.index_oid = RelationGetRelid(indexRelation);
+    source_type = ii42_am_source_type(indexRelation);
+    natts = ii42_am_index_natts(indexRelation);
+    ii42_text_options_init(&text_options);
+    if (ii42_am_source_type_is_scalar_text(source_type))
+    {
+        ii42_am_read_index_text_options(
+            indexRelation,
+            &text_options,
+            &text_stopwords,
+            &text_stopword_len
+        );
+    }
+    if (ii42_am_field_aware_enabled(indexRelation))
+    {
+        ii42_am_collect_field_token_doc_from_values(
+            values,
+            isnull,
+            natts,
+            source_type,
+            &text_options,
+            &lexical_doc
+        );
+    }
+    else
+    {
+        ii42_am_collect_token_doc_from_values(
+            values,
+            isnull,
+            natts,
+            source_type,
+            &text_options,
+            &lexical_doc
+        );
+    }
+    ii42_am_free_query_tokens(text_stopwords, text_stopword_len);
+    if (lexical_doc.len > UINT32_MAX)
+    {
+        ii42_am_free_token_doc(&lexical_doc);
+        ereport(ERROR, (errmsg("ii42 mutation document is too large")));
+    }
+
+    ret = SPI_connect();
+    if (ret != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+    }
+    spi_connected = true;
+    PG_TRY();
+    {
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+        schema_name = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1
+        );
+        if (schema_name == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+        schema_name = pstrdup(schema_name);
+        ii42_am_semantic_builder_load_contract(&contract, schema_name);
+        MemoryContextSwitchTo(caller_context);
+        if (lexical_doc.len > 0)
+        {
+            lexical_pairs = palloc(
+                sizeof(*lexical_pairs) * lexical_doc.len
+            );
+        }
+        for (size_t i = 0; i < lexical_doc.len; i++)
+        {
+            uint32 atom_id;
+
+            if (!ii42_p2_lookup_lexical_atom_id(
+                    contract.lexical_vocabulary_path,
+                    contract.calibration_path,
+                    contract.lexical_dims,
+                    contract.total_dims,
+                    lexical_doc.tokens[i],
+                    &atom_id))
+            {
+                continue;
+            }
+            lexical_pairs[lexical_kept].atom_id = atom_id;
+            lexical_pairs[lexical_kept].term_frequency = 1;
+            lexical_kept++;
+        }
+        if (lexical_kept > 1)
+        {
+            qsort(
+                lexical_pairs,
+                lexical_kept,
+                sizeof(*lexical_pairs),
+                ii42_am_unified_delta_lexical_pair_cmp
+            );
+        }
+        for (uint32 i = 0; i < lexical_kept; i++)
+        {
+            if (lexical_unique > 0 &&
+                lexical_pairs[i].atom_id ==
+                    lexical_pairs[lexical_unique - 1].atom_id)
+            {
+                if (lexical_pairs[lexical_unique - 1].term_frequency ==
+                    UINT32_MAX)
+                {
+                    ereport(ERROR, (errmsg("ii42 mutation term frequency overflow")));
+                }
+                lexical_pairs[lexical_unique - 1].term_frequency++;
+                continue;
+            }
+            lexical_pairs[lexical_unique++] = lexical_pairs[i];
+        }
+
+        if (input_text != NULL && input_text[0] != '\0')
+        {
+            query = ii42_am_compile_unified_delta_document_query(schema_name);
+            args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
+            args[1] = PointerGetDatum(cstring_to_text(input_text));
+            ret = SPI_execute_with_args(
+                query,
+                2,
+                argtypes,
+                args,
+                nulls,
+                true,
+                1
+            );
+            if (ret != SPI_OK_SELECT || SPI_processed != 1)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 document mutation encoder invocation failed"))
+                );
+            }
+            atoms_datum = SPI_getbinval(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1,
+                &atoms_isnull
+            );
+            weights_datum = SPI_getbinval(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                2,
+                &weights_isnull
+            );
+            if (atoms_isnull || weights_isnull)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 document mutation encoder returned null atoms"))
+                );
+            }
+        }
+
+        MemoryContextSwitchTo(caller_context);
+        payload = ii42_am_unified_delta_payload_from_parts(
+            lexical_pairs,
+            lexical_unique,
+            (uint32) lexical_doc.len,
+            input_text == NULL || input_text[0] == '\0'
+                ? NULL
+                : DatumGetArrayTypeP(atoms_datum),
+            input_text == NULL || input_text[0] == '\0'
+                ? NULL
+                : DatumGetArrayTypeP(weights_datum),
+            contract.lexical_dims,
+            contract.total_dims,
+            payload_len_out
+        );
+        SPI_finish();
+        spi_connected = false;
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(caller_context);
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        if (lexical_pairs != NULL)
+        {
+            pfree(lexical_pairs);
+        }
+        ii42_am_free_token_doc(&lexical_doc);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    if (lexical_pairs != NULL)
+    {
+        pfree(lexical_pairs);
+    }
+    ii42_am_free_token_doc(&lexical_doc);
+    return payload;
 }
 
 static char *
@@ -18596,12 +22791,39 @@ ii42_aminsert(
         int natts;
         bool has_index_values;
         bool skipped_delta_payload = false;
+        ii42_am_meta_page meta;
 
         rebuild_threshold = ii42_am_rebuild_threshold(indexRelation);
         delta_bytes_threshold =
             ii42_am_rebuild_delta_bytes_threshold(indexRelation);
         natts = ii42_am_index_natts(indexRelation);
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
+
+        if (!ii42_am_sae_enabled(indexRelation))
+        {
+            ii42_am_read_meta(indexRelation, &meta);
+            if (!ii42_am_bm25_generation_contract_matches(
+                    indexRelation,
+                    &meta))
+            {
+                ii42_am_note_maintenance_activity(indexRelation, 1, 0);
+                ii42_am_mark_stale(indexRelation);
+                if (ii42_am_eventual_policy_enabled(indexRelation))
+                {
+                    ii42_am_schedule_background_maintenance(indexRelation);
+                }
+                else
+                {
+                    ii42_am_schedule_refresh(indexRelation);
+                }
+                state = ii42_am_get_insert_state(indexInfo);
+                if (state != NULL)
+                {
+                    state->needs_refresh = true;
+                }
+                return false;
+            }
+        }
 
         if (indexUnchanged &&
             has_index_values &&
@@ -18640,7 +22862,37 @@ ii42_aminsert(
             return false;
         }
 
-        if (has_index_values &&
+        if (ii42_am_sae_enabled(indexRelation) && has_index_values)
+        {
+            char *input_text = ii42_am_semantic_input_text_from_values(
+                indexRelation,
+                values,
+                isnull
+            );
+            uint32 payload_len;
+            uint8 *payload = ii42_am_compile_unified_delta_payload(
+                indexRelation,
+                values,
+                isnull,
+                input_text,
+                &payload_len
+            );
+
+            ii42_am_note_delta_record(
+                indexRelation,
+                heap_tid,
+                payload,
+                payload_len
+            );
+            pfree(payload);
+            if (input_text != NULL)
+            {
+                pfree(input_text);
+            }
+        }
+
+        if (!ii42_am_sae_enabled(indexRelation) &&
+            has_index_values &&
             (rebuild_threshold > 0 || delta_bytes_threshold > 0))
         {
             if (ii42_am_is_multicol_index(indexRelation))
@@ -18738,7 +22990,25 @@ ii42_aminsert(
         {
             ii42_am_mark_stale(indexRelation);
         }
-        ii42_am_note_maintenance_activity(indexRelation, 1, 0);
+        if (ii42_am_sae_enabled(indexRelation))
+        {
+            /*
+             * The complete unified payload is relation-owned. Keep only its
+             * refresh debt transaction-local so aborts and savepoint
+             * rollbacks cannot leak counters or publish a generation
+             * containing rolled-back heap rows. PRE_COMMIT records the debt
+             * before the selected policy compacts or wakes maintenance.
+             */
+            ii42_am_note_pending_maintenance_activity(
+                indexRelation,
+                1,
+                0
+            );
+        }
+        else
+        {
+            ii42_am_note_maintenance_activity(indexRelation, 1, 0);
+        }
         if (ii42_am_eventual_policy_enabled(indexRelation))
         {
             ii42_am_schedule_background_maintenance(indexRelation);
@@ -18809,7 +23079,8 @@ ii42_am_record_exact_deletes(
     Relation indexRelation,
     Relation heapRelation,
     IndexBulkDeleteCallback callback,
-    void *callback_state
+    void *callback_state,
+    bool record_tombstones
 )
 {
     ii42_am_meta_page meta;
@@ -18865,7 +23136,10 @@ ii42_am_record_exact_deletes(
     {
         if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
         {
-            ii42_am_note_tombstone_record(indexRelation, (uint32_t) i);
+            if (record_tombstones)
+            {
+                ii42_am_note_tombstone_record(indexRelation, (uint32_t) i);
+            }
             deleted_flags[i] = true;
             recorded++;
         }
@@ -18888,10 +23162,13 @@ ii42_am_record_exact_deletes(
                 }
                 ereport(ERROR, (errmsg("ii42 tombstone doc id overflow")));
             }
-            ii42_am_note_tombstone_record(
-                indexRelation,
-                (uint32_t) doc_id
-            );
+            if (record_tombstones)
+            {
+                ii42_am_note_tombstone_record(
+                    indexRelation,
+                    (uint32_t) doc_id
+                );
+            }
             deleted_flags[doc_id] = true;
             recorded++;
         }
@@ -18927,9 +23204,24 @@ ii42_ambulkdelete(
         {
             ii42_am_meta_page meta;
             uint32 pending_delete_tuples = 0;
+            bool generation_contract_matches = true;
 
             ii42_am_read_meta(info->index, &meta);
+            if (!ii42_am_sae_enabled(info->index))
+            {
+                generation_contract_matches =
+                    ii42_am_bm25_generation_contract_matches(
+                        info->index,
+                        &meta
+                    );
+                if (!generation_contract_matches)
+                {
+                    ii42_am_mark_stale(info->index);
+                    vacuum_stats->needs_refresh = true;
+                }
+            }
             if (ii42_am_maintenance_tracking_enabled(info->index) &&
+                generation_contract_matches &&
                 (ii42_am_sae_enabled(info->index) ||
                  ii42_am_rebuild_threshold(info->index) > 0 ||
                  ii42_am_rebuild_delta_bytes_threshold(info->index) > 0) &&
@@ -18939,7 +23231,8 @@ ii42_ambulkdelete(
                     info->index,
                     info->heaprel,
                     callback,
-                    callback_state
+                    callback_state,
+                    !ii42_am_sae_enabled(info->index)
                 );
             }
             else if (info->num_heap_tuples >= 0.0 &&
@@ -18971,7 +23264,8 @@ ii42_ambulkdelete(
 
         if (ii42_am_maintenance_tracking_enabled(info->index))
         {
-            if (ii42_am_rebuild_threshold(info->index) <= 0)
+            if (vacuum_stats->needs_refresh ||
+                ii42_am_rebuild_threshold(info->index) <= 0)
             {
                 vacuum_stats->needs_refresh = true;
             }
@@ -28415,6 +32709,7 @@ ii42_prepare_query_resolved(PG_FUNCTION_ARGS)
         index_oid = PG_GETARG_OID(0);
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         source_type = ii42_am_require_textlike_source_type(
             indexRelation,
             "ii42 raw queries require a text[], varchar[], text, or varchar index"
@@ -29798,6 +34093,17 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
     int cleared = 0;
     int written;
 
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("must be superuser to clear the ii42 generation cache")
+            )
+        );
+    }
+
     ii42_am_cache_reset_all();
     if (ii42_am_shared_preload_available())
     {
@@ -29944,8 +34250,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     int shared_preload_generic_blob_ready_entries = 0;
     int shared_preload_generic_blob_refcounted_entries = 0;
     int shared_preload_base_entries = 0;
+    int shared_preload_unified_warm_entries = 0;
     int shared_preload_text_delta_entries = 0;
-    int shared_preload_semantic_delta_entries = 0;
     int shared_preload_tombstone_entries = 0;
     bool shared_text_delta_current = false;
     bool shared_text_delta_loading = false;
@@ -29978,6 +34284,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     bool shared_preload_has_reusable_slot = false;
     bool shared_preload_has_evictable_generic = false;
     bool shared_preload_has_evictable_relation = false;
+    bool sae_enabled;
     int auto_preload_priority = 0;
     const char *shared_preload_admission_state = "unavailable";
     Size mapped_size = 0;
@@ -29985,6 +34292,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint64 compact_estimated_bytes = 0;
     uint64 spill_estimated_bytes = 0;
     uint64 rebuild_budget_bytes = 0;
+    uint64 generation_bytes = 0;
     ii42_am_rebuild_builder admitted_builder =
         II42_AM_REBUILD_BUILDER_STANDARD;
     bool rebuild_admitted;
@@ -29996,10 +34304,14 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     state_now = GetCurrentTimestamp();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
-    shared_preload_candidate_bytes = (Size) meta.index_bytes_len;
+    shared_preload_candidate_bytes = sae_enabled
+        ? 1
+        : (Size) meta.index_bytes_len;
 
     dsm_share_eligible = ii42_am_generation_dsm_share_eligible(&meta);
     share_required = ii42_am_generation_share_required(&meta);
@@ -30022,6 +34334,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     }
     shared_preload_available = ii42_am_shared_preload_available();
     rebuild_admitted = ii42_am_rebuild_memory_budget_choose(
+        ii42_am_sae_enabled(indexRelation),
         &meta,
         &admitted_builder,
         &standard_estimated_bytes,
@@ -30029,28 +34342,60 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         &spill_estimated_bytes,
         &rebuild_budget_bytes
     );
+    generation_bytes = meta.tid_bytes_len;
+    if (meta.index_bytes_len > UINT64_MAX - generation_bytes)
+    {
+        generation_bytes = UINT64_MAX;
+    }
+    else
+    {
+        generation_bytes += meta.index_bytes_len;
+    }
+    if (generation_bytes != UINT64_MAX)
+    {
+        if (meta.semantic_bytes_len > UINT64_MAX - generation_bytes)
+        {
+            generation_bytes = UINT64_MAX;
+        }
+        else
+        {
+            generation_bytes += meta.semantic_bytes_len;
+        }
+    }
     if (shared_preload_available)
     {
         int i;
 
-        ii42_am_shared_preload_index_state(
-            indexRelation,
-            &meta,
-            &shared_preload_resident,
-            &shared_preload_loading
-        );
-        ii42_am_shared_text_delta_state(
-            indexRelation,
-            &meta,
-            &shared_text_delta_current,
-            &shared_text_delta_loading
-        );
-        ii42_am_shared_tombstone_state(
-            indexRelation,
-            &meta,
-            &shared_tombstone_current,
-            &shared_tombstone_loading
-        );
+        if (sae_enabled)
+        {
+            ii42_am_shared_unified_warm_state(
+                indexRelation,
+                &meta,
+                &shared_preload_resident,
+                &shared_preload_loading
+            );
+        }
+        else
+        {
+            ii42_am_shared_preload_index_state(
+                indexRelation,
+                &meta,
+                &shared_preload_resident,
+                &shared_preload_loading
+            );
+            ii42_am_shared_text_delta_state(
+                indexRelation,
+                &meta,
+                &shared_text_delta_current,
+                &shared_text_delta_loading
+            );
+            ii42_am_shared_tombstone_state(
+                indexRelation,
+                &meta,
+                &shared_tombstone_current,
+                &shared_tombstone_loading
+            );
+        }
         SpinLockAcquire(&ii42_shared_preload->mutex);
         shared_preload_arena_size = ii42_shared_preload->arena_size;
         shared_preload_used = ii42_shared_preload->used;
@@ -30127,11 +34472,13 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                     case II42_AM_SHARED_GENERATION_BASE:
                         shared_preload_base_entries++;
                         break;
+                    case II42_AM_SHARED_GENERATION_UNIFIED_WARM:
+                        shared_preload_unified_warm_entries++;
+                        break;
                     case II42_AM_SHARED_GENERATION_TEXT_DELTA:
                         shared_preload_text_delta_entries++;
                         break;
-                    case II42_AM_SHARED_GENERATION_SEMANTIC_DELTA:
-                        shared_preload_semantic_delta_entries++;
+                    case II42_AM_SHARED_GENERATION_GENERIC_BLOB:
                         break;
                     case II42_AM_SHARED_GENERATION_TOMBSTONE:
                         shared_preload_tombstone_entries++;
@@ -30272,8 +34619,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_generic_blob_bytes=%zu, "
         "shared_preload_generic_blob_unref_bytes=%zu, "
         "shared_preload_base_entries=%d, "
+        "shared_preload_unified_warm_entries=%d, "
         "shared_preload_text_delta_entries=%d, "
-        "shared_preload_semantic_delta_entries=%d, "
         "shared_preload_tombstone_entries=%d, "
         "shared_text_delta_current=%s, "
         "shared_text_delta_loading=%s, "
@@ -30319,7 +34666,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "compact_estimated_bytes=%llu, "
         "spill_estimated_bytes=%llu, "
         "rebuild_budget_bytes=%llu, "
+        "identity_bytes=%llu, "
         "index_bytes=%llu, "
+        "posting_bytes=%llu, "
+        "generation_bytes=%llu, "
         "docs=%u, "
         "auto_preload_priority=%d, "
         "locator=%u/%u/%u)",
@@ -30353,8 +34703,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (size_t) shared_preload_generic_blob_bytes,
         (size_t) shared_preload_generic_blob_unref_bytes,
         shared_preload_base_entries,
+        shared_preload_unified_warm_entries,
         shared_preload_text_delta_entries,
-        shared_preload_semantic_delta_entries,
         shared_preload_tombstone_entries,
         shared_text_delta_current ? "true" : "false",
         shared_text_delta_loading ? "true" : "false",
@@ -30395,16 +34745,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (unsigned long long) health.capacity_bytes,
         health.rebuild_required ? "true" : "false",
         rebuild_admitted ? "true" : "false",
-        admitted_builder == II42_AM_REBUILD_BUILDER_COMPACT
-            ? "compact"
-            : admitted_builder == II42_AM_REBUILD_BUILDER_SPILL
-            ? "spill"
-            : "standard",
+        ii42_am_rebuild_builder_name(admitted_builder),
         (unsigned long long) standard_estimated_bytes,
         (unsigned long long) compact_estimated_bytes,
         (unsigned long long) spill_estimated_bytes,
         (unsigned long long) rebuild_budget_bytes,
+        (unsigned long long) meta.tid_bytes_len,
         (unsigned long long) meta.index_bytes_len,
+        (unsigned long long) meta.semantic_bytes_len,
+        (unsigned long long) generation_bytes,
         meta.num_docs,
         auto_preload_priority,
         indexRelation->rd_locator.spcOid,
@@ -30428,21 +34777,34 @@ ii42_index_shared_preload_resident(PG_FUNCTION_ARGS)
     bool shared_preload_resident = false;
     bool shared_preload_loading = false;
 
-    if (!ii42_am_shared_preload_available())
-    {
-        PG_RETURN_BOOL(false);
-    }
-
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
+    if (!ii42_am_shared_preload_available())
+    {
+        index_close(indexRelation, AccessShareLock);
+        PG_RETURN_BOOL(false);
+    }
     ii42_am_read_meta(indexRelation, &meta);
-    ii42_am_shared_preload_index_state(
-        indexRelation,
-        &meta,
-        &shared_preload_resident,
-        &shared_preload_loading
-    );
+    if (ii42_am_sae_enabled(indexRelation))
+    {
+        ii42_am_shared_unified_warm_state(
+            indexRelation,
+            &meta,
+            &shared_preload_resident,
+            &shared_preload_loading
+        );
+    }
+    else
+    {
+        ii42_am_shared_preload_index_state(
+            indexRelation,
+            &meta,
+            &shared_preload_resident,
+            &shared_preload_loading
+        );
+    }
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_BOOL(shared_preload_resident);
@@ -30455,7 +34817,8 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
     ii42_am_meta_page meta;
-    ii42_am_cache_entry *entry;
+    ii42_am_cache_entry *entry = NULL;
+    ii42_am_payload_health_state health;
     const char *tier;
     text *result;
     char *state;
@@ -30466,7 +34829,70 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
+    if (ii42_am_sae_enabled(indexRelation))
+    {
+        uint32 pages_warmed = 0;
+        uint64 unified_bytes;
+
+        ii42_am_payload_health(indexRelation, &meta, &health);
+        if (health.corrupt)
+        {
+            index_close(indexRelation, AccessShareLock);
+            ereport(
+                ERROR,
+                (
+                    errmsg("cannot preload corrupt ii42 generation"),
+                    errdetail("Validation failed: %s.", health.reason)
+                )
+            );
+        }
+        PG_TRY();
+        {
+            (void) ii42_am_prewarm_unified_generation(
+                indexRelation,
+                &meta,
+                &pages_warmed
+            );
+        }
+        PG_CATCH();
+        {
+            index_close(indexRelation, AccessShareLock);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+
+        unified_bytes = health.expected_bytes;
+        if (meta.semantic_bytes_len > UINT64_MAX - unified_bytes)
+        {
+            index_close(indexRelation, AccessShareLock);
+            ereport(ERROR, (errmsg("ii42 unified payload size overflow")));
+        }
+        unified_bytes += meta.semantic_bytes_len;
+        state = psprintf(
+            "ii42_generation_cache_preload("
+            "index_oid=%u, "
+            "cache_epoch=%llu, "
+            "tier=postgres_buffer_cache, "
+            "docs=%u, "
+            "index_bytes=0, "
+            "unified_bytes=%llu, "
+            "pages_warmed=%u, "
+            "shared_delta_published=false, "
+            "shared_text_delta_published=false, "
+            "shared_tombstone_delta_published=false)",
+            index_oid,
+            (unsigned long long) meta.cache_epoch,
+            meta.num_docs,
+            (unsigned long long) unified_bytes,
+            pages_warmed
+        );
+        result = cstring_to_text(state);
+        pfree(state);
+        index_close(indexRelation, AccessShareLock);
+        PG_RETURN_TEXT_P(result);
+    }
     old_preload_publisher_active =
         ii42_am_preload_publisher_active;
     PG_TRY();
@@ -30475,7 +34901,9 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         entry = ii42_am_get_cached_index_internal(
             indexRelation,
             meta.source_type,
-            ii42_am_source_type_supports_shared_lexical_delta(meta.source_type)
+            ii42_am_index_supports_shared_lexical_delta(
+                indexRelation,
+                meta.source_type)
         );
         ii42_am_preload_publisher_active =
             old_preload_publisher_active;
@@ -30591,6 +35019,7 @@ ii42_index_describe(PG_FUNCTION_ARGS)
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     result = ii42_am_describe_relation(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
@@ -30624,6 +35053,83 @@ ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(result);
 }
 
+PG_FUNCTION_INFO_V1(ii42_index_runtime_signature_internal_c);
+Datum
+ii42_index_runtime_signature_internal_c(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    text *result = NULL;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_meta_page meta;
+
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
+        if (ii42_am_relation_nblocks(indexRelation) > 0)
+        {
+            ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_runtime_signature_for_generation(
+                indexRelation,
+                &meta,
+                signature
+            );
+        }
+        else
+        {
+            ii42_am_runtime_signature(indexRelation, signature);
+        }
+        result = cstring_to_text(signature);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_generation_signature_internal_c);
+Datum
+ii42_index_generation_signature_internal_c(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result = NULL;
+    bool has_generation = false;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
+        if (ii42_am_relation_nblocks(indexRelation) > 0)
+        {
+            ii42_am_read_meta(indexRelation, &meta);
+            result = cstring_to_text(meta.semantic_signature);
+            has_generation = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    if (!has_generation)
+    {
+        PG_RETURN_NULL();
+    }
+    PG_RETURN_TEXT_P(result);
+}
+
 PG_FUNCTION_INFO_V1(ii42_index_maintenance_state);
 Datum
 ii42_index_maintenance_state(PG_FUNCTION_ARGS)
@@ -30635,6 +35141,7 @@ ii42_index_maintenance_state(PG_FUNCTION_ARGS)
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     result = ii42_am_describe_maintenance(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
@@ -30652,6 +35159,7 @@ ii42_index_maintenance_policy(PG_FUNCTION_ARGS)
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     result = ii42_am_describe_maintenance_policy(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
@@ -30669,6 +35177,7 @@ ii42_index_maintenance_policy_details(PG_FUNCTION_ARGS)
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     result = ii42_am_describe_maintenance_policy_details(indexRelation);
     index_close(indexRelation, AccessShareLock);
 
@@ -30688,6 +35197,8 @@ ii42_index_details(PG_FUNCTION_ARGS)
     bool nulls[17] = {false};
     BlockNumber pages;
     int consistency;
+    bool sae_enabled;
+    uint64 index_bytes;
 
     ii42_init_reloptions();
     if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
@@ -30698,14 +35209,30 @@ ii42_index_details(PG_FUNCTION_ARGS)
 
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    index_bytes = ii42_am_rebuild_estimate_add(
+        meta.index_bytes_len,
+        meta.semantic_bytes_len
+    );
+    if (index_bytes > PG_INT64_MAX)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                errmsg("ii42 active generation is too large to report")
+            )
+        );
+    }
 
     values[0] = ObjectIdGetDatum(index_oid);
     values[1] = PointerGetDatum(cstring_to_text(format_type_be(meta.source_type)));
     values[2] = Int64GetDatum((int64) meta.num_docs);
-    values[3] = Int64GetDatum((int64) meta.index_bytes_len);
+    values[3] = Int64GetDatum((int64) index_bytes);
     values[4] = Int64GetDatum((int64) pages);
     values[5] = BoolGetDatum((meta.flags & II42_AM_FLAG_STALE) != 0);
     values[6] = PointerGetDatum(
@@ -30717,7 +35244,8 @@ ii42_index_details(PG_FUNCTION_ARGS)
     values[10] = Int64GetDatum((int64) meta.delta_record_count);
     values[11] = Int64GetDatum((int64) meta.delta_bytes_len);
 
-    if (consistency == II42_AM_CONSISTENCY_MANUAL)
+    if (consistency == II42_AM_CONSISTENCY_MANUAL ||
+        (sae_enabled && consistency == II42_AM_CONSISTENCY_REALTIME))
     {
         nulls[12] = true;
     }
@@ -30726,7 +35254,7 @@ ii42_index_details(PG_FUNCTION_ARGS)
         values[12] = Int32GetDatum(ii42_am_rebuild_threshold(indexRelation));
     }
 
-    if (consistency == II42_AM_CONSISTENCY_REALTIME)
+    if (!sae_enabled && consistency == II42_AM_CONSISTENCY_REALTIME)
     {
         values[13] = Int32GetDatum(
             ii42_am_rebuild_delta_bytes_threshold(indexRelation)
@@ -30741,7 +35269,7 @@ ii42_index_details(PG_FUNCTION_ARGS)
         nulls[14] = true;
     }
 
-    if (consistency == II42_AM_CONSISTENCY_EVENTUAL)
+    if (!sae_enabled && consistency == II42_AM_CONSISTENCY_EVENTUAL)
     {
         values[15] = Int32GetDatum(
             ii42_am_query_overlay_max_records(indexRelation)
@@ -30777,6 +35305,7 @@ ii42_recommend_maintenance_policy(PG_FUNCTION_ARGS)
     profile = text_to_cstring(profile_text);
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     result = ii42_am_recommend_maintenance_policy(
         indexRelation,
         profile
@@ -30812,6 +35341,7 @@ ii42_index_policy_recommend(PG_FUNCTION_ARGS)
     profile = text_to_cstring(profile_text);
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_read(indexRelation);
     ii42_am_get_policy_recommendation(
         indexRelation,
         profile,
@@ -31427,6 +35957,8 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     bool published_delta = false;
     bool should_preload = false;
     int auto_preload_priority = 0;
+    ii42_am_auto_preload_attempt unified_attempt =
+        II42_AM_AUTO_PRELOAD_NONE;
     bool old_preload_publisher_active =
         ii42_am_preload_publisher_active;
 
@@ -31448,79 +35980,85 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
         ii42_am_payload_health(indexRelation, &meta, &health);
         auto_preload_priority =
             ii42_am_auto_preload_priority(indexRelation);
-        if (auto_preload_priority > 0 &&
-            !health.corrupt)
+        if (ii42_am_sae_enabled(indexRelation))
         {
-            ii42_am_prewarm_delta_pages(indexRelation, &meta);
-        }
-        ii42_am_shared_preload_index_state(
-            indexRelation,
-            &meta,
-            &shared_resident,
-            &shared_loading
-        );
-        should_preload =
-            auto_preload_priority > 0 &&
-            !health.corrupt &&
-            ii42_am_shared_preload_should_load(
-                indexRelation,
-                &meta,
-                false
-            );
-        if (auto_preload_priority > 0 &&
-            !health.corrupt &&
-            !should_preload &&
-            !shared_resident &&
-            !shared_loading)
-        {
-            ii42_am_shared_preload_note_admission_miss(
-                indexRelation,
-                &meta,
-                auto_preload_priority
-            );
-        }
-        if (should_preload)
-        {
-            ii42_am_preload_publisher_active = true;
-            entry = ii42_am_get_cached_index_internal(
-                indexRelation,
-                meta.source_type,
-                ii42_am_source_type_supports_shared_lexical_delta(
-                    meta.source_type
-                )
-            );
-            ii42_am_preload_publisher_active =
-                old_preload_publisher_active;
-            preloaded = entry != NULL &&
-                ii42_am_generation_block_is_preload(
-                    entry->generation.block
-                );
-            ii42_am_cache_release_lease(entry);
-            entry = NULL;
-        }
-        if (auto_preload_priority > 0 &&
-            !health.corrupt)
-        {
-            /*
-             * Auto-preload should make the hot shared generation useful, not
-             * only resident. Once the base is in shared memory, proactively
-             * publish eligible shared delta layers in the same worker cycle so
-             * the first foreground query after ingest/restart does not have to
-             * discover and offload the tail itself.
-             */
-            ii42_am_shared_preload_index_state(
-                indexRelation,
-                &meta,
-                &shared_resident,
-                NULL
-            );
-            if (shared_resident)
+            if (auto_preload_priority > 0 && !health.corrupt)
             {
-                published_delta = ii42_am_try_publish_shared_delta_layers(
+                unified_attempt = ii42_am_prewarm_unified_generation(
                     indexRelation,
                     &meta,
                     NULL
                 );
+            }
+        }
+        else
+        {
+            if (auto_preload_priority > 0 && !health.corrupt)
+            {
+                ii42_am_prewarm_delta_pages(indexRelation, &meta);
+            }
+            ii42_am_shared_preload_index_state(
+                indexRelation,
+                &meta,
+                &shared_resident,
+                &shared_loading
+            );
+            should_preload =
+                auto_preload_priority > 0 &&
+                !health.corrupt &&
+                ii42_am_shared_preload_should_load(
+                    indexRelation,
+                    &meta,
+                    false
+                );
+            if (auto_preload_priority > 0 &&
+                !health.corrupt &&
+                !should_preload &&
+                !shared_resident &&
+                !shared_loading)
+            {
+                ii42_am_shared_preload_note_admission_miss(
+                    indexRelation,
+                    &meta,
+                    auto_preload_priority
+                );
+            }
+            if (should_preload)
+            {
+                ii42_am_preload_publisher_active = true;
+                entry = ii42_am_get_cached_index_internal(
+                    indexRelation,
+                    meta.source_type,
+                    ii42_am_index_supports_shared_lexical_delta(
+                        indexRelation,
+                        meta.source_type
+                    )
+                );
+                ii42_am_preload_publisher_active =
+                    old_preload_publisher_active;
+                preloaded = entry != NULL &&
+                    ii42_am_generation_block_is_preload(
+                        entry->generation.block
+                    );
+                ii42_am_cache_release_lease(entry);
+                entry = NULL;
+            }
+            if (auto_preload_priority > 0 && !health.corrupt)
+            {
+                ii42_am_shared_preload_index_state(
+                    indexRelation,
+                    &meta,
+                    &shared_resident,
+                    NULL
+                );
+                if (shared_resident)
+                {
+                    published_delta = ii42_am_try_publish_shared_delta_layers(
+                        indexRelation,
+                        &meta,
+                        NULL
+                    );
+                }
             }
         }
     }
@@ -31536,6 +36074,10 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
 
     index_close(indexRelation, AccessShareLock);
     ii42_am_maintenance_unlock(index_oid);
+    if (unified_attempt != II42_AM_AUTO_PRELOAD_NONE)
+    {
+        return unified_attempt;
+    }
     if (preloaded || published_delta)
     {
         return II42_AM_AUTO_PRELOAD_DONE;
@@ -32374,9 +36916,9 @@ ii42_maintenance_supervisor_main(Datum main_arg)
     (void) main_arg;
 
     BackgroundWorkerUnblockSignals();
-    BackgroundWorkerInitializeConnectionByOid(
-        Template1DbOid,
-        BOOTSTRAP_SUPERUSERID,
+    BackgroundWorkerInitializeConnection(
+        "postgres",
+        NULL,
         BGWORKER_BYPASS_ALLOWCONN | BGWORKER_BYPASS_ROLELOGINCHECK
     );
     pgstat_report_appname("ii42 background supervisor");
@@ -32727,6 +37269,7 @@ ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         if (!ii42_am_is_multicol_index(indexRelation))
         {
             ereport(
@@ -32844,6 +37387,7 @@ ii42_search_ids(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         entry = ii42_am_get_cached_index_internal(
             indexRelation,
             INT4ARRAYOID,
@@ -32942,6 +37486,7 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         source_type = ii42_am_require_textlike_source_type(
             indexRelation,
             "ii42 token searches require a text[], varchar[], text, or varchar index"
@@ -33033,6 +37578,7 @@ ii42_search_query(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         source_type = ii42_am_require_textlike_source_type(
             indexRelation,
             "ii42 raw queries require a text[], varchar[], text, or varchar index"
@@ -33128,6 +37674,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
 
         indexRelation = index_open(index_oid, AccessShareLock);
         ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
         source_type = ii42_am_require_textlike_source_type(
             indexRelation,
             "ii42 raw queries require a text[], varchar[], text, or varchar index"

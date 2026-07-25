@@ -21,6 +21,7 @@
 
 #define II42_P2_BOS_TOKEN_ID 0
 #define II42_P2_EOS_TOKEN_ID 2
+#define II42_P2_MAX_WINDOWS 256
 #define II42_P2_RMS_HEADER_BYTES 24
 #define II42_P2_RMS_MAGIC "II42P2R1"
 #define II42_P2_BPE_PATTERN \
@@ -100,6 +101,14 @@ typedef struct Ii42P2ActiveSemantic
     int32 atom_id;
     float4 weight;
 } Ii42P2ActiveSemantic;
+
+typedef struct Ii42P2TokenBuilder
+{
+    int64 *values;
+    int32 count;
+    int32 capacity;
+    int32 limit;
+} Ii42P2TokenBuilder;
 
 static Ii42P2TokenizerCache *ii42_p2_tokenizer_cache = NULL;
 static Ii42P2CompilerCache *ii42_p2_compiler_cache = NULL;
@@ -576,13 +585,53 @@ ii42_p2_merge_symbols(
 }
 
 static int32
+ii42_p2_token_builder_append(
+    Ii42P2TokenBuilder *builder,
+    int32 token_id
+)
+{
+    int32 new_capacity;
+
+    if (builder->count >= builder->limit)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                errmsg("P2 semantic input exceeds the configured window limit"),
+                errdetail("content_tokens>%d", builder->limit),
+                errhint("Increase the model runtime max_windows setting or "
+                        "reduce the indexed input size.")
+            )
+        );
+    }
+    if (builder->count == builder->capacity)
+    {
+        new_capacity = builder->capacity == 0
+            ? Min(builder->limit, 256)
+            : Min(builder->limit, builder->capacity * 2);
+        if (new_capacity <= builder->capacity)
+        {
+            ereport(ERROR, (errmsg("P2 token buffer cannot grow")));
+        }
+        builder->values = builder->values == NULL
+            ? palloc(sizeof(*builder->values) * (Size) new_capacity)
+            : repalloc(
+                builder->values,
+                sizeof(*builder->values) * (Size) new_capacity
+            );
+        builder->capacity = new_capacity;
+    }
+    builder->values[builder->count++] = (int64) token_id;
+    return builder->count;
+}
+
+static void
 ii42_p2_append_piece(
     Ii42P2TokenizerCache *cache,
     const char *piece,
     Size piece_length,
-    int64 *output,
-    int32 output_count,
-    int32 output_limit
+    Ii42P2TokenBuilder *builder
 )
 {
     Ii42P2BpeSymbol *symbols;
@@ -655,7 +704,7 @@ ii42_p2_append_piece(
         symbols = next_symbols;
         symbol_count = next_count;
     }
-    for (int32 i = 0; i < symbol_count && output_count < output_limit; i++)
+    for (int32 i = 0; i < symbol_count; i++)
     {
         Ii42P2VocabularyEntry *entry = hash_search(
             cache->vocabulary,
@@ -674,35 +723,56 @@ ii42_p2_append_piece(
                 )
             );
         }
-        output[output_count++] = (int64) entry->token_id;
+        ii42_p2_token_builder_append(builder, entry->token_id);
     }
-    return output_count;
 }
 
 void
-ii42_p2_tokenize_roberta(
+ii42_p2_tokenize_roberta_windows(
     const char *vocabulary_path,
     const char *merges_path,
     const char *query_text,
     int32 max_length,
-    Ii42P2TokenizedInput *output
+    int32 window_stride,
+    int32 max_windows,
+    Ii42P2TokenizedWindows *output
 )
 {
     Ii42P2TokenizerCache *cache;
+    Ii42P2TokenBuilder builder;
     UChar *query_utf16;
     int32 query_utf16_length;
     UErrorCode status = U_ZERO_ERROR;
-    int32 output_count = 0;
+    int32 window_content_capacity;
+    int32 content_limit;
+    int32 window_count = 0;
+    int32 window_start = 0;
 
     if (max_length < 3 || max_length > 4096)
     {
         ereport(ERROR, (errmsg("invalid P2 tokenizer max_length")));
     }
+    window_content_capacity = max_length - 2;
+    if (window_stride < 1 || window_stride > window_content_capacity)
+    {
+        ereport(ERROR, (errmsg("invalid P2 tokenizer window_stride")));
+    }
+    if (max_windows < 1 || max_windows > II42_P2_MAX_WINDOWS)
+    {
+        ereport(ERROR, (errmsg("invalid P2 tokenizer max_windows")));
+    }
+    if (window_stride >
+        (PG_INT32_MAX - window_content_capacity) / Max(max_windows - 1, 1))
+    {
+        ereport(ERROR, (errmsg("P2 tokenizer window limit is too large")));
+    }
+    content_limit = window_content_capacity +
+        window_stride * (max_windows - 1);
+    memset(output, 0, sizeof(*output));
+    memset(&builder, 0, sizeof(builder));
+    builder.limit = content_limit;
     cache = ii42_p2_get_tokenizer(vocabulary_path, merges_path);
     query_utf16 = ii42_p2_utf8_to_utf16(query_text, &query_utf16_length);
-    output->input_ids = palloc0(sizeof(int64) * (Size) max_length);
-    output->attention_mask = palloc0(sizeof(int64) * (Size) max_length);
-    output->input_ids[output_count++] = II42_P2_BOS_TOKEN_ID;
 
     uregex_setText(
         cache->pattern,
@@ -727,18 +797,12 @@ ii42_p2_tokenize_roberta(
             end,
             &piece_length
         );
-        output_count = ii42_p2_append_piece(
+        ii42_p2_append_piece(
             cache,
             piece,
             piece_length,
-            output->input_ids,
-            output_count,
-            max_length - 1
+            &builder
         );
-        if (output_count >= max_length - 1)
-        {
-            break;
-        }
     }
     if (U_FAILURE(status))
     {
@@ -750,14 +814,103 @@ ii42_p2_tokenize_roberta(
             )
         );
     }
-    output->input_ids[output_count++] = II42_P2_EOS_TOKEN_ID;
-    for (int32 i = 0; i < output_count; i++)
+    output->full_token_count = builder.count + 2;
+    output->window_stride = window_stride;
+    output->windows = palloc0(
+        sizeof(*output->windows) * (Size) max_windows
+    );
+    do
     {
-        output->attention_mask[i] = 1;
+        Ii42P2TokenizedInput *window = &output->windows[window_count];
+        int32 remaining = builder.count - window_start;
+        int32 content_count = Min(remaining, window_content_capacity);
+        int32 token_count = content_count + 2;
+
+        window->input_ids = palloc0(
+            sizeof(*window->input_ids) * (Size) token_count
+        );
+        window->attention_mask = palloc0(
+            sizeof(*window->attention_mask) * (Size) token_count
+        );
+        window->input_ids[0] = II42_P2_BOS_TOKEN_ID;
+        if (content_count > 0)
+        {
+            memcpy(
+                window->input_ids + 1,
+                builder.values + window_start,
+                sizeof(*window->input_ids) * (Size) content_count
+            );
+        }
+        window->input_ids[token_count - 1] = II42_P2_EOS_TOKEN_ID;
+        for (int32 i = 0; i < token_count; i++)
+        {
+            window->attention_mask[i] = 1;
+        }
+        window->token_count = token_count;
+        window->shape[0] = 1;
+        window->shape[1] = token_count;
+        window_count++;
+        if (window_start + content_count >= builder.count)
+        {
+            break;
+        }
+        window_start += window_stride;
     }
-    output->token_count = output_count;
-    output->shape[0] = 1;
-    output->shape[1] = output_count;
+    while (window_count < max_windows);
+    output->window_count = window_count;
+    if (builder.values != NULL)
+    {
+        pfree(builder.values);
+    }
+}
+
+void
+ii42_p2_tokenized_windows_free(Ii42P2TokenizedWindows *tokenized)
+{
+    if (tokenized == NULL)
+    {
+        return;
+    }
+    for (int32 i = 0; i < tokenized->window_count; i++)
+    {
+        if (tokenized->windows[i].input_ids != NULL)
+        {
+            pfree(tokenized->windows[i].input_ids);
+        }
+        if (tokenized->windows[i].attention_mask != NULL)
+        {
+            pfree(tokenized->windows[i].attention_mask);
+        }
+    }
+    if (tokenized->windows != NULL)
+    {
+        pfree(tokenized->windows);
+    }
+    memset(tokenized, 0, sizeof(*tokenized));
+}
+
+void
+ii42_p2_tokenize_roberta(
+    const char *vocabulary_path,
+    const char *merges_path,
+    const char *query_text,
+    int32 max_length,
+    Ii42P2TokenizedInput *output
+)
+{
+    Ii42P2TokenizedWindows tokenized;
+
+    ii42_p2_tokenize_roberta_windows(
+        vocabulary_path,
+        merges_path,
+        query_text,
+        max_length,
+        max_length - 2,
+        1,
+        &tokenized
+    );
+    *output = tokenized.windows[0];
+    pfree(tokenized.windows);
 }
 
 static uint32
@@ -1048,6 +1201,40 @@ ii42_p2_get_compiler(
     return ii42_p2_compiler_cache;
 }
 
+bool
+ii42_p2_lookup_lexical_atom_id(
+    const char *lexical_vocabulary_path,
+    const char *calibration_path,
+    int32 lexical_dims,
+    int32 total_dims,
+    const char *token,
+    uint32 *atom_id_out
+)
+{
+    Ii42P2CompilerCache *cache;
+    Ii42P2TokenKey key;
+    Ii42P2LexicalEntry *entry;
+
+    if (token == NULL || token[0] == '\0' || atom_id_out == NULL)
+    {
+        return false;
+    }
+    cache = ii42_p2_get_compiler(
+        lexical_vocabulary_path,
+        calibration_path,
+        lexical_dims,
+        total_dims
+    );
+    key = ii42_p2_token_key(token, strlen(token));
+    entry = hash_search(cache->vocabulary, &key, HASH_FIND, NULL);
+    if (entry == NULL)
+    {
+        return false;
+    }
+    *atom_id_out = (uint32) entry->token_id;
+    return true;
+}
+
 static UChar *
 ii42_p2_lower_utf16(const UChar *input, int32 input_length, int32 *length_out)
 {
@@ -1327,6 +1514,92 @@ ii42_p2_compile_unified_atoms(
             lexical_dims + semantic[i].atom_id;
         output->atom_weights[output_index] = (float4) calibrated;
     }
+}
+
+void
+ii42_p2_compile_document_semantic_atoms(
+    const int64 *semantic_ids,
+    const float *semantic_weights,
+    int32 semantic_count,
+    int32 lexical_dims,
+    int32 total_dims,
+    Ii42P2CompiledAtoms *output
+)
+{
+    Ii42P2ActiveSemantic *semantic;
+    int32 active_semantic_count = 0;
+    int32 semantic_dims;
+
+    if (semantic_count <= 0 || lexical_dims <= 0 || total_dims <= lexical_dims)
+    {
+        ereport(ERROR, (errmsg("invalid P2 document compiler dimensions")));
+    }
+    semantic_dims = total_dims - lexical_dims;
+    semantic = palloc(sizeof(*semantic) * (Size) semantic_count);
+    memset(output, 0, sizeof(*output));
+
+    for (int32 i = 0; i < semantic_count; i++)
+    {
+        int64 atom_id = semantic_ids[i];
+        float4 weight = semantic_weights[i];
+
+        if (atom_id < 0 || atom_id >= semantic_dims)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 document semantic atom id is out of range"))
+            );
+        }
+        if (!isfinite((double) weight) || weight < 0.0f)
+        {
+            ereport(ERROR, (errmsg("invalid P2 document semantic weight")));
+        }
+        if (weight == 0.0f)
+        {
+            continue;
+        }
+        semantic[active_semantic_count].atom_id = (int32) atom_id;
+        semantic[active_semantic_count].weight = weight;
+        output->semantic_proxy += (double) weight;
+        active_semantic_count++;
+    }
+    if (active_semantic_count == 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("P2 document semantic encoder produced no atoms"))
+        );
+    }
+    qsort(
+        semantic,
+        active_semantic_count,
+        sizeof(*semantic),
+        ii42_p2_compare_semantic
+    );
+    for (int32 i = 1; i < active_semantic_count; i++)
+    {
+        if (semantic[i - 1].atom_id == semantic[i].atom_id)
+        {
+            ereport(
+                ERROR,
+                (errmsg("duplicate P2 document semantic atom id"))
+            );
+        }
+    }
+
+    output->atom_count = active_semantic_count;
+    output->semantic_atom_count = active_semantic_count;
+    output->query_scale = 1.0;
+    output->atom_ids = palloc(sizeof(int32) * (Size) active_semantic_count);
+    output->atom_weights = palloc(
+        sizeof(float4) * (Size) active_semantic_count
+    );
+    for (int32 i = 0; i < active_semantic_count; i++)
+    {
+        output->atom_ids[i] = lexical_dims + semantic[i].atom_id;
+        output->atom_weights[i] = semantic[i].weight;
+    }
+    pfree(semantic);
 }
 
 PG_FUNCTION_INFO_V1(ii42_p2_tokenize_debug);

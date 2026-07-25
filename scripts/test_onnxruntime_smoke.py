@@ -5,115 +5,76 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 
-DB_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the optional direct-debug ONNX Runtime ABI smoke.',
+        description=(
+            'Run the direct-debug ONNX Runtime ABI smoke in isolated PG18.'
+        ),
     )
-    parser.add_argument('--psql', default='psql')
-    parser.add_argument('--host')
-    parser.add_argument('--port', type=int)
-    parser.add_argument('--admin-db', default='postgres')
-    parser.add_argument('--db', default='ii42_onnx_smoke')
-    parser.add_argument('--keep-db', action='store_true')
+    parser.add_argument(
+        '--pg-bin',
+        type=Path,
+        default=Path('/opt/homebrew/opt/postgresql@18/bin'),
+    )
+    parser.add_argument('--port', type=int, default=55444)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
+    parser.add_argument('--intra-op-threads', type=int, default=2)
+    parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
 
-def validate_db_name(dbname: str) -> None:
-    if DB_NAME_RE.fullmatch(dbname) is None:
-        raise ValueError(f'unsafe database name: {dbname}')
-
-
-def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
-    command = [
-        args.psql,
-        '-X',
-        '-q',
-        '-t',
-        '-A',
-        '-d',
-        dbname,
-        '-v',
-        'ON_ERROR_STOP=1',
-    ]
-    if args.host is not None:
-        command.extend(['-h', args.host])
-    if args.port is not None:
-        command.extend(['-p', str(args.port)])
-    return command
-
-
-def run_psql(args: argparse.Namespace, dbname: str, sql: str) -> str:
+def run(
+    command: list[str],
+    *,
+    input_text: str | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
-        psql_cmd(args, dbname),
-        input=sql,
-        text=True,
+        command,
         cwd=REPO_ROOT,
-        check=False,
+        input=input_text,
+        text=True,
         capture_output=True,
+        check=False,
     )
-    if result.returncode != 0:
+    if check and result.returncode != 0:
         if result.stdout:
             print(result.stdout, file=sys.stderr)
         if result.stderr:
             print(result.stderr, file=sys.stderr)
         result.check_returncode()
-    return result.stdout.strip()
-
-
-def reset_db(args: argparse.Namespace) -> None:
-    validate_db_name(args.db)
-    run_psql(
-        args,
-        args.admin_db,
-        f'''
-        SELECT pg_terminate_backend(pid)
-        FROM pg_stat_activity
-        WHERE datname = '{args.db}'
-          AND pid <> pg_backend_pid();
-        DROP DATABASE IF EXISTS {args.db};
-        CREATE DATABASE {args.db} TEMPLATE template0;
-        ''',
-    )
-
-
-def drop_db(args: argparse.Namespace) -> None:
-    validate_db_name(args.db)
-    run_psql(
-        args,
-        args.admin_db,
-        f'''
-        SELECT pg_terminate_backend(pid)
-        FROM pg_stat_activity
-        WHERE datname = '{args.db}'
-          AND pid <> pg_backend_pid();
-        DROP DATABASE IF EXISTS {args.db};
-        ''',
-    )
+    return result
 
 
 def create_tiny_fixture(
     root: Path,
-    model_id: str = 'ii42_tiny_onnx',
+    model_id: str,
     runtime_provider: str = 'cpu',
     cuda_device_id: int = 0,
     coreml_flags: int = 0,
 ) -> Path:
     output = root / model_id
-    subprocess.run(
+    run(
         [
             sys.executable,
-            str(REPO_ROOT / 'scripts/create_runtime_fixture.py'),
+            'scripts/create_runtime_fixture.py',
             '--output',
             str(output),
             '--model-id',
@@ -140,9 +101,7 @@ def create_tiny_fixture(
             '--runtime-coreml-flags',
             str(coreml_flags),
             '--overwrite',
-        ],
-        check=True,
-        cwd=REPO_ROOT,
+        ]
     )
     return output
 
@@ -163,359 +122,295 @@ def create_corrupt_fixture(root: Path) -> Path:
     return output
 
 
+def sql_literal(value: Path) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def extension_control_root(path: Path) -> Path:
+    resolved = path.resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
+
+
 def smoke_sql(
-    model_path: Path,
-    second_model_path: Path,
-    third_model_path: Path,
-    corrupt_model_path: Path,
+    first: Path,
+    second: Path,
+    third: Path,
+    corrupt: Path,
+    expected_intra_op_threads: int,
 ) -> str:
-    escaped_path = str(model_path).replace("'", "''")
-    escaped_second_path = str(second_model_path).replace("'", "''")
-    escaped_third_path = str(third_model_path).replace("'", "''")
-    escaped_corrupt_path = str(corrupt_model_path).replace("'", "''")
-    return f'''
-    CREATE EXTENSION ii42;
-    CREATE SCHEMA model_runtime;
+    first_sql = sql_literal(first)
+    second_sql = sql_literal(second)
+    third_sql = sql_literal(third)
+    corrupt_sql = sql_literal(corrupt)
+    return f"""
+        CREATE EXTENSION ii42;
 
-    SELECT ii42_model_create_table('model_runtime', 'models');
-    SELECT ii42_sae_generation_create_table('model_runtime', 'generations');
-    SELECT ii42_model_register(
-        'model_runtime.models'::regclass,
-        'ii42_tiny_onnx',
-        '{escaped_path}',
-        '{{"purpose": "model_runtime-onnx-smoke"}}'::jsonb
-    );
-
-    CREATE TABLE docs (
-        id int PRIMARY KEY,
-        body text NOT NULL
-    );
-    INSERT INTO docs (id, body) VALUES
-        (1, 'alpha cuda'),
-        (2, 'semantic gpu'),
-        (3, 'optimization graph');
-
-    CREATE INDEX docs_body_idx
-    ON docs
-    USING ii42 (body)
-    WITH (
-        sae = true,
-        model = 'ii42_tiny_onnx',
-        model_path = '{escaped_path}',
-        generation_table = 'model_runtime.generations',
-        generation_id = 'tiny_generation',
-        atom_space = 'ii42_tiny_atoms',
-        scoring_profile = 'bm25sae_v1'
-    );
-
-    SELECT ii42_model_generation_upsert(
-        'docs_body_idx'::regclass,
-        ii42_evidence_atom_build_generation(
-            3,
-            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
-            ARRAY[
-                'latent:gpu',
-                'token:cuda',
-                'token:optimization'
-            ]::text[],
-            ARRAY[1, 0, 0]::int2[],
-            ARRAY[0, 2, 4, 6]::int4[],
-            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
-            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
-            ARRAY[0, 3, 5, 6]::int4[],
-            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
-            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
-        ),
-        '{{"purpose": "model_runtime-onnx-smoke"}}'::jsonb
-    );
-
-    DO $$
-    DECLARE
-        build_info text;
-        runtime_status jsonb;
-        deployment_status jsonb;
-        cache_status jsonb;
-        direct_runtime_result jsonb;
-        actual int[];
-        expected int[] := ARRAY[1, 0, 2]::int[];
-    BEGIN
-        SELECT ii42_onnxruntime_build_info()
-        INTO build_info;
-
-        IF build_info NOT LIKE 'enabled:%' THEN
-            RAISE EXCEPTION 'runtime smoke requires runtime-enabled build: %',
-                build_info;
-        END IF;
-
-        PERFORM set_config('ii42.onnxruntime_session_cache_size', '1', true);
-
-        SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
-        INTO runtime_status;
-
-        IF (
-            runtime_status#>>'{{runtime,can_execute_in_this_build}}'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'runtime should require shared service: %',
-                runtime_status;
-        END IF;
-
-        IF (
-            runtime_status#>>'{{runtime,runtime_service,shared_memory_available}}'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'smoke server should not have shared service: %',
-                runtime_status;
-        END IF;
-
-        SELECT ii42_model_deployment_status('docs_body_idx'::regclass)
-        INTO deployment_status;
-
-        IF (
-            deployment_status->>'text_query_ready'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'text query should need shared runtime service: %',
-                deployment_status;
-        END IF;
-
-        PERFORM ii42_onnxruntime_cache_clear();
-
-        SELECT ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'direct runtime io smoke'
-        )
-        INTO direct_runtime_result;
-
-        IF direct_runtime_result#>>'{{runtime_io,input_ids}}' <> 'tokens'
-            OR direct_runtime_result#>>'{{runtime_io,atom_ids}}' <> 'sparse_ids'
-            OR direct_runtime_result#>>'{{runtime_io,atom_weights}}' <>
-                'sparse_values' THEN
-            RAISE EXCEPTION 'ONNX runtime_io mismatch: %',
-                direct_runtime_result;
-        END IF;
-
-        IF direct_runtime_result#>>'{{provider,requested}}' <> 'cpu'
-            OR direct_runtime_result#>>'{{provider,active}}' <> 'cpu' THEN
-            RAISE EXCEPTION 'ONNX CPU provider mismatch: %',
-                direct_runtime_result;
-        END IF;
-
-        IF direct_runtime_result#>>'{{tokenizer,type}}' <>
-                'ii42_token_hash_v1'
-            OR (direct_runtime_result#>>'{{tokenizer,max_length}}')::int <> 4
-            OR (direct_runtime_result#>>'{{tokenizer,token_count}}')::int <> 4
-            OR (
-                direct_runtime_result#>>'{{output_decoder,max_atoms}}'
-            )::int <> 8 THEN
-            RAISE EXCEPTION 'ONNX tokenizer/output decoder mismatch: %',
-                direct_runtime_result;
-        END IF;
-
+        DO $$
+        DECLARE
+            build_info text;
+            probe text;
+            runtime_result jsonb;
+            cache_status jsonb;
         BEGIN
-            PERFORM *
-            FROM ii42_search(
-                'docs_body_idx'::regclass,
-                'product text query requires service',
-                3
-            );
-            RAISE EXCEPTION 'product text query should require runtime service';
-        EXCEPTION WHEN others THEN
-            IF position(
-                'SAE runtime service'
-                IN SQLERRM
-            ) = 0 THEN
-                RAISE EXCEPTION 'unexpected ii42_search error: %',
-                    SQLERRM;
+            SELECT ii42_onnxruntime_build_info() INTO build_info;
+            IF build_info NOT LIKE 'enabled:%' THEN
+                RAISE EXCEPTION 'ONNX Runtime build is disabled: %',
+                    build_info;
             END IF;
-        END;
 
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
+            SELECT ii42_onnxruntime_probe() INTO probe;
+            IF probe NOT LIKE 'available:%' THEN
+                RAISE EXCEPTION 'ONNX Runtime probe failed: %', probe;
+            END IF;
 
-        IF (
-            cache_status->>'has_session'
-        )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'ONNX session should be cached: %', cache_status;
-        END IF;
+            PERFORM set_config(
+                'ii42.onnxruntime_session_cache_size',
+                '1',
+                true
+            );
+            PERFORM ii42_onnxruntime_cache_clear();
+            SELECT ii42_onnxruntime_query_atoms(
+                {first_sql},
+                'direct runtime io smoke'
+            ) INTO runtime_result;
 
-        IF (cache_status->>'misses')::int < 1 THEN
-            RAISE EXCEPTION 'ONNX cache should record a miss: %',
-                cache_status;
-        END IF;
+            IF runtime_result#>>'{{runtime_io,input_ids}}' <> 'tokens'
+                OR runtime_result#>>'{{runtime_io,atom_ids}}' <> 'sparse_ids'
+                OR runtime_result#>>'{{runtime_io,atom_weights}}' <>
+                    'sparse_values' THEN
+                RAISE EXCEPTION 'runtime IO mismatch: %', runtime_result;
+            END IF;
+            IF runtime_result#>>'{{provider,requested}}' <> 'cpu'
+                OR runtime_result#>>'{{provider,active}}' <> 'cpu' THEN
+                RAISE EXCEPTION 'runtime provider mismatch: %',
+                    runtime_result;
+            END IF;
+            IF runtime_result#>>'{{tokenizer,type}}' <>
+                    'ii42_token_hash_v1'
+                OR (
+                    runtime_result#>>'{{tokenizer,max_length}}'
+                )::int <> 4
+                OR (
+                    runtime_result#>>'{{tokenizer,token_count}}'
+                )::int <> 4
+                OR (
+                    runtime_result#>>'{{output_decoder,max_atoms}}'
+                )::int <> 8 THEN
+                RAISE EXCEPTION 'runtime contract mismatch: %',
+                    runtime_result;
+            END IF;
 
-        IF cache_status#>>'{{provider,requested}}' <> 'cpu'
-            OR cache_status#>>'{{provider,active}}' <> 'cpu' THEN
-            RAISE EXCEPTION 'ONNX cache provider mismatch: %',
-                cache_status;
-        END IF;
-
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'direct runtime io smoke again'
-        );
-
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
-
-        IF (cache_status->>'hits')::int < 1 THEN
-            RAISE EXCEPTION 'ONNX cache should record a hit: %',
-                cache_status;
-        END IF;
-
-        PERFORM set_config('ii42.onnxruntime_session_cache_size', '2', true);
-        PERFORM ii42_onnxruntime_cache_clear();
-
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'fill first cache slot'
-        );
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_second_path}',
-            'fill second cache slot'
-        );
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'refresh first cache slot'
-        );
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_third_path}',
-            'evict least recently used cache slot'
-        );
-
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
-
-        IF (cache_status->>'configured_max_sessions')::int <> 2
-            OR (cache_status->>'cached_sessions')::int <> 2 THEN
-            RAISE EXCEPTION 'ONNX multi-session cache size mismatch: %',
-                cache_status;
-        END IF;
-
-        IF (cache_status->>'evictions')::int < 1
-            OR (cache_status->>'hits')::int < 2 THEN
-            RAISE EXCEPTION 'ONNX LRU cache did not record churn: %',
-                cache_status;
-        END IF;
-
-        IF jsonb_array_length(cache_status->'entries') <> 2 THEN
-            RAISE EXCEPTION 'ONNX cache entries should expose two sessions: %',
-                cache_status;
-        END IF;
-
-        PERFORM set_config('ii42.onnxruntime_session_cache_size', '0', true);
-        PERFORM ii42_onnxruntime_cache_clear();
-
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'disabled debug cache still executes tiny onnx'
-        );
-
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
-
-        IF (
-            cache_status->>'has_session'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'ONNX session should not be retained: %',
-                cache_status;
-        END IF;
-
-        IF (cache_status->>'configured_max_sessions')::int <> 0 THEN
-            RAISE EXCEPTION 'ONNX cache GUC was not reflected: %',
-                cache_status;
-        END IF;
-
-        PERFORM set_config('ii42.onnxruntime_session_cache_size', '1', true);
-        PERFORM ii42_onnxruntime_cache_clear();
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'healthy cache entry before failed replacement'
-        );
-
-        BEGIN
+            SELECT ii42_onnxruntime_cache_state() INTO cache_status;
+            IF (
+                cache_status->>'configured_intra_op_threads'
+            )::int <> {expected_intra_op_threads} THEN
+                RAISE EXCEPTION
+                    'ONNX cache state has wrong intra-op thread limit: %',
+                    cache_status;
+            END IF;
+            IF (cache_status->>'cached_sessions')::int <> 1
+                OR (cache_status->>'misses')::int < 1 THEN
+                RAISE EXCEPTION 'runtime cache miss not recorded: %',
+                    cache_status;
+            END IF;
             PERFORM ii42_onnxruntime_query_atoms(
-                '{escaped_corrupt_path}',
-                'corrupt session must fail atomically'
+                {first_sql},
+                'direct runtime io smoke again'
             );
-            RAISE EXCEPTION 'corrupt ONNX fixture unexpectedly loaded';
-        EXCEPTION WHEN others THEN
-            IF position('CreateSession' IN SQLERRM) = 0 THEN
-                RAISE EXCEPTION 'unexpected corrupt-session error: %',
-                    SQLERRM;
+            SELECT ii42_onnxruntime_cache_state() INTO cache_status;
+            IF (cache_status->>'hits')::int < 1 THEN
+                RAISE EXCEPTION 'runtime cache hit not recorded: %',
+                    cache_status;
+            END IF;
+
+            PERFORM set_config(
+                'ii42.onnxruntime_session_cache_size',
+                '2',
+                true
+            );
+            PERFORM ii42_onnxruntime_cache_clear();
+            PERFORM ii42_onnxruntime_query_atoms({first_sql}, 'cache one');
+            PERFORM ii42_onnxruntime_query_atoms({second_sql}, 'cache two');
+            PERFORM ii42_onnxruntime_query_atoms({first_sql}, 'cache one hit');
+            PERFORM ii42_onnxruntime_query_atoms({third_sql}, 'cache three');
+            SELECT ii42_onnxruntime_cache_state() INTO cache_status;
+            IF (cache_status->>'configured_max_sessions')::int <> 2
+                OR (cache_status->>'cached_sessions')::int <> 2
+                OR (cache_status->>'evictions')::int < 1
+                OR jsonb_array_length(cache_status->'entries') <> 2 THEN
+                RAISE EXCEPTION 'runtime LRU contract failed: %',
+                    cache_status;
+            END IF;
+
+            PERFORM set_config(
+                'ii42.onnxruntime_session_cache_size',
+                '1',
+                true
+            );
+            PERFORM ii42_onnxruntime_cache_clear();
+            PERFORM ii42_onnxruntime_query_atoms(
+                {first_sql},
+                'healthy session before failure'
+            );
+            BEGIN
+                PERFORM ii42_onnxruntime_query_atoms(
+                    {corrupt_sql},
+                    'corrupt session must fail'
+                );
+                RAISE EXCEPTION 'corrupt ONNX fixture unexpectedly loaded';
+            EXCEPTION WHEN others THEN
+                IF position('CreateSession' IN SQLERRM) = 0 THEN
+                    RAISE EXCEPTION 'unexpected corrupt-session error: %',
+                        SQLERRM;
+                END IF;
+            END;
+            SELECT ii42_onnxruntime_cache_state() INTO cache_status;
+            IF (cache_status->>'cached_sessions')::int <> 1
+                OR cache_status#>>'{{entries,0,model_path}}' <>
+                    {first_sql} THEN
+                RAISE EXCEPTION 'failed load corrupted healthy cache: %',
+                    cache_status;
             END IF;
         END;
+        $$;
+    """
 
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
-        IF (cache_status->>'cached_sessions')::int <> 1
-            OR cache_status#>>'{{entries,0,model_path}}' <>
-                '{escaped_path}' THEN
-            RAISE EXCEPTION
-                'failed session construction corrupted healthy cache: %',
-                cache_status;
-        END IF;
 
-        PERFORM ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'healthy cache entry after failed replacement'
-        );
-        SELECT ii42_onnxruntime_cache_state()
-        INTO cache_status;
-        IF (cache_status->>'hits')::int < 1 THEN
-            RAISE EXCEPTION
-                'healthy cache was not reusable after failed replacement: %',
-                cache_status;
-        END IF;
-    END;
-    $$;
-    '''
+def run_smoke(args: argparse.Namespace) -> dict[str, object]:
+    initdb = args.pg_bin / 'initdb'
+    pg_ctl = args.pg_bin / 'pg_ctl'
+    psql = args.pg_bin / 'psql'
+
+    if not 0 <= args.intra_op_threads <= 256:
+        raise ValueError('--intra-op-threads must be between 0 and 256')
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+        if not (args.extension_libdir / 'ii42.so').is_file():
+            raise FileNotFoundError(
+                f'ii42.so is missing: {args.extension_libdir / "ii42.so"}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
+
+    with tempfile.TemporaryDirectory(prefix='ii42_onnxruntime_') as tmp:
+        root = Path(tmp)
+        data_dir = root / 'data'
+        socket_dir = root / 'socket'
+        log_path = root / 'postgres.log'
+        socket_dir.mkdir()
+        first = create_tiny_fixture(root, 'ii42_tiny_onnx_a')
+        second = create_tiny_fixture(root, 'ii42_tiny_onnx_b')
+        third = create_tiny_fixture(root, 'ii42_tiny_onnx_c')
+        corrupt = create_corrupt_fixture(root)
+
+        run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
+        with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
+            f.write("\nshared_preload_libraries = 'ii42'\n")
+            if args.extension_libdir is not None:
+                libdir = str(args.extension_libdir).replace("'", "''")
+                f.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_dir = str(args.extension_control_dir).replace(
+                    "'",
+                    "''",
+                )
+                f.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
+            f.write(
+                'ii42.onnxruntime_intra_op_threads = '
+                f'{args.intra_op_threads}\n'
+            )
+            f.write("\nlisten_addresses = ''\n")
+            f.write(f"unix_socket_directories = '{socket_dir}'\n")
+            f.write(f'port = {args.port}\n')
+
+        started = False
+        try:
+            run(
+                [
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    '-l',
+                    str(log_path),
+                    'start',
+                    '-w',
+                ]
+            )
+            started = True
+            run(
+                [
+                    str(psql),
+                    '-X',
+                    '-v',
+                    'ON_ERROR_STOP=1',
+                    '-h',
+                    str(socket_dir),
+                    '-p',
+                    str(args.port),
+                    '-d',
+                    'postgres',
+                ],
+                input_text=smoke_sql(
+                    first,
+                    second,
+                    third,
+                    corrupt,
+                    args.intra_op_threads,
+                ),
+            )
+        except Exception:
+            if log_path.exists():
+                print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+            raise
+        finally:
+            if started:
+                run(
+                    [
+                        str(pg_ctl),
+                        '-D',
+                        str(data_dir),
+                        'stop',
+                        '-m',
+                        'fast',
+                    ],
+                    check=False,
+                )
+
+    return {
+        'api_version': 'ii42_index_v1',
+        'route': 'isolated direct-debug ONNX Runtime ABI',
+        'status': 'passed',
+        'provider': 'cpu',
+        'intra_op_threads': args.intra_op_threads,
+        'cache_contract': 'bounded_lru_atomic_failure',
+    }
 
 
 def main() -> None:
     args = parse_args()
-    reset_db(args)
-    try:
-        run_psql(args, args.db, 'CREATE EXTENSION ii42;')
-        build_info = run_psql(
-            args,
-            args.db,
-            'SELECT ii42_onnxruntime_build_info();',
-        )
-        if not build_info.startswith('enabled:'):
-            print(
-                'direct-debug ONNX Runtime ABI smoke skipped: '
-                f'build_info={build_info}',
-            )
-            return
-
-        with tempfile.TemporaryDirectory(prefix='ii42_') as tmp:
-            root = Path(tmp)
-            model_path = create_tiny_fixture(root, 'ii42_tiny_onnx')
-            second_model_path = create_tiny_fixture(
-                root,
-                'ii42_tiny_onnx_b',
-            )
-            third_model_path = create_tiny_fixture(
-                root,
-                'ii42_tiny_onnx_c',
-            )
-            corrupt_model_path = create_corrupt_fixture(root)
-            reset_db(args)
-            run_psql(
-                args,
-                args.db,
-                smoke_sql(
-                    model_path,
-                    second_model_path,
-                    third_model_path,
-                    corrupt_model_path,
-                ),
-            )
-            print(json.dumps({
-                'status': 'passed',
-                'model_path': str(model_path),
-            }, sort_keys=True))
-    finally:
-        if not args.keep_db:
-            drop_db(args)
+    report = run_smoke(args)
+    rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding='utf-8')
+    print(rendered, end='')
 
 
 if __name__ == '__main__':

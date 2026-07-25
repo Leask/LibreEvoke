@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
 import socket
@@ -8,6 +9,18 @@ import tempfile
 from pathlib import Path
 
 import psycopg
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Validate mutable BM25 state across crash recovery.',
+    )
+    parser.add_argument(
+        '--pg-bin',
+        type=Path,
+        help='PostgreSQL bindir. Falls back to PG_CONFIG discovery.',
+    )
+    return parser.parse_args()
 
 
 def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
@@ -109,8 +122,12 @@ def matching_ids(
 
 
 def main() -> None:
-    pg_config = resolve_pg_config()
-    bindir = Path(run([pg_config, '--bindir']).strip())
+    args = parse_args()
+    if args.pg_bin is not None:
+        bindir = args.pg_bin.resolve()
+    else:
+        pg_config = resolve_pg_config()
+        bindir = Path(run([pg_config, '--bindir']).strip())
     initdb = bindir / 'initdb'
     pg_ctl = bindir / 'pg_ctl'
 

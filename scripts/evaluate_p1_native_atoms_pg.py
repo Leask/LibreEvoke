@@ -294,7 +294,7 @@ def query_native_index(
     rows = conn.execute(
         sql.SQL("""
             SELECT doc_ord, score
-            FROM ii42_model_query_atoms(
+            FROM ii42_index_semantic_query_internal(
                 {}::regclass,
                 %s::int4[],
                 %s::real[],
@@ -1331,7 +1331,7 @@ def query_native_hybrid(
         sql.SQL("""
             WITH semantic_hits AS (
                 SELECT q.rank, q.score, d.doc_ctid
-                FROM ii42_model_query_atoms(
+                FROM ii42_index_semantic_query_internal(
                     {}::regclass,
                     %s::int4[],
                     %s::real[],

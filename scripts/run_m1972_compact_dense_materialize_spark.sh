@@ -12,6 +12,8 @@ BASIS="${BASIS:-${M1970_ROOT}/basis/shared5-1024.npz}"
 IMAGE="${IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
 OUTPUT_DIR="${OUTPUT_DIR:-${RUN_ROOT}/artifacts/${DATASET}}"
 LOG_DIR="${LOG_DIR:-${RUN_ROOT}/logs}"
+EXPECTED_DOCUMENT_ID_MODE="${EXPECTED_DOCUMENT_ID_MODE:-order}"
+EXPECTED_QUERY_ID_MODE="${EXPECTED_QUERY_ID_MODE:-order}"
 
 required=(
     "${SOURCE_DIR}/scripts/materialize_m1972_compact_dense_payload.py"
@@ -45,7 +47,9 @@ docker run --rm \
         --projection-basis "${BASIS}" \
         --expected-document-ids \
         "${INPUT_DIR}/${DATASET}.document_ids.txt" \
+        --expected-document-id-mode "${EXPECTED_DOCUMENT_ID_MODE}" \
         --expected-query-ids "${INPUT_DIR}/${DATASET}.query_ids.txt" \
+        --expected-query-id-mode "${EXPECTED_QUERY_ID_MODE}" \
         --dimensions 256 \
         --output-dir "${OUTPUT_DIR}" \
     2>&1 | tee "${LOG_DIR}/${DATASET}-materialize.log"

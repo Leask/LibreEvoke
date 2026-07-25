@@ -38,8 +38,8 @@ The index reloption `sae` is authoritative:
 
 - `sae = false` uses exact BM25 and accepts optional BM25 normalization
   overrides;
-- `sae = true` encodes query text and searches the semantic payload owned by
-  that index generation.
+- `sae = true` encodes query text and searches the merged lexical/model posting
+  payload owned by that index generation.
 
 Model indexes reject BM25-only query overrides instead of silently ignoring
 them. Their normalization, atom weighting, and scoring profile come from the
@@ -53,15 +53,16 @@ SELECT ii42_index_options('docs_search_idx'::regclass);
 ```
 
 `query_ready` is the application gate. A model index also requires a valid
-manifest, available runtime, and active relation-owned semantic payload.
+manifest, available runtime, and active relation-owned unified posting payload.
 
 ## Visibility
 
-Each unified generation stores one physical TID map with its lexical and
-optional semantic sections. Public query results are joined to the source
-relation by TID before returning, so committed deletes are hidden even before
-an eventual rebuild. After `VACUUM` or maintenance, all sections and the TID
-map converge through one publication.
+Each SAE generation stores one physical TID identity map and one merged
+lexical/model posting section. It does not store an exact-BM25 copy. Public
+query results are joined to the source relation by TID before returning, so
+committed deletes are hidden even before an eventual rebuild. After `VACUUM`
+or maintenance, the identity map and posting section converge through one
+publication.
 
 ## Lifecycle
 

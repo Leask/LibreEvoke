@@ -39,41 +39,62 @@ python3 scripts/test_p2_mutable_lifecycle_smoke.py \
 The smoke starts a fresh PostgreSQL 18 instance with `ii42` preloaded and uses
 a real P2 model checkout. It validates:
 
-1. `CREATE INDEX ... WITH (sae = true)` publishes lexical and semantic
-   sections under one atomic generation manifest;
-2. no generation, registry, overlay, debt, or identity relation is created;
-3. an ordinary product role queries through `ii42_search(...)`, while the
+1. `CREATE INDEX ... WITH (sae = true)` publishes an identity map and one
+   merged lexical/model posting section under an atomic generation manifest;
+2. the SAE primary section has zero exact-BM25 payload bytes;
+3. no generation, registry, overlay, debt, or identity relation is created;
+4. an ordinary product role queries through `ii42_search(...)`, while the
    retired split functions are absent from the catalog;
-4. realtime `INSERT` and indexed-column `UPDATE` advance the shared generation
-   and are searchable;
-5. committed `DELETE` is hidden immediately;
-6. `VACUUM` removes dead semantic records;
-7. `REINDEX` preserves the rounded ranking digest;
-8. a failed semantic rebuild preserves the complete previous generation;
-9. eventual writes converge both sections through `ii42_index_maintain(...)`;
-10. BM25-only indexes use the same manifest with no semantic section;
-11. a cold PostgreSQL restart preserves readiness and ranking for both modes;
-12. `ii42_index_drop(...)` removes only the index and its payloads.
+5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
+   second payload;
+6. realtime `INSERT` and indexed-column `UPDATE` publish complete unified delta
+   records and are searchable, while top-level and savepoint rollbacks expose no
+   committed delta record;
+7. a non-indexed HOT update keeps the generation stable and resolves its old
+   indexed TID to the current visible tuple;
+8. committed `DELETE` is hidden immediately;
+9. `VACUUM` removes dead posting records;
+10. `REINDEX` preserves the rounded ranking digest;
+11. a failed model rebuild preserves the complete previous generation;
+12. eventual writes use the same relation-owned unified delta and converge
+    through `ii42_index_maintain(...)` without a semantic side index;
+13. preload warms relation-owned unified pages and invalidates its marker on
+    generation replacement;
+14. BM25-only indexes hide rolled-back top-level and savepoint writes, then
+    fold their dead index debt on the next exact query without false hits;
+15. cold and immediate-crash PostgreSQL restarts preserve readiness and
+    ranking for non-empty logged indexes in both modes;
+16. a released savepoint publishes once during top-level pre-commit;
+17. `ii42_index_drop(...)` removes only the index and its payloads;
+18. deterministic full-text windows retrieve tail-only markers, one-window
+    inputs retain parity, and oversized inputs fail explicitly;
+19. delta results match compaction and full `REINDEX` within the documented
+    float32 score tolerance.
 
 Any failed gate is a product failure, not a known-warning baseline.
 
-## Core Regression
+## Core And Resident Regressions
 
-Run the repository's PostgreSQL regression suite against a temporary instance
-when a long-lived local server may have an older preloaded library:
+Run the repository's PostgreSQL regressions against isolated temporary
+instances. The helper runs the core lifecycle with the shared cache disabled,
+then runs exact resident-query parity with the shared cache enabled. This also
+avoids testing a library already resident in a long-lived PostgreSQL server:
 
 ```bash
-make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config installcheck
+python3 scripts/test_extension_regression_temp_pg.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
 ```
 
-If the default target reuses stale preload state, initialize a temporary PG18
-cluster, set `shared_preload_libraries = 'ii42'`, and run `pg_regress` there.
+`make installcheck` remains suitable for a fresh CI cluster. On a developer
+machine it may connect to a long-lived server whose preloaded `ii42` library
+cannot be replaced without a restart, so it is not the preferred local gate.
 
 ## Python And Shell Checks
 
 ```bash
 python3 -m py_compile \
     scripts/test_product_convergence_inventory.py \
+    scripts/test_extension_regression_temp_pg.py \
     scripts/test_p2_mutable_lifecycle_smoke.py \
     scripts/run_product_maturity_suite.py
 
@@ -82,17 +103,37 @@ git diff --check
 
 Run `bash -n` for every modified runner.
 
+## Extension Schema Placement
+
+Verify fresh and explicitly version-pinned installation in a non-`public`
+schema, plus the intentional non-relocatable guard, in an isolated cluster:
+
+```bash
+python3 scripts/test_extension_schema_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+```
+
 ## Product Maturity Suite
 
 ```bash
 python3 scripts/run_product_maturity_suite.py \
+    --package-root /path/to/staged/package \
+    --model-path /path/to/model-checkout \
     --skip-benchmark \
     --output /tmp/ii42-product-maturity.json
 ```
 
-The default suite uses the unified lifecycle smoke and runtime-service checks.
-Historical generation-publication and sidecar tests are research archaeology,
-not product acceptance.
+The default suite uses the unified lifecycle smoke, runtime-service checks,
+immediate-crash recovery for non-empty unified indexes, and persistence of
+pending BM25 write/delete maintenance state across a crash. Historical
+generation-publication and sidecar tests are research archaeology, not product
+acceptance.
+
+The runtime-service smoke also forces `work_mem = '64kB'` for a 4,096-document
+model-backed `CREATE INDEX` and `REINDEX`. It requires an atomic generation,
+unchanged document count, a rotated generation id after rebuild, successful
+native query results, and `rebuild_builder=semantic_stream`. This is the
+regression gate for bounded semantic sorting and streamed publication.
 
 ## Performance
 
@@ -101,9 +142,76 @@ Performance validation must separate:
 - BM25-only query throughput;
 - `sae = true` query encoding and native posting traversal;
 - `CREATE INDEX` and rebuild encoding cost;
+- single-text versus build-batch atom/weight parity;
+- runtime runs, encoded texts, average build batch, and inference wall share;
 - realtime commit latency;
 - eventual convergence latency;
 - resident and cold-start memory.
 
 Use the same schema and `ii42_search(...)` call shape for both index types.
 Avoid benchmark-only publication paths that applications cannot use.
+The product benchmark also verifies that build batches exceed one while the
+subsequent `ii42_search(...)` phase retains one encoded text per runtime run.
+Benchmark PostgreSQL work directories are removed after shutdown by default;
+use `--keep-pg` only when the complete diagnostic cluster must remain running.
+
+Provider validation must cover both capability and model compatibility.
+Availability-only fixtures are insufficient: `auto` must fall back to CPU for
+a checkout validated only on CPU, and an explicit unvalidated accelerator must
+fail without terminating PostgreSQL.
+
+## Native Qrels
+
+Quality evaluation must query relation-owned indexes through `ii42_search` and
+join results back to the corpus table by TID. The document identifier column is
+explicit because product tables commonly use either `id` or `doc_id`:
+
+```bash
+python3 scripts/evaluate_ii42_native_qrels.py \
+    --dsn 'host=/path/to/socket port=55432 dbname=postgres' \
+    --dataset scifact \
+    --schema bench \
+    --table docs \
+    --id-column id \
+    --index bm25=bench.docs_body_ii42_idx \
+    --index p2=bench.docs_body_semantic_idx \
+    --queries-jsonl /path/to/queries.jsonl \
+    --qrels-json /path/to/quality_qrels.json \
+    --k 1000 \
+    --output-json /tmp/scifact-native-qrels.json
+```
+
+The evaluator rejects sidecar-owned, non-atomic, invalid, or non-query-ready
+indexes. A sampled/shared candidate surface is a canary, not a substitute for
+the official full corpus.
+
+### Batch Encoding Reference Gate
+
+The 2026-07-19 CPU gate used the production P2 compiler checkout on
+`spark-1` with 10,000 synthetic documents. The only manifest difference
+between runs was `runtime_parameters.max_batch_size`.
+
+| Measurement | Batch 1 | Batch 32 |
+| --- | ---: | ---: |
+| Unified index build | 110.420 s | 63.130 s |
+| Runtime inference | 98.818 s | 61.376 s |
+| Runtime requests | 10,000 | 313 |
+| Average build batch | 1.000 | 31.949 |
+| Runtime failures/recoveries | 0 / 0 | 0 / 0 |
+| Index bytes | 5,832,704 | 5,832,704 |
+| Query average batch | 1.000 | 1.000 |
+
+This is a `1.75x` end-to-end build improvement. Single-versus-batch atom
+comparison had zero mismatches, and sampled native query rows were unchanged.
+The query phase remained one text per runtime run in both cases, which is a
+hard product invariant rather than an optimization target.
+
+The corresponding 10,000-document eventual-consistency lifecycle gate measured
+an 8.9 ms foreground CRUD/VACUUM command sequence, about 21.3 s for
+convergence, and
+21.5 s for `REINDEX`. Batch encoding improves full-build throughput. P2.2 adds
+the separately validated relation-owned unified delta for incremental writes;
+batching remains build/rebuild-only and query encoding remains immediate.
+
+These values are CPU-only. The P2 checkout is validated for
+`CPUExecutionProvider`, so they make no CUDA throughput claim.

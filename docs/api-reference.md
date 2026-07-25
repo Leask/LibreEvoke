@@ -6,24 +6,7 @@ function in implementation order.
 For the full signature inventory, result types, operational helpers, and
 catalog-visible support functions, see [Functions](functions.md).
 
-## Canonical Exact Retrieval
-
-Preferred exact BM25 APIs:
-
-- `ii42_query_ids(regclass, int4[], k, weight_mask)`
-- `ii42_query_tokens(regclass, text[], k, weight_mask)`
-
-These are the canonical exact BM25 interfaces and the main performance
-path.
-
-For supported source-column types and their trade-offs, see
-[Supported Input Types](input-types.md).
-
-They are also the recommended exact retrieval surface for multicolumn
-fusion indexes. See
-[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
-
-## String-First Product Retrieval
+## Product Retrieval
 
 Convenience retrieval over text-backed indexes:
 
@@ -48,6 +31,17 @@ The product API matrix is deliberately identical for both index types:
 | Maintain | `ii42_index_refresh/maintain/try_maintain/maintain_due` |
 | Drop | `ii42_index_drop(...)` |
 
+Retrieval, status/options inspection, and read-only index/cache diagnostics
+all require `SELECT` on the indexed source relation. Internal implementation
+helpers preserve this same ACL boundary and are not a separate application
+surface.
+
+II-42 currently fails closed when PostgreSQL row-level security is enabled on
+the source relation. Applying an RLS filter after retrieving top-k candidates
+would produce an incomplete and potentially information-leaking ranking; a
+correct implementation must evaluate the policy during candidate traversal.
+Use a non-RLS search table or a security-filtered materialized search relation.
+
 `sae=false` is the default. `sae=true` uses `ii42.sae_model_path` unless the
 index supplies `model_path`. Model identity, atom space, runtime, and scorer
 defaults are resolved from the checkout manifest. Generation data is
@@ -55,6 +49,22 @@ corpus-specific and remains owned by the index lifecycle. SAE options without
 an explicit `sae=true` are rejected rather than inferred.
 The index build stores its own ordinal-to-TID map, so no external identity
 configuration is required.
+
+## Exact BM25 Support And Diagnostics
+
+The following support APIs expose exact BM25 behavior without selecting the
+product route:
+
+- `ii42_query_ids(regclass, int4[], k, weight_mask)`
+- `ii42_query_tokens(regclass, text[], k, weight_mask)`
+
+They are the BM25 ground-truth and benchmark surface, not an alternative to
+`ii42_search(...)` in application code. They reject `sae=true` indexes rather
+than reading a duplicate lexical payload.
+
+For supported source-column types and their trade-offs, see
+[Supported Input Types](input-types.md). For exact multicolumn BM25
+diagnostics, see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 For ordinary indexes, the optional tail arguments expose explicit query-time
 normalization:
@@ -146,14 +156,16 @@ For BM25/vector late fusion that keeps vector extensions optional, see
 For type-specific usage guidance, see
 [Supported Input Types](input-types.md).
 
-Recommended score-carrying SQL surface:
+Score-carrying SQL surfaces:
 
 - `ii42_search(...)`
 - `ii42_query(...)`
 - `ii42_query_prepared(...)`
 - `ii42_fusion(left_hits, left_weight, right_hits, right_weight, k)`
 
-These return `ii42_result_hit`, which carries:
+These return `ii42_result_hit`, which carries the following fields. The first
+is the product route; the remaining functions are exact-BM25 diagnostics or
+explicit result-set composition helpers.
 
 - `ctid`
 - `doc_id`
@@ -161,6 +173,12 @@ These return `ii42_result_hit`, which carries:
 
 The intended pattern is to join `ctid` back to application rows when a
 query needs both row data and the query-time score.
+
+This identity contract intentionally excludes partitioned parent indexes.
+Each child has an independent TID space and corpus calibration, while the
+parent owns no physical index generation. Parent status returns
+`partitioned_parent_not_supported` instead of presenting a misleading global
+top-k; child indexes remain individually usable.
 
 This is preferred over a hypothetical scalar `score(id)` API because:
 
@@ -342,7 +360,19 @@ Important:
 and route source. `ii42_index_status(...)` adds common physical readiness and,
 only when required by the stored contract, model deployment readiness.
 `ii42_index_status(...)` also reports the single atomic generation manifest,
-including its lexical, optional semantic, and mutable delta sections.
+including its primary, optional posting, unified mutation delta, tombstone
+state, and build contract signature. Retired split-SAE delta fields remain
+absent or zero and do not represent another lifecycle. `query_ready` is false
+when the current scorer, tokenizer, index type, or model checkout does not
+match the physical generation.
+For SAE indexes, status also performs a deep checkout artifact audit. It emits
+`model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a
+declared model artifact is missing or its SHA-256 digest differs; search then
+fails closed. Ordinary connection startup does not hash all model artifacts,
+so this explicit status path remains the authoritative deployment audit.
+The index-bound status wrapper uses extension-owner privileges for that deep
+server-local audit only after enforcing the caller's source-table ACL and RLS
+gates. The arbitrary-path validator remains unavailable to application roles.
 `ii42_index_drop(...)` is the common teardown operation; no sidecar cleanup is
 required for SAE indexes.
 
@@ -352,9 +382,12 @@ pending or stale indexes. It no-ops when no maintenance is needed.
 `ii42_index_try_maintain(...)` is the non-blocking scheduler primitive.
 For query-first eventual indexes, it builds a replacement payload first and
 takes only a short non-blocking swap lock. If the lock is busy, it returns a
-retryable no-op result. Append-only delta records created while the replacement
-was building are carried forward after the swap; non-tail-compatible concurrent
-changes still return a retryable no-op result.
+retryable no-op result. For BM25, append-only delta records created while the
+replacement was building are carried forward after the swap;
+non-tail-compatible concurrent changes still return a retryable no-op result.
+For `sae=true`, complete versioned unified records and tombstones use the same
+tail-handoff fence while both physical base sections are staged as one
+replacement generation.
 
 `ii42_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is suitable
@@ -368,11 +401,12 @@ shared preload can warm replicated generations, but refresh/maintain/try-maintai
 and maintain-due do not rebuild or publish maintenance state while PostgreSQL is
 in recovery.
 For BM25-only indexes, a shared holder may serve lexical and tombstone delta
-sections before a later fold. For `sae=true`, there is no independently
-published semantic delta or repair generation: maintenance rebuilds and
-publishes the complete lexical, semantic, TID-map, and mutable-state manifest
-as one replacement generation. A failure before the metapage switch leaves the
-entire previous generation visible.
+sections before a later fold. For `sae=true`, no lexical, tombstone, semantic,
+or repair side generation is published: queries consume the relation-owned
+unified base plus visible unified delta minus tombstones. Maintenance compacts
+that logical surface and publishes lexical, semantic, TID-map, carried tail,
+and mutable-state metadata together. A failure before the metapage switch
+leaves the entire previous base and valid delta surface visible.
 
 `ii42_generation_cache_state_json(...)` is the scheduler-safe form of the
 generation-cache diagnostics. Its `shared_holder_effective` object separates
@@ -406,9 +440,15 @@ contract, but they do not invent weights for fresh delta doc ids outside the
 base-sized mask.
 `ii42_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.
+For SAE, `index_bytes` includes the active unified-posting payload rather than
+only the zero-length lexical payload in the identity-map section. Fields that
+do not apply to SAE, including lexical delta-byte, churn, and query overlay
+controls, are `NULL` rather than misleading defaults.
 
-`ii42_index_policy_recommend(...)` returns a structured recommendation
-for a workload profile. Use it as planning guidance; it does not change the
+`ii42_index_policy_recommend(...)` returns a structured, index-type-aware
+recommendation. SAE supports `balanced`, `query_first`, and
+`write_tolerant_query_first`; BM25-only benchmark profiles are rejected rather
+than converted into illegal SAE reloptions. Recommendations never change the
 index.
 
 `ii42_generation_cache_state(...)` reports the observable immutable
@@ -427,13 +467,15 @@ best-effort volatile shared-generation descriptors, failure markers,
 interrupted temp descriptors, old lock files, and shared-preload registry
 entries. It does not modify durable index contents; later readers can rebuild
 from the index relation.
+It is restricted to superusers because it affects every ii42 index in the
+current PostgreSQL cluster.
 
 ## Semantic-Enabled Unified Posting Index
 
 `ii42_search(index_name, query_text, k)` is the only product
 entrypoint. It encodes the query through the shared runtime and scores the
-semantic payload stored in the named index relation. It never invokes a dense
-ANN index or an external corpus generation.
+merged lexical/model posting payload stored in the named index relation. It
+never invokes a dense ANN index or an external corpus generation.
 
 The complete deployment sequence is:
 
@@ -490,14 +532,16 @@ actually used:
 - `@@` / `@@@`-style match predicates
 - `<=>` ordering inside the plan
 
-`ii42_generation_cache_preload(...)` opens the index and warms the best
-available generation-cache tier for the current deployment. In a configured
-shared-preload deployment it can populate the main shared-memory arena before
-application traffic reaches an index; otherwise it warms the DSM tier for
-share-eligible generations or the selected backend-local path for small indexes.
-For semantic-enabled indexes, semantic freshness uses the same pending counters
-and complete generation rebuild as the lexical payload. The cache never exposes
-lexical and semantic sections from different publication ids.
+`ii42_generation_cache_preload(...)` opens the index and warms the appropriate
+physical generation. BM25-only indexes can publish their immutable decoded
+payload in the shared-memory arena, DSM, or backend-local cache. SAE indexes
+warm their identity and unified posting pages in PostgreSQL shared buffers and
+record only a one-byte generation marker in the preload arena; they never
+materialize an unused exact-BM25 cache. Posting freshness uses the
+relation-owned unified delta and tombstones until compaction; a warm marker is
+bound to the active base page ranges and posting signature and does not create
+another mutation lifecycle.
+Manual preload requires ownership of the target index.
 
 Indexes can also set `auto_preload = <priority>` as a reloption. The default
 priority is `0`, which disables automatic preload. Positive priorities are

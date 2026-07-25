@@ -45,8 +45,91 @@ override manifest values only when an advanced deployment needs them.
 | `scoring_profile` | Optional manifest scorer override. |
 
 Corpus encoding is not an index parameter. `CREATE INDEX` and every rebuild
-encode the source rows and publish lexical, semantic, and TID-map payloads as
-one physical generation. No external corpus relation can be attached.
+encode the source rows and publish the identity map plus one merged posting
+payload as one physical generation. No external corpus relation can be
+attached. A checkout may declare `runtime_parameters.max_batch_size`; this
+controls only internal build/rebuild inference. It does not batch
+`ii42_search(...)` requests and is not a per-index reloption.
+
+The best build batch is hardware- and sequence-length-dependent. Checkout
+publishers should benchmark the intended deployment and set
+`runtime_parameters.max_batch_size` explicitly. The P2 checkout publisher
+accepts `--max-batch-size`; the supported range is 1 through 32. This setting
+does not change the latency-sensitive single-query path.
+
+A larger batch is not automatically the best online-build profile. The runtime
+worker processes one batch as one non-preemptible inference request, so a large
+build batch can increase query queue latency while an index is being built.
+Use the largest batch only for an offline bulk build. For an online concurrent
+build, select a batch that bounds the measured inference window on the target
+CPU or accelerator, and verify single-query latency while the build is active.
+
+## Partitioned tables
+
+An ii42 generation requires one corpus-wide document ordinal space, one set of
+BM25 corpus statistics, and one physical TID namespace. PostgreSQL partitioned
+parent indexes have no physical storage and create one independent ii42
+generation per child. Consequently, a partitioned parent cannot provide one
+correctly calibrated global top-k through `ii42_search(...)`.
+
+`ii42_index_status(...)` therefore reports
+`partitioned_parent_not_supported`, and search fails closed with an actionable
+error. Child indexes remain independently queryable. For one globally ranked
+product index, materialize an unpartitioned search table; do not merge child
+scores as though they shared corpus statistics.
+
+Every physical generation carries one contract signature. For exact BM25 it
+binds the indexed column shape, scorer parameters, field mode, and effective
+scalar tokenizer configuration. For SAE it binds the indexed column shape and
+the digest-validated model checkout. Changing the effective checkout, including
+the server default, makes existing SAE generations fail closed with
+`runtime_generation_mismatch`; run `REINDEX` before serving traffic. Restoring
+the exact checkout restores readiness without changing index bytes. Model
+checkout paths must be immutable in production because artifact digests and
+the canonical manifest are bound into every built generation.
+
+`ii42_index_status(...)` performs the explicit deep artifact audit for an SAE
+index. A missing or digest-mismatched artifact reports
+`model_artifacts_valid = false`, sets `blocker = 'model_artifact_invalid'`, and
+keeps `query_ready = false`. Normal backend startup and checkout-signature
+calculation use the canonical manifest and its declared artifact digests, so
+they do not rehash every large model file merely to open a new connection.
+
+Changing index type is also a stored-layout change. Enable SAE, then rebuild:
+
+```sql
+-- Reset any explicitly stored BM25-only options first. This example index
+-- had custom scoring and tokenizer settings.
+ALTER INDEX docs_search_idx RESET (k1, text_lowercase);
+ALTER INDEX docs_search_idx SET (
+    sae = true,
+    model_path = '/srv/ii42/models/current'
+);
+REINDEX INDEX docs_search_idx;
+```
+
+Reset every explicitly stored BM25-only scoring, tokenizer, field, delta, and
+overlay option before enabling SAE. Defaults do not need to be reset. PostgreSQL
+keeps explicit reloptions across `ALTER INDEX`, and SAE rejects options that
+would imply a second lexical scoring or maintenance contract.
+
+To return to exact BM25, first remove model-only overrides, disable SAE, and
+rebuild:
+
+```sql
+ALTER INDEX docs_search_idx RESET (
+    model,
+    model_path,
+    atom_space,
+    scoring_profile
+);
+ALTER INDEX docs_search_idx SET (sae = false);
+REINDEX INDEX docs_search_idx;
+```
+
+Until the rebuild completes, `ii42_index_status(...)` reports a physical-layout
+mismatch and `ii42_search(...)` fails closed. PostgreSQL never interprets an
+old generation using the newly requested scorer.
 
 Callers do not inspect these options to choose code paths. `ii42_search`,
 `ii42_index_status`, the `ii42_index_*maintain` family, and
@@ -54,9 +137,13 @@ Callers do not inspect these options to choose code paths. `ii42_search`,
 
 ## Scoring Parameters
 
-These parameters affect the stored BM25 payload. Set them before building the
-index. If you change them later with `ALTER INDEX ... SET (...)`, rebuild the
-index before relying on the new scoring behavior.
+These parameters apply only to `sae=false` and affect the stored BM25 payload.
+They are rejected for `sae=true`, whose normalization and scoring contract comes
+from the digest-validated model manifest. Set them before building the index. If
+one changes later with `ALTER INDEX ... SET (...)`, status reports
+`runtime_generation_mismatch` and search fails closed until `REINDEX` publishes
+one matching generation. Restoring the exact effective options restores the
+old generation without rewriting pages.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -69,8 +156,9 @@ index before relying on the new scoring behavior.
 
 ## Text Processing Parameters
 
-These parameters apply to scalar `text` and `varchar` indexes, where the
-extension tokenizes raw text at the index boundary. Pretokenized `text[]`,
+These parameters apply only to `sae=false` scalar `text` and `varchar` indexes,
+where the extension tokenizes raw text at the index boundary. They are rejected
+for `sae=true`; model input normalization belongs to the checkout. Pretokenized `text[]`,
 `varchar[]`, and `int4[]` inputs are already token streams and do not need this
 index-time scalar tokenizer path.
 
@@ -89,10 +177,15 @@ from the named index. Raw SQL expressions outside a real index scan do not
 silently discover hidden index reloptions; use the index-bound helpers when
 text-processing alignment matters.
 
+Changing an effective scalar text-processing option follows the same contract
+rule as changing a scorer parameter: no old posting payload is interpreted with
+the new tokenizer. Eventual maintenance also refuses a lightweight delta fold
+across a contract boundary and performs a heap-backed rebuild instead.
+
 ## Multicolumn Parameters
 
-These parameters apply only to multicolumn `text[]`, `varchar[]`, `text`,
-and `varchar` indexes.
+These parameters apply only to `sae=false` multicolumn `text[]`, `varchar[]`,
+`text`, and `varchar` indexes. `field_aware` is rejected for `sae=true`.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -110,34 +203,42 @@ being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may maintain in foreground paths. `'eventual'` records automatic-maintenance debt and allows bounded stale results so foreground work can stay fast. `'manual'` marks writes stale, may update lightweight pending counts, and requires explicit maintenance. |
-| `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
-| `auto_rebuild_delta_bytes` | `0` | Valid with `realtime` and `eventual`. Pending delta-byte threshold for consolidation. In realtime this can trigger foreground maintenance; in eventual this is a background rebuild trigger. `0` disables the byte threshold. |
-| `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending change count divided by indexed document count. A positive value triggers foreground maintenance when churn reaches that ratio. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may compact in foreground paths. `'eventual'` keeps complete automatic-policy deltas queryable while compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
+| `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | Valid for `sae=false` realtime/eventual and `sae=true` eventual. It triggers consolidation from pending write/delete counts. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
+| `auto_rebuild_delta_bytes` | `0` | Valid only for `sae=false` realtime/eventual. Pending BM25 source-payload bytes before consolidation. Semantic-enabled unified-delta bytes remain observable but currently compact by count. |
+| `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. Pending changes divided by indexed document count. |
 
-In realtime mode, threshold-bounded deferral still preserves exact committed
-query results because canonical reads use a bounded base-plus-delta overlay or
-perform required foreground maintenance.
+For `sae=false` realtime, threshold-bounded deferral preserves exact committed
+query results through bounded base-plus-delta reads or foreground maintenance.
+For `sae=true` realtime, thresholds are not accepted: transaction completion
+publishes one complete identity-map plus unified-posting generation.
 
 ## Eventual Consistency Parameters
 
-These parameters only affect foreground read behavior when
-`consistency = 'eventual'`. That explicit consistency setting prevents
-accidental weakening of realtime semantics. They do not decide when the
-background worker rebuilds the full index; use `auto_rebuild_threshold` or
-`auto_rebuild_delta_bytes` for that.
+These parameters apply only to `sae=false` foreground reads when
+`consistency = 'eventual'`. Semantic-enabled indexes reject them because their
+complete unified delta is part of the mandatory exact query surface, not an
+optional lexical overlay budget. They do not decide when the background worker
+compacts the full index; use the applicable rebuild threshold for that.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 
-Query-time overlay is only used when the current generation uses segmented
+BM25 query-time overlay is only used when the current generation uses segmented
 relation storage and records both a delta start block and delta page count.
 Readers do not infer delta extent from relation EOF. Older on-disk storage
 layouts are not query-compatible in this test line; health checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be
 rebuilt from the heap into the current segmented generation layout.
+
+For semantic-enabled eventual mode, each changed row is encoded into one
+complete lexical-plus-semantic relation delta record before commit. Queries
+score the active base plus visible unified delta minus tombstones; maintenance
+later compacts that surface into a new generation. Candidate traversal also
+checks current heap visibility, so a committed delete cannot consume a top-k
+slot before VACUUM materializes its tombstone.
 
 ## Shared-Preload Parameters
 
@@ -155,7 +256,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | `ii42.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
 | `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
-| `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder only when its estimate is comfortably below the budget and the active payload is small enough for the in-memory path, otherwise admits the compact in-memory builder for smaller medium payloads, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
+| `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. BM25-only indexes choose standard, compact, then spill. Model-backed indexes use `semantic_stream`, estimated from retained document maps, `work_mem`, and bounded encoder state rather than full posting bytes. If the selected bounded path does not fit, maintenance skips with `reason=memory_budget` instead of forcing swap. `0` disables the guard. |
 
 The shared-preload resident registry is sized automatically from
 `ii42.shared_generation_cache_size`; it is not a separate preload count

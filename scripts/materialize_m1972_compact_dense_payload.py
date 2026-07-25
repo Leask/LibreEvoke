@@ -33,6 +33,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--projection-basis', type=Path, required=True)
     parser.add_argument('--expected-document-ids', type=Path)
     parser.add_argument('--expected-query-ids', type=Path)
+    parser.add_argument(
+        '--expected-document-id-mode',
+        choices=('order', 'set'),
+        default='order',
+    )
+    parser.add_argument(
+        '--expected-query-id-mode',
+        choices=('order', 'set'),
+        default='order',
+    )
     parser.add_argument('--dimensions', type=int, default=256)
     parser.add_argument('--output-dir', type=Path, required=True)
     return parser.parse_args()
@@ -72,13 +82,27 @@ def verify_expected_ids(
     expected_path: Path | None,
     *,
     label: str,
+    mode: str = 'order',
 ) -> dict[str, Any] | None:
     if expected_path is None:
         return None
+    actual_ids = tuple(actual)
+    if not actual_ids or len(actual_ids) != len(set(actual_ids)):
+        raise ValueError(f'{label} IDs must be non-empty and unique')
     expected = read_ids(expected_path)
-    if tuple(actual) != expected:
+    if mode == 'order':
+        matches = actual_ids == expected
+    elif mode == 'set':
+        matches = len(actual_ids) == len(expected) and set(actual_ids) == set(
+            expected
+        )
+    else:
+        raise ValueError(f'unsupported expected ID mode: {mode}')
+    if not matches:
         raise ValueError(f'{label} IDs do not match {expected_path}')
-    return file_identity(expected_path)
+    identity = file_identity(expected_path)
+    identity['validation_mode'] = mode
+    return identity
 
 
 def write_ids(path: Path, ids: Sequence[str]) -> None:
@@ -114,11 +138,13 @@ def materialize(args: argparse.Namespace) -> dict[str, Any]:
         documents.ids,
         args.expected_document_ids,
         label='document',
+        mode=getattr(args, 'expected_document_id_mode', 'order'),
     )
     expected_queries = verify_expected_ids(
         queries.ids,
         args.expected_query_ids,
         label='query',
+        mode=getattr(args, 'expected_query_id_mode', 'order'),
     )
     basis, explained_energy = load_principal_basis(
         args.projection_basis,

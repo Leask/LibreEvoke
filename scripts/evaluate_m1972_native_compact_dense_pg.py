@@ -49,6 +49,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bm25-weight', type=float, default=0.5)
     parser.add_argument('--compact-weight', type=float, default=0.5)
     parser.add_argument('--protected-head', type=int, default=20)
+    parser.add_argument(
+        '--correction-depth',
+        type=int,
+        default=0,
+        help='Baseline prefix eligible for compact correction; 0 means all.',
+    )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--output-json', type=Path, required=True)
@@ -248,23 +254,44 @@ def corrected_order(
     *,
     weight: float,
     protected_head: int,
+    correction_indices: np.ndarray | None = None,
 ) -> list[str]:
-    if len(doc_ids) != len(baseline_scores) or len(doc_ids) != len(compact_scores):
-        raise ValueError('candidate and score row lengths differ')
-    combined = np.asarray(baseline_scores, dtype=np.float32) + (
-        weight * fusion.minmax(compact_scores)
-    )
+    if len(doc_ids) != len(baseline_scores):
+        raise ValueError('candidate and baseline score row lengths differ')
     baseline_order = compact.top_indices(
         np.asarray(baseline_scores, dtype=np.float32),
         top_k=len(doc_ids),
     )
+    if correction_indices is None:
+        if len(doc_ids) != len(compact_scores):
+            raise ValueError('candidate and compact score row lengths differ')
+        correction_indices = baseline_order
+        correction_scores = np.asarray(compact_scores)[correction_indices]
+    else:
+        correction_indices = np.asarray(correction_indices, dtype=np.int64)
+        correction_scores = np.asarray(compact_scores, dtype=np.float32)
+        if len(correction_indices) != len(correction_scores):
+            raise ValueError('correction index and score row lengths differ')
+        expected = baseline_order[:len(correction_indices)]
+        if not np.array_equal(correction_indices, expected):
+            raise ValueError('correction indices must be a baseline prefix')
     head_size = min(protected_head, len(doc_ids))
     protected = baseline_order[:head_size]
-    available = np.ones(len(doc_ids), dtype=bool)
-    available[protected] = False
-    tail = np.flatnonzero(available)
-    tail_order = compact.top_indices(combined[tail], top_k=len(tail))
-    order = np.concatenate((protected, tail[tail_order]))
+    if len(correction_indices) <= head_size:
+        return [str(doc_ids[int(offset)]) for offset in baseline_order]
+    combined = np.asarray(
+        baseline_scores[correction_indices],
+        dtype=np.float32,
+    ) + (weight * fusion.minmax(correction_scores))
+    correction_tail = correction_indices[head_size:]
+    tail_order = compact.top_indices(
+        combined[head_size:],
+        top_k=len(correction_tail),
+    )
+    untouched = baseline_order[len(correction_indices):]
+    order = np.concatenate(
+        (protected, correction_tail[tail_order], untouched),
+    )
     return [str(doc_ids[int(offset)]) for offset in order]
 
 
@@ -330,6 +357,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError('candidate and result depths must be positive')
     if args.protected_head < 0:
         raise ValueError('--protected-head must be nonnegative')
+    if args.correction_depth < 0:
+        raise ValueError('--correction-depth must be nonnegative')
+    if 0 < args.correction_depth <= args.protected_head:
+        raise ValueError('--correction-depth must exceed --protected-head')
     queries = native.parse_query_atoms(args.query_atoms_jsonl, id_field='id')
     query_vectors, artifact = load_query_vectors(
         args.artifact_dir,
@@ -383,11 +414,22 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 [score for _doc_id, score in candidates],
                 dtype=np.float32,
             )
+            baseline_order = compact.top_indices(
+                baseline_scores,
+                top_k=len(doc_ids),
+            )
+            correction_count = len(doc_ids)
+            if args.correction_depth > 0:
+                correction_count = min(args.correction_depth, len(doc_ids))
+            correction_indices = baseline_order[:correction_count]
+            correction_doc_ids = [
+                doc_ids[int(index)] for index in correction_indices
+            ]
             stage_started = time.perf_counter_ns()
             payloads = fetch_payloads(
                 conn,
                 relation=args.payload_relation,
-                doc_ids=doc_ids,
+                doc_ids=correction_doc_ids,
                 dimensions=artifact['dimensions'],
             )
             payload_elapsed = (time.perf_counter_ns() - stage_started) / 1.0e6
@@ -395,7 +437,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             compact_scores = compact.packed_int4_scores(
                 payloads,
                 np.asarray(query_vectors[query.query_id]),
-                np.arange(len(doc_ids), dtype=np.int64),
+                np.arange(correction_count, dtype=np.int64),
             )
             corrected = corrected_order(
                 doc_ids,
@@ -403,6 +445,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 compact_scores,
                 weight=args.compact_weight,
                 protected_head=args.protected_head,
+                correction_indices=correction_indices,
             )
             score_elapsed = (time.perf_counter_ns() - stage_started) / 1.0e6
             total_elapsed = (time.perf_counter_ns() - total_started) / 1.0e6
@@ -460,6 +503,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             'compact': 'shared PCA 256d row-scaled packed INT4',
             'compact_weight': args.compact_weight,
             'protected_head': args.protected_head,
+            'correction_depth': (
+                args.correction_depth if args.correction_depth > 0 else 'all'
+            ),
             'selection': 'fixed before native evaluation; qrels metrics only',
         },
         'relations': {

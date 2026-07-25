@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from scripts import benchmark_ii42_product_path
+
+
+def test_concurrency_summary_separates_query_and_connection_cost() -> None:
+    rows = [
+        {
+            'ok': True,
+            'query_ms': 4.0,
+            'connection_ms': 10.0,
+            'warmup_ms': 100.0,
+            'barrier_wait_ms': 5.0,
+            'total_ms': 15.0,
+        },
+        {
+            'ok': True,
+            'query_ms': 6.0,
+            'connection_ms': 20.0,
+            'warmup_ms': 120.0,
+            'barrier_wait_ms': 7.0,
+            'total_ms': 27.0,
+        },
+        {'ok': False, 'error': 'expected fixture failure'},
+    ]
+
+    summary = benchmark_ii42_product_path.summarize_concurrent_queries(rows)
+
+    assert summary['workers'] == 3
+    assert summary['successes'] == 2
+    assert summary['failures'] == 1
+    assert summary['query_ms']['mean_ms'] == 5.0
+    assert summary['connection_ms']['mean_ms'] == 15.0
+    assert summary['warmup_ms']['mean_ms'] == 110.0
+    assert summary['barrier_wait_ms']['mean_ms'] == 6.0
+    assert summary['total_ms']['mean_ms'] == 21.0
+
+
+def test_concurrency_summary_preserves_all_failure_evidence() -> None:
+    summary = benchmark_ii42_product_path.summarize_concurrent_queries(
+        [{'ok': False, 'error': 'worker unavailable'}],
+    )
+
+    assert summary == {
+        'workers': 1,
+        'successes': 0,
+        'failures': 1,
+        'query_ms': None,
+        'connection_ms': None,
+        'warmup_ms': None,
+        'barrier_wait_ms': None,
+        'total_ms': None,
+    }
+
+
+def test_runtime_phase_summary_reports_batch_and_overhead() -> None:
+    before = {
+        'requests': 4,
+        'successes': 4,
+        'runtime_runs': 4,
+        'runtime_total_us': 100_000,
+        'encoded_texts': 4,
+        'batch_successes': 0,
+    }
+    after = {
+        'requests': 7,
+        'successes': 7,
+        'runtime_runs': 7,
+        'runtime_total_us': 1_600_000,
+        'runtime_max_us': 600_000,
+        'encoded_texts': 84,
+        'batch_successes': 3,
+        'last_batch_size': 16,
+        'max_observed_batch_size': 32,
+        'max_supported_batch_size': 32,
+    }
+
+    summary = benchmark_ii42_product_path.runtime_phase_summary(
+        before,
+        after,
+        2.0,
+    )
+
+    assert summary['runtime_runs'] == 3
+    assert summary['encoded_texts'] == 80
+    assert summary['batch_successes'] == 3
+    assert summary['average_batch_size'] == 80 / 3
+    assert summary['runtime_seconds'] == 1.5
+    assert summary['non_runtime_seconds'] == 0.5
+    assert summary['runtime_wall_share'] == 0.75
+    assert summary['single_request_execution'] is False
+    assert summary['last_batch_size'] == 16
+    assert summary['max_observed_batch_size'] == 32
+
+
+def test_runtime_phase_summary_identifies_single_query_execution() -> None:
+    before = {'runtime_runs': 10, 'encoded_texts': 100}
+    after = {'runtime_runs': 15, 'encoded_texts': 105}
+
+    summary = benchmark_ii42_product_path.runtime_phase_summary(
+        before,
+        after,
+        0.25,
+    )
+
+    assert summary['runtime_runs'] == 5
+    assert summary['encoded_texts'] == 5
+    assert summary['average_batch_size'] == 1.0
+    assert summary['single_request_execution'] is True
+
+
+def test_atom_outputs_match_allows_only_small_weight_roundoff() -> None:
+    single = {'atoms': [1, 2], 'weights': [0.5, 1.25]}
+
+    assert benchmark_ii42_product_path.atom_outputs_match(
+        single,
+        {'atoms': [1, 2], 'weights': [0.5000001, 1.250001]},
+    )
+    assert not benchmark_ii42_product_path.atom_outputs_match(
+        single,
+        {'atoms': [2, 1], 'weights': [0.5, 1.25]},
+    )
+    assert not benchmark_ii42_product_path.atom_outputs_match(
+        single,
+        {'atoms': [1, 2], 'weights': [0.5, 1.3]},
+    )
+
+
+def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
+    data_dir = tmp_path / 'data'
+    data_dir.mkdir()
+    config = data_dir / 'postgresql.conf'
+    config.write_text('', encoding='utf-8')
+
+    benchmark_ii42_product_path.configure_postgres(
+        data_dir,
+        SimpleNamespace(
+            shared_cache_mb=512,
+            onnxruntime_intra_op_threads=4,
+            extension_libdir=tmp_path / 'lib',
+            extension_control_dir=tmp_path / 'extension',
+        ),
+    )
+
+    text = config.read_text(encoding='utf-8')
+    assert "ii42.shared_generation_cache_size = '512MB'" in text
+    assert 'ii42.onnxruntime_intra_op_threads = 4' in text
+    assert "dynamic_library_path = '" in text
+    assert str(tmp_path / 'lib') in text
+    assert "extension_control_path = '" in text
+    assert str(tmp_path / 'extension') in text
+
+
+def test_cleanup_product_cluster_removes_ephemeral_workdir(tmp_path) -> None:
+    root = tmp_path / 'product-cluster'
+    data_dir = root / 'data'
+    data_dir.mkdir(parents=True)
+
+    benchmark_ii42_product_path.cleanup_product_cluster(
+        root,
+        tmp_path,
+        data_dir,
+        started=False,
+        keep_pg=False,
+    )
+
+    assert not root.exists()
+
+
+def test_cleanup_product_cluster_preserves_explicit_keep(tmp_path) -> None:
+    root = tmp_path / 'product-cluster'
+    data_dir = root / 'data'
+    data_dir.mkdir(parents=True)
+
+    benchmark_ii42_product_path.cleanup_product_cluster(
+        root,
+        tmp_path,
+        data_dir,
+        started=False,
+        keep_pg=True,
+    )
+
+    assert root.is_dir()
+
+
+def test_cleanup_product_cluster_preserves_failed_stop(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    root = tmp_path / 'product-cluster'
+    data_dir = root / 'data'
+    data_dir.mkdir(parents=True)
+    monkeypatch.setattr(
+        benchmark_ii42_product_path,
+        'run',
+        lambda *args, **kwargs: SimpleNamespace(returncode=1),
+    )
+
+    benchmark_ii42_product_path.cleanup_product_cluster(
+        root,
+        tmp_path,
+        data_dir,
+        started=True,
+        keep_pg=False,
+    )
+
+    assert root.is_dir()

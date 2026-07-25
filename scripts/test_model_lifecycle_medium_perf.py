@@ -29,6 +29,19 @@ def parse_args() -> argparse.Namespace:
         default=50_000,
         help='Number of synthetic medium-corpus documents.',
     )
+    parser.add_argument(
+        '--model-path',
+        type=Path,
+        help=(
+            'Optional production model checkout. When omitted, use the '
+            'tiny deterministic lifecycle fixture.'
+        ),
+    )
+    parser.add_argument(
+        '--output',
+        type=Path,
+        help='Optional JSON output path in addition to stdout.',
+    )
     parser.add_argument('--port', type=int, default=55433)
     return parser.parse_args()
 
@@ -243,10 +256,13 @@ def assert_health_sql(docs: int) -> str:
             OR status->>'blocker' <> 'none'
             OR (generation->>'atomic')::boolean IS DISTINCT FROM true
             OR (generation->>'valid')::boolean IS DISTINCT FROM true
-            OR (generation#>>'{{lexical,pages}}')::int <= 0
-            OR (generation#>>'{{semantic,active}}')::boolean
+            OR generation#>>'{{primary,role}}' <> 'identity_map'
+            OR (generation#>>'{{primary,payload_bytes}}')::int8 <> 0
+            OR (generation#>>'{{primary,pages}}')::int <= 0
+            OR generation#>>'{{posting,role}}' <> 'unified_posting'
+            OR (generation#>>'{{posting,active}}')::boolean
                 IS DISTINCT FROM true
-            OR (generation#>>'{{semantic,record_count}}')::int <> {docs}
+            OR (generation#>>'{{posting,record_count}}')::int <> {docs}
             OR (status#>>'{{details,pending_writes}}')::int <> 0
             OR (status#>>'{{details,pending_deletes}}')::int <> 0 THEN
             RAISE EXCEPTION 'native lifecycle is not converged: %', status;
@@ -313,7 +329,20 @@ def main() -> None:
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
-        model_path = create_tiny_fixture(root, 'ii42_model_medium_onnx')
+        if args.model_path is None:
+            model_path = create_tiny_fixture(
+                root,
+                'ii42_model_medium_onnx',
+            )
+            metrics['model_source'] = 'tiny_fixture'
+        else:
+            model_path = args.model_path.resolve()
+            if not (model_path / 'manifest.json').is_file():
+                raise FileNotFoundError(
+                    f'model manifest was not found: {model_path}'
+                )
+            metrics['model_source'] = 'production_checkout'
+        metrics['model_path'] = str(model_path)
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
@@ -484,7 +513,11 @@ def main() -> None:
                     capture_output=True,
                 )
 
-    print(json.dumps(metrics, indent=2, sort_keys=True))
+    payload = json.dumps(metrics, indent=2, sort_keys=True) + '\n'
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(payload, encoding='utf-8')
+    print(payload, end='')
 
 
 if __name__ == '__main__':

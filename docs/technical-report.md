@@ -1201,7 +1201,7 @@ retrieval composition.
   <https://arxiv.org/abs/2407.03618>
 - BM25S codebase:
   <https://github.com/xhluca/bm25s>
-- `ii42` project repository:
-  <https://github.com/Intelligent-Internet/ii42>
+- `ii42` source repository: this development tree; the planned public
+  repository is not yet provisioned.
 - `ii42` performance benchmark reference:
-  <https://github.com/Intelligent-Internet/ii42/tree/main/docs/performance>
+  [Performance and Benchmarks](performance/README.md)

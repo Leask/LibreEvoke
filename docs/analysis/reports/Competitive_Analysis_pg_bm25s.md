@@ -11,7 +11,8 @@ This document consolidates the earlier `pg_bm25s` reports into one study:
 
 Compared projects:
 
-- `ii42`: [Intelligent-Internet/ii42](https://github.com/Intelligent-Internet/ii42)
+- `ii42`: the source tree containing this report; its planned public
+  repository is not yet provisioned.
 - `pg_bm25s`: [Intelligent-Internet/pg_bm25s](https://github.com/Intelligent-Internet/pg_bm25s)
 - `pg_bm25s` branch: `perf/term-id-resolution`
 

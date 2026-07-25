@@ -7,7 +7,10 @@ freshness, and automatic convergence.
 For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 [Index Parameters](index-parameters.md).
 
-## Consistency Policies
+## Exact-BM25 Consistency Policies
+
+This table describes `sae=false`, where exact lexical and tombstone delta
+layers can preserve committed BM25 behavior before consolidation.
 
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
@@ -15,13 +18,31 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 | `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
+## Semantic-Enabled Policy Specialization
+
+`sae=true` uses the same three `consistency` values, relation, tombstones,
+manifest, generation state, and maintenance APIs. Automatic policies encode
+each changed row once as a complete lexical-plus-semantic record in the
+relation-owned unified delta. They never create a semantic side delta:
+
+| Policy | Semantic-enabled contract | Valid maintenance parameters |
+| --- | --- | --- |
+| `realtime` | A changed row is compiled atomically. Transaction completion publishes a fresh generation; compiler or publication failure fails closed without exposing a lexical-only row. | none |
+| `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold` |
+| `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
+
+Semantic candidate traversal validates physical TIDs against the active PostgreSQL
+snapshot. A committed delete therefore cannot consume a returned top-k slot
+before VACUUM records delete debt. This visibility check is candidate-bounded;
+it does not allocate a corpus-sized TID array per query.
+
 ## Policy Details
 
 ### `realtime`
 
-Use `realtime` for mutable tables where BM25 results must reflect committed
-writes immediately. This is the default and is closest to PostgreSQL's usual
-index freshness expectation.
+Use `realtime` for mutable tables where results must reflect committed writes
+immediately. This is the default and is closest to PostgreSQL's usual index
+freshness expectation.
 
 Internally, the index records exact maintenance debt. Pending state is either
 merged through an exact bounded overlay or consolidated by foreground
@@ -33,13 +54,18 @@ Canonical reads preserve exact committed BM25 semantics. A query may wait for
 in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or
 trigger required foreground maintenance.
 
+For `sae=true`, the write path first compiles one complete unified posting
+record. Transaction completion then folds or republishes the generation before
+the new result becomes externally visible. No lexical-only intermediate state
+is queryable.
+
 `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
 maintenance. Repeated writes in one top-level transaction are batched.
 
 ### `eventual`
 
 Use `eventual` for large RAG and AI knowledge-base tables where foreground
-read/write latency matters more than immediate BM25 freshness.
+read/write latency matters more than immediate compaction.
 
 Internally, the index is query-first. Writes record durable maintenance debt,
 but foreground queries and writers do not perform long rebuilds. Small pending
@@ -67,12 +93,17 @@ touches only launch the same generic worker and never wait for maintenance.
 External schedulers may also call the maintenance helpers. Canceled maintenance
 before the final swap is retryable and leaves the old index plus debt intact.
 
+For `sae=true`, every changed text value is already compiled into a complete
+unified delta record before commit. Queries score the active base plus visible
+unified delta minus tombstones. `auto_rebuild_threshold` controls compaction,
+not whether lexical and semantic portions are available.
+
 ### `manual`
 
 Use `manual` for mostly static corpora, benchmark runs, one-shot imports, or
 deployments that refresh indexes explicitly.
 
-Internally, writes do not record exact delta payloads or delete tombstones.
+Internally, writes do not record queryable delta payloads or delete tombstones.
 `INSERT` and `UPDATE` mark the index stale and may increment lightweight
 pending-write counters. `VACUUM` marks stale for deletes. The base index remains
 readable until an explicit maintenance job rebuilds it.
@@ -94,6 +125,8 @@ queries without opting into stale results.
 Maintenance reloptions are validated against the selected consistency policy.
 Only explicitly supplied reloptions are checked; internal default values do not
 make unrelated parameters active.
+
+For `sae=false` the validation matrix is:
 
 | Policy | Valid maintenance parameters | Invalid maintenance parameters |
 | --- | --- | --- |
@@ -117,7 +150,7 @@ The default eventual overlay limits are intentionally conservative:
 - `query_overlay_max_records = 50000`
 - `query_overlay_max_bytes = 16777216`
 
-These defaults allow bounded committed deltas to stay searchable before
+For `sae=false`, these defaults allow bounded committed deltas to stay searchable before
 convergence and bound foreground query work by record and byte size. The
 rebuild thresholds are deliberately separate from the query overlay limits so
 large indexes do not rebuild a multi-gigabyte active generation merely because
@@ -164,7 +197,7 @@ CREATE INDEX docs_body_bm25_idx
 
 ## Maintenance Mechanics
 
-The index stores exact BM25 payloads plus maintenance metadata on the metapage:
+Every index stores maintenance metadata on its metapage:
 
 - `pending_write_tuples`
 - `pending_delete_tuples`
@@ -173,20 +206,25 @@ The index stores exact BM25 payloads plus maintenance metadata on the metapage:
 - `stale`
 - `rebuild_count`
 
-Realtime and eventual policies record automatic-maintenance debt. Manual policy
-does not store exact delta payloads and does not materialize delete tombstones.
-Its pending counters are only lightweight stale-state signals for explicit
-refresh tooling, not data that can be overlaid into exact query results.
+Realtime and eventual policies may also store exact relation-owned delta
+payloads. BM25-only records contain the source representation needed for an
+exact lexical overlay. Semantic-enabled records contain the final, complete
+lexical-plus-semantic posting map. Both use the same outer delta pages,
+tombstones, counters, and generation ownership. Manual policy does not store
+queryable delta payloads or materialize delete tombstones; its counters are
+only stale-state signals for explicit refresh tooling.
 
-For text-like indexes, eventual consistency has an important write-path
+For BM25-only text-like indexes, eventual consistency has an important write-path
 optimization: when PostgreSQL reports that an indexed value is unchanged,
 `ii42` can skip storing a full delta payload and batch lightweight debt
 until commit. This is the path intended for large backfills that update
 non-indexed columns on knowledge-base tables.
 
-`DELETE` correctness is synchronized through normal PostgreSQL `VACUUM`.
-VACUUM materializes delete tombstones for exact deferred overlays in automatic
-policies. In manual policy, VACUUM marks the index stale.
+`DELETE` cleanup is synchronized through normal PostgreSQL `VACUUM`. Automatic
+policies use the relation-owned tombstone stream. Semantic-enabled queries also
+check candidate TIDs against the current snapshot immediately, so deleted rows
+cannot consume top-k slots before VACUUM materializes the tombstone. In manual
+policy, VACUUM marks the index stale.
 
 ## Parameters
 
@@ -198,18 +236,18 @@ Core policy parameter:
 
 Automatic maintenance debt parameters:
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `auto_rebuild_threshold` | `0` for `realtime`, `50000` for `eventual` | Valid with `realtime` and `eventual`. In realtime, pending write/delete counts at or above this value make consolidation eligible. In eventual, a positive value enables exact delta payloads for small pending changes before convergence. |
-| `auto_rebuild_delta_bytes` | `0` | Valid with `realtime` and `eventual`. Pending delta-byte threshold for consolidation. `0` disables this byte threshold. |
-| `auto_rebuild_churn_ratio` | `0.0` | Valid only with `realtime`. Pending changes divided by indexed document count. Positive values consolidate after enough churn. |
+| Parameter | Default | Applies to | Meaning |
+| --- | --- | --- | --- |
+| `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | BM25 realtime/eventual; semantic-enabled eventual | Pending write/delete count that makes consolidation due. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
+| `auto_rebuild_delta_bytes` | `0` | BM25 realtime/eventual | Pending BM25 source-payload byte threshold. Semantic-enabled indexes expose unified-delta bytes diagnostically but currently compact by count. |
+| `auto_rebuild_churn_ratio` | `0.0` | BM25 realtime | Pending changes divided by indexed document count. |
 
 Eventual query parameters:
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `query_overlay_max_records` | `50000` | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
-| `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
+| Parameter | Default | Applies to | Meaning |
+| --- | --- | --- | --- |
+| `query_overlay_max_records` | `50000` | BM25 eventual | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
+| `query_overlay_max_bytes` | `16777216` | BM25 eventual | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
 
 These parameters can only be explicitly set when
 `consistency = 'eventual'`. They do not weaken realtime query behavior.
@@ -293,12 +331,14 @@ automatic convergence. Automatic maintenance evaluates builders in this order:
 
 | Builder | Automatic admission condition | Operational intent |
 | --- | --- | --- |
+| `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget. | Unified posting pairs, impact-head starts, sort runs, and compact payload use PostgreSQL temporary files; publication is page-streamed. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
 | skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable resident generation and report `reason=memory_budget`. |
 
-The standard and compact payload caps are hard-coded safety rails in addition
+`semantic_stream` is selected independently of the BM25 builder ladder. The
+standard and compact payload caps are hard-coded safety rails in addition
 to the budget headroom. They prevent large payloads from entering builders with
 known live-memory overlap or PostgreSQL single-allocation risk. The current
 code uses a standard-builder cap of `1GB` active payload and a compact-builder
@@ -309,6 +349,7 @@ The estimates are coarse by design:
 
 | Estimate field | Formula | What it approximates |
 | --- | --- | --- |
+| `spill_estimated_bytes` with `semantic_stream` | `2 * (identity bytes + document-start bytes) + work_mem + 32MB` | Power-of-two growth of retained O(documents) maps, external-sort memory, and bounded batch/SPI state. Semantic posting bytes are spilled, not multiplied as resident memory. |
 | `standard_estimated_bytes` | `active_payload_bytes * 6` | Raw docs, term stats, COO arrays, CSC arrays, serialized bytes, and allocator overhead. |
 | `compact_estimated_bytes` | `active_payload_bytes * 4` | Compact term entries plus final arrays and publish state. |
 | `spill_estimated_bytes` | `active_payload_bytes * 2` | Final arrays and streaming publish state after term entries move to PostgreSQL temp files. |
@@ -324,15 +365,16 @@ Automatic maintenance and explicit operator rebuilds differ in one important
 way. Automatic workers skip when no builder fits the budget. Explicit
 `CREATE INDEX` / `REINDEX` still builds because the operator asked for a
 controlled rebuild now; if no builder is admitted, it emits a `NOTICE` and uses
-the spill builder.
+the bounded `semantic_stream` or BM25 spill builder.
 
 The skip result includes `standard_estimated_bytes`,
 `compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`; use
 those fields to decide whether the configured budget is intentionally
-protective or too low for the deployment. The spill builder is the automatic
-low-memory path: it spills term entries to PostgreSQL temp files and streams
-publish for both online maintenance and explicit rebuilds, leaving final CSC
-arrays and the shared-cache preload target as the main memory consumers.
+protective or too low for the deployment. For `semantic_stream`, the spill
+estimate is the semantic workspace estimate and the standard/compact fields are
+zero. BM25 spill moves term entries to PostgreSQL temp files and streams
+publication; semantic stream spills posting pairs, head starts, sort runs, and
+the compact payload.
 
 Inspect current state and the selected automatic builder with:
 
@@ -417,6 +459,14 @@ the build, online maintenance carries the segmented delta tail forward when it
 can map the records safely. The new base then remains non-stale and queries use
 the normal bounded overlay. If tail mapping is not safe, the published base is
 marked stale and a later full pass repairs it.
+
+The same tail-handoff fence applies to semantic-enabled indexes. Complete
+versioned unified records and tombstones that arrived after the replacement
+snapshot are carried after the new base when they can be mapped safely. The
+metapage switch publishes the identity map, unified posting base, carried
+delta, tombstones, and metadata together. Unsafe or incompatible tails make the
+attempt retryable or fail closed; they are never split into lexical and
+semantic generations.
 
 ## Shared Generation Cache
 

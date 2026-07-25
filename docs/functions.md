@@ -34,6 +34,25 @@ ii42_search(
 `ii42_result_hit` contains `ctid`, `doc_id`, and `score`. Applications should
 join `ctid` to the source relation in the same query.
 
+The source relation must be a regular or unlogged table. PostgreSQL may create
+an ii42 index on each child of a partitioned table, but the parent index has no
+physical generation and is not a globally calibrated search surface.
+`ii42_index_status(...)` reports this as
+`partitioned_parent_not_supported`; query child indexes independently or use
+one unpartitioned search table.
+
+Search, index inspection, and read-only cache diagnostics require `SELECT` on
+the indexed source relation. Internal encoder and scorer helpers enforce the
+same boundary when invoked directly; they do not provide a privilege bypass.
+
+Source relations with PostgreSQL row-level security enabled fail closed. II-42
+does not claim RLS-aware top-k semantics: filtering after ranking can leak the
+existence of hidden rows and cannot guarantee `k` visible results.
+
+Batch text encoding is a build/rebuild implementation detail and rejects
+callers that do not own the index. Query-time encoding remains single-text and
+is reached through `ii42_search(...)`.
+
 BM25-only indexes accept the optional normalization arguments. Model indexes
 reject them because normalization and weighting belong to the manifest.
 
@@ -61,8 +80,12 @@ ii42_index_status(index_name regclass) -> jsonb
 ```
 
 `query_ready` is the traffic gate. `blocker` and `status_error` describe a
-failure. For a semantic-enabled index, `semantic` reports the semantic section
-inside the active relation-owned generation and its record count.
+failure. `generation.primary` reports the exact-BM25 payload or SAE identity
+map; `generation.posting` reports the SAE unified posting section. An SAE
+primary has `payload_bytes = 0` because no duplicate exact-BM25 index exists.
+`generation.contract_signature` identifies the physical build contract.
+`runtime_signature_matches` proves that current BM25 scorer/tokenizer options,
+or the configured digest-validated SAE checkout, match that active generation.
 
 ### Maintenance
 
@@ -76,8 +99,14 @@ ii42_index_maintain_due(max_indexes integer = 1)
 ```
 
 These functions use the same pending counters, maintenance lock, rebuild, and
-publication path for both payloads. `ii42_index_refresh(...)` forces a rebuild;
-`maintain` follows the configured policy; `try_maintain` is scheduler-safe.
+publication path for both index modes. `ii42_index_refresh(...)` forces a
+rebuild; `maintain` follows the configured policy; `try_maintain` is
+scheduler-safe.
+
+`ii42_index_touch_maintenance()` and `ii42_index_maintain_due(...)` are global
+scheduler controls and are not granted to `PUBLIC`. Grant them explicitly only
+to the database maintenance role. Per-index refresh/maintain functions still
+enforce index ownership.
 
 ### Drop
 
@@ -111,12 +140,12 @@ the explicit goal.
 
 | Function | Purpose |
 | --- | --- |
-| `ii42_index_details(index_name)` | Physical pages, documents, pending writes/deletes, delta bytes, and policy. |
-| `ii42_index_policy_recommend(index_name, profile)` | Suggested maintenance reloptions. |
-| `ii42_generation_cache_preload(index_name)` | Warm the active relation generation. |
+| `ii42_index_details(index_name)` | Physical pages, documents, active scoring-payload bytes, pending writes/deletes, unified-delta records/bytes, and applicable policy fields. BM25-only overlay controls are `NULL` for SAE-enabled indexes. |
+| `ii42_index_policy_recommend(index_name, profile)` | Suggested legal maintenance reloptions for the stored index type. BM25 benchmark profiles are rejected for SAE. |
+| `ii42_generation_cache_preload(index_name)` | Warm the active relation generation; index owner only. |
 | `ii42_generation_cache_state(index_name)` | Text cache status. |
 | `ii42_generation_cache_state_json(index_name)` | Structured cache and holder status. |
-| `ii42_generation_cache_clear()` | Clear process/shared cache state where allowed. |
+| `ii42_generation_cache_clear()` | Clear process/shared cache state; superuser only. |
 | `ii42_index_shared_preload_resident(index_name)` | Check active shared residency. |
 
 ## SQL Operators

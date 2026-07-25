@@ -31,16 +31,24 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--output-json', type=Path, required=True)
     parser.add_argument('--output-md', type=Path, required=True)
+    parser.add_argument('--title', default='M1972 Native Compact Dense Matrix')
     return parser.parse_args()
 
 
-def summarize(run_root: Path, datasets: tuple[str, ...]) -> dict[str, Any]:
+def summarize(
+    run_root: Path,
+    datasets: tuple[str, ...],
+    *,
+    title: str,
+) -> dict[str, Any]:
     rows = []
+    policies: list[dict[str, Any]] = []
     for dataset in datasets:
         path = run_root / 'results' / dataset / 'summary.json'
         payload = json.loads(path.read_text(encoding='utf-8'))
         if payload.get('dataset') != dataset:
             raise ValueError(f'{path}: dataset mismatch')
+        policies.append(payload['policy'])
         rows.append({
             'dataset': dataset,
             'decision': payload['decision'],
@@ -65,9 +73,12 @@ def summarize(run_root: Path, datasets: tuple[str, ...]) -> dict[str, Any]:
         for metric in METRICS
     }
     passed = all(row['decision'] == 'native_canary_pass' for row in rows)
+    if any(policy != policies[0] for policy in policies[1:]):
+        raise ValueError('native rows use inconsistent policies')
     return {
         'schema': 'm1972_native_compact_dense_matrix_v1',
-        'policy': 'fixed 256d INT4 weight0.5 protect20',
+        'title': title,
+        'policy': policies[0],
         'decision': 'native_matrix_pass' if passed else 'native_matrix_reject',
         'datasets': rows,
         'macro': macro,
@@ -76,7 +87,7 @@ def summarize(run_root: Path, datasets: tuple[str, ...]) -> dict[str, Any]:
 
 def render_markdown(payload: dict[str, Any]) -> str:
     lines = [
-        '# M1972 Native Compact Dense Matrix',
+        f"# {payload['title']}",
         '',
         f"Decision: **{payload['decision']}**.",
         '',
@@ -117,7 +128,7 @@ def main() -> None:
     datasets = tuple(
         value.strip() for value in args.datasets.split(',') if value.strip()
     )
-    payload = summarize(args.run_root, datasets)
+    payload = summarize(args.run_root, datasets, title=args.title)
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_md.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(

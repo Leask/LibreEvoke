@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -22,6 +25,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        '--package-root',
+        type=Path,
+        required=True,
+        help=(
+            'DESTDIR-style staged release root. Its load-bearing files must '
+            'match the PostgreSQL installation selected by --pg-bin.'
+        ),
+    )
     parser.add_argument('--lifecycle-docs', type=int, default=50_000)
     parser.add_argument('--benchmark-docs', type=int, default=75_000)
     parser.add_argument('--benchmark-repeats', type=int, default=4)
@@ -29,7 +41,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--model-path',
         type=Path,
-        help='Optional production model checkout for the benchmark.',
+        required=True,
+        help='Production P2 runtime ABI v2 model checkout.',
     )
     parser.add_argument(
         '--skip-benchmark',
@@ -53,6 +66,235 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def pg_config_value(pg_bin: Path, option: str) -> str:
+    pg_config = pg_bin / 'pg_config'
+    result = subprocess.run(
+        [str(pg_config), option],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(
+            f'{pg_config} {option} failed: {detail or "unknown error"}'
+        )
+    value = result.stdout.strip()
+    if not value:
+        raise RuntimeError(f'{pg_config} {option} returned an empty value')
+    return value
+
+
+def staged_install_path(package_root: Path, install_path: Path) -> Path:
+    if not install_path.is_absolute():
+        raise ValueError(f'install path is not absolute: {install_path}')
+    return package_root / install_path.relative_to(install_path.anchor)
+
+
+def parse_key_value_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        key, separator, value = line.partition(':')
+        if separator:
+            values[key.strip()] = value.strip()
+    return values
+
+
+def control_version(path: Path) -> str:
+    match = re.search(
+        r"^default_version\s*=\s*'([^']+)'\s*$",
+        path.read_text(encoding='utf-8'),
+        flags=re.MULTILINE,
+    )
+    if match is None:
+        raise ValueError(f'default_version is missing from {path}')
+    return match.group(1)
+
+
+def artifact_identity(path: Path) -> dict[str, str]:
+    if path.is_symlink():
+        return {
+            'kind': 'symlink',
+            'target': os.readlink(path),
+        }
+    return {
+        'kind': 'file',
+        'sha256': sha256_file(path),
+    }
+
+
+def compare_package_artifact(
+    staged_path: Path,
+    installed_path: Path,
+) -> dict[str, Any]:
+    artifact: dict[str, Any] = {
+        'staged_path': str(staged_path),
+        'installed_path': str(installed_path),
+        'matched': False,
+    }
+    if not os.path.lexists(staged_path):
+        artifact['error'] = 'staged artifact is missing'
+        return artifact
+    if not os.path.lexists(installed_path):
+        artifact['error'] = 'installed artifact is missing'
+        return artifact
+
+    staged_identity = artifact_identity(staged_path)
+    installed_identity = artifact_identity(installed_path)
+    artifact['staged'] = staged_identity
+    artifact['installed'] = installed_identity
+    artifact['matched'] = staged_identity == installed_identity
+    if not artifact['matched']:
+        artifact['error'] = 'staged and installed identities differ'
+    return artifact
+
+
+def extension_sql_artifacts(
+    extension_dir: Path,
+    version: str,
+) -> list[Path]:
+    install_sql = extension_dir / f'ii42--{version}.sql'
+    upgrades = sorted(
+        extension_dir.glob('ii42--*--*.sql')
+    )
+    return [install_sql, *upgrades]
+
+
+def inspect_package_binding(
+    package_root: Path,
+    pg_bin: Path,
+) -> dict[str, Any]:
+    package_root = package_root.expanduser().resolve()
+    report: dict[str, Any] = {
+        'package_root': str(package_root),
+        'pg_bin': str(pg_bin),
+        'passed': False,
+        'errors': [],
+        'artifacts': [],
+    }
+    errors: list[str] = report['errors']
+    try:
+        if not package_root.is_dir():
+            raise ValueError(
+                f'staged package root is not a directory: {package_root}'
+            )
+
+        build_info_path = package_root / 'BUILD-INFO.txt'
+        if not build_info_path.is_file():
+            raise ValueError(f'BUILD-INFO.txt is missing: {package_root}')
+        build_info = parse_key_value_file(build_info_path)
+        report['build_info'] = build_info
+        report['build_info_sha256'] = sha256_file(build_info_path)
+
+        pkglibdir = Path(pg_config_value(pg_bin, '--pkglibdir'))
+        sharedir = Path(pg_config_value(pg_bin, '--sharedir'))
+        pg_version = pg_config_value(pg_bin, '--version')
+        report['pg_config'] = {
+            'pkglibdir': str(pkglibdir),
+            'sharedir': str(sharedir),
+            'version': pg_version,
+        }
+
+        major_match = re.search(r'PostgreSQL\s+(\d+)', pg_version)
+        if major_match is None:
+            errors.append(f'cannot parse PostgreSQL major from {pg_version!r}')
+        elif build_info.get('PostgreSQL major') != major_match.group(1):
+            errors.append(
+                'BUILD-INFO PostgreSQL major does not match --pg-bin'
+            )
+
+        staged_pkglibdir = staged_install_path(package_root, pkglibdir)
+        staged_extension_dir = staged_install_path(
+            package_root,
+            sharedir / 'extension',
+        )
+        control_path = staged_extension_dir / 'ii42.control'
+        if not control_path.is_file():
+            raise ValueError(
+                f'staged extension control file is missing: {control_path}'
+            )
+        version = control_version(control_path)
+        report['extension_version'] = version
+        if build_info.get('Version') != version:
+            errors.append(
+                'BUILD-INFO version does not match staged ii42.control'
+            )
+
+        extension_candidates = sorted(
+            path for path in staged_pkglibdir.glob('ii42.*')
+            if path.suffix in {'.dylib', '.so'}
+        )
+        if len(extension_candidates) != 1:
+            raise ValueError(
+                'staged package must contain exactly one ii42 shared library '
+                f'in {staged_pkglibdir}'
+            )
+
+        staged_artifacts = [
+            extension_candidates[0],
+            control_path,
+            *extension_sql_artifacts(staged_extension_dir, version),
+        ]
+        runtime_artifacts = sorted(
+            path for path in staged_pkglibdir.iterdir()
+            if path.name.startswith('libonnxruntime')
+        )
+        if not runtime_artifacts:
+            errors.append(
+                f'no bundled ONNX Runtime library in {staged_pkglibdir}'
+            )
+        staged_artifacts.extend(runtime_artifacts)
+
+        artifacts: list[dict[str, Any]] = report['artifacts']
+        for staged_path in staged_artifacts:
+            if staged_path.parent == staged_pkglibdir:
+                installed_path = pkglibdir / staged_path.name
+            else:
+                installed_path = sharedir / 'extension' / staged_path.name
+            artifact = compare_package_artifact(
+                staged_path,
+                installed_path,
+            )
+            artifact['name'] = staged_path.name
+            artifacts.append(artifact)
+            if not artifact['matched']:
+                errors.append(
+                    f'package binding mismatch: {staged_path.name}'
+                )
+
+        fingerprint_payload = {
+            'build_info_sha256': report['build_info_sha256'],
+            'artifacts': [
+                {
+                    'name': artifact['name'],
+                    'staged': artifact.get('staged'),
+                }
+                for artifact in artifacts
+            ],
+        }
+        fingerprint_json = json.dumps(
+            fingerprint_payload,
+            sort_keys=True,
+            separators=(',', ':'),
+        ).encode('utf-8')
+        report['fingerprint'] = hashlib.sha256(
+            fingerprint_json
+        ).hexdigest()
+    except (OSError, RuntimeError, ValueError) as exc:
+        errors.append(str(exc))
+
+    report['passed'] = not errors
+    return report
+
+
 def run_step(name: str, cmd: list[str | Path]) -> dict[str, Any]:
     started = time.perf_counter()
     result = subprocess.run(
@@ -74,7 +316,6 @@ def run_step(name: str, cmd: list[str | Path]) -> dict[str, Any]:
     if result.returncode != 0:
         print(result.stdout, file=sys.stderr)
         print(result.stderr, file=sys.stderr)
-        raise RuntimeError(f'product maturity step failed: {name}')
     return summary
 
 
@@ -87,6 +328,31 @@ def main() -> int:
     args = parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     benchmark_output = benchmark_output_path(args.output)
+    package_preflight = inspect_package_binding(
+        args.package_root,
+        args.pg_bin,
+    )
+    empty_lifecycle_cmd: list[str | Path] = [
+        sys.executable,
+        'scripts/test_empty_unlogged_lifecycle_smoke.py',
+        '--pg-bin',
+        args.pg_bin,
+    ]
+    if args.model_path is not None:
+        empty_lifecycle_cmd.extend(['--model-path', args.model_path])
+    provider_matrix_cmd: list[str | Path] = [
+        sys.executable,
+        'scripts/test_onnxruntime_provider_matrix.py',
+        '--pg-bin',
+        args.pg_bin,
+        '--providers',
+        'cpu',
+        '--iterations',
+        '2',
+        '--strict',
+    ]
+    if args.model_path is not None:
+        provider_matrix_cmd.extend(['--model-path', args.model_path])
     steps: list[tuple[str, list[str | Path]]] = [
         (
             'product convergence inventory',
@@ -99,14 +365,77 @@ def main() -> int:
                 '-m',
                 'py_compile',
                 'scripts/test_onnxruntime_smoke.py',
+                'scripts/test_onnxruntime_provider_matrix.py',
+                'scripts/test_extension_schema_smoke.py',
+                'scripts/test_extension_upgrade_temp_pg.py',
+                'scripts/test_extension_regression_temp_pg.py',
+                'scripts/test_empty_unlogged_lifecycle_smoke.py',
+                'scripts/test_v2_crash_smoke.py',
+                'scripts/test_payload_health_corruption_smoke.py',
                 'scripts/test_p2_mutable_lifecycle_smoke.py',
+                'scripts/test_concurrent_ddl_lifecycle_smoke.py',
+                'scripts/test_onnxruntime_resource_soak.py',
                 'scripts/test_runtime_service_required_smoke.py',
                 'scripts/test_runtime_service_temp_pg.py',
                 'scripts/test_runtime_service_privilege_smoke.py',
                 'scripts/test_runtime_service_restart_smoke.py',
+                'scripts/test_replication_lifecycle_smoke.py',
                 'scripts/test_model_lifecycle_medium_perf.py',
                 'scripts/benchmark_ii42_product_path.py',
                 'scripts/run_product_maturity_suite.py',
+            ],
+        ),
+        (
+            'isolated core and shared-resident regressions',
+            [
+                sys.executable,
+                'scripts/test_extension_regression_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
+            ],
+        ),
+        (
+            'isolated extension schema placement smoke',
+            [
+                sys.executable,
+                'scripts/test_extension_schema_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+            ],
+        ),
+        (
+            'isolated extension 0.1.2 to 0.2.0 upgrade smoke',
+            [
+                sys.executable,
+                'scripts/test_extension_upgrade_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
+            ],
+        ),
+        (
+            'isolated ONNX Runtime ABI smoke',
+            [
+                sys.executable,
+                'scripts/test_onnxruntime_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+            ],
+        ),
+        (
+            'ONNX Runtime CPU provider matrix',
+            provider_matrix_cmd,
+        ),
+        (
+            'empty and UNLOGGED lifecycle smoke',
+            empty_lifecycle_cmd,
+        ),
+        (
+            'mutable BM25 crash recovery smoke',
+            [
+                sys.executable,
+                'scripts/test_v2_crash_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
             ],
         ),
         (
@@ -116,6 +445,8 @@ def main() -> int:
                 'scripts/test_runtime_service_required_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                '--model-path',
+                args.model_path,
             ],
         ),
         (
@@ -125,6 +456,8 @@ def main() -> int:
                 'scripts/test_runtime_service_privilege_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                '--model-path',
+                args.model_path,
             ],
         ),
         (
@@ -134,9 +467,87 @@ def main() -> int:
                 'scripts/test_runtime_service_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
+                '--model-path',
+                args.model_path,
+            ],
+        ),
+        (
+            'physical replication lifecycle smoke',
+            [
+                sys.executable,
+                'scripts/test_replication_lifecycle_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+            ],
+        ),
+        (
+            'payload health corruption smoke',
+            [
+                sys.executable,
+                'scripts/test_payload_health_corruption_smoke.py',
+                '--bindir',
+                args.pg_bin,
+            ],
+        ),
+        (
+            'ONNX Runtime resource soak',
+            [
+                sys.executable,
+                'scripts/test_onnxruntime_resource_soak.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--iterations',
+                '1000',
+                '--sample-every',
+                '50',
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.onnx-soak.json'
+                ),
             ],
         ),
     ]
+    if args.model_path is not None:
+        steps.append(
+            (
+                'production model unified lifecycle smoke',
+                [
+                    sys.executable,
+                    'scripts/test_p2_mutable_lifecycle_smoke.py',
+                    '--pg-bin',
+                    args.pg_bin,
+                    '--model-path',
+                    args.model_path,
+                    '--soak-queries',
+                    '300',
+                    '--mixed-soak-cycles',
+                    '8',
+                    '--output',
+                    args.output.with_name(
+                        f'{args.output.stem}.model-lifecycle.json'
+                    ),
+                ],
+            )
+        )
+        steps.append(
+            (
+                'concurrent DDL and relation rewrite lifecycle smoke',
+                [
+                    sys.executable,
+                    'scripts/test_concurrent_ddl_lifecycle_smoke.py',
+                    '--pg-bin',
+                    args.pg_bin,
+                    '--model-path',
+                    args.model_path,
+                    '--output',
+                    args.output.with_name(
+                        f'{args.output.stem}.concurrent-ddl.json'
+                    ),
+                ],
+            )
+        )
     if args.include_restart_smoke:
         steps.append(
             (
@@ -146,24 +557,30 @@ def main() -> int:
                     'scripts/test_runtime_service_restart_smoke.py',
                     '--pg-bin',
                     args.pg_bin,
+                    '--model-path',
+                    args.model_path,
                     '--restart-wait-seconds',
                     str(args.restart_wait_seconds),
                 ],
             )
         )
-    steps.extend([
-        (
-            'mutable lifecycle medium smoke',
-            [
-                sys.executable,
-                'scripts/test_model_lifecycle_medium_perf.py',
-                '--pg-bin',
-                args.pg_bin,
-                '--docs',
-                str(args.lifecycle_docs),
-            ],
+    medium_lifecycle_cmd: list[str | Path] = [
+        sys.executable,
+        'scripts/test_model_lifecycle_medium_perf.py',
+        '--pg-bin',
+        args.pg_bin,
+        '--docs',
+        str(args.lifecycle_docs),
+        '--output',
+        args.output.with_name(
+            f'{args.output.stem}.medium-lifecycle.json'
         ),
-    ])
+    ]
+    if args.model_path is not None:
+        medium_lifecycle_cmd.extend(['--model-path', args.model_path])
+    steps.append(
+        ('mutable lifecycle medium smoke', medium_lifecycle_cmd)
+    )
     if not args.skip_benchmark:
         benchmark_cmd: list[str | Path] = [
             sys.executable,
@@ -186,10 +603,43 @@ def main() -> int:
     results: list[dict[str, Any]] = []
     started = time.perf_counter()
     try:
-        for name, cmd in steps:
-            print(f'running: {name}', flush=True)
-            results.append(run_step(name, cmd))
+        if package_preflight['passed']:
+            for name, cmd in steps:
+                print(f'running: {name}', flush=True)
+                step = run_step(name, cmd)
+                results.append(step)
+                if step['returncode'] != 0:
+                    break
     finally:
+        package_postflight = inspect_package_binding(
+            args.package_root,
+            args.pg_bin,
+        )
+        package_stable = (
+            package_preflight.get('fingerprint') is not None
+            and package_preflight.get('fingerprint')
+            == package_postflight.get('fingerprint')
+        )
+        failed_step: str | None = None
+        if not package_preflight['passed']:
+            failed_step = 'staged package binding preflight'
+        else:
+            failed_result = next(
+                (
+                    step for step in results
+                    if step['returncode'] != 0
+                ),
+                None,
+            )
+            if failed_result is not None:
+                failed_step = str(failed_result['name'])
+            elif not package_postflight['passed'] or not package_stable:
+                failed_step = 'staged package binding postflight'
+
+        steps_passed = (
+            len(results) == len(steps)
+            and all(step['returncode'] == 0 for step in results)
+        )
         suite = {
             'api_version': 'ii42_index_v1',
             'suite': 'ii42_product_maturity',
@@ -199,16 +649,24 @@ def main() -> int:
             'benchmark_output': None
                 if args.skip_benchmark
                 else str(benchmark_output),
+            'package_binding': {
+                'preflight': package_preflight,
+                'postflight': package_postflight,
+                'stable': package_stable,
+            },
             'steps': results,
-            'passed': all(step['returncode'] == 0 for step in results)
-                and len(results) == len(steps),
+            'failed_step': failed_step,
+            'passed': package_preflight['passed']
+                and package_postflight['passed']
+                and package_stable
+                and steps_passed,
         }
         args.output.write_text(
             json.dumps(suite, indent=2, sort_keys=True) + '\n',
             encoding='utf-8',
         )
 
-    if len(results) != len(steps):
+    if not suite['passed']:
         return 1
     print(f'product maturity suite passed -> {args.output}')
     return 0

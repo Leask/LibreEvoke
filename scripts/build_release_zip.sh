@@ -36,7 +36,43 @@ if [ -z "$pg_config" ] || [ ! -x "$pg_config" ]; then
     exit 1
 fi
 
+if ! pkg-config --exists libonnxruntime; then
+    echo 'release builds require the ONNX Runtime C SDK' >&2
+    exit 1
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git_commit="$(git -C "$repo_root" rev-parse HEAD)"
+    git_tree_state='clean'
+    if [ -n "$(git -C "$repo_root" status \
+        --porcelain --untracked-files=normal)" ]; then
+        git_tree_state='dirty'
+    fi
+else
+    git_commit="${II42_GIT_COMMIT:-}"
+    git_tree_state="${II42_GIT_TREE_STATE:-source-archive}"
+    if [ -z "$git_commit" ]; then
+        echo 'II42_GIT_COMMIT is required outside a Git worktree' >&2
+        exit 1
+    fi
+fi
+control_version="$(sed -n \
+    "s/^default_version = '\(.*\)'$/\1/p" \
+    "${repo_root}/ii42.control")"
+if [ "$version" != "$control_version" ]; then
+    echo "release version ${version} does not match ii42.control " \
+        "version ${control_version}" >&2
+    exit 1
+fi
+expected_ort_version="$(tr -d '[:space:]' \
+    <"${repo_root}/packaging/onnxruntime.version")"
+actual_ort_version="$(pkg-config --modversion libonnxruntime)"
+if [ "$actual_ort_version" != "$expected_ort_version" ]; then
+    echo "ONNX Runtime ${actual_ort_version} does not match pinned " \
+        "version ${expected_ort_version}" >&2
+    exit 1
+fi
 arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
 pg_version="$("$pg_config" --version | awk '{print $2}')"
@@ -51,23 +87,71 @@ rm -rf "$stage_dir" "$zip_path" "$checksum_path"
 mkdir -p "$stage_dir"
 
 make -C "$repo_root" clean PG_CONFIG="$pg_config"
-make -C "$repo_root" PG_CONFIG="$pg_config"
-make -C "$repo_root" install DESTDIR="$stage_dir" PG_CONFIG="$pg_config"
+make -C "$repo_root" II42_ENABLE_ONNXRUNTIME=1 PG_CONFIG="$pg_config"
+make -C "$repo_root" install II42_ENABLE_ONNXRUNTIME=1 \
+    DESTDIR="$stage_dir" PG_CONFIG="$pg_config"
+
+runtime_libdir="$(pkg-config --variable=libdir libonnxruntime)"
+pkglibdir="$("$pg_config" --pkglibdir)"
+runtime_stage_dir="${stage_dir}${pkglibdir}"
+case "$os_name" in
+    darwin)
+        runtime_pattern='libonnxruntime*.dylib*'
+        ;;
+    linux)
+        runtime_pattern='libonnxruntime*.so*'
+        ;;
+    *)
+        echo "unsupported release runtime platform: ${os_name}" >&2
+        exit 1
+        ;;
+esac
+shopt -s nullglob
+runtime_candidates=("${runtime_libdir}/"${runtime_pattern})
+runtime_libraries=()
+for runtime_library in "${runtime_candidates[@]}"; do
+    case "$(basename "$runtime_library")" in
+        libonnxruntime.dylib|libonnxruntime.so)
+            # The unversioned file is a build-time linker input. The loaded
+            # extension requests the SONAME and does not need this duplicate.
+            continue
+            ;;
+    esac
+    if [ -f "$runtime_library" ] || [ -L "$runtime_library" ]; then
+        runtime_libraries+=("$runtime_library")
+    fi
+done
+if [ "${#runtime_libraries[@]}" -eq 0 ]; then
+    echo 'ONNX Runtime shared library was not found' >&2
+    exit 1
+fi
+mkdir -p "$runtime_stage_dir" "${stage_dir}/LICENSES"
+cp -P "${runtime_libraries[@]}" "$runtime_stage_dir/"
+runtime_prefix="$(pkg-config --variable=prefix libonnxruntime)"
+runtime_license="${runtime_prefix}/share/licenses/onnxruntime/LICENSE"
+if [ ! -f "$runtime_license" ]; then
+    echo "ONNX Runtime license was not found: ${runtime_license}" >&2
+    exit 1
+fi
+cp "$runtime_license" "${stage_dir}/LICENSES/ONNXRUNTIME-LICENSE"
 
 cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}
 Version: ${version}
 PostgreSQL major: ${pg_major}
 pg_config: ${pg_config}
-Git commit: $(git -C "$repo_root" rev-parse HEAD)
+Git commit: ${git_commit}
+Git tree: ${git_tree_state}
 Built at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+ONNX Runtime: ${actual_ort_version}
+ONNX Runtime linkage: bundled in PostgreSQL pkglibdir
 EOF
 
 cp "${repo_root}/README.md" "${stage_dir}/README.md"
 
 (
     cd "$dist_dir"
-    zip -rq "$(basename "$zip_path")" "$(basename "$stage_dir")"
+    zip -qry "$(basename "$zip_path")" "$(basename "$stage_dir")"
 )
 
 if command -v sha256sum >/dev/null 2>&1; then

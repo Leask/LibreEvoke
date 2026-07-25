@@ -27,7 +27,6 @@ WITH (
     sae = true,
     consistency = eventual,
     auto_rebuild_threshold = 1000,
-    auto_rebuild_delta_bytes = 50000000,
     auto_preload = 1
 );
 ```
@@ -36,15 +35,73 @@ The index uses `ii42.sae_model_path` unless `model_path` is supplied. Optional
 `model`, `atom_space`, and `scoring_profile` values are validation overrides;
 they must match the model manifest. They do not select another lifecycle.
 
+An ordinary `CREATE INDEX` holds PostgreSQL's normal table-level build lock and
+blocks writes while it encodes the corpus. Use it for an offline initial load.
+For an already writable table, use the same definition with `CONCURRENTLY`:
+
+```sql
+CREATE INDEX CONCURRENTLY docs_search_idx
+ON docs
+USING ii42 (body)
+WITH (
+    sae = true,
+    consistency = eventual,
+    auto_rebuild_threshold = 1000,
+    auto_preload = 1
+);
+```
+
+As with every PostgreSQL concurrent index build, run this statement outside an
+explicit transaction block. It takes additional validation phases but permits
+ordinary reads and writes while the initial generation is built.
+
+### Monitor Long Builds
+
+Semantic corpus encoding can make `CREATE INDEX` and `REINDEX` long-running
+operations. Monitor them through PostgreSQL's standard progress view rather
+than a separate ii42 publisher:
+
+```sql
+SELECT
+    pid,
+    relid::regclass AS source_table,
+    index_relid::regclass AS index_name,
+    phase,
+    blocks_done,
+    blocks_total
+FROM pg_stat_progress_create_index
+WHERE relid = 'docs'::regclass;
+```
+
+For an ii42 build, `blocks_done / blocks_total` is the portable progress
+measure. PostgreSQL may report tuple counters as zero for a custom access
+method, and a newly created `index_relid` may remain null until the transaction
+publishes the index. The runtime-service status is an additional privileged
+diagnostic for batch size and inference failures; it is not required by an
+application or deployment monitor.
+
 ## Consistency
 
-`realtime` rebuilds and publishes both payloads at transaction completion.
-This is simple and exact, but corpus encoding can make write commits expensive.
+`realtime` rebuilds and publishes the selected generation at transaction
+completion. This is simple and exact, but corpus encoding can make write
+commits expensive. Full builds and rebuilds use checkout-bounded encoder
+batches; individual application queries remain immediate single-text runtime
+requests.
 
-`eventual` records writes in the normal ii42 delta and pending counters. The
-same maintenance worker that converges BM25 also rebuilds the semantic payload.
-Until convergence, deleted rows are filtered through the heap; new or changed
-semantic content may not be searchable.
+Build batching is a throughput/latency deployment choice, not a query API
+change. The runtime worker cannot preempt an in-flight inference batch. An
+offline build can therefore use the throughput-optimal checkout, while an
+online `CREATE INDEX CONCURRENTLY` should use a checkout whose
+`runtime_parameters.max_batch_size` keeps the measured inference window within
+the application's latency budget. The model artifacts and scoring contract may
+be identical across these checkouts; only the immutable runtime profile differs.
+
+`eventual` writes one relation-owned mutation record containing the complete
+lexical and semantic posting map for an SAE row. It does not create separate
+lexical or semantic delta generations. Queries compose the published base,
+visible unified delta, and tombstones, so committed inserts and updates are
+searchable without exposing a lexical-only intermediate state. The same
+maintenance worker later folds the delta into a complete unified generation.
 
 `manual` never schedules background convergence. Use it only when an operator
 always calls `ii42_index_maintain(...)`.
@@ -61,9 +118,21 @@ VACUUM docs;
 REINDEX INDEX docs_search_idx;
 ```
 
-The active metapage points to one generation containing the lexical payload,
-semantic payload, and ordinal-to-TID map. Publication switches them together;
-a query cannot combine payloads from different generations.
+The active metapage points to one generation containing an ordinal-to-TID
+identity map and one merged lexical/model posting payload. Publication switches
+them together. There is no independently searchable exact-BM25 payload in an
+SAE index.
+
+Index type and model checkout describe the bytes that SAE `REINDEX` must build;
+they do not reinterpret existing pages. BM25 scorer and scalar tokenizer
+reloptions apply only to `sae=false` and are rejected for SAE. If an operator
+changes the effective type or checkout, status and search fail closed until
+`REINDEX` publishes the matching generation. When disabling SAE, reset
+model-only reloptions before setting `sae = false`.
+
+Online eventual maintenance stages the replacement identity map and posting
+payload together. Successive rebuilds reuse retired relation pages when safe
+and truncate obsolete tail pages, keeping storage bounded without a sidecar.
 
 ## Health
 
@@ -77,8 +146,19 @@ Send traffic only when `query_ready` is true. Useful fields include:
 - `sae_enabled`: authoritative route selection;
 - `options.payload_owner`: `index_relation` for a model index;
 - `options.lifecycle`: `postgresql_index`;
-- `semantic.active`, `semantic.generation`, and `semantic.record_count`;
+- `generation.primary.role`: `identity_map` for an SAE index;
+- `generation.primary.payload_bytes`: always `0` for an SAE index;
+- `generation.contract_signature`: the physical generation contract;
+- `generation.posting.active` and `generation.posting.record_count`;
+- `runtime_signature_matches`: whether current options match physical pages;
+- `model_artifacts_valid`: whether every checkout artifact passes its declared
+  SHA-256 digest audit;
 - `blocker` and `status_error`.
+
+Artifact corruption is a hard readiness failure. Status reports
+`model_artifact_invalid`, and search fails closed until the exact valid checkout
+is restored. Restoring the checkout does not require a rebuild when its
+canonical contract signature still matches the physical generation.
 
 ## Backup, Restart, And Replication
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the frozen P2 b1.125 semantic query compiler to ONNX."""
+"""Export frozen P2 b1.125 query and document compilers to ONNX."""
 
 from __future__ import annotations
 
@@ -16,7 +16,10 @@ import numpy as np
 MODEL_REVISION = 'ad82b1fd09541c998c8d45045d601c51fdb8a9b7'
 QUERY_ACTIVE_DIMS = 50
 QUERY_GAMMA = 1.8518644571304321
-SCORE_SCALE = 0.6963680386543274
+DOCUMENT_ACTIVE_DIMS = 192
+DOCUMENT_GAMMA = 0.5627960562705994
+DOCUMENT_SCORE_SCALE = 1.0
+QUERY_SCORE_SCALE = 0.6963680386543274
 MAX_LENGTH = 512
 
 
@@ -80,10 +83,16 @@ def validate_model_path(path: Path) -> None:
         )
 
 
-def build_wrapper(model: Any) -> Any:
+def build_wrapper(
+    model: Any,
+    *,
+    active_dims: int,
+    gamma: float,
+    score_scale: float,
+) -> Any:
     import torch
 
-    class P2SemanticQueryCompiler(torch.nn.Module):
+    class P2SemanticCompiler(torch.nn.Module):
         def __init__(self, encoder: Any) -> None:
             super().__init__()
             self.encoder = encoder
@@ -102,18 +111,18 @@ def build_wrapper(model: Any) -> Any:
             pooled = torch.log1p(torch.relu(logits * mask)).amax(dim=1)
             weights, ids = torch.topk(
                 pooled,
-                k=QUERY_ACTIVE_DIMS,
+                k=active_dims,
                 dim=1,
                 largest=True,
                 sorted=True,
             )
-            weights = torch.pow(weights, QUERY_GAMMA) * SCORE_SCALE
+            weights = torch.pow(weights, gamma) * score_scale
             return ids.to(torch.int64), weights.to(torch.float32)
 
-    return P2SemanticQueryCompiler(model).eval()
+    return P2SemanticCompiler(model).eval()
 
 
-def load_model(model_path: Path) -> tuple[Any, Any, Any]:
+def load_model(model_path: Path) -> tuple[Any, Any]:
     import torch
     from transformers import AutoModelForMaskedLM, AutoTokenizer
 
@@ -125,11 +134,11 @@ def load_model(model_path: Path) -> tuple[Any, Any, Any]:
     model = AutoModelForMaskedLM.from_pretrained(
         model_path,
         local_files_only=True,
-        dtype=torch.float32,
+        torch_dtype=torch.float32,
     ).eval()
     for parameter in model.parameters():
         parameter.requires_grad_(False)
-    return tokenizer, model, build_wrapper(model)
+    return tokenizer, model
 
 
 def export_model(
@@ -165,6 +174,8 @@ def validate_export(
     wrapper: Any,
     model_path: Path,
     texts: list[str],
+    *,
+    compiler: str,
 ) -> dict[str, Any]:
     try:
         import onnxruntime as ort
@@ -243,6 +254,7 @@ def validate_export(
         max_abs_delta = max(max_abs_delta, absolute_delta)
         max_relative_delta = max(max_relative_delta, relative_delta)
         cases.append({
+            'compiler': compiler,
             'exact_positive_ids': ids_equal,
             'max_absolute_weight_delta': absolute_delta,
             'max_relative_weight_delta': relative_delta,
@@ -276,9 +288,23 @@ def main() -> int:
     if args.opset < 17:
         raise ValueError('P2 semantic compiler requires ONNX opset >= 17')
     prepare_output(args.output, args.overwrite)
-    tokenizer, _model, wrapper = load_model(args.model_path)
-    encoder_path = args.output / 'semantic_query_compiler.onnx'
-    export_model(wrapper, encoder_path, opset=args.opset)
+    tokenizer, model = load_model(args.model_path)
+    query_wrapper = build_wrapper(
+        model,
+        active_dims=QUERY_ACTIVE_DIMS,
+        gamma=QUERY_GAMMA,
+        score_scale=QUERY_SCORE_SCALE,
+    )
+    document_wrapper = build_wrapper(
+        model,
+        active_dims=DOCUMENT_ACTIVE_DIMS,
+        gamma=DOCUMENT_GAMMA,
+        score_scale=DOCUMENT_SCORE_SCALE,
+    )
+    query_encoder_path = args.output / 'semantic_query_compiler.onnx'
+    document_encoder_path = args.output / 'semantic_document_compiler.onnx'
+    export_model(query_wrapper, query_encoder_path, opset=args.opset)
+    export_model(document_wrapper, document_encoder_path, opset=args.opset)
     copy_tokenizer_artifacts(args.model_path, args.output)
 
     texts = args.validation_text or [
@@ -286,26 +312,43 @@ def main() -> int:
         'retrieval systems with exact lexical and semantic evidence',
         'COVID-19 vaccine efficacy in older adults',
     ]
-    validation: dict[str, Any] | None = None
+    query_validation: dict[str, Any] | None = None
+    document_validation: dict[str, Any] | None = None
     if not args.skip_validation:
-        validation = validate_export(
+        query_validation = validate_export(
             tokenizer,
-            wrapper,
-            encoder_path,
+            query_wrapper,
+            query_encoder_path,
             texts,
+            compiler='query',
         )
-        if not validation['exact_positive_ids']:
+        document_validation = validate_export(
+            tokenizer,
+            document_wrapper,
+            document_encoder_path,
+            texts,
+            compiler='document',
+        )
+        if not query_validation['exact_positive_ids']:
             raise RuntimeError(
                 'ONNX export changed positive P2 semantic Top-50 IDs',
             )
-        if validation['max_absolute_weight_delta'] > 1e-4:
+        if not document_validation['exact_positive_ids']:
+            raise RuntimeError(
+                'ONNX export changed positive P2 semantic Top-192 IDs',
+            )
+        max_delta = max(
+            query_validation['max_absolute_weight_delta'],
+            document_validation['max_absolute_weight_delta'],
+        )
+        if max_delta > 1e-4:
             raise RuntimeError(
                 'ONNX export exceeds the semantic weight parity tolerance: '
-                f'{validation["max_absolute_weight_delta"]}',
+                f'{max_delta}',
             )
 
     manifest = {
-        'abi': 'ii42_p2_semantic_onnx_v1',
+        'abi': 'ii42_p2_semantic_onnx_v2',
         'artifacts': {
             name: {
                 'path': name,
@@ -314,6 +357,7 @@ def main() -> int:
             }
             for name in (
                 'semantic_query_compiler.onnx',
+                'semantic_document_compiler.onnx',
                 'merges.txt',
                 'special_tokens_map.json',
                 'tokenizer.json',
@@ -332,27 +376,44 @@ def main() -> int:
         },
         'opset': args.opset,
         'outputs': {
-            'semantic_ids': f'int64[batch,{QUERY_ACTIVE_DIMS}]',
-            'semantic_weights': f'float32[batch,{QUERY_ACTIVE_DIMS}]',
+            'semantic_ids': 'int64[batch,active_dims]',
+            'semantic_weights': 'float32[batch,active_dims]',
+        },
+        'document_transform': {
+            'active_dims': DOCUMENT_ACTIVE_DIMS,
+            'gamma': DOCUMENT_GAMMA,
+            'pooling': 'relu_log1p_attention_masked_max',
+            'runtime_filter': 'semantic_weight > 0',
+            'score_scale': DOCUMENT_SCORE_SCALE,
         },
         'query_transform': {
             'active_dims': QUERY_ACTIVE_DIMS,
             'gamma': QUERY_GAMMA,
             'pooling': 'relu_log1p_attention_masked_max',
             'runtime_filter': 'semantic_weight > 0',
-            'score_scale': SCORE_SCALE,
+            'score_scale': QUERY_SCORE_SCALE,
         },
-        'validation': validation,
-        'version': 1,
+        'validation': {
+            'document': document_validation,
+            'provider': 'CPUExecutionProvider',
+            'query': query_validation,
+        },
+        'version': 2,
     }
     manifest_path = args.output / 'semantic_runtime.json'
     write_json(manifest_path, manifest)
     print(json.dumps({
-        'encoder': str(encoder_path),
-        'encoder_sha256': sha256_file(encoder_path),
-        'encoder_size': encoder_path.stat().st_size,
+        'document_encoder': str(document_encoder_path),
+        'document_encoder_sha256': sha256_file(document_encoder_path),
+        'document_encoder_size': document_encoder_path.stat().st_size,
         'manifest': str(manifest_path),
-        'validation': validation,
+        'query_encoder': str(query_encoder_path),
+        'query_encoder_sha256': sha256_file(query_encoder_path),
+        'query_encoder_size': query_encoder_path.stat().st_size,
+        'validation': {
+            'document': document_validation,
+            'query': query_validation,
+        },
     }, indent=2, sort_keys=True))
     return 0
 

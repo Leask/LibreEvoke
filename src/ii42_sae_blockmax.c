@@ -5,19 +5,25 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <float.h>
 #include <math.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "access/htup_details.h"
+#include "access/table.h"
+#include "access/tableam.h"
+#include "catalog/index.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_class.h"
 #include "catalog/pg_authid_d.h"
 #include "catalog/pg_database_d.h"
 #include "catalog/pg_type_d.h"
 #include "common/cryptohash.h"
 #include "common/sha2.h"
 #include "executor/spi.h"
+#include "executor/tuptable.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
@@ -29,17 +35,19 @@
 #include "storage/procarray.h"
 #include "storage/shmem.h"
 #include "utils/array.h"
+#include "utils/acl.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
+#include "utils/syscache.h"
 #include "utils/timestamp.h"
 #include "utils/tuplestore.h"
 
 #include "ii42_semantic.h"
-#include "ii42_semantic.h"
+#include "ii42_core.h"
 #include "ii42_runtime_service.h"
 #include "ii42_p2_runtime.h"
 #include "ii42_shared_resident.h"
@@ -48,100 +56,49 @@
 #include <onnxruntime_c_api.h>
 #endif
 
-#define SBMX_MAGIC "SBMXP001"
 #define SBMX_MAGIC_LEN 8
-#define SBMX_GENERATION_MAGIC "SBMXG001"
-#define SBMX_PACKED_GENERATION_MAGIC "SBMXM001"
 #define EATM_EVIDENCE_MAGIC "EATMH001"
 #define EATM_EVIDENCE_COMPACT_MAGIC "EATMH002"
+#define EATM_EVIDENCE_UNIFIED_MAGIC "EATMH003"
 #define UBMX_UNIFIED_MAGIC "UBMXM001"
-#define SBMX_VERSION 1u
 #define EATM_EVIDENCE_VERSION 1u
+#define EATM_UNIFIED_HEADER_U32_COUNT 15u
 #define UBMX_UNIFIED_VERSION 1u
-#define SBMX_PACKED_SUPER_VERSION 2u
-#define SBMX_PACKED_DOC_VECTOR_VERSION 3u
-#define SBMX_PACKED_IMPACT_HEAD_VERSION 4u
 #define UBMX_SOURCE_BM25 1u
 #define UBMX_SOURCE_SAE 2u
-#define SBMX_RESULT_COLS 14
-#define SBMX_GENERATION_RESULT_COLS 12
-#define SBMX_CANDIDATE_RESULT_COLS 15
 #define SBMX_CANDIDATE_WITH_ID_RESULT_COLS 16
 #define UBMX_RESULT_COLS 18
-#define SBMX_GENERATION_LIST_COLS 4
-#define II42_MODEL_LIST_COLS 6
-#define SAE_GENERATION_CACHE_STATE_COLS 14
-#define SAE_PLAN_REF_NONE UINT32_MAX
 #define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
+extern int ii42_onnxruntime_intra_op_threads;
+int ii42_onnxruntime_intra_op_threads = 0;
+
+typedef struct Ii42ModelArtifactIdentity
+{
+    char *path;
+    uint64 device;
+    uint64 inode;
+    int64 size;
+    int64 mtime_sec;
+    int64 mtime_nsec;
+    int64 ctime_sec;
+    int64 ctime_nsec;
+} Ii42ModelArtifactIdentity;
 
 static MemoryContext ii42_model_validation_cache_context = NULL;
 static char *ii42_model_validated_path = NULL;
 static char *ii42_model_validated_manifest = NULL;
+static Ii42ModelArtifactIdentity *ii42_model_validated_artifacts = NULL;
+static uint64 ii42_model_validated_artifact_count = 0;
 
 typedef struct SaeDocRow
 {
-    uint32 doc_ord;
-    uint32 block_id;
     uint32 tie_ord;
     char *document_id;
 } SaeDocRow;
-
-typedef struct SaeBlockRow
-{
-    uint32 block_id;
-    uint32 first_doc_ord;
-    uint32 doc_count;
-} SaeBlockRow;
-
-typedef struct SaeDimensionRow
-{
-    uint32 global_dim_id;
-    uint32 source_dim_id;
-    uint32 doc_freq;
-    uint32 posting_start;
-    uint32 posting_count;
-    uint32 block_entry_start;
-    uint32 block_entry_count;
-} SaeDimensionRow;
-
-typedef struct SaeBlockEntry
-{
-    uint32 global_dim_id;
-    uint32 block_id;
-    float4 max_impact;
-    uint64 posting_start;
-    uint32 posting_count;
-} SaeBlockEntry;
-
-typedef struct SaePackedEntry
-{
-    uint16 block_delta;
-    uint8 doc_mask;
-    uint8 posting_count;
-} SaePackedEntry;
-
-typedef struct SaeSuperEntry
-{
-    uint32 super_block_id;
-    uint32 first_block_id;
-    uint32 entry_start;
-    uint32 entry_count;
-    uint32 posting_start;
-    float4 max_impact;
-} SaeSuperEntry;
-
-typedef struct SaePostingRow
-{
-    uint32 global_dim_id;
-    uint32 block_id;
-    uint32 doc_ord;
-    float4 impact;
-    uint64 posting_ord;
-} SaePostingRow;
 
 typedef struct SaeDocVectorPair
 {
@@ -163,12 +120,6 @@ typedef struct SaeQueryDim
     float4 query_weight;
 } SaeQueryDim;
 
-typedef struct SaeExpectedRow
-{
-    uint32 doc_ord;
-    float4 score;
-} SaeExpectedRow;
-
 typedef const char *(*Ii42OrtGetVersionStringFn)(void);
 
 typedef struct Ii42OrtApiBase
@@ -181,58 +132,24 @@ typedef const Ii42OrtApiBase *(*Ii42OrtGetApiBaseFn)(void);
 
 typedef struct SaeQueryRow
 {
-    char *query_id;
     uint32 dim_count;
-    uint32 expected_count;
     SaeQueryDim *dims;
-    SaeExpectedRow *expected;
 } SaeQueryRow;
-
-typedef struct SaeRange
-{
-    uint32 start;
-    uint32 count;
-    uint32 posting_start;
-} SaeRange;
 
 typedef struct SaePayload
 {
     uint32 top_k;
     uint32 doc_count;
-    uint32 block_count;
     uint32 dimension_count;
-    uint32 block_entry_count;
-    uint32 posting_count;
-    uint32 query_dim_count;
-    uint32 query_count;
-    uint32 expected_count;
     uint32 max_global_dim_id;
-    uint32 super_block_size;
-    uint32 super_block_count;
-    uint32 super_entry_count;
     uint32 doc_vector_pair_count;
     uint32 impact_head_pair_count;
     uint32 impact_head_size;
     SaeDocRow *docs;
-    SaeBlockRow *blocks;
-    SaeDimensionRow *dimensions;
-    SaeBlockEntry *block_entries;
-    SaePostingRow *postings;
-    bool packed_generation;
-    uint32 micro_block_size;
-    SaePackedEntry *packed_entries;
-    SaeSuperEntry *super_entries;
-    uint32 *super_entry_starts;
-    uint32 *super_entry_counts;
-    float4 *packed_entry_max_impacts;
-    float4 *packed_impacts;
     uint32 *doc_vector_starts;
     SaeDocVectorPair *doc_vectors;
     uint32 *impact_head_starts;
     SaeImpactHeadPair *impact_heads;
-    SaeQueryRow *queries;
-    SaeRange *block_entry_ranges;
-    SaeRange *super_entry_ranges;
 } SaePayload;
 
 typedef struct SaeCursor
@@ -267,13 +184,22 @@ typedef struct SaeEvidenceResidentPayload
     Size doc_vectors_offset;
     Size head_starts_offset;
     Size head_pairs_offset;
+    bool unified_generation;
+    uint32 lexical_dims;
+    uint32 lexical_pair_count;
+    uint32 semantic_frontier_pair_count;
+    uint32 method;
+    uint32 idf_method;
+    float4 k1;
+    float4 b;
+    float4 delta;
+    float4 semantic_budget_ratio;
+    Size doc_lengths_offset;
+    Size lexical_starts_offset;
+    Size lexical_pairs_offset;
+    Size semantic_frontier_starts_offset;
+    Size semantic_frontier_pairs_offset;
 } SaeEvidenceResidentPayload;
-
-typedef struct SaeBlockBound
-{
-    uint32 block_id;
-    double upper_bound;
-} SaeBlockBound;
 
 typedef struct SaeScoreRow
 {
@@ -281,31 +207,45 @@ typedef struct SaeScoreRow
     double score;
 } SaeScoreRow;
 
-typedef struct SaePostingCandidate
+typedef struct SaeUnifiedSemanticPair
 {
-    uint32 doc_ord;
+    uint32 atom_id;
     float4 impact;
-} SaePostingCandidate;
+} SaeUnifiedSemanticPair;
 
-typedef struct SaeQueryTrace
+typedef struct SaeUnifiedLiveDoc
 {
-    uint32 query_terms;
-    uint32 positive_blocks;
-    uint32 opened_blocks;
-    uint32 opened_docs;
-    uint32 scored_docs;
-    uint64 block_entry_visits;
-    uint64 block_entry_binary_steps;
-    uint64 posting_slice_hits;
-    uint64 decoded_postings;
-} SaeQueryTrace;
+    ItemPointerData heap_tid;
+    uint32 doc_ord;
+    uint32 source_index;
+    uint32 doc_length;
+    uint32 semantic_start;
+    uint32 semantic_count;
+    uint32 semantic_keep_count;
+    bool base_document;
+    bool semantic_extra;
+} SaeUnifiedLiveDoc;
 
-typedef struct SaeQueryResult
+typedef struct SaeUnifiedExtraCandidate
 {
-    SaeScoreRow *rows;
-    uint32 row_count;
-    SaeQueryTrace trace;
-} SaeQueryResult;
+    ItemPointerData heap_tid;
+    uint32 live_doc_ord;
+    uint32 atom_id;
+    float4 impact;
+} SaeUnifiedExtraCandidate;
+
+typedef struct SaeUnifiedHeadCandidate
+{
+    uint32 live_doc_ord;
+    float4 impact;
+} SaeUnifiedHeadCandidate;
+
+typedef struct SaeUnifiedScoredDoc
+{
+    uint32 live_doc_ord;
+    uint32 source_doc_ord;
+    double score;
+} SaeUnifiedScoredDoc;
 
 typedef struct SaeCandidateTrace
 {
@@ -329,38 +269,38 @@ typedef struct SaeCandidateResult
     SaeCandidateTrace trace;
 } SaeCandidateResult;
 
-typedef struct SaeBlockPlanRef
-{
-    uint32 entry_index;
-    uint32 next;
-    uint32 posting_start;
-    uint8 doc_mask;
-    uint8 posting_count;
-    double weight;
-} SaeBlockPlanRef;
-
-typedef struct SaeSuperPlanRef
-{
-    uint32 super_entry_index;
-    uint32 next;
-    double weight;
-} SaeSuperPlanRef;
+typedef bool (*SaeTidReadFn)(
+    void *context,
+    uint32 doc_ord,
+    ItemPointerData *destination
+);
 
 typedef struct SaeTidMap
 {
     Datum *datums;
     bool *nulls;
     int count;
+    SaeTidReadFn read;
+    void *read_context;
 } SaeTidMap;
+
+typedef struct SaeSemanticTidContext
+{
+    Ii42SemanticReader *reader;
+    const Ii42UnifiedDelta *delta;
+    uint32 base_doc_count;
+    Relation heap_relation;
+    IndexFetchTableData *fetch;
+    TupleTableSlot *slot;
+    Snapshot snapshot;
+} SaeSemanticTidContext;
 
 static bool
 sae_is_compact_evidence_generation_data(const uint8 *data, Size len);
-static bool
-sae_is_shareable_block_max_generation_data(const uint8 *data, Size len);
 
 typedef enum SaeGenerationPayloadKind
 {
-    SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+    SAE_GENERATION_PAYLOAD_UNIFIED,
     SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM
 } SaeGenerationPayloadKind;
 
@@ -523,14 +463,6 @@ sae_read_u8(SaeCursor *cursor)
 }
 
 static uint32
-sae_read_u16(SaeCursor *cursor)
-{
-    const uint8 *bytes = sae_read_bytes(cursor, sizeof(uint16));
-
-    return ((uint32) bytes[0]) | ((uint32) bytes[1] << 8);
-}
-
-static uint32
 sae_read_u32(SaeCursor *cursor)
 {
     const uint8 *bytes = sae_read_bytes(cursor, sizeof(uint32));
@@ -539,21 +471,6 @@ sae_read_u32(SaeCursor *cursor)
         | ((uint32) bytes[1] << 8)
         | ((uint32) bytes[2] << 16)
         | ((uint32) bytes[3] << 24);
-}
-
-static uint64
-sae_read_u64(SaeCursor *cursor)
-{
-    const uint8 *bytes = sae_read_bytes(cursor, sizeof(uint64));
-
-    return ((uint64) bytes[0])
-        | ((uint64) bytes[1] << 8)
-        | ((uint64) bytes[2] << 16)
-        | ((uint64) bytes[3] << 24)
-        | ((uint64) bytes[4] << 32)
-        | ((uint64) bytes[5] << 40)
-        | ((uint64) bytes[6] << 48)
-        | ((uint64) bytes[7] << 56);
 }
 
 static float4
@@ -607,6 +524,15 @@ sae_resident_copy_bytes(
 }
 
 static uint32
+sae_decode_u32(const uint8 *bytes)
+{
+    return ((uint32) bytes[0])
+        | ((uint32) bytes[1] << 8)
+        | ((uint32) bytes[2] << 16)
+        | ((uint32) bytes[3] << 24);
+}
+
+static uint32
 sae_resident_read_u32(
     const SaeEvidenceResidentPayload *resident,
     Size offset)
@@ -614,11 +540,7 @@ sae_resident_read_u32(
     uint8 bytes[sizeof(uint32)];
 
     sae_resident_copy_bytes(resident, offset, bytes, sizeof(bytes));
-
-    return ((uint32) bytes[0])
-        | ((uint32) bytes[1] << 8)
-        | ((uint32) bytes[2] << 16)
-        | ((uint32) bytes[3] << 24);
+    return sae_decode_u32(bytes);
 }
 
 static float4
@@ -663,39 +585,194 @@ sae_resident_doc_start(
         resident->doc_starts_offset + (Size) doc_ord * sizeof(uint32));
 }
 
+static uint32 *
+sae_load_resident_doc_starts(const SaeEvidenceResidentPayload *resident)
+{
+    uint32 *starts;
+    Size count = (Size) resident->doc_count + 1u;
+    Size bytes;
+
+    if (count > MaxAllocSize / sizeof(*starts))
+    {
+        sae_payload_error("compact evidence doc starts are too large");
+    }
+    bytes = count * sizeof(*starts);
+    starts = palloc(bytes);
+    sae_resident_copy_bytes(
+        resident,
+        resident->doc_starts_offset,
+        starts,
+        bytes);
+
+    for (Size i = 0; i < count; i++)
+    {
+        const uint8 *encoded = (const uint8 *) &starts[i];
+        uint32 start = sae_decode_u32(encoded);
+
+        if (start > resident->doc_pair_count ||
+            (i > 0 && start < starts[i - 1u]))
+        {
+            pfree(starts);
+            sae_payload_error("compact evidence doc starts are invalid");
+        }
+        starts[i] = start;
+    }
+    if (starts[0] != 0u || starts[resident->doc_count] !=
+        resident->doc_pair_count)
+    {
+        pfree(starts);
+        sae_payload_error("compact evidence doc starts do not cover pairs");
+    }
+    return starts;
+}
+
 static uint32
-sae_resident_doc_atom_id(
+sae_resident_doc_length(
     const SaeEvidenceResidentPayload *resident,
-    uint32 pair_index)
+    uint32 doc_ord
+)
+{
+    if (!resident->unified_generation || doc_ord >= resident->doc_count)
+    {
+        sae_payload_error("unified evidence document length is unavailable");
+    }
+    return sae_resident_read_u32(
+        resident,
+        resident->doc_lengths_offset + (Size) doc_ord * sizeof(uint32)
+    );
+}
+
+static uint32
+sae_resident_lexical_start(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 doc_ord
+)
+{
+    if (!resident->unified_generation || doc_ord > resident->doc_count)
+    {
+        sae_payload_error("unified lexical start is unavailable");
+    }
+    return sae_resident_read_u32(
+        resident,
+        resident->lexical_starts_offset +
+            (Size) doc_ord * sizeof(uint32)
+    );
+}
+
+static uint32
+sae_resident_lexical_atom_id(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 pair_index
+)
 {
     uint32 atom_id;
 
-    if (pair_index >= resident->doc_pair_count)
+    if (!resident->unified_generation ||
+        pair_index >= resident->lexical_pair_count)
     {
-        sae_payload_error("compact evidence doc pair out of range");
+        sae_payload_error("unified lexical pair is out of range");
     }
     atom_id = sae_resident_read_u32(
         resident,
-        resident->doc_vectors_offset + (Size) pair_index * 8u);
-    if (atom_id >= resident->atom_count)
+        resident->lexical_pairs_offset + (Size) pair_index * 8u
+    );
+    if (atom_id >= resident->lexical_dims)
     {
-        sae_payload_error("compact evidence doc atom out of range");
+        sae_payload_error("unified lexical atom is out of range");
+    }
+    return atom_id;
+}
+
+static uint32
+sae_resident_lexical_term_frequency(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 pair_index
+)
+{
+    uint32 term_frequency;
+
+    if (!resident->unified_generation ||
+        pair_index >= resident->lexical_pair_count)
+    {
+        sae_payload_error("unified lexical pair is out of range");
+    }
+    term_frequency = sae_resident_read_u32(
+        resident,
+        resident->lexical_pairs_offset + (Size) pair_index * 8u + 4u
+    );
+    if (term_frequency == 0)
+    {
+        sae_payload_error("unified lexical term frequency is zero");
+    }
+    return term_frequency;
+}
+
+static uint32
+sae_resident_semantic_frontier_start(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 doc_ord
+)
+{
+    if (!resident->unified_generation || doc_ord > resident->doc_count)
+    {
+        sae_payload_error("unified semantic frontier is unavailable");
+    }
+    return sae_resident_read_u32(
+        resident,
+        resident->semantic_frontier_starts_offset +
+            (Size) doc_ord * sizeof(uint32)
+    );
+}
+
+static uint32
+sae_resident_semantic_frontier_atom_id(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 pair_index
+)
+{
+    uint32 atom_id;
+
+    if (!resident->unified_generation ||
+        pair_index >= resident->semantic_frontier_pair_count)
+    {
+        sae_payload_error("unified semantic frontier pair is out of range");
+    }
+    atom_id = sae_resident_read_u32(
+        resident,
+        resident->semantic_frontier_pairs_offset +
+            (Size) pair_index * 8u
+    );
+    if (atom_id < resident->lexical_dims ||
+        atom_id >= resident->atom_count)
+    {
+        sae_payload_error("unified semantic frontier atom is out of range");
     }
     return atom_id;
 }
 
 static float4
-sae_resident_doc_impact(
+sae_resident_semantic_frontier_impact(
     const SaeEvidenceResidentPayload *resident,
-    uint32 pair_index)
+    uint32 pair_index
+)
 {
-    if (pair_index >= resident->doc_pair_count)
+    float4 impact;
+
+    if (!resident->unified_generation ||
+        pair_index >= resident->semantic_frontier_pair_count)
     {
-        sae_payload_error("compact evidence doc pair out of range");
+        sae_payload_error("unified semantic frontier pair is out of range");
     }
-    return sae_resident_read_f32(
+    impact = sae_resident_read_f32(
         resident,
-        resident->doc_vectors_offset + (Size) pair_index * 8u + 4u);
+        resident->semantic_frontier_pairs_offset +
+            (Size) pair_index * 8u + 4u
+    );
+    if (!isfinite((double) impact) || impact <= 0.0f)
+    {
+        sae_payload_error("unified semantic frontier impact is invalid");
+    }
+    return impact;
 }
 
 static bool
@@ -777,8 +854,14 @@ sae_evidence_resident_view_init_source(
     Size doc_vector_bytes;
     Size head_start_bytes;
     Size head_pair_bytes;
+    Size doc_length_bytes;
+    Size lexical_start_bytes;
+    Size lexical_pair_bytes;
+    Size semantic_frontier_start_bytes;
+    Size semantic_frontier_pair_bytes;
     Size expected_len;
     bool compact_generation;
+    bool unified_generation;
 
     memset(resident, 0, sizeof(*resident));
     if ((data == NULL && read_fn == NULL) || len < SBMX_MAGIC_LEN)
@@ -790,7 +873,9 @@ sae_evidence_resident_view_init_source(
     resident->read_context = read_context;
     resident->len = len;
     sae_resident_copy_bytes(resident, 0, magic, sizeof(magic));
-    compact_generation =
+    unified_generation =
+        memcmp(magic, EATM_EVIDENCE_UNIFIED_MAGIC, SBMX_MAGIC_LEN) == 0;
+    compact_generation = unified_generation ||
         memcmp(magic, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0;
     if (
         !compact_generation &&
@@ -800,9 +885,11 @@ sae_evidence_resident_view_init_source(
     }
     if (!compact_generation && read_fn != NULL)
     {
-        sae_payload_error("page-backed evidence payload must use EATMH002");
+        sae_payload_error(
+            "page-backed evidence payload must use EATMH002/EATMH003");
     }
     resident->compact_generation = compact_generation;
+    resident->unified_generation = unified_generation;
     if (len < SBMX_MAGIC_LEN + 6u * sizeof(uint32))
     {
         sae_payload_error("compact evidence resident header is truncated");
@@ -827,6 +914,54 @@ sae_evidence_resident_view_init_source(
     resident->head_pair_count = sae_resident_read_u32(
         resident,
         SBMX_MAGIC_LEN + 5u * sizeof(uint32));
+    if (unified_generation)
+    {
+        if (len < SBMX_MAGIC_LEN +
+                EATM_UNIFIED_HEADER_U32_COUNT * sizeof(uint32))
+        {
+            sae_payload_error("unified evidence resident header is truncated");
+        }
+        resident->lexical_dims = sae_resident_read_u32(
+            resident,
+            SBMX_MAGIC_LEN + 6u * sizeof(uint32));
+        resident->lexical_pair_count = sae_resident_read_u32(
+            resident,
+            SBMX_MAGIC_LEN + 7u * sizeof(uint32));
+        resident->semantic_frontier_pair_count = sae_resident_read_u32(
+            resident,
+            SBMX_MAGIC_LEN + 8u * sizeof(uint32));
+        resident->method = sae_resident_read_u32(
+            resident,
+            SBMX_MAGIC_LEN + 9u * sizeof(uint32));
+        resident->idf_method = sae_resident_read_u32(
+            resident,
+            SBMX_MAGIC_LEN + 10u * sizeof(uint32));
+        resident->k1 = sae_resident_read_f32(
+            resident,
+            SBMX_MAGIC_LEN + 11u * sizeof(uint32));
+        resident->b = sae_resident_read_f32(
+            resident,
+            SBMX_MAGIC_LEN + 12u * sizeof(uint32));
+        resident->delta = sae_resident_read_f32(
+            resident,
+            SBMX_MAGIC_LEN + 13u * sizeof(uint32));
+        resident->semantic_budget_ratio = sae_resident_read_f32(
+            resident,
+            SBMX_MAGIC_LEN + 14u * sizeof(uint32));
+        if (resident->lexical_dims == 0u ||
+            resident->lexical_dims >= resident->atom_count ||
+            resident->method > 4u || resident->idf_method > 4u ||
+            !isfinite((double) resident->k1) || resident->k1 < 0.0f ||
+            !isfinite((double) resident->b) || resident->b < 0.0f ||
+            resident->b > 1.0f ||
+            !isfinite((double) resident->delta) ||
+            resident->delta < 0.0f ||
+            !isfinite((double) resident->semantic_budget_ratio) ||
+            resident->semantic_budget_ratio <= 0.0f)
+        {
+            sae_payload_error("unified evidence resident contract is invalid");
+        }
+    }
     if (resident->impact_head_size == 0u)
     {
         sae_payload_error("compact evidence resident has empty dimensions");
@@ -843,7 +978,9 @@ sae_evidence_resident_view_init_source(
         }
     }
 
-    offset = SBMX_MAGIC_LEN + 6u * sizeof(uint32);
+    offset = SBMX_MAGIC_LEN +
+        (unified_generation ? EATM_UNIFIED_HEADER_U32_COUNT : 6u) *
+            sizeof(uint32);
     if (!compact_generation)
     {
         resident->doc_id_offsets = palloc0(
@@ -903,7 +1040,40 @@ sae_evidence_resident_view_init_source(
     head_pair_bytes = sae_resident_mul_size(
         resident->head_pair_count,
         8u);
-    expected_len = sae_resident_add_size(offset, head_pair_bytes);
+    offset = sae_resident_add_size(offset, head_pair_bytes);
+    if (unified_generation)
+    {
+        resident->doc_lengths_offset = offset;
+        doc_length_bytes = sae_resident_mul_size(
+            resident->doc_count,
+            sizeof(uint32));
+        offset = sae_resident_add_size(offset, doc_length_bytes);
+        resident->lexical_starts_offset = offset;
+        lexical_start_bytes = sae_resident_mul_size(
+            (Size) resident->doc_count + 1u,
+            sizeof(uint32));
+        offset = sae_resident_add_size(offset, lexical_start_bytes);
+        resident->lexical_pairs_offset = offset;
+        lexical_pair_bytes = sae_resident_mul_size(
+            resident->lexical_pair_count,
+            2u * sizeof(uint32));
+        offset = sae_resident_add_size(offset, lexical_pair_bytes);
+        resident->semantic_frontier_starts_offset = offset;
+        semantic_frontier_start_bytes = sae_resident_mul_size(
+            (Size) resident->doc_count + 1u,
+            sizeof(uint32));
+        offset = sae_resident_add_size(
+            offset,
+            semantic_frontier_start_bytes);
+        resident->semantic_frontier_pairs_offset = offset;
+        semantic_frontier_pair_bytes = sae_resident_mul_size(
+            resident->semantic_frontier_pair_count,
+            8u);
+        offset = sae_resident_add_size(
+            offset,
+            semantic_frontier_pair_bytes);
+    }
+    expected_len = offset;
     if (expected_len != len)
     {
         sae_payload_error("compact evidence resident length mismatch");
@@ -920,6 +1090,26 @@ sae_evidence_resident_view_init_source(
             resident->head_pair_count)
     {
         sae_payload_error("compact evidence head starts do not cover pairs");
+    }
+    if (unified_generation &&
+        (sae_resident_read_u32(
+             resident,
+             resident->lexical_starts_offset) != 0u ||
+         sae_resident_read_u32(
+             resident,
+             resident->lexical_starts_offset +
+                 (Size) resident->doc_count * sizeof(uint32)) !=
+             resident->lexical_pair_count ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_frontier_starts_offset) != 0u ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_frontier_starts_offset +
+                 (Size) resident->doc_count * sizeof(uint32)) !=
+             resident->semantic_frontier_pair_count))
+    {
+        sae_payload_error("unified evidence supplemental starts are invalid");
     }
     return true;
 }
@@ -1020,220 +1210,6 @@ sae_skip_string(SaeCursor *cursor)
     (void) sae_read_bytes(cursor, length);
 }
 
-static uint32
-sae_count_bits(uint32 value)
-{
-    uint32 count = 0;
-
-    while (value != 0u)
-    {
-        count += value & 1u;
-        value >>= 1u;
-    }
-    return count;
-}
-
-static void
-sae_build_lookup_ranges(SaePayload *payload)
-{
-    uint32 last_dim = 0;
-    uint32 last_block = 0;
-    bool have_last = false;
-
-    for (uint32 i = 0; i < payload->dimension_count; i++)
-    {
-        if (payload->dimensions[i].global_dim_id > payload->max_global_dim_id)
-        {
-            payload->max_global_dim_id = payload->dimensions[i].global_dim_id;
-        }
-    }
-    if (payload->packed_generation)
-    {
-        payload->block_entry_ranges = palloc0(
-            ((Size) payload->max_global_dim_id + 1u)
-            * sizeof(*payload->block_entry_ranges));
-        for (uint32 d = 0; d < payload->dimension_count; d++)
-        {
-            const SaeDimensionRow *dim = &payload->dimensions[d];
-            SaeRange *range = &payload->block_entry_ranges[dim->global_dim_id];
-            uint32 previous_block = 0;
-            uint32 posting_cursor = dim->posting_start;
-
-            if (range->count != 0u)
-            {
-                sae_payload_error("duplicate packed dimension range");
-            }
-            if (
-                dim->block_entry_start > payload->block_entry_count
-                || dim->block_entry_count > payload->block_entry_count
-                || dim->block_entry_start + dim->block_entry_count
-                    > payload->block_entry_count)
-            {
-                sae_payload_error("packed dimension entry range out of bounds");
-            }
-            range->start = dim->block_entry_start;
-            range->count = dim->block_entry_count;
-            range->posting_start = dim->posting_start;
-            if (payload->super_entry_count > 0u)
-            {
-                SaeRange *super_range;
-                uint32 super_entry_start =
-                    payload->super_entry_starts[d];
-                uint32 super_entry_count =
-                    payload->super_entry_counts[d];
-
-                if (payload->super_entry_ranges == NULL)
-                {
-                    payload->super_entry_ranges = palloc0(
-                        ((Size) payload->max_global_dim_id + 1u)
-                        * sizeof(*payload->super_entry_ranges));
-                }
-                if (
-                    super_entry_start > payload->super_entry_count
-                    || super_entry_count > payload->super_entry_count
-                    || super_entry_start + super_entry_count
-                        > payload->super_entry_count)
-                {
-                    sae_payload_error("packed dimension super range out of bounds");
-                }
-                super_range =
-                    &payload->super_entry_ranges[dim->global_dim_id];
-                if (super_range->count != 0u)
-                {
-                    sae_payload_error("duplicate packed super dimension range");
-                }
-                super_range->start = super_entry_start;
-                super_range->count = super_entry_count;
-            }
-            for (uint32 i = 0; i < dim->block_entry_count; i++)
-            {
-                uint32 entry_index = dim->block_entry_start + i;
-                SaePackedEntry *entry =
-                    &payload->packed_entries[entry_index];
-                uint32 block_id = i == 0u
-                    ? (uint32) entry->block_delta
-                    : previous_block + (uint32) entry->block_delta;
-
-                if (block_id >= payload->block_count)
-                {
-                    sae_payload_error("packed block entry block_id out of range");
-                }
-                if (
-                    posting_cursor > payload->posting_count
-                    || entry->posting_count > payload->posting_count
-                    || posting_cursor + entry->posting_count
-                        > payload->posting_count)
-                {
-                    sae_payload_error("packed block entry posting slice out of range");
-                }
-                posting_cursor += entry->posting_count;
-                previous_block = block_id;
-            }
-            if (posting_cursor - dim->posting_start != dim->posting_count)
-            {
-                sae_payload_error("packed dimension posting count mismatch");
-            }
-            for (
-                uint32 i = 0;
-                payload->super_entry_count > 0u
-                    && i < payload->super_entry_counts[d];
-                i++)
-            {
-                uint32 super_index = payload->super_entry_starts[d] + i;
-                const SaeSuperEntry *super =
-                    &payload->super_entries[super_index];
-
-                if (super->super_block_id >= payload->super_block_count)
-                {
-                    sae_payload_error("packed super entry id out of range");
-                }
-                if (
-                    super->entry_start < dim->block_entry_start
-                    || super->entry_count > dim->block_entry_count
-                    || super->entry_start + super->entry_count
-                        > dim->block_entry_start + dim->block_entry_count)
-                {
-                    sae_payload_error("packed super entry range out of bounds");
-                }
-                if (
-                    super->posting_start < dim->posting_start
-                    || super->posting_start > payload->posting_count)
-                {
-                    sae_payload_error("packed super posting start out of bounds");
-                }
-            }
-        }
-        return;
-    }
-    for (uint32 i = 0; i < payload->block_entry_count; i++)
-    {
-        if (payload->block_entries[i].global_dim_id > payload->max_global_dim_id)
-        {
-            payload->max_global_dim_id = payload->block_entries[i].global_dim_id;
-        }
-    }
-    for (uint32 i = 0; payload->postings != NULL && i < payload->posting_count; i++)
-    {
-        if (payload->postings[i].global_dim_id > payload->max_global_dim_id)
-        {
-            payload->max_global_dim_id = payload->postings[i].global_dim_id;
-        }
-    }
-    for (uint32 i = 0; i < payload->query_count; i++)
-    {
-        SaeQueryRow *query = &payload->queries[i];
-
-        for (uint32 j = 0; j < query->dim_count; j++)
-        {
-            if (query->dims[j].global_dim_id > payload->max_global_dim_id)
-            {
-                payload->max_global_dim_id = query->dims[j].global_dim_id;
-            }
-        }
-    }
-
-    payload->block_entry_ranges = palloc0(
-        ((Size) payload->max_global_dim_id + 1u)
-        * sizeof(*payload->block_entry_ranges));
-    for (uint32 i = 0; i < payload->block_entry_count; i++)
-    {
-        SaeBlockEntry *entry = &payload->block_entries[i];
-        SaeRange *range;
-
-        if (entry->block_id >= payload->block_count)
-        {
-            sae_payload_error("block entry block_id out of range");
-        }
-        if (
-            have_last
-            && (
-                entry->global_dim_id < last_dim
-                || (
-                    entry->global_dim_id == last_dim
-                    && entry->block_id < last_block)))
-        {
-            sae_payload_error("block entries must be sorted by dimension and block");
-        }
-        if (
-            entry->posting_start > payload->posting_count
-            || entry->posting_count > payload->posting_count
-            || entry->posting_start + entry->posting_count
-                > payload->posting_count)
-        {
-            sae_payload_error("block entry posting slice out of range");
-        }
-        range = &payload->block_entry_ranges[entry->global_dim_id];
-        if (range->count == 0u)
-        {
-            range->start = i;
-        }
-        range->count++;
-        last_dim = entry->global_dim_id;
-        last_block = entry->block_id;
-        have_last = true;
-    }
-}
-
 static uint64
 sae_payload_metadata_bytes(const SaePayload *payload)
 {
@@ -1246,14 +1222,6 @@ sae_payload_metadata_bytes(const SaePayload *payload)
             total += strlen(payload->docs[i].document_id) + 1u;
         }
     }
-    for (uint32 i = 0; i < payload->query_count; i++)
-    {
-        const SaeQueryRow *query = &payload->queries[i];
-
-        total += strlen(query->query_id) + 1u;
-        total += (uint64) query->dim_count * sizeof(*query->dims);
-        total += (uint64) query->expected_count * sizeof(*query->expected);
-    }
     return total;
 }
 
@@ -1263,41 +1231,6 @@ sae_payload_memory_bytes(const SaePayload *payload)
     uint64 total = 0;
 
     total += (uint64) payload->doc_count * sizeof(*payload->docs);
-    total += (uint64) payload->block_count * sizeof(*payload->blocks);
-    total += (uint64) payload->dimension_count * sizeof(*payload->dimensions);
-    if (payload->packed_entries != NULL)
-    {
-        total += (uint64) payload->block_entry_count
-            * sizeof(*payload->packed_entries);
-        total += (uint64) payload->block_entry_count
-            * sizeof(*payload->packed_entry_max_impacts);
-    }
-    else
-    {
-        total += (uint64) payload->block_entry_count
-            * sizeof(*payload->block_entries);
-    }
-    if (payload->super_entries != NULL)
-    {
-        total += (uint64) payload->super_entry_count
-            * sizeof(*payload->super_entries);
-    }
-    if (payload->super_entry_starts != NULL)
-    {
-        total += (uint64) payload->dimension_count
-            * sizeof(*payload->super_entry_starts);
-        total += (uint64) payload->dimension_count
-            * sizeof(*payload->super_entry_counts);
-    }
-    if (payload->postings != NULL)
-    {
-        total += (uint64) payload->posting_count * sizeof(*payload->postings);
-    }
-    if (payload->packed_impacts != NULL)
-    {
-        total += (uint64) payload->posting_count
-            * sizeof(*payload->packed_impacts);
-    }
     if (payload->doc_vector_starts != NULL)
     {
         total += ((uint64) payload->doc_count + 1u)
@@ -1312,41 +1245,8 @@ sae_payload_memory_bytes(const SaePayload *payload)
         total += (uint64) payload->impact_head_pair_count
             * sizeof(*payload->impact_heads);
     }
-    total += (uint64) payload->query_count * sizeof(*payload->queries);
-    total += ((uint64) payload->max_global_dim_id + 1u)
-        * sizeof(*payload->block_entry_ranges);
-    if (payload->super_entry_ranges != NULL)
-    {
-        total += ((uint64) payload->max_global_dim_id + 1u)
-            * sizeof(*payload->super_entry_ranges);
-    }
     total += sae_payload_metadata_bytes(payload);
     return total;
-}
-
-static int
-sae_compare_block_bound(const void *left_ptr, const void *right_ptr)
-{
-    const SaeBlockBound *left = (const SaeBlockBound *) left_ptr;
-    const SaeBlockBound *right = (const SaeBlockBound *) right_ptr;
-
-    if (left->upper_bound > right->upper_bound)
-    {
-        return -1;
-    }
-    if (left->upper_bound < right->upper_bound)
-    {
-        return 1;
-    }
-    if (left->block_id < right->block_id)
-    {
-        return -1;
-    }
-    if (left->block_id > right->block_id)
-    {
-        return 1;
-    }
-    return 0;
 }
 
 static int
@@ -1466,736 +1366,6 @@ sae_compare_query_dim_id(const void *left_ptr, const void *right_ptr)
     return 0;
 }
 
-static int
-sae_compare_query_dim_weight(const void *left_ptr, const void *right_ptr)
-{
-    const SaeQueryDim *left = (const SaeQueryDim *) left_ptr;
-    const SaeQueryDim *right = (const SaeQueryDim *) right_ptr;
-    double left_abs = fabs((double) left->query_weight);
-    double right_abs = fabs((double) right->query_weight);
-
-    if (left_abs > right_abs)
-    {
-        return -1;
-    }
-    if (left_abs < right_abs)
-    {
-        return 1;
-    }
-    if (left->global_dim_id < right->global_dim_id)
-    {
-        return -1;
-    }
-    if (left->global_dim_id > right->global_dim_id)
-    {
-        return 1;
-    }
-    return 0;
-}
-
-static SaePayload *
-sae_load_payload(bytea *raw_payload)
-{
-    SaeCursor cursor;
-    SaePayload *payload = palloc0(sizeof(*payload));
-    const uint8 *magic;
-    uint32 version;
-
-    cursor.data = (const uint8 *) VARDATA_ANY(raw_payload);
-    cursor.len = VARSIZE_ANY_EXHDR(raw_payload);
-    cursor.pos = 0;
-    magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
-    if (memcmp(magic, SBMX_MAGIC, SBMX_MAGIC_LEN) != 0)
-    {
-        sae_payload_error("bad magic");
-    }
-    version = sae_read_u32(&cursor);
-    if (version != SBMX_VERSION)
-    {
-        sae_payload_error("unsupported version");
-    }
-
-    payload->top_k = sae_read_u32(&cursor);
-    payload->doc_count = sae_read_u32(&cursor);
-    payload->block_count = sae_read_u32(&cursor);
-    payload->dimension_count = sae_read_u32(&cursor);
-    payload->block_entry_count = sae_read_u32(&cursor);
-    payload->posting_count = sae_read_u32(&cursor);
-    payload->query_dim_count = sae_read_u32(&cursor);
-    payload->query_count = sae_read_u32(&cursor);
-    payload->expected_count = sae_read_u32(&cursor);
-
-    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
-    for (uint32 i = 0; i < payload->doc_count; i++)
-    {
-        uint32 doc_ord = sae_read_u32(&cursor);
-
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("doc_ord out of range");
-        }
-        payload->docs[doc_ord].doc_ord = doc_ord;
-        payload->docs[doc_ord].block_id = sae_read_u32(&cursor);
-        payload->docs[doc_ord].tie_ord = doc_ord;
-        payload->docs[doc_ord].document_id = sae_read_string(&cursor);
-        if (payload->docs[doc_ord].block_id >= payload->block_count)
-        {
-            sae_payload_error("document block_id out of range");
-        }
-    }
-
-    payload->blocks = palloc0(
-        (Size) payload->block_count * sizeof(*payload->blocks));
-    for (uint32 i = 0; i < payload->block_count; i++)
-    {
-        uint32 block_id = sae_read_u32(&cursor);
-
-        if (block_id >= payload->block_count)
-        {
-            sae_payload_error("block_id out of range");
-        }
-        payload->blocks[block_id].block_id = block_id;
-        payload->blocks[block_id].first_doc_ord = sae_read_u32(&cursor);
-        payload->blocks[block_id].doc_count = sae_read_u32(&cursor);
-        if (
-            payload->blocks[block_id].first_doc_ord > payload->doc_count
-            || payload->blocks[block_id].doc_count > payload->doc_count
-            || payload->blocks[block_id].first_doc_ord
-                + payload->blocks[block_id].doc_count > payload->doc_count)
-        {
-            sae_payload_error("block document range out of bounds");
-        }
-    }
-
-    payload->dimensions = palloc0(
-        (Size) payload->dimension_count * sizeof(*payload->dimensions));
-    for (uint32 i = 0; i < payload->dimension_count; i++)
-    {
-        SaeDimensionRow *row = &payload->dimensions[i];
-
-        row->global_dim_id = sae_read_u32(&cursor);
-        row->source_dim_id = sae_read_u32(&cursor);
-        row->doc_freq = sae_read_u32(&cursor);
-        row->posting_count = sae_read_u32(&cursor);
-        row->block_entry_count = sae_read_u32(&cursor);
-    }
-
-    payload->block_entries = palloc0(
-        (Size) payload->block_entry_count * sizeof(*payload->block_entries));
-    for (uint32 i = 0; i < payload->block_entry_count; i++)
-    {
-        SaeBlockEntry *row = &payload->block_entries[i];
-
-        row->global_dim_id = sae_read_u32(&cursor);
-        row->block_id = sae_read_u32(&cursor);
-        row->max_impact = sae_read_f32(&cursor);
-        row->posting_start = sae_read_u64(&cursor);
-        row->posting_count = sae_read_u32(&cursor);
-    }
-
-    payload->postings = palloc0(
-        (Size) payload->posting_count * sizeof(*payload->postings));
-    for (uint32 i = 0; i < payload->posting_count; i++)
-    {
-        SaePostingRow *row = &payload->postings[i];
-
-        row->global_dim_id = sae_read_u32(&cursor);
-        row->block_id = sae_read_u32(&cursor);
-        row->doc_ord = sae_read_u32(&cursor);
-        row->impact = sae_read_f32(&cursor);
-        row->posting_ord = sae_read_u64(&cursor);
-        if (row->block_id >= payload->block_count)
-        {
-            sae_payload_error("posting block_id out of range");
-        }
-        if (row->doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("posting doc_ord out of range");
-        }
-    }
-
-    payload->queries = palloc0(
-        (Size) payload->query_count * sizeof(*payload->queries));
-    for (uint32 i = 0; i < payload->query_count; i++)
-    {
-        SaeQueryRow *query = &payload->queries[i];
-
-        query->query_id = sae_read_string(&cursor);
-        query->dim_count = sae_read_u32(&cursor);
-        query->expected_count = sae_read_u32(&cursor);
-        query->dims = palloc0((Size) query->dim_count * sizeof(*query->dims));
-        query->expected = palloc0(
-            (Size) query->expected_count * sizeof(*query->expected));
-        for (uint32 j = 0; j < query->dim_count; j++)
-        {
-            query->dims[j].global_dim_id = sae_read_u32(&cursor);
-            query->dims[j].query_weight = sae_read_f32(&cursor);
-        }
-        for (uint32 j = 0; j < query->expected_count; j++)
-        {
-            query->expected[j].doc_ord = sae_read_u32(&cursor);
-            query->expected[j].score = sae_read_f32(&cursor);
-            if (query->expected[j].doc_ord >= payload->doc_count)
-            {
-                sae_payload_error("expected doc_ord out of range");
-            }
-        }
-    }
-    if (cursor.pos != cursor.len)
-    {
-        sae_payload_error("payload has trailing bytes");
-    }
-    sae_build_lookup_ranges(payload);
-    return payload;
-}
-
-static SaePayload *
-sae_load_packed_generation_after_magic(SaeCursor *cursor)
-{
-    SaePayload *payload = palloc0(sizeof(*payload));
-    uint32 version = sae_read_u32(cursor);
-    uint32 micro_block_size;
-    uint32 query_count;
-    uint32 *entry_starts;
-    uint32 *entry_counts;
-    uint32 *posting_starts;
-    uint32 impact_cursor = 0;
-
-    if (
-        version != SBMX_VERSION
-        && version != SBMX_PACKED_SUPER_VERSION
-        && version != SBMX_PACKED_DOC_VECTOR_VERSION
-        && version != SBMX_PACKED_IMPACT_HEAD_VERSION)
-    {
-        sae_payload_error("unsupported packed generation version");
-    }
-    payload->top_k = sae_read_u32(cursor);
-    micro_block_size = sae_read_u32(cursor);
-    payload->doc_count = sae_read_u32(cursor);
-    payload->block_count = sae_read_u32(cursor);
-    payload->dimension_count = sae_read_u32(cursor);
-    payload->block_entry_count = sae_read_u32(cursor);
-    payload->posting_count = sae_read_u32(cursor);
-    payload->query_dim_count = sae_read_u32(cursor);
-    query_count = sae_read_u32(cursor);
-    payload->expected_count = sae_read_u32(cursor);
-    payload->max_global_dim_id = sae_read_u32(cursor);
-    if (version == SBMX_PACKED_SUPER_VERSION)
-    {
-        payload->super_block_size = sae_read_u32(cursor);
-        payload->super_block_count = sae_read_u32(cursor);
-        payload->super_entry_count = sae_read_u32(cursor);
-        if (
-            payload->super_block_size == 0u
-            || payload->super_block_count == 0u)
-        {
-            sae_payload_error("packed super-block metadata is empty");
-        }
-    }
-    if (
-        version == SBMX_PACKED_DOC_VECTOR_VERSION
-        || version == SBMX_PACKED_IMPACT_HEAD_VERSION)
-    {
-        payload->doc_vector_pair_count = sae_read_u32(cursor);
-    }
-    if (version == SBMX_PACKED_IMPACT_HEAD_VERSION)
-    {
-        payload->impact_head_pair_count = sae_read_u32(cursor);
-        payload->impact_head_size = sae_read_u32(cursor);
-    }
-    if (micro_block_size == 0u || micro_block_size > 8u)
-    {
-        sae_payload_error("unsupported packed micro-block size");
-    }
-    payload->packed_generation = true;
-    payload->micro_block_size = micro_block_size;
-
-    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
-    for (uint32 i = 0; i < payload->doc_count; i++)
-    {
-        uint32 doc_ord = sae_read_u32(cursor);
-
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("packed generation doc_ord out of range");
-        }
-        payload->docs[doc_ord].doc_ord = doc_ord;
-        payload->docs[doc_ord].block_id = sae_read_u32(cursor);
-        payload->docs[doc_ord].tie_ord = sae_read_u32(cursor);
-        if (payload->docs[doc_ord].block_id >= payload->block_count)
-        {
-            sae_payload_error("packed generation doc block_id out of range");
-        }
-    }
-
-    payload->blocks = palloc0(
-        (Size) payload->block_count * sizeof(*payload->blocks));
-    for (uint32 block_id = 0; block_id < payload->block_count; block_id++)
-    {
-        uint32 first_doc_ord = block_id * micro_block_size;
-        uint32 doc_count = 0;
-
-        if (first_doc_ord < payload->doc_count)
-        {
-            uint32 remaining = payload->doc_count - first_doc_ord;
-
-            doc_count = remaining < micro_block_size
-                ? remaining
-                : micro_block_size;
-        }
-        payload->blocks[block_id].block_id = block_id;
-        payload->blocks[block_id].first_doc_ord = first_doc_ord;
-        payload->blocks[block_id].doc_count = doc_count;
-    }
-
-    payload->dimensions = palloc0(
-        (Size) payload->dimension_count * sizeof(*payload->dimensions));
-    if (payload->super_entry_count > 0u)
-    {
-        payload->super_entry_starts = palloc0(
-            (Size) payload->dimension_count
-            * sizeof(*payload->super_entry_starts));
-        payload->super_entry_counts = palloc0(
-            (Size) payload->dimension_count
-            * sizeof(*payload->super_entry_counts));
-    }
-    entry_starts = palloc0((Size) payload->dimension_count * sizeof(uint32));
-    entry_counts = palloc0((Size) payload->dimension_count * sizeof(uint32));
-    posting_starts = palloc0((Size) payload->dimension_count * sizeof(uint32));
-    for (uint32 i = 0; i < payload->dimension_count; i++)
-    {
-        SaeDimensionRow *row = &payload->dimensions[i];
-
-        row->global_dim_id = sae_read_u32(cursor);
-        entry_starts[i] = sae_read_u32(cursor);
-        entry_counts[i] = sae_read_u32(cursor);
-        posting_starts[i] = sae_read_u32(cursor);
-        row->posting_start = posting_starts[i];
-        row->block_entry_start = entry_starts[i];
-        row->block_entry_count = entry_counts[i];
-        if (version == SBMX_PACKED_SUPER_VERSION)
-        {
-            payload->super_entry_starts[i] = sae_read_u32(cursor);
-            payload->super_entry_counts[i] = sae_read_u32(cursor);
-        }
-        if (row->global_dim_id > payload->max_global_dim_id)
-        {
-            sae_payload_error("packed dimension id out of range");
-        }
-        if (entry_starts[i] + entry_counts[i] > payload->block_entry_count)
-        {
-            sae_payload_error("packed dimension entry range out of bounds");
-        }
-    }
-
-    if (payload->super_entry_count > 0u)
-    {
-        payload->super_entries = palloc0(
-            (Size) payload->super_entry_count
-            * sizeof(*payload->super_entries));
-        for (uint32 i = 0; i < payload->super_entry_count; i++)
-        {
-            SaeSuperEntry *entry = &payload->super_entries[i];
-
-            entry->super_block_id = sae_read_u32(cursor);
-            entry->first_block_id = sae_read_u32(cursor);
-            entry->entry_start = sae_read_u32(cursor);
-            entry->entry_count = sae_read_u32(cursor);
-            entry->posting_start = sae_read_u32(cursor);
-            entry->max_impact = sae_read_f32(cursor);
-            if (entry->super_block_id >= payload->super_block_count)
-            {
-                sae_payload_error("packed super entry id out of range");
-            }
-            if (
-                entry->entry_start > payload->block_entry_count
-                || entry->entry_count > payload->block_entry_count
-                || entry->entry_start + entry->entry_count
-                    > payload->block_entry_count)
-            {
-                sae_payload_error("packed super entry range out of bounds");
-            }
-            if (entry->first_block_id >= payload->block_count)
-            {
-                sae_payload_error("packed super first block out of range");
-            }
-            if (entry->posting_start > payload->posting_count)
-            {
-                sae_payload_error("packed super posting start out of range");
-            }
-        }
-    }
-
-    payload->packed_entries = palloc0(
-        (Size) payload->block_entry_count
-        * sizeof(*payload->packed_entries));
-    for (uint32 d = 0; d < payload->dimension_count; d++)
-    {
-        uint32 previous_block = 0;
-        uint32 dimension_posting_start = impact_cursor;
-
-        if (posting_starts[d] != impact_cursor)
-        {
-            sae_payload_error("packed posting_start does not match stream");
-        }
-        for (uint32 i = 0; i < entry_counts[d]; i++)
-        {
-            uint32 entry_index = entry_starts[d] + i;
-            uint32 block_delta = sae_read_u16(cursor);
-            uint32 doc_mask = sae_read_u8(cursor);
-            uint32 posting_count = sae_read_u8(cursor);
-            SaePackedEntry *entry = &payload->packed_entries[entry_index];
-            uint32 block_id = i == 0u
-                ? block_delta
-                : previous_block + block_delta;
-
-            if (block_delta > 0xffffu)
-            {
-                sae_payload_error("packed entry block delta out of range");
-            }
-            entry->block_delta = (uint16) block_delta;
-            entry->posting_count = (uint8) posting_count;
-            entry->doc_mask = (uint8) doc_mask;
-            if (block_id >= payload->block_count)
-            {
-                sae_payload_error("packed entry block_id out of range");
-            }
-            if (sae_count_bits(doc_mask) != posting_count)
-            {
-                sae_payload_error("packed doc mask count mismatch");
-            }
-            if (impact_cursor + posting_count > payload->posting_count)
-            {
-                sae_payload_error("packed entry impact slice out of range");
-            }
-            impact_cursor += posting_count;
-            previous_block = block_id;
-        }
-        payload->dimensions[d].posting_count =
-            impact_cursor - dimension_posting_start;
-    }
-    if (impact_cursor != payload->posting_count)
-    {
-        sae_payload_error("packed entry stream does not cover all postings");
-    }
-
-    payload->packed_impacts = palloc0(
-        (Size) payload->posting_count * sizeof(*payload->packed_impacts));
-    for (uint32 i = 0; i < payload->posting_count; i++)
-    {
-        payload->packed_impacts[i] = sae_read_f32(cursor);
-    }
-    payload->packed_entry_max_impacts = palloc0(
-        (Size) payload->block_entry_count
-        * sizeof(*payload->packed_entry_max_impacts));
-    for (uint32 d = 0; d < payload->dimension_count; d++)
-    {
-        SaeDimensionRow *dim = &payload->dimensions[d];
-        uint32 block_id = 0;
-        uint32 posting_cursor = dim->posting_start;
-
-        for (uint32 i = 0; i < dim->block_entry_count; i++)
-        {
-            uint32 entry_index = dim->block_entry_start + i;
-            SaePackedEntry *entry = &payload->packed_entries[entry_index];
-            uint32 impact_offset = 0;
-            float4 max_impact = 0.0f;
-
-            block_id = i == 0u
-                ? (uint32) entry->block_delta
-                : block_id + (uint32) entry->block_delta;
-            for (uint32 local = 0; local < micro_block_size; local++)
-            {
-                uint32 bit = 1u << local;
-                float4 impact;
-                uint32 doc_ord;
-
-                if ((entry->doc_mask & bit) == 0u)
-                {
-                    continue;
-                }
-                if (impact_offset >= entry->posting_count)
-                {
-                    sae_payload_error("packed impact stream overrun");
-                }
-                doc_ord = block_id * micro_block_size + local;
-                if (doc_ord >= payload->doc_count)
-                {
-                    sae_payload_error("packed posting doc_ord out of range");
-                }
-                impact = payload->packed_impacts[posting_cursor + impact_offset];
-                if (impact > max_impact)
-                {
-                    max_impact = impact;
-                }
-                impact_offset++;
-            }
-            if (impact_offset != entry->posting_count)
-            {
-                sae_payload_error("packed impact stream underrun");
-            }
-            payload->packed_entry_max_impacts[entry_index] = max_impact;
-            posting_cursor += entry->posting_count;
-        }
-    }
-
-    if (
-        version == SBMX_PACKED_DOC_VECTOR_VERSION
-        || version == SBMX_PACKED_IMPACT_HEAD_VERSION)
-    {
-        uint32 previous_start = 0;
-
-        payload->doc_vector_starts = palloc0(
-            ((Size) payload->doc_count + 1u)
-            * sizeof(*payload->doc_vector_starts));
-        if (payload->doc_vector_pair_count > 0u)
-        {
-            payload->doc_vectors = palloc0(
-                (Size) payload->doc_vector_pair_count
-                * sizeof(*payload->doc_vectors));
-        }
-        for (uint32 i = 0; i <= payload->doc_count; i++)
-        {
-            uint32 start = sae_read_u32(cursor);
-
-            if (
-                start < previous_start
-                || start > payload->doc_vector_pair_count)
-            {
-                sae_payload_error("doc vector start offset out of bounds");
-            }
-            payload->doc_vector_starts[i] = start;
-            previous_start = start;
-        }
-        if (
-            payload->doc_vector_starts[payload->doc_count]
-            != payload->doc_vector_pair_count)
-        {
-            sae_payload_error("doc vector starts do not account for all pairs");
-        }
-        for (uint32 i = 0; i < payload->doc_vector_pair_count; i++)
-        {
-            payload->doc_vectors[i].global_dim_id = sae_read_u32(cursor);
-            payload->doc_vectors[i].impact = sae_read_f32(cursor);
-            if (
-                payload->doc_vectors[i].global_dim_id
-                > payload->max_global_dim_id)
-            {
-                sae_payload_error("doc vector dimension id out of range");
-            }
-        }
-    }
-
-    if (version == SBMX_PACKED_IMPACT_HEAD_VERSION)
-    {
-        uint32 previous_start = 0;
-
-        payload->impact_head_starts = palloc0(
-            ((Size) payload->max_global_dim_id + 2u)
-            * sizeof(*payload->impact_head_starts));
-        if (payload->impact_head_pair_count > 0u)
-        {
-            payload->impact_heads = palloc0(
-                (Size) payload->impact_head_pair_count
-                * sizeof(*payload->impact_heads));
-        }
-        for (uint32 i = 0; i <= payload->max_global_dim_id + 1u; i++)
-        {
-            uint32 start = sae_read_u32(cursor);
-
-            if (
-                start < previous_start
-                || start > payload->impact_head_pair_count)
-            {
-                sae_payload_error("impact head start offset out of bounds");
-            }
-            payload->impact_head_starts[i] = start;
-            previous_start = start;
-        }
-        if (
-            payload->impact_head_starts[payload->max_global_dim_id + 1u]
-            != payload->impact_head_pair_count)
-        {
-            sae_payload_error("impact head starts do not account for all pairs");
-        }
-        for (uint32 i = 0; i < payload->impact_head_pair_count; i++)
-        {
-            payload->impact_heads[i].doc_ord = sae_read_u32(cursor);
-            payload->impact_heads[i].impact = sae_read_f32(cursor);
-            if (payload->impact_heads[i].doc_ord >= payload->doc_count)
-            {
-                sae_payload_error("impact head doc_ord out of range");
-            }
-        }
-    }
-
-    /*
-     * Research SBMXM001 payloads may append query/expected rows for the
-     * standalone C parity harness. The PostgreSQL generation path ignores that
-     * section because query dimensions are supplied at runtime.
-     */
-    for (uint32 i = 0; i < query_count; i++)
-    {
-        uint32 dim_count;
-        uint32 expected_count;
-
-        sae_skip_string(cursor);
-        dim_count = sae_read_u32(cursor);
-        expected_count = sae_read_u32(cursor);
-        for (uint32 j = 0; j < dim_count; j++)
-        {
-            (void) sae_read_u32(cursor);
-            (void) sae_read_u32(cursor);
-        }
-        for (uint32 j = 0; j < expected_count; j++)
-        {
-            (void) sae_read_u32(cursor);
-            (void) sae_read_u32(cursor);
-        }
-    }
-    if (cursor->pos != cursor->len)
-    {
-        sae_payload_error("packed generation has trailing bytes");
-    }
-
-    pfree(posting_starts);
-    pfree(entry_counts);
-    pfree(entry_starts);
-    sae_build_lookup_ranges(payload);
-    return payload;
-}
-
-static SaePayload *
-sae_load_generation_data(const uint8 *data, Size len)
-{
-    SaeCursor cursor;
-    SaePayload *payload;
-    const uint8 *magic;
-    uint32 version;
-
-    cursor.data = data;
-    cursor.len = len;
-    cursor.pos = 0;
-    magic = sae_read_bytes(&cursor, SBMX_MAGIC_LEN);
-    if (memcmp(magic, SBMX_PACKED_GENERATION_MAGIC, SBMX_MAGIC_LEN) == 0)
-    {
-        return sae_load_packed_generation_after_magic(&cursor);
-    }
-    if (memcmp(magic, SBMX_GENERATION_MAGIC, SBMX_MAGIC_LEN) != 0)
-    {
-        sae_payload_error("bad generation magic");
-    }
-    version = sae_read_u32(&cursor);
-    if (version != SBMX_VERSION)
-    {
-        sae_payload_error("unsupported generation version");
-    }
-
-    payload = palloc0(sizeof(*payload));
-    payload->doc_count = sae_read_u32(&cursor);
-    payload->block_count = sae_read_u32(&cursor);
-    payload->block_entry_count = sae_read_u32(&cursor);
-    payload->posting_count = sae_read_u32(&cursor);
-    payload->max_global_dim_id = sae_read_u32(&cursor);
-
-    payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
-    for (uint32 i = 0; i < payload->doc_count; i++)
-    {
-        uint32 doc_ord = sae_read_u32(&cursor);
-
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("generation doc_ord out of range");
-        }
-        payload->docs[doc_ord].doc_ord = doc_ord;
-        payload->docs[doc_ord].block_id = sae_read_u32(&cursor);
-        payload->docs[doc_ord].tie_ord = sae_read_u32(&cursor);
-        if (payload->docs[doc_ord].block_id >= payload->block_count)
-        {
-            sae_payload_error("generation document block_id out of range");
-        }
-    }
-
-    payload->blocks = palloc0(
-        (Size) payload->block_count * sizeof(*payload->blocks));
-    for (uint32 i = 0; i < payload->block_count; i++)
-    {
-        uint32 block_id = sae_read_u32(&cursor);
-
-        if (block_id >= payload->block_count)
-        {
-            sae_payload_error("generation block_id out of range");
-        }
-        payload->blocks[block_id].block_id = block_id;
-        payload->blocks[block_id].first_doc_ord = sae_read_u32(&cursor);
-        payload->blocks[block_id].doc_count = sae_read_u32(&cursor);
-        if (
-            payload->blocks[block_id].first_doc_ord > payload->doc_count
-            || payload->blocks[block_id].doc_count > payload->doc_count
-            || payload->blocks[block_id].first_doc_ord
-                + payload->blocks[block_id].doc_count > payload->doc_count)
-        {
-            sae_payload_error("generation block document range out of bounds");
-        }
-    }
-
-    payload->block_entries = palloc0(
-        (Size) payload->block_entry_count * sizeof(*payload->block_entries));
-    for (uint32 i = 0; i < payload->block_entry_count; i++)
-    {
-        SaeBlockEntry *row = &payload->block_entries[i];
-
-        row->global_dim_id = sae_read_u32(&cursor);
-        row->block_id = sae_read_u32(&cursor);
-        row->max_impact = sae_read_f32(&cursor);
-        row->posting_start = sae_read_u64(&cursor);
-        row->posting_count = sae_read_u32(&cursor);
-        if (row->global_dim_id > payload->max_global_dim_id)
-        {
-            sae_payload_error("generation block-entry dim out of range");
-        }
-    }
-
-    payload->postings = palloc0(
-        (Size) payload->posting_count * sizeof(*payload->postings));
-    for (uint32 i = 0; i < payload->posting_count; i++)
-    {
-        SaePostingRow *row = &payload->postings[i];
-
-        row->global_dim_id = sae_read_u32(&cursor);
-        row->block_id = sae_read_u32(&cursor);
-        row->doc_ord = sae_read_u32(&cursor);
-        row->impact = sae_read_f32(&cursor);
-        row->posting_ord = sae_read_u64(&cursor);
-        if (row->global_dim_id > payload->max_global_dim_id)
-        {
-            sae_payload_error("generation posting dim out of range");
-        }
-        if (row->block_id >= payload->block_count)
-        {
-            sae_payload_error("generation posting block_id out of range");
-        }
-        if (row->doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("generation posting doc_ord out of range");
-        }
-    }
-    if (cursor.pos != cursor.len)
-    {
-        sae_payload_error("generation has trailing bytes");
-    }
-    sae_build_lookup_ranges(payload);
-    return payload;
-}
-
-static SaePayload *
-sae_load_generation(bytea *raw_generation)
-{
-    return sae_load_generation_data(
-        (const uint8 *) VARDATA_ANY(raw_generation),
-        VARSIZE_ANY_EXHDR(raw_generation));
-}
-
 static bool
 sae_is_compact_evidence_generation_data(const uint8 *data, Size len)
 {
@@ -2205,35 +1375,12 @@ sae_is_compact_evidence_generation_data(const uint8 *data, Size len)
 }
 
 static bool
-sae_is_evidence_generation_data(const uint8 *data, Size len)
-{
-    return data != NULL &&
-        len >= SBMX_MAGIC_LEN &&
-        (
-            memcmp(data, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) == 0 ||
-            memcmp(data, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0);
-}
-
-static bool
 sae_is_compact_evidence_generation(bytea *raw_generation)
 {
     return raw_generation != NULL &&
         sae_is_compact_evidence_generation_data(
             (const uint8 *) VARDATA_ANY(raw_generation),
             VARSIZE_ANY_EXHDR(raw_generation));
-}
-
-static bool
-sae_is_shareable_block_max_generation_data(const uint8 *data, Size len)
-{
-    if (data == NULL || len < SBMX_MAGIC_LEN)
-    {
-        return false;
-    }
-
-    return memcmp(data, SBMX_GENERATION_MAGIC, SBMX_MAGIC_LEN) == 0 ||
-        memcmp(data, SBMX_PACKED_GENERATION_MAGIC, SBMX_MAGIC_LEN) == 0 ||
-        memcmp(data, UBMX_UNIFIED_MAGIC, SBMX_MAGIC_LEN) == 0;
 }
 
 static SaePayload *
@@ -2290,7 +1437,6 @@ sae_load_evidence_generation_data(const uint8 *data, Size len)
     payload->docs = palloc0((Size) payload->doc_count * sizeof(*payload->docs));
     for (uint32 i = 0; i < payload->doc_count; i++)
     {
-        payload->docs[i].doc_ord = i;
         payload->docs[i].tie_ord = i;
     }
     if (!compact_generation)
@@ -2381,905 +1527,6 @@ sae_load_evidence_generation(bytea *raw_generation)
         VARSIZE_ANY_EXHDR(raw_generation));
 }
 
-static uint32
-sae_count_query_plan_refs(
-    const SaePayload *payload,
-    const SaeQueryRow *query)
-{
-    uint32 count = 0;
-
-    for (uint32 q = 0; q < query->dim_count; q++)
-    {
-        uint32 dim = query->dims[q].global_dim_id;
-
-        if (dim <= payload->max_global_dim_id)
-        {
-            count += payload->block_entry_ranges[dim].count;
-        }
-    }
-    return count;
-}
-
-static uint32
-sae_count_query_super_refs(
-    const SaePayload *payload,
-    const SaeQueryRow *query)
-{
-    uint32 count = 0;
-
-    if (payload->super_entry_ranges == NULL)
-    {
-        return 0;
-    }
-    for (uint32 q = 0; q < query->dim_count; q++)
-    {
-        uint32 dim = query->dims[q].global_dim_id;
-
-        if (dim <= payload->max_global_dim_id)
-        {
-            count += payload->super_entry_ranges[dim].count;
-        }
-    }
-    return count;
-}
-
-static void
-sae_init_block_plan_heads(uint32 *block_plan_heads, uint32 block_count)
-{
-    for (uint32 i = 0; i < block_count; i++)
-    {
-        block_plan_heads[i] = SAE_PLAN_REF_NONE;
-    }
-}
-
-static void
-sae_append_block_plan_ref(
-    SaeBlockPlanRef *plan_refs,
-    uint32 *block_plan_heads,
-    uint32 *plan_ref_count,
-    uint32 block_id,
-    uint32 entry_index,
-    double weight,
-    uint32 posting_start,
-    uint8 doc_mask,
-    uint8 posting_count)
-{
-    SaeBlockPlanRef *ref;
-
-    if (plan_refs == NULL || block_plan_heads == NULL)
-    {
-        (*plan_ref_count)++;
-        return;
-    }
-
-    ref = &plan_refs[*plan_ref_count];
-
-    ref->entry_index = entry_index;
-    ref->posting_start = posting_start;
-    ref->doc_mask = doc_mask;
-    ref->posting_count = posting_count;
-    ref->weight = weight;
-    ref->next = block_plan_heads[block_id];
-    block_plan_heads[block_id] = *plan_ref_count;
-    (*plan_ref_count)++;
-}
-
-static void
-sae_append_super_plan_ref(
-    SaeSuperPlanRef *plan_refs,
-    uint32 *super_plan_heads,
-    uint32 *plan_ref_count,
-    uint32 super_block_id,
-    uint32 super_entry_index,
-    double weight)
-{
-    SaeSuperPlanRef *ref;
-
-    ref = &plan_refs[*plan_ref_count];
-    ref->super_entry_index = super_entry_index;
-    ref->weight = weight;
-    ref->next = super_plan_heads[super_block_id];
-    super_plan_heads[super_block_id] = *plan_ref_count;
-    (*plan_ref_count)++;
-}
-
-static uint32
-sae_build_super_bounds(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    SaeBlockBound *bounds,
-    SaeSuperPlanRef *plan_refs,
-    uint32 *super_plan_heads,
-    uint32 *plan_ref_count,
-    SaeQueryTrace *trace)
-{
-    double *upper_by_super = palloc0(
-        (Size) payload->super_block_count * sizeof(*upper_by_super));
-    bool *seen_super = palloc0(
-        (Size) payload->super_block_count * sizeof(*seen_super));
-    uint32 bound_count = 0;
-
-    for (uint32 q = 0; q < query->dim_count; q++)
-    {
-        uint32 dim = query->dims[q].global_dim_id;
-        double weight = (double) query->dims[q].query_weight;
-        const SaeRange *range;
-
-        if (dim > payload->max_global_dim_id)
-        {
-            continue;
-        }
-        range = &payload->super_entry_ranges[dim];
-        trace->block_entry_binary_steps += range->count;
-        for (uint32 i = 0; i < range->count; i++)
-        {
-            uint32 entry_index = range->start + i;
-            const SaeSuperEntry *entry = &payload->super_entries[entry_index];
-            uint32 super_block_id = entry->super_block_id;
-
-            if (!seen_super[super_block_id])
-            {
-                seen_super[super_block_id] = true;
-                bounds[bound_count].block_id = super_block_id;
-                bounds[bound_count].upper_bound = 0.0;
-                bound_count++;
-            }
-            sae_append_super_plan_ref(
-                plan_refs,
-                super_plan_heads,
-                plan_ref_count,
-                super_block_id,
-                entry_index,
-                weight);
-            upper_by_super[super_block_id] +=
-                weight * (double) entry->max_impact;
-        }
-    }
-
-    for (uint32 i = 0; i < bound_count; i++)
-    {
-        bounds[i].upper_bound = upper_by_super[bounds[i].block_id];
-    }
-    pfree(seen_super);
-    pfree(upper_by_super);
-    return bound_count;
-}
-
-static uint32
-sae_build_block_bounds(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    SaeBlockBound *bounds,
-    SaeBlockPlanRef *plan_refs,
-    uint32 *block_plan_heads,
-    uint32 *plan_ref_count,
-    SaeQueryTrace *trace)
-{
-    double *upper_by_block = palloc0(
-        (Size) payload->block_count * sizeof(*upper_by_block));
-    bool *seen_block = palloc0(
-        (Size) payload->block_count * sizeof(*seen_block));
-    uint32 bound_count = 0;
-
-    for (uint32 q = 0; q < query->dim_count; q++)
-    {
-        uint32 dim = query->dims[q].global_dim_id;
-        double weight = (double) query->dims[q].query_weight;
-        const SaeRange *range;
-
-        if (dim > payload->max_global_dim_id)
-        {
-            continue;
-        }
-        range = &payload->block_entry_ranges[dim];
-        trace->block_entry_visits += range->count;
-        if (payload->packed_generation)
-        {
-            uint32 block_id = 0;
-            uint32 posting_start = range->posting_start;
-
-            for (uint32 i = 0; i < range->count; i++)
-            {
-                uint32 entry_index = range->start + i;
-                const SaePackedEntry *entry =
-                    &payload->packed_entries[entry_index];
-
-                block_id = i == 0u
-                    ? (uint32) entry->block_delta
-                    : block_id + (uint32) entry->block_delta;
-                if (!seen_block[block_id])
-                {
-                    seen_block[block_id] = true;
-                    bounds[bound_count].block_id = block_id;
-                    bounds[bound_count].upper_bound = 0.0;
-                    bound_count++;
-                }
-                sae_append_block_plan_ref(
-                    plan_refs,
-                    block_plan_heads,
-                    plan_ref_count,
-                    block_id,
-                    entry_index,
-                    weight,
-                    posting_start,
-                    entry->doc_mask,
-                    entry->posting_count);
-                upper_by_block[block_id] +=
-                    weight
-                    * (double) payload->packed_entry_max_impacts[entry_index];
-                posting_start += entry->posting_count;
-            }
-        }
-        else
-        {
-            for (uint32 i = 0; i < range->count; i++)
-            {
-                uint32 entry_index = range->start + i;
-                const SaeBlockEntry *entry =
-                    &payload->block_entries[entry_index];
-                uint32 block_id = entry->block_id;
-
-                if (!seen_block[block_id])
-                {
-                    seen_block[block_id] = true;
-                    bounds[bound_count].block_id = block_id;
-                    bounds[bound_count].upper_bound = 0.0;
-                    bound_count++;
-                }
-                sae_append_block_plan_ref(
-                    plan_refs,
-                    block_plan_heads,
-                    plan_ref_count,
-                    block_id,
-                    entry_index,
-                    weight,
-                    0u,
-                    0u,
-                    0u);
-                upper_by_block[block_id] +=
-                    weight * (double) entry->max_impact;
-            }
-        }
-    }
-
-    for (uint32 i = 0; i < bound_count; i++)
-    {
-        bounds[i].upper_bound = upper_by_block[bounds[i].block_id];
-    }
-    pfree(seen_block);
-    pfree(upper_by_block);
-    return bound_count;
-}
-
-static void
-sae_score_packed_entry(
-    const SaePayload *payload,
-    uint32 block_id,
-    uint32 posting_start,
-    uint8 doc_mask,
-    uint8 posting_count,
-    double weight,
-    double *scores,
-    bool *seen,
-    uint32 *seen_count,
-    SaeQueryTrace *trace)
-{
-    uint32 impact_offset = 0;
-
-    for (uint32 local = 0; local < payload->micro_block_size; local++)
-    {
-        uint32 bit = 1u << local;
-        uint32 doc_ord;
-        float4 impact;
-
-        if ((doc_mask & bit) == 0u)
-        {
-            continue;
-        }
-        if (impact_offset >= posting_count)
-        {
-            sae_payload_error("packed scoring overran impact slice");
-        }
-        doc_ord = block_id * payload->micro_block_size + local;
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("packed scoring doc_ord out of range");
-        }
-        impact = payload->packed_impacts[posting_start + impact_offset];
-        trace->decoded_postings++;
-        scores[doc_ord] += weight * (double) impact;
-        if (!seen[doc_ord] && scores[doc_ord] > 0.0)
-        {
-            seen[doc_ord] = true;
-            (*seen_count)++;
-        }
-        impact_offset++;
-    }
-    if (impact_offset != posting_count)
-    {
-        sae_payload_error("packed scoring underrran impact slice");
-    }
-}
-
-static void
-sae_score_full_entry(
-    const SaePayload *payload,
-    const SaeBlockEntry *entry,
-    double weight,
-    double *scores,
-    bool *seen,
-    uint32 *seen_count,
-    SaeQueryTrace *trace)
-{
-    for (uint32 i = 0; i < entry->posting_count; i++)
-    {
-        uint64 posting_index = entry->posting_start + i;
-        const SaePostingRow *posting = &payload->postings[posting_index];
-
-        if (
-            posting->global_dim_id != entry->global_dim_id
-            || posting->block_id != entry->block_id)
-        {
-            sae_payload_error("posting slice does not match block entry");
-        }
-        trace->decoded_postings++;
-        scores[posting->doc_ord] += weight * (double) posting->impact;
-        if (!seen[posting->doc_ord] && scores[posting->doc_ord] > 0.0)
-        {
-            seen[posting->doc_ord] = true;
-            (*seen_count)++;
-        }
-    }
-}
-
-static void
-sae_score_block_plan(
-    const SaePayload *payload,
-    uint32 block_id,
-    const SaeBlockPlanRef *plan_refs,
-    const uint32 *block_plan_heads,
-    double *scores,
-    bool *seen,
-    uint32 *seen_count,
-    SaeQueryTrace *trace)
-{
-    for (
-        uint32 ref_index = block_plan_heads[block_id];
-        ref_index != SAE_PLAN_REF_NONE;
-        ref_index = plan_refs[ref_index].next)
-    {
-        const SaeBlockPlanRef *ref = &plan_refs[ref_index];
-
-        trace->posting_slice_hits++;
-        if (payload->packed_generation)
-        {
-            sae_score_packed_entry(
-                payload,
-                block_id,
-                ref->posting_start,
-                ref->doc_mask,
-                ref->posting_count,
-                ref->weight,
-                scores,
-                seen,
-                seen_count,
-                trace);
-        }
-        else
-        {
-            const SaeBlockEntry *entry =
-                &payload->block_entries[ref->entry_index];
-
-            sae_score_full_entry(
-                payload,
-                entry,
-                ref->weight,
-                scores,
-                seen,
-                seen_count,
-                trace);
-        }
-    }
-}
-
-static uint32
-sae_find_worst_topk_index(
-    const SaePayload *payload,
-    const SaeScoreRow *top_rows,
-    uint32 top_count)
-{
-    uint32 worst = 0;
-
-    for (uint32 i = 1; i < top_count; i++)
-    {
-        if (
-            sae_compare_score_row_with_docs(
-                &top_rows[i],
-                &top_rows[worst],
-                payload) > 0)
-        {
-            worst = i;
-        }
-    }
-    return worst;
-}
-
-static double
-sae_current_threshold(
-    const SaePayload *payload,
-    const SaeScoreRow *top_rows,
-    uint32 top_count,
-    uint32 top_k)
-{
-    if (top_k == 0u || top_count < top_k)
-    {
-        return -INFINITY;
-    }
-    return top_rows[
-        sae_find_worst_topk_index(payload, top_rows, top_count)
-    ].score;
-}
-
-static void
-sae_consider_topk_row(
-    const SaePayload *payload,
-    const SaeTidMap *visible_map,
-    SaeScoreRow *top_rows,
-    uint32 *top_count,
-    uint32 top_k,
-    uint32 doc_ord,
-    double score)
-{
-    SaeScoreRow candidate;
-    uint32 worst;
-
-    if (top_k == 0u || score <= 0.0)
-    {
-        return;
-    }
-    if (!sae_doc_visible(visible_map, doc_ord))
-    {
-        return;
-    }
-    candidate.doc_ord = doc_ord;
-    candidate.score = score;
-    if (*top_count < top_k)
-    {
-        top_rows[*top_count] = candidate;
-        (*top_count)++;
-        return;
-    }
-    worst = sae_find_worst_topk_index(payload, top_rows, *top_count);
-    if (
-        sae_compare_score_row_with_docs(
-            &candidate,
-            &top_rows[worst],
-            payload) < 0)
-    {
-        top_rows[worst] = candidate;
-    }
-}
-
-static void
-sae_update_topk_from_block(
-    const SaePayload *payload,
-    const SaeTidMap *visible_map,
-    uint32 block_id,
-    const double *scores,
-    const bool *seen,
-    SaeScoreRow *top_rows,
-    uint32 *top_count,
-    uint32 top_k)
-{
-    const SaeBlockRow *block = &payload->blocks[block_id];
-    uint32 end = block->first_doc_ord + block->doc_count;
-
-    if (end > payload->doc_count)
-    {
-        sae_payload_error("block document range out of bounds");
-    }
-    for (uint32 doc_ord = block->first_doc_ord; doc_ord < end; doc_ord++)
-    {
-        if (seen[doc_ord])
-        {
-            sae_consider_topk_row(
-                payload,
-                visible_map,
-                top_rows,
-                top_count,
-                top_k,
-                doc_ord,
-                scores[doc_ord]);
-        }
-    }
-}
-
-static bool
-sae_posting_better(
-    const SaePayload *payload,
-    const SaePostingCandidate *left,
-    const SaePostingCandidate *right)
-{
-    if (left->impact > right->impact)
-    {
-        return true;
-    }
-    if (left->impact < right->impact)
-    {
-        return false;
-    }
-    return payload->docs[left->doc_ord].tie_ord
-        < payload->docs[right->doc_ord].tie_ord;
-}
-
-static uint32
-sae_find_worst_posting_index(
-    const SaePayload *payload,
-    const SaePostingCandidate *rows,
-    uint32 count)
-{
-    uint32 worst = 0;
-
-    for (uint32 i = 1; i < count; i++)
-    {
-        if (!sae_posting_better(payload, &rows[i], &rows[worst]))
-        {
-            worst = i;
-        }
-    }
-    return worst;
-}
-
-static void
-sae_consider_top_posting(
-    const SaePayload *payload,
-    SaePostingCandidate *rows,
-    uint32 *count,
-    uint32 max_count,
-    uint32 doc_ord,
-    float4 impact)
-{
-    SaePostingCandidate candidate;
-    uint32 worst;
-
-    if (max_count == 0u)
-    {
-        return;
-    }
-    candidate.doc_ord = doc_ord;
-    candidate.impact = impact;
-    if (*count < max_count)
-    {
-        rows[*count] = candidate;
-        (*count)++;
-        return;
-    }
-    worst = sae_find_worst_posting_index(payload, rows, *count);
-    if (sae_posting_better(payload, &candidate, &rows[worst]))
-    {
-        rows[worst] = candidate;
-    }
-}
-
-static void
-sae_add_candidate_doc(
-    uint32 doc_ord,
-    bool *candidate_seen,
-    uint32 *candidate_docs,
-    uint32 *candidate_count)
-{
-    if (!candidate_seen[doc_ord])
-    {
-        candidate_seen[doc_ord] = true;
-        candidate_docs[*candidate_count] = doc_ord;
-        (*candidate_count)++;
-    }
-}
-
-static void
-sae_collect_candidates_for_dim(
-    const SaePayload *payload,
-    uint32 dim,
-    uint32 postings_per_dim,
-    bool *candidate_seen,
-    uint32 *candidate_docs,
-    uint32 *candidate_count,
-    SaeCandidateTrace *trace)
-{
-    SaePostingCandidate *top_postings = NULL;
-    uint32 top_count = 0;
-    const SaeRange *range;
-
-    if (dim > payload->max_global_dim_id)
-    {
-        return;
-    }
-    if (payload->impact_head_starts != NULL && postings_per_dim > 0u)
-    {
-        uint32 start = payload->impact_head_starts[dim];
-        uint32 end = payload->impact_head_starts[dim + 1u];
-        uint32 count = end - start;
-
-        if (count > postings_per_dim)
-        {
-            count = postings_per_dim;
-        }
-        trace->generator_entry_visits++;
-        for (uint32 i = 0; i < count; i++)
-        {
-            const SaeImpactHeadPair *pair =
-                &payload->impact_heads[start + i];
-
-            trace->generator_decoded_postings++;
-            trace->candidate_postings++;
-            sae_add_candidate_doc(
-                pair->doc_ord,
-                candidate_seen,
-                candidate_docs,
-                candidate_count);
-        }
-        return;
-    }
-
-    range = &payload->block_entry_ranges[dim];
-    if (postings_per_dim > 0u)
-    {
-        top_postings = palloc0((Size) postings_per_dim * sizeof(*top_postings));
-    }
-
-    trace->generator_entry_visits += range->count;
-    {
-        uint32 block_id = 0;
-        uint32 posting_cursor = range->posting_start;
-
-        for (uint32 i = 0; i < range->count; i++)
-        {
-            uint32 entry_index = range->start + i;
-            const SaePackedEntry *entry = &payload->packed_entries[entry_index];
-            uint32 impact_offset = 0;
-
-            block_id = i == 0u
-                ? (uint32) entry->block_delta
-                : block_id + (uint32) entry->block_delta;
-
-            for (uint32 local = 0; local < payload->micro_block_size; local++)
-            {
-                uint32 bit = 1u << local;
-                uint32 doc_ord;
-                float4 impact;
-
-                if ((entry->doc_mask & bit) == 0u)
-                {
-                    continue;
-                }
-                if (impact_offset >= entry->posting_count)
-                {
-                    sae_payload_error("candidate generation overran impact slice");
-                }
-                doc_ord = block_id * payload->micro_block_size + local;
-                if (doc_ord >= payload->doc_count)
-                {
-                    sae_payload_error("candidate generation doc_ord out of range");
-                }
-                impact = payload->packed_impacts[posting_cursor + impact_offset];
-                trace->generator_decoded_postings++;
-                if (postings_per_dim == 0u)
-                {
-                    trace->candidate_postings++;
-                    sae_add_candidate_doc(
-                        doc_ord,
-                        candidate_seen,
-                        candidate_docs,
-                        candidate_count);
-                }
-                else
-                {
-                    sae_consider_top_posting(
-                        payload,
-                        top_postings,
-                        &top_count,
-                        postings_per_dim,
-                        doc_ord,
-                        impact);
-                }
-                impact_offset++;
-            }
-            if (impact_offset != entry->posting_count)
-            {
-                sae_payload_error("candidate generation underrran impact slice");
-            }
-            posting_cursor += entry->posting_count;
-        }
-    }
-
-    for (uint32 i = 0; i < top_count; i++)
-    {
-        trace->candidate_postings++;
-        sae_add_candidate_doc(
-            top_postings[i].doc_ord,
-            candidate_seen,
-            candidate_docs,
-            candidate_count);
-    }
-    if (top_postings != NULL)
-    {
-        pfree(top_postings);
-    }
-}
-
-static double
-sae_score_doc_vector(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    uint32 doc_ord,
-    SaeCandidateTrace *trace)
-{
-    uint32 doc_index;
-    uint32 query_index = 0;
-    uint32 start;
-    uint32 end;
-    double score = 0.0;
-
-    if (payload->doc_vector_starts == NULL)
-    {
-        sae_payload_error("candidate rerank requires doc vectors");
-    }
-    if (doc_ord >= payload->doc_count)
-    {
-        sae_payload_error("doc vector scoring doc_ord out of range");
-    }
-    start = payload->doc_vector_starts[doc_ord];
-    end = payload->doc_vector_starts[doc_ord + 1u];
-    doc_index = start;
-    while (doc_index < end && query_index < query->dim_count)
-    {
-        const SaeDocVectorPair *pair = &payload->doc_vectors[doc_index];
-        const SaeQueryDim *dim = &query->dims[query_index];
-
-        trace->rerank_doc_terms++;
-        if (pair->global_dim_id < dim->global_dim_id)
-        {
-            doc_index++;
-        }
-        else if (pair->global_dim_id > dim->global_dim_id)
-        {
-            query_index++;
-        }
-        else
-        {
-            score += (double) dim->query_weight * (double) pair->impact;
-            trace->rerank_score_terms++;
-            doc_index++;
-            query_index++;
-        }
-    }
-    return score;
-}
-
-static SaeScoreRow *
-sae_collect_ranked_rows(
-    const SaePayload *payload,
-    const double *scores,
-    const bool *seen,
-    uint32 seen_count)
-{
-    SaeScoreRow *rows = palloc0((Size) seen_count * sizeof(*rows));
-    uint32 out = 0;
-
-    for (uint32 doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
-    {
-        if (seen[doc_ord] && scores[doc_ord] > 0.0)
-        {
-            rows[out].doc_ord = doc_ord;
-            rows[out].score = scores[doc_ord];
-            out++;
-        }
-    }
-    sae_sort_payload = payload;
-    qsort(rows, out, sizeof(*rows), sae_compare_score_row);
-    return rows;
-}
-
-static SaeCandidateResult
-sae_run_candidate_query(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeTidMap *visible_map,
-    uint32 active_dims,
-    uint32 postings_per_dim)
-{
-    SaeQueryDim *selected = palloc0((Size) query->dim_count * sizeof(*selected));
-    bool *candidate_seen = palloc0((Size) payload->doc_count * sizeof(*candidate_seen));
-    uint32 *candidate_docs = palloc0((Size) payload->doc_count * sizeof(*candidate_docs));
-    double *scores = palloc0((Size) payload->doc_count * sizeof(*scores));
-    bool *scored_seen = palloc0((Size) payload->doc_count * sizeof(*scored_seen));
-    SaeCandidateResult result;
-    uint32 selected_count;
-    uint32 candidate_count = 0;
-    uint32 scored_count = 0;
-
-    memset(&result, 0, sizeof(result));
-    if (payload->top_k == 0u)
-    {
-        result.rows = palloc0(0);
-        pfree(scored_seen);
-        pfree(scores);
-        pfree(candidate_docs);
-        pfree(candidate_seen);
-        pfree(selected);
-        return result;
-    }
-    if (payload->doc_vector_starts == NULL)
-    {
-        sae_payload_error("candidate rerank requires a v3/v4 doc-vector payload");
-    }
-    if (postings_per_dim > 0u && payload->impact_head_starts == NULL)
-    {
-        sae_payload_error("bounded candidate rerank requires v4 impact heads");
-    }
-
-    memcpy(selected, query->dims, (Size) query->dim_count * sizeof(*selected));
-    qsort(
-        selected,
-        query->dim_count,
-        sizeof(*selected),
-        sae_compare_query_dim_weight);
-    selected_count = query->dim_count;
-    if (active_dims > 0u && active_dims < selected_count)
-    {
-        selected_count = active_dims;
-    }
-    result.trace.query_terms = query->dim_count;
-    result.trace.selected_terms = selected_count;
-
-    for (uint32 i = 0; i < selected_count; i++)
-    {
-        sae_collect_candidates_for_dim(
-            payload,
-            selected[i].global_dim_id,
-            postings_per_dim,
-            candidate_seen,
-            candidate_docs,
-            &candidate_count,
-            &result.trace);
-    }
-    result.trace.candidate_docs = candidate_count;
-
-    for (uint32 i = 0; i < candidate_count; i++)
-    {
-        uint32 doc_ord = candidate_docs[i];
-        double score;
-
-        if (!sae_doc_visible(visible_map, doc_ord))
-        {
-            continue;
-        }
-        score = sae_score_doc_vector(payload, query, doc_ord, &result.trace);
-        if (score > 0.0)
-        {
-            scores[doc_ord] = score;
-            scored_seen[doc_ord] = true;
-            scored_count++;
-        }
-    }
-    result.trace.scored_docs = scored_count;
-    result.rows = sae_collect_ranked_rows(
-        payload,
-        scores,
-        scored_seen,
-        scored_count);
-    result.row_count = scored_count < payload->top_k
-        ? scored_count
-        : payload->top_k;
-
-    pfree(scored_seen);
-    pfree(scores);
-    pfree(candidate_docs);
-    pfree(candidate_seen);
-    pfree(selected);
-    return result;
-}
-
 static double
 sae_score_doc_vector_scan(
     const SaePayload *payload,
@@ -3366,34 +1613,84 @@ static double
 sae_score_resident_doc_vector_scan(
     const SaeEvidenceResidentPayload *resident,
     const float4 *query_weights,
+    const uint32 *doc_starts,
+    uint8 *doc_vector_buffer,
+    Size doc_vector_buffer_bytes,
     uint32 doc_ord,
     SaeCandidateTrace *trace)
 {
     uint32 start;
     uint32 end;
+    uint32 pair_count;
+    Size vector_bytes;
+    const uint8 *vector_data;
     double score = 0.0;
 
     if (doc_ord >= resident->doc_count)
     {
         sae_payload_error("compact evidence scoring doc_ord out of range");
     }
-    start = sae_resident_doc_start(resident, doc_ord);
-    end = sae_resident_doc_start(resident, doc_ord + 1u);
+    if (doc_starts != NULL)
+    {
+        start = doc_starts[doc_ord];
+        end = doc_starts[doc_ord + 1u];
+    }
+    else
+    {
+        start = sae_resident_doc_start(resident, doc_ord);
+        end = sae_resident_doc_start(resident, doc_ord + 1u);
+    }
     if (start > end || end > resident->doc_pair_count)
     {
         sae_payload_error("compact evidence doc starts out of bounds");
     }
-    for (uint32 i = start; i < end; i++)
+    pair_count = end - start;
+    vector_bytes = sae_resident_mul_size((Size) pair_count, 8u);
+    if (resident->read_fn != NULL)
     {
-        uint32 atom_id = sae_resident_doc_atom_id(resident, i);
+        if (vector_bytes > doc_vector_buffer_bytes ||
+            (vector_bytes > 0 && doc_vector_buffer == NULL))
+        {
+            sae_payload_error("compact evidence doc-vector buffer is too small");
+        }
+        /*
+         * The semantic reader is page-backed. Copy one contiguous document
+         * slice instead of issuing two four-byte reader calls per atom.
+         */
+        sae_resident_copy_bytes(
+            resident,
+            resident->doc_vectors_offset + (Size) start * 8u,
+            doc_vector_buffer,
+            vector_bytes);
+        vector_data = doc_vector_buffer;
+    }
+    else
+    {
+        vector_data = sae_resident_read_bytes(
+            resident,
+            resident->doc_vectors_offset + (Size) start * 8u,
+            vector_bytes);
+    }
+    for (uint32 i = 0; i < pair_count; i++)
+    {
+        const uint8 *pair = vector_data + (Size) i * 8u;
+        uint32 atom_id = sae_decode_u32(pair);
+        uint32 impact_bits;
+        float4 impact;
         float4 weight;
 
+        if (atom_id >= resident->atom_count)
+        {
+            sae_payload_error("compact evidence doc atom out of range");
+        }
+        impact_bits = sae_decode_u32(pair + 4u);
+        memcpy(&impact, &impact_bits, sizeof(impact));
         trace->rerank_doc_terms++;
         weight = query_weights[atom_id];
         if (weight != 0.0f)
         {
             score += (double) weight
-                * (double) sae_resident_doc_impact(resident, i);
+                * (double) impact;
             trace->rerank_score_terms++;
         }
     }
@@ -3524,6 +1821,30 @@ sae_compare_uint32(const void *left_ptr, const void *right_ptr)
     return 0;
 }
 
+static uint32
+sae_select_visible_top_rows(
+    SaeScoreRow *rows,
+    uint32 row_count,
+    const SaeTidMap *visible_map,
+    uint32 top_k)
+{
+    uint32 selected_count = 0;
+
+    for (uint32 i = 0; i < row_count && selected_count < top_k; i++)
+    {
+        if (!sae_doc_visible(visible_map, rows[i].doc_ord))
+        {
+            continue;
+        }
+        if (selected_count != i)
+        {
+            rows[selected_count] = rows[i];
+        }
+        selected_count++;
+    }
+    return selected_count;
+}
+
 static SaeCandidateResult
 sae_run_evidence_atom_query_resident(
     const SaeEvidenceResidentPayload *resident,
@@ -3533,10 +1854,13 @@ sae_run_evidence_atom_query_resident(
 {
     SaeQueryDim *query_dims;
     float4 *query_weights;
+    uint32 *doc_starts = NULL;
+    uint8 *doc_vector_buffer = NULL;
     uint32 *candidate_docs;
     SaeScoreRow *rows;
     SaeCandidateResult result;
     Size candidate_capacity_size;
+    Size doc_vector_buffer_bytes = 0;
     uint32 query_dim_count;
     uint32 raw_candidate_count = 0;
     uint32 candidate_count = 0;
@@ -3579,6 +1903,10 @@ sae_run_evidence_atom_query_resident(
 
         query_weights[dim] = query_dims[i].query_weight;
     }
+    if (resident->read_fn != NULL)
+    {
+        doc_starts = sae_load_resident_doc_starts(resident);
+    }
 
     result.trace.query_terms = query->dim_count;
     result.trace.selected_terms = query_dim_count;
@@ -3608,19 +1936,42 @@ sae_run_evidence_atom_query_resident(
     }
     result.trace.candidate_docs = candidate_count;
     rows = palloc0((Size) candidate_count * sizeof(*rows));
+    if (resident->read_fn != NULL)
+    {
+        uint32 max_doc_pairs = 0;
+
+        for (uint32 i = 0; i < candidate_count; i++)
+        {
+            uint32 doc_ord = candidate_docs[i];
+            uint32 pair_count =
+                doc_starts[doc_ord + 1u] - doc_starts[doc_ord];
+
+            max_doc_pairs = Max(max_doc_pairs, pair_count);
+        }
+        doc_vector_buffer_bytes = sae_resident_mul_size(
+            (Size) max_doc_pairs,
+            8u);
+        if (doc_vector_buffer_bytes > MaxAllocSize)
+        {
+            sae_payload_error("compact evidence doc-vector buffer is too large");
+        }
+        if (doc_vector_buffer_bytes > 0)
+        {
+            doc_vector_buffer = palloc(doc_vector_buffer_bytes);
+        }
+    }
 
     for (uint32 i = 0; i < candidate_count; i++)
     {
         uint32 doc_ord = candidate_docs[i];
         double score;
 
-        if (!sae_doc_visible(visible_map, doc_ord))
-        {
-            continue;
-        }
         score = sae_score_resident_doc_vector_scan(
             resident,
             query_weights,
+            doc_starts,
+            doc_vector_buffer,
+            doc_vector_buffer_bytes,
             doc_ord,
             &result.trace);
         if (score > 0.0)
@@ -3638,11 +1989,23 @@ sae_run_evidence_atom_query_resident(
         sizeof(*rows),
         sae_compare_score_row_resident);
     result.rows = rows;
-    result.row_count = scored_count < top_k ? scored_count : top_k;
+    result.row_count = sae_select_visible_top_rows(
+        rows,
+        scored_count,
+        visible_map,
+        top_k);
 
     pfree(candidate_docs);
     pfree(query_weights);
     pfree(query_dims);
+    if (doc_starts != NULL)
+    {
+        pfree(doc_starts);
+    }
+    if (doc_vector_buffer != NULL)
+    {
+        pfree(doc_vector_buffer);
+    }
     return result;
 }
 
@@ -3743,10 +2106,6 @@ sae_run_evidence_atom_query(
         uint32 doc_ord = candidate_docs[i];
         double score;
 
-        if (!sae_doc_visible(visible_map, doc_ord))
-        {
-            continue;
-        }
         score = sae_score_doc_vector_scan(
             payload,
             query_weights,
@@ -3763,407 +2122,15 @@ sae_run_evidence_atom_query(
     sae_sort_payload = payload;
     qsort(rows, scored_count, sizeof(*rows), sae_compare_score_row);
     result.rows = rows;
-    result.row_count = scored_count < payload->top_k
-        ? scored_count
-        : payload->top_k;
+    result.row_count = sae_select_visible_top_rows(
+        rows,
+        scored_count,
+        visible_map,
+        payload->top_k);
 
     pfree(candidate_docs);
     pfree(query_weights);
     pfree(query_dims);
-    return result;
-}
-
-static void
-sae_score_doc_bound_super_plan(
-    const SaePayload *payload,
-    uint32 super_block_id,
-    const SaeSuperPlanRef *plan_refs,
-    const uint32 *super_plan_heads,
-    double *scores,
-    bool *seen,
-    uint32 *seen_count,
-    SaeQueryTrace *trace)
-{
-    for (
-        uint32 ref_index = super_plan_heads[super_block_id];
-        ref_index != SAE_PLAN_REF_NONE;
-        ref_index = plan_refs[ref_index].next)
-    {
-        const SaeSuperPlanRef *ref = &plan_refs[ref_index];
-        const SaeSuperEntry *super =
-            &payload->super_entries[ref->super_entry_index];
-        uint32 block_id = super->first_block_id;
-
-        trace->posting_slice_hits++;
-        for (uint32 i = 0; i < super->entry_count; i++)
-        {
-            uint32 entry_index = super->entry_start + i;
-            const SaePackedEntry *entry = &payload->packed_entries[entry_index];
-            uint32 doc_ord;
-            double score;
-
-            if (i > 0)
-            {
-                block_id += (uint32) entry->block_delta;
-            }
-            if (block_id >= payload->block_count)
-            {
-                sae_payload_error("super entry block_id out of range");
-            }
-            if (entry->posting_count == 0u)
-            {
-                continue;
-            }
-            doc_ord = block_id;
-            if (doc_ord >= payload->doc_count)
-            {
-                sae_payload_error("super entry doc_ord out of range");
-            }
-            trace->block_entry_visits++;
-            score =
-                ref->weight
-                * (double) payload->packed_entry_max_impacts[entry_index];
-            scores[doc_ord] += score;
-            if (!seen[doc_ord] && scores[doc_ord] > 0.0)
-            {
-                seen[doc_ord] = true;
-                (*seen_count)++;
-            }
-        }
-    }
-}
-
-static SaeQueryResult
-sae_run_doc_bound_super_query(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeTidMap *visible_map)
-{
-    SaeBlockBound *bounds = palloc0(
-        (Size) payload->super_block_count * sizeof(*bounds));
-    SaeScoreRow *top_rows = palloc0((Size) payload->top_k * sizeof(*top_rows));
-    double *scores = palloc0((Size) payload->doc_count * sizeof(*scores));
-    bool *seen = palloc0((Size) payload->doc_count * sizeof(*seen));
-    uint32 plan_ref_capacity = sae_count_query_super_refs(payload, query);
-    SaeSuperPlanRef *plan_refs = palloc0(
-        (Size) plan_ref_capacity * sizeof(*plan_refs));
-    uint32 *super_plan_heads = palloc0(
-        (Size) payload->super_block_count * sizeof(*super_plan_heads));
-    SaeQueryResult result;
-    uint32 bound_count;
-    uint32 plan_ref_count = 0;
-    uint32 seen_count = 0;
-    uint32 top_count = 0;
-
-    memset(&result, 0, sizeof(result));
-    sae_init_block_plan_heads(super_plan_heads, payload->super_block_count);
-    if (payload->top_k == 0u)
-    {
-        pfree(super_plan_heads);
-        pfree(plan_refs);
-        pfree(seen);
-        pfree(scores);
-        pfree(bounds);
-        result.rows = top_rows;
-        return result;
-    }
-
-    result.trace.query_terms = query->dim_count;
-    bound_count = sae_build_super_bounds(
-        payload,
-        query,
-        bounds,
-        plan_refs,
-        super_plan_heads,
-        &plan_ref_count,
-        &result.trace);
-    if (plan_ref_count != plan_ref_capacity)
-    {
-        sae_payload_error("super query plan ref count changed during build");
-    }
-    qsort(bounds, bound_count, sizeof(*bounds), sae_compare_block_bound);
-    result.trace.positive_blocks = bound_count;
-
-    for (uint32 i = 0; i < bound_count; i++)
-    {
-        double threshold = sae_current_threshold(
-            payload,
-            top_rows,
-            top_count,
-            payload->top_k);
-        uint32 super_block_id = bounds[i].block_id;
-        uint32 first_doc;
-        uint32 last_doc;
-
-        if (top_count >= payload->top_k && bounds[i].upper_bound < threshold)
-        {
-            break;
-        }
-        if (super_block_id >= payload->super_block_count)
-        {
-            sae_payload_error("bound super_block_id out of range");
-        }
-        first_doc = super_block_id * payload->super_block_size;
-        last_doc = first_doc + payload->super_block_size;
-        if (last_doc > payload->doc_count)
-        {
-            last_doc = payload->doc_count;
-        }
-        result.trace.opened_blocks++;
-        sae_score_doc_bound_super_plan(
-            payload,
-            super_block_id,
-            plan_refs,
-            super_plan_heads,
-            scores,
-            seen,
-            &seen_count,
-            &result.trace);
-        for (uint32 doc_ord = first_doc; doc_ord < last_doc; doc_ord++)
-        {
-            if (!seen[doc_ord])
-            {
-                continue;
-            }
-            result.trace.opened_docs++;
-            if (sae_doc_visible(visible_map, doc_ord))
-            {
-                result.trace.scored_docs++;
-            }
-            sae_consider_topk_row(
-                payload,
-                visible_map,
-                top_rows,
-                &top_count,
-                payload->top_k,
-                doc_ord,
-                scores[doc_ord]);
-        }
-    }
-
-    sae_sort_payload = payload;
-    qsort(top_rows, top_count, sizeof(*top_rows), sae_compare_score_row);
-    result.rows = top_rows;
-    result.row_count = top_count;
-    pfree(super_plan_heads);
-    pfree(plan_refs);
-    pfree(seen);
-    pfree(scores);
-    pfree(bounds);
-    (void) seen_count;
-    return result;
-}
-
-static SaeQueryResult
-sae_run_doc_bound_query(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeTidMap *visible_map)
-{
-    SaeBlockBound *bounds = palloc0(
-        (Size) payload->block_count * sizeof(*bounds));
-    SaeScoreRow *top_rows = palloc0((Size) payload->top_k * sizeof(*top_rows));
-    SaeQueryResult result;
-    uint32 bound_count;
-    uint32 plan_ref_count = 0;
-    uint32 top_count = 0;
-
-    memset(&result, 0, sizeof(result));
-    if (payload->top_k == 0u)
-    {
-        pfree(bounds);
-        result.rows = top_rows;
-        return result;
-    }
-
-    result.trace.query_terms = query->dim_count;
-    bound_count = sae_build_block_bounds(
-        payload,
-        query,
-        bounds,
-        NULL,
-        NULL,
-        &plan_ref_count,
-        &result.trace);
-    qsort(bounds, bound_count, sizeof(*bounds), sae_compare_block_bound);
-    result.trace.positive_blocks = bound_count;
-
-    for (uint32 i = 0; i < bound_count; i++)
-    {
-        double threshold = sae_current_threshold(
-            payload,
-            top_rows,
-            top_count,
-            payload->top_k);
-        const SaeBlockRow *block;
-        uint32 doc_ord;
-
-        /*
-         * With one document per micro-block, the block upper bound is the
-         * exact document score. We can rank directly from bounds and avoid
-         * reopening postings for a second scoring pass.
-         */
-        if (top_count >= payload->top_k && bounds[i].upper_bound < threshold)
-        {
-            break;
-        }
-        if (bounds[i].block_id >= payload->block_count)
-        {
-            sae_payload_error("bound block_id out of range");
-        }
-        block = &payload->blocks[bounds[i].block_id];
-        if (block->doc_count == 0u)
-        {
-            continue;
-        }
-        if (block->doc_count != 1u)
-        {
-            sae_payload_error("doc-bound fast path requires single-doc blocks");
-        }
-        doc_ord = block->first_doc_ord;
-        if (doc_ord >= payload->doc_count)
-        {
-            sae_payload_error("doc-bound doc_ord out of range");
-        }
-        result.trace.opened_blocks++;
-        result.trace.opened_docs++;
-        if (sae_doc_visible(visible_map, doc_ord))
-        {
-            result.trace.scored_docs++;
-        }
-        sae_consider_topk_row(
-            payload,
-            visible_map,
-            top_rows,
-            &top_count,
-            payload->top_k,
-            doc_ord,
-            bounds[i].upper_bound);
-    }
-
-    sae_sort_payload = payload;
-    qsort(top_rows, top_count, sizeof(*top_rows), sae_compare_score_row);
-    result.rows = top_rows;
-    result.row_count = top_count;
-    pfree(bounds);
-    return result;
-}
-
-static SaeQueryResult
-sae_run_query(
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeTidMap *visible_map)
-{
-    SaeBlockBound *bounds;
-    SaeScoreRow *top_rows;
-    double *scores;
-    bool *seen;
-    uint32 plan_ref_capacity;
-    SaeBlockPlanRef *plan_refs;
-    uint32 *block_plan_heads;
-    SaeQueryResult result;
-    uint32 bound_count;
-    uint32 plan_ref_count = 0;
-    uint32 seen_count = 0;
-    uint32 top_count = 0;
-
-    if (
-        payload->packed_generation
-        && payload->micro_block_size == 1u
-        && payload->super_entry_count > 0u)
-    {
-        return sae_run_doc_bound_super_query(payload, query, visible_map);
-    }
-    if (payload->packed_generation && payload->micro_block_size == 1u)
-    {
-        return sae_run_doc_bound_query(payload, query, visible_map);
-    }
-
-    bounds = palloc0((Size) payload->block_count * sizeof(*bounds));
-    top_rows = palloc0((Size) payload->top_k * sizeof(*top_rows));
-    scores = palloc0((Size) payload->doc_count * sizeof(*scores));
-    seen = palloc0((Size) payload->doc_count * sizeof(*seen));
-    plan_ref_capacity = sae_count_query_plan_refs(payload, query);
-    plan_refs = palloc0((Size) plan_ref_capacity * sizeof(*plan_refs));
-    block_plan_heads = palloc0(
-        (Size) payload->block_count * sizeof(*block_plan_heads));
-
-    memset(&result, 0, sizeof(result));
-    sae_init_block_plan_heads(block_plan_heads, payload->block_count);
-    if (payload->top_k == 0u)
-    {
-        pfree(block_plan_heads);
-        pfree(plan_refs);
-        pfree(seen);
-        pfree(scores);
-        pfree(bounds);
-        result.rows = top_rows;
-        return result;
-    }
-    result.trace.query_terms = query->dim_count;
-    bound_count = sae_build_block_bounds(
-        payload,
-        query,
-        bounds,
-        plan_refs,
-        block_plan_heads,
-        &plan_ref_count,
-        &result.trace);
-    if (plan_ref_count != plan_ref_capacity)
-    {
-        sae_payload_error("query plan ref count changed during build");
-    }
-    qsort(bounds, bound_count, sizeof(*bounds), sae_compare_block_bound);
-    result.trace.positive_blocks = bound_count;
-
-    for (uint32 i = 0; i < bound_count; i++)
-    {
-        double threshold = sae_current_threshold(
-            payload,
-            top_rows,
-            top_count,
-            payload->top_k);
-
-        if (top_count >= payload->top_k && bounds[i].upper_bound < threshold)
-        {
-            break;
-        }
-        result.trace.opened_blocks++;
-        if (bounds[i].block_id >= payload->block_count)
-        {
-            sae_payload_error("bound block_id out of range");
-        }
-        result.trace.opened_docs += payload->blocks[bounds[i].block_id].doc_count;
-        sae_score_block_plan(
-            payload,
-            bounds[i].block_id,
-            plan_refs,
-            block_plan_heads,
-            scores,
-            seen,
-            &seen_count,
-            &result.trace);
-        sae_update_topk_from_block(
-            payload,
-            visible_map,
-            bounds[i].block_id,
-            scores,
-            seen,
-            top_rows,
-            &top_count,
-            payload->top_k);
-    }
-    result.trace.scored_docs = seen_count;
-    sae_sort_payload = payload;
-    qsort(top_rows, top_count, sizeof(*top_rows), sae_compare_score_row);
-    result.rows = top_rows;
-    result.row_count = top_count;
-    pfree(block_plan_heads);
-    pfree(plan_refs);
-    pfree(seen);
-    pfree(scores);
-    pfree(bounds);
     return result;
 }
 
@@ -4214,7 +2181,6 @@ sae_query_from_arrays(ArrayType *dims_array, ArrayType *weights_array)
         ereport(ERROR, (errmsg("query_dims and query_weights length mismatch")));
     }
     query.dim_count = (uint32) dim_count;
-    query.query_id = "";
     query.dims = palloc0((Size) query.dim_count * sizeof(*query.dims));
     for (int i = 0; i < dim_count; i++)
     {
@@ -4628,22 +2594,6 @@ ii42_model_manifest_jsonb_from_text(const char *manifest_text)
     return DirectFunctionCall1(jsonb_in, CStringGetDatum(manifest_text));
 }
 
-static char *
-ii42_model_manifest_fingerprint(const char *manifest_text, Size manifest_len)
-{
-    uint64 hash = UINT64CONST(1469598103934665603);
-
-    for (Size i = 0; i < manifest_len; i++)
-    {
-        hash ^= (unsigned char) manifest_text[i];
-        hash *= UINT64CONST(1099511628211);
-    }
-    return psprintf(
-        "fnv1a64:%016llx:%zu",
-        (unsigned long long) hash,
-        (size_t) manifest_len);
-}
-
 static bool
 ii42_model_is_hex_sha256(const char *value)
 {
@@ -4853,15 +2803,106 @@ ii42_model_sha256_file(const char *path)
     return hex;
 }
 
+static int64
+ii42_model_stat_mtime_nsec(const struct stat *st)
+{
+#if defined(__APPLE__)
+    return (int64) st->st_mtimespec.tv_nsec;
+#elif defined(_WIN32)
+    return 0;
+#else
+    return (int64) st->st_mtim.tv_nsec;
+#endif
+}
+
+static int64
+ii42_model_stat_ctime_nsec(const struct stat *st)
+{
+#if defined(__APPLE__)
+    return (int64) st->st_ctimespec.tv_nsec;
+#elif defined(_WIN32)
+    return 0;
+#else
+    return (int64) st->st_ctim.tv_nsec;
+#endif
+}
+
+static void
+ii42_model_artifact_identity_set(
+    Ii42ModelArtifactIdentity *identity,
+    const char *path,
+    const struct stat *st
+)
+{
+    memset(identity, 0, sizeof(*identity));
+    identity->path = (char *) path;
+    identity->device = (uint64) st->st_dev;
+    identity->inode = (uint64) st->st_ino;
+    identity->size = (int64) st->st_size;
+    identity->mtime_sec = (int64) st->st_mtime;
+    identity->mtime_nsec = ii42_model_stat_mtime_nsec(st);
+    identity->ctime_sec = (int64) st->st_ctime;
+    identity->ctime_nsec = ii42_model_stat_ctime_nsec(st);
+}
+
+static bool
+ii42_model_artifact_identity_equal(
+    const Ii42ModelArtifactIdentity *left,
+    const Ii42ModelArtifactIdentity *right
+)
+{
+    return left->device == right->device &&
+        left->inode == right->inode &&
+        left->size == right->size &&
+        left->mtime_sec == right->mtime_sec &&
+        left->mtime_nsec == right->mtime_nsec &&
+        left->ctime_sec == right->ctime_sec &&
+        left->ctime_nsec == right->ctime_nsec;
+}
+
+static bool
+ii42_model_validated_artifacts_unchanged(void)
+{
+    for (uint64 i = 0; i < ii42_model_validated_artifact_count; i++)
+    {
+        Ii42ModelArtifactIdentity current;
+        struct stat st;
+
+        if (stat(ii42_model_validated_artifacts[i].path, &st) != 0 ||
+            !S_ISREG(st.st_mode))
+        {
+            return false;
+        }
+        ii42_model_artifact_identity_set(
+            &current,
+            ii42_model_validated_artifacts[i].path,
+            &st
+        );
+        if (!ii42_model_artifact_identity_equal(
+                &current,
+                &ii42_model_validated_artifacts[i]
+            ))
+        {
+            return false;
+        }
+    }
+    return ii42_model_validated_artifact_count > 0;
+}
+
 static void
 ii42_model_validate_artifact_file(
     const char *model_path,
     const char *artifact_key,
     const char *relpath,
-    const char *expected_sha256)
+    const char *expected_sha256,
+    MemoryContext identity_context,
+    Ii42ModelArtifactIdentity *identity_out)
 {
     char *path;
-    struct stat st;
+    struct stat before_stat;
+    struct stat after_stat;
+    Ii42ModelArtifactIdentity before_identity;
+    Ii42ModelArtifactIdentity after_identity;
     char *actual_sha256;
 
     if (!ii42_model_is_hex_sha256(expected_sha256))
@@ -4877,7 +2918,7 @@ ii42_model_validate_artifact_file(
     }
 
     path = ii42_model_artifact_path(model_path, artifact_key, relpath);
-    if (stat(path, &st) != 0)
+    if (stat(path, &before_stat) != 0)
     {
         ereport(
             ERROR,
@@ -4887,7 +2928,7 @@ ii42_model_validate_artifact_file(
             )
         );
     }
-    if (!S_ISREG(st.st_mode))
+    if (!S_ISREG(before_stat.st_mode))
     {
         ereport(
             ERROR,
@@ -4899,7 +2940,36 @@ ii42_model_validate_artifact_file(
         );
     }
 
+    ii42_model_artifact_identity_set(&before_identity, path, &before_stat);
     actual_sha256 = ii42_model_sha256_file(path);
+    if (stat(path, &after_stat) != 0 || !S_ISREG(after_stat.st_mode))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg(
+                    "could not restat II-42 runtime model artifact \"%s\": %m",
+                    path)
+            )
+        );
+    }
+    ii42_model_artifact_identity_set(&after_identity, path, &after_stat);
+    if (!ii42_model_artifact_identity_equal(
+            &before_identity,
+            &after_identity
+        ))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("II-42 runtime model artifact changed during validation"),
+                errdetail("artifact \"%s\" was modified while hashing.",
+                          artifact_key),
+                errhint("Publish model checkouts atomically, then REINDEX.")
+            )
+        );
+    }
     if (pg_strcasecmp(actual_sha256, expected_sha256) != 0)
     {
         ereport(
@@ -4914,6 +2984,8 @@ ii42_model_validate_artifact_file(
             )
         );
     }
+    *identity_out = after_identity;
+    identity_out->path = MemoryContextStrdup(identity_context, path);
 }
 
 static void
@@ -4923,11 +2995,14 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
     Datum values[1] = {manifest};
     char nulls[1] = {' '};
     int spi_result;
+    MemoryContext caller_context = CurrentMemoryContext;
     const char *query =
         "SELECT key, value->>'path', value->>'sha256' "
         "FROM jsonb_each(COALESCE($1->'artifacts', '{}'::jsonb)) "
         "ORDER BY key";
     char *canonical_manifest;
+    Ii42ModelArtifactIdentity *validated_artifacts;
+    uint64 validated_artifact_count;
 
     if (model_path == NULL)
     {
@@ -4941,9 +3016,11 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         ii42_model_validated_path != NULL &&
         ii42_model_validated_manifest != NULL &&
         strcmp(ii42_model_validated_path, model_path) == 0 &&
-        strcmp(ii42_model_validated_manifest, canonical_manifest) == 0
+        strcmp(ii42_model_validated_manifest, canonical_manifest) == 0 &&
+        ii42_model_validated_artifacts_unchanged()
     )
     {
+        pfree(canonical_manifest);
         return;
     }
 
@@ -4965,6 +3042,22 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         SPI_finish();
         ereport(ERROR, (errmsg("could not validate II-42 runtime model artifacts")));
     }
+
+    validated_artifact_count = SPI_processed;
+    if (validated_artifact_count == 0 ||
+        validated_artifact_count >
+            (uint64) MaxAllocSize / sizeof(*validated_artifacts))
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("II-42 runtime model manifest has invalid artifacts"))
+        );
+    }
+    validated_artifacts = MemoryContextAllocZero(
+        caller_context,
+        sizeof(*validated_artifacts) * validated_artifact_count
+    );
 
     for (uint64 row = 0; row < SPI_processed; row++)
     {
@@ -5029,7 +3122,9 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
             model_path,
             artifact_key,
             relpath,
-            expected_sha256);
+            expected_sha256,
+            caller_context,
+            &validated_artifacts[row]);
     }
     SPI_finish();
 
@@ -5050,6 +3145,23 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         ii42_model_validation_cache_context,
         canonical_manifest
     );
+    ii42_model_validated_artifact_count = validated_artifact_count;
+    ii42_model_validated_artifacts = MemoryContextAllocZero(
+        ii42_model_validation_cache_context,
+        sizeof(*ii42_model_validated_artifacts) *
+            ii42_model_validated_artifact_count
+    );
+    for (uint64 i = 0; i < ii42_model_validated_artifact_count; i++)
+    {
+        ii42_model_validated_artifacts[i] = validated_artifacts[i];
+        ii42_model_validated_artifacts[i].path = MemoryContextStrdup(
+            ii42_model_validation_cache_context,
+            validated_artifacts[i].path
+        );
+        pfree(validated_artifacts[i].path);
+    }
+    pfree(validated_artifacts);
+    pfree(canonical_manifest);
 }
 
 static void
@@ -5062,6 +3174,8 @@ ii42_model_validation_cache_clear(void)
     ii42_model_validation_cache_context = NULL;
     ii42_model_validated_path = NULL;
     ii42_model_validated_manifest = NULL;
+    ii42_model_validated_artifacts = NULL;
+    ii42_model_validated_artifact_count = 0;
 }
 
 static char *
@@ -5338,7 +3452,11 @@ ii42_model_jsonb_int_key(
     int32 min_value,
     int32 max_value)
 {
-    char *value = ii42_model_jsonb_text_key(jsonb_value, key, NULL);
+    char fallback_text[32];
+    char *value;
+
+    snprintf(fallback_text, sizeof(fallback_text), "%d", fallback);
+    value = ii42_model_jsonb_text_key(jsonb_value, key, fallback_text);
 
     return ii42_model_parse_int32_setting(
         value,
@@ -5357,9 +3475,17 @@ ii42_model_jsonb_int_path(
     int32 min_value,
     int32 max_value)
 {
-    char *value = ii42_model_jsonb_text_path(jsonb_value, path0, path1, NULL);
+    char fallback_text[32];
+    char *value;
     char setting[128];
 
+    snprintf(fallback_text, sizeof(fallback_text), "%d", fallback);
+    value = ii42_model_jsonb_text_path(
+        jsonb_value,
+        path0,
+        path1,
+        fallback_text
+    );
     snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
     return ii42_model_parse_int32_setting(
         value,
@@ -5472,7 +3598,11 @@ ii42_tokenizer_lowercase(const char *normalization)
 }
 
 static Ii42OnnxTokenizedInput
-ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
+ii42_tokenize_query_text(
+    Datum manifest,
+    const char *model_path,
+    const char *query
+)
 {
     Datum tokenizer_json;
     Ii42OnnxTokenizedInput result;
@@ -5580,7 +3710,11 @@ ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
 #endif
 
 static void
-ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_path)
+ii42_model_validate_manifest_shape(
+    Datum manifest,
+    text *model_id,
+    const char *model_path
+)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {manifest, (Datum) 0};
@@ -5619,18 +3753,44 @@ ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_p
         "AND $1#>>'{runtime_output,atom_weight_dtype}' = 'float32' "
         "AND NULLIF($1#>>'{runtime_output,max_atoms}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'artifacts') = 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object' "
         "AND (("
         "$1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
+        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
         "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object') "
         "OR ("
         "$1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v1' "
+        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
         "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer_vocabulary}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer_merges}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,lexical_vocabulary}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,query_calibration_runtime}') "
+        "= 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,atom_space}') = 'object') "
+        "OR ("
+        "$1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v2' "
+        "AND jsonb_typeof($1#>'{artifacts,query_encoder}') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,document_encoder}') = 'object' "
+        "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_output,query_semantic_max_atoms}', '') "
+        "IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_output,document_semantic_max_atoms}', '') "
+        "IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_output,lexical_dims}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_output,semantic_dims}', '') IS NOT NULL "
+        "AND NULLIF("
+        "$1#>>'{runtime_output,document_semantic_budget_ratio}', '') "
+        "IS NOT NULL "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer_vocabulary}') "
         "= 'object' "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer_merges}') "
@@ -5689,48 +3849,106 @@ ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_p
                     "api_version, encoder_type, runtime, latent_dims, and "
                     "index_compatibility.atom_space/scoring. ONNX-backed "
                     "manifests must use runtime=onnxruntime, "
-                    "runtime_abi=ii42_onnx_text_atoms_v1 or "
-                    "ii42_p2_unified_text_atoms_v1, model_format=onnx, "
+                    "runtime_abi=ii42_onnx_text_atoms_v1, "
+                    "ii42_p2_unified_text_atoms_v1, or "
+                    "ii42_p2_unified_text_atoms_v2, model_format=onnx, "
                     "provide the ABI-specific runtime IO and tokenizer/"
-                    "compiler artifacts, and provide encoder and "
+                    "compiler artifacts, and provide the ABI-specific "
+                    "encoder artifacts plus "
                     "scoring_profile artifacts. Registered model_id "
                     "must match manifest model_id.")
             )
         );
     }
+}
+
+static void
+ii42_model_validate_manifest(
+    Datum manifest,
+    text *model_id,
+    const char *model_path
+)
+{
+    ii42_model_validate_manifest_shape(manifest, model_id, model_path);
     ii42_model_validate_manifest_artifacts(manifest, model_path);
 }
 
-static const char *
-sae_generation_payload_kind_name(SaeGenerationPayloadKind payload_kind)
+void
+ii42_model_checkout_signature(
+    const char *model_path,
+    char signature_out[II42_MODEL_SIGNATURE_HEX_LEN + 1]
+)
 {
-    if (payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
-    {
-        return "evidence_atom";
-    }
-    return "block_max";
-}
+    char *manifest_text;
+    Datum manifest;
+    char *canonical_manifest;
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    const char *detail;
+    static const char hex_chars[] = "0123456789abcdef";
+    int i;
 
-static SaeGenerationPayloadKind
-sae_generation_payload_kind_from_text(text *payload_kind_text)
-{
-    char *payload_kind = text_to_cstring(payload_kind_text);
+    if (model_path == NULL || model_path[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("ii42 model checkout path is required")));
+    }
+    if (signature_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 model signature output is required")));
+    }
 
-    if (strcmp(payload_kind, "evidence_atom") == 0)
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    /*
+     * The manifest already binds every runtime artifact by SHA-256.  Runtime
+     * workers verify those files before inference; generation readers only
+     * need the manifest identity and must not re-hash a large model once per
+     * PostgreSQL backend.
+     */
+    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
+    canonical_manifest = DatumGetCString(DirectFunctionCall1(
+        jsonb_out,
+        manifest
+    ));
+
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0 ||
+        pg_cryptohash_update(
+            ctx,
+            (const uint8 *) canonical_manifest,
+            strlen(canonical_manifest)
+        ) < 0 ||
+        pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
     {
-        return SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM;
+        detail = ctx == NULL ? NULL : pg_cryptohash_error(ctx);
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        pfree(canonical_manifest);
+        pfree(manifest_text);
+        ereport(
+            ERROR,
+            (
+                errmsg("could not identify ii42 model checkout"),
+                errdetail(
+                    "%s",
+                    detail == NULL ? "unknown error" : detail
+                )
+            )
+        );
     }
-    if (strcmp(payload_kind, "block_max") == 0)
+    pg_cryptohash_free(ctx);
+
+    for (i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
     {
-        return SAE_GENERATION_PAYLOAD_BLOCK_MAX;
+        signature_out[i * 2] = hex_chars[digest[i] >> 4];
+        signature_out[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
     }
-    ereport(
-        ERROR,
-        (errmsg(
-            "unsupported SAE generation payload kind \"%s\"",
-            payload_kind))
-    );
-    pg_unreachable();
+    signature_out[II42_MODEL_SIGNATURE_HEX_LEN] = '\0';
+    pfree(canonical_manifest);
+    pfree(manifest_text);
 }
 
 static void
@@ -5786,32 +4004,6 @@ sae_generation_cache_invalidate_cstring(
         }
         link = &entry->next;
     }
-}
-
-static void
-sae_generation_cache_invalidate(
-    Oid relation_oid,
-    text *generation_id,
-    bool all_payload_kinds)
-{
-    char *generation_id_cstr = text_to_cstring(generation_id);
-
-    sae_generation_cache_invalidate_cstring(
-        relation_oid,
-        generation_id_cstr,
-        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
-        all_payload_kinds);
-}
-
-static void
-sae_generation_cache_clear_all(void)
-{
-    if (sae_generation_cache_context != NULL)
-    {
-        MemoryContextDelete(sae_generation_cache_context);
-    }
-    sae_generation_cache_context = NULL;
-    sae_generation_cache_entries = NULL;
 }
 
 static char *
@@ -6023,6 +4215,13 @@ sae_generation_cache_get_payload(
 
     memset(&shared_view, 0, sizeof(shared_view));
     shared_view.slot = -1;
+    if (payload_kind != SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
+    {
+        ereport(
+            ERROR,
+            (errmsg("parsed generation cache only accepts evidence atoms"))
+        );
+    }
 
     entry = sae_generation_cache_find(
         relation_oid,
@@ -6092,18 +4291,9 @@ sae_generation_cache_get_payload(
         shared_serialized_bytes = (uint64) shared_view.len;
         PG_TRY();
         {
-            if (payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
-            {
-                entry->payload = sae_load_evidence_generation_data(
-                    (const uint8 *) shared_view.data,
-                    shared_view.len);
-            }
-            else
-            {
-                entry->payload = sae_load_generation_data(
-                    (const uint8 *) shared_view.data,
-                    shared_view.len);
-            }
+            entry->payload = sae_load_evidence_generation_data(
+                (const uint8 *) shared_view.data,
+                shared_view.len);
         }
         PG_CATCH();
         {
@@ -6113,7 +4303,7 @@ sae_generation_cache_get_payload(
         PG_END_TRY();
         ii42_shared_resident_release(&shared_view);
     }
-    else if (payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM)
+    else
     {
         entry->payload = sae_load_evidence_generation(raw_generation);
         if (sae_is_compact_evidence_generation(raw_generation))
@@ -6126,17 +4316,6 @@ sae_generation_cache_get_payload(
                 VARDATA_ANY(raw_generation),
                 VARSIZE_ANY_EXHDR(raw_generation));
         }
-    }
-    else
-    {
-        entry->payload = sae_load_generation(raw_generation);
-        entry->shared_resident = ii42_shared_resident_publish_generation(
-            relation_oid,
-            generation_id_cstr,
-            revision,
-            (uint8) payload_kind,
-            VARDATA_ANY(raw_generation),
-            VARSIZE_ANY_EXHDR(raw_generation));
     }
     entry->memory_bytes = sae_payload_memory_bytes(entry->payload);
     entry->serialized_bytes = attached_shared_resident
@@ -6152,482 +4331,6 @@ sae_generation_cache_get_payload(
 
     *memory_bytes_out = entry->memory_bytes;
     return entry->payload;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_cache_clear);
-Datum
-ii42_sae_generation_cache_clear(PG_FUNCTION_ARGS)
-{
-    sae_generation_cache_clear_all();
-    PG_RETURN_VOID();
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_cache_state);
-Datum
-ii42_sae_generation_cache_state(PG_FUNCTION_ARGS)
-{
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    for (
-        SaeGenerationCacheEntry *entry = sae_generation_cache_entries;
-        entry != NULL;
-        entry = entry->next)
-    {
-        Datum values[SAE_GENERATION_CACHE_STATE_COLS];
-        bool nulls[SAE_GENERATION_CACHE_STATE_COLS] = {false};
-
-        values[0] = ObjectIdGetDatum(entry->relation_oid);
-        values[1] = CStringGetTextDatum(entry->generation_id);
-        values[2] = CStringGetTextDatum(
-            sae_generation_payload_kind_name(entry->payload_kind));
-        values[3] = CStringGetTextDatum(entry->revision);
-        values[4] = Int64GetDatum((int64) entry->memory_bytes);
-        values[5] = Int64GetDatum((int64) entry->hits);
-        values[6] = Int32GetDatum(
-            entry->payload == NULL
-                ? 0
-                : (int32) entry->payload->doc_count);
-        values[7] = Int64GetDatum((int64) entry->loads);
-        values[8] = Int64GetDatum((int64) entry->revision_checks);
-        values[9] = Int64GetDatum((int64) entry->stale_reloads);
-        values[10] = BoolGetDatum(entry->shared_resident);
-        values[11] = Int64GetDatum((int64) entry->serialized_bytes);
-        values[12] = Int64GetDatum((int64) entry->query_resident_bytes);
-        values[13] = Int64GetDatum((int64) entry->metadata_bytes);
-        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
-    }
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_create_table);
-Datum
-ii42_sae_generation_create_table(PG_FUNCTION_ARGS)
-{
-    char *schema_name;
-    char *table_name;
-    char *quoted_schema;
-    char *quoted_table;
-    char *query;
-    int spi_result;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
-    {
-        ereport(ERROR, (errmsg("schema name and table name are required")));
-    }
-
-    schema_name = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    table_name = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    if (schema_name[0] == '\0' || table_name[0] == '\0')
-    {
-        ereport(ERROR, (errmsg("schema name and table name must not be empty")));
-    }
-
-    quoted_schema = sae_quote_identifier(schema_name);
-    quoted_table = sae_quote_identifier(table_name);
-    query = psprintf(
-        "CREATE TABLE IF NOT EXISTS %s.%s ("
-        "generation_id text PRIMARY KEY, "
-        "generation bytea NOT NULL, "
-        "metadata jsonb NOT NULL DEFAULT '{}'::jsonb, "
-        "created_at timestamptz NOT NULL DEFAULT now())",
-        quoted_schema,
-        quoted_table);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute(query, false, 0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not create SAE generation table")));
-    }
-    SPI_finish();
-    PG_RETURN_VOID();
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_upsert);
-Datum
-ii42_sae_generation_upsert(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    bytea *generation;
-    Datum metadata = (Datum) 0;
-    char *relation_name;
-    char *query;
-    Oid argtypes[3] = {TEXTOID, BYTEAOID, JSONBOID};
-    Datum values[3];
-    char nulls[3] = {' ', ' ', 'n'};
-    int spi_result;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (errmsg("generation table, generation id, and generation are "
-                    "required"))
-        );
-    }
-
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    generation = PG_GETARG_BYTEA_PP(2);
-    if (!PG_ARGISNULL(3))
-    {
-        metadata = PG_GETARG_DATUM(3);
-        nulls[2] = ' ';
-    }
-
-    relation_name = sae_relation_name(generation_relation);
-    query = psprintf(
-        "INSERT INTO %s(generation_id, generation, metadata) "
-        "VALUES ("
-        "$1, $2, "
-        "COALESCE($3, '{}'::jsonb) "
-        "|| jsonb_build_object('generation_bytes', octet_length($2))"
-        ") "
-        "ON CONFLICT (generation_id) DO UPDATE SET "
-        "generation = EXCLUDED.generation, "
-        "metadata = EXCLUDED.metadata, "
-        "created_at = now()",
-        relation_name);
-    values[0] = PointerGetDatum(generation_id);
-    values[1] = PointerGetDatum(generation);
-    values[2] = metadata;
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute_with_args(
-        query,
-        3,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not upsert SAE generation")));
-    }
-    SPI_finish();
-    sae_generation_cache_invalidate(generation_relation, generation_id, true);
-    ii42_shared_resident_retire_generation(
-        generation_relation,
-        text_to_cstring(generation_id),
-        0,
-        true);
-    PG_RETURN_VOID();
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_publish_shared);
-Datum
-ii42_sae_generation_publish_shared(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    text *payload_kind_text;
-    SaeGenerationPayloadKind payload_kind;
-    bytea *raw_generation;
-    char *revision = NULL;
-    bool published;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (errmsg(
-                "generation table, generation id, and payload kind are "
-                "required"))
-        );
-    }
-
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    payload_kind_text = PG_GETARG_TEXT_PP(2);
-    payload_kind = sae_generation_payload_kind_from_text(payload_kind_text);
-    if (!ii42_shared_resident_available())
-    {
-        PG_RETURN_BOOL(false);
-    }
-
-    raw_generation = sae_fetch_generation_by_id_with_revision(
-        generation_relation,
-        generation_id,
-        &revision);
-    if (
-        payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM &&
-        !sae_is_evidence_generation_data(
-            (const uint8 *) VARDATA_ANY(raw_generation),
-            VARSIZE_ANY_EXHDR(raw_generation)))
-    {
-        pfree(raw_generation);
-        pfree(revision);
-        PG_RETURN_BOOL(false);
-    }
-    if (
-        payload_kind == SAE_GENERATION_PAYLOAD_BLOCK_MAX &&
-        !sae_is_shareable_block_max_generation_data(
-            (const uint8 *) VARDATA_ANY(raw_generation),
-            VARSIZE_ANY_EXHDR(raw_generation)))
-    {
-        pfree(raw_generation);
-        pfree(revision);
-        PG_RETURN_BOOL(false);
-    }
-
-    published = ii42_shared_resident_publish_generation(
-        generation_relation,
-        text_to_cstring(generation_id),
-        revision,
-        (uint8) payload_kind,
-        VARDATA_ANY(raw_generation),
-        VARSIZE_ANY_EXHDR(raw_generation));
-    if (published)
-    {
-        sae_generation_cache_invalidate(
-            generation_relation,
-            generation_id,
-            true);
-    }
-    pfree(raw_generation);
-    pfree(revision);
-    PG_RETURN_BOOL(published);
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_shared_resident_available);
-Datum
-ii42_sae_shared_resident_available(PG_FUNCTION_ARGS)
-{
-    PG_RETURN_BOOL(ii42_shared_resident_available());
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_shared_resident);
-Datum
-ii42_sae_generation_shared_resident(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    text *payload_kind_text;
-    SaeGenerationPayloadKind payload_kind;
-    char *generation_id_cstr;
-    char *revision;
-    Ii42SharedResidentView shared_view;
-    bool attached;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (errmsg(
-                "generation table, generation id, and payload kind are "
-                "required"))
-        );
-    }
-    if (!ii42_shared_resident_available())
-    {
-        PG_RETURN_BOOL(false);
-    }
-
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    payload_kind_text = PG_GETARG_TEXT_PP(2);
-    payload_kind = sae_generation_payload_kind_from_text(payload_kind_text);
-    generation_id_cstr = text_to_cstring(generation_id);
-    revision = sae_fetch_generation_revision_internal(
-        generation_relation,
-        generation_id,
-        true);
-    if (revision == NULL)
-    {
-        PG_RETURN_BOOL(false);
-    }
-    memset(&shared_view, 0, sizeof(shared_view));
-    shared_view.slot = -1;
-    attached = ii42_shared_resident_attach_generation(
-        generation_relation,
-        generation_id_cstr,
-        revision,
-        (uint8) payload_kind,
-        &shared_view);
-    if (attached)
-    {
-        ii42_shared_resident_release(&shared_view);
-    }
-    PG_RETURN_BOOL(attached);
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_delete);
-Datum
-ii42_sae_generation_delete(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    char *relation_name;
-    char *query;
-    Oid argtypes[1] = {TEXTOID};
-    Datum values[1];
-    char nulls[1] = {' '};
-    int spi_result;
-    bool deleted;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
-    {
-        ereport(ERROR, (errmsg("generation table and generation id are "
-                               "required")));
-    }
-
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    relation_name = sae_relation_name(generation_relation);
-    query = psprintf("DELETE FROM %s WHERE generation_id = $1", relation_name);
-    values[0] = PointerGetDatum(generation_id);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute_with_args(
-        query,
-        1,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not delete SAE generation")));
-    }
-    deleted = SPI_processed > 0;
-    SPI_finish();
-    if (deleted)
-    {
-        sae_generation_cache_invalidate(generation_relation, generation_id, true);
-        ii42_shared_resident_retire_generation(
-            generation_relation,
-            text_to_cstring(generation_id),
-            0,
-            true);
-    }
-    PG_RETURN_BOOL(deleted);
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_generation_list);
-Datum
-ii42_sae_generation_list(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    char *relation_name;
-    char *query;
-    int spi_result;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-
-    if (PG_ARGISNULL(0))
-    {
-        ereport(ERROR, (errmsg("generation table is required")));
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-    MemoryContextSwitchTo(oldcontext);
-
-    generation_relation = PG_GETARG_OID(0);
-    relation_name = sae_relation_name(generation_relation);
-    query = psprintf(
-        "SELECT generation_id, "
-        "CASE "
-        "WHEN metadata->>'generation_bytes' ~ '^[0-9]+$' "
-        "THEN (metadata->>'generation_bytes')::int8 "
-        "ELSE 0::int8 "
-        "END, "
-        "metadata, created_at FROM %s ORDER BY generation_id",
-        relation_name);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute(query, true, 0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not list SAE generations")));
-    }
-
-    for (uint64 i = 0; i < SPI_processed; i++)
-    {
-        Datum values[SBMX_GENERATION_LIST_COLS];
-        bool nulls[SBMX_GENERATION_LIST_COLS] = {false};
-        bool isnull = false;
-
-        for (int col = 0; col < SBMX_GENERATION_LIST_COLS; col++)
-        {
-            values[col] = SPI_getbinval(
-                SPI_tuptable->vals[i],
-                SPI_tuptable->tupdesc,
-                col + 1,
-                &isnull);
-            nulls[col] = isnull;
-        }
-        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
-    }
-    SPI_finish();
-    return (Datum) 0;
 }
 
 static void
@@ -6990,6 +4693,67 @@ ii42_evidence_atom_build_generation(PG_FUNCTION_ARGS)
     PG_RETURN_BYTEA_P(result);
 }
 
+typedef struct Ii42SemanticArrayPairReader
+{
+    const uint32 *ids;
+    const float4 *impacts;
+    uint32 count;
+    uint32 position;
+} Ii42SemanticArrayPairReader;
+
+typedef struct Ii42SemanticArrayU32Reader
+{
+    const uint32 *values;
+    uint32 length;
+    uint32 position;
+} Ii42SemanticArrayU32Reader;
+
+static bool
+sae_semantic_array_pair_read(
+    void *context,
+    uint32 *id_out,
+    float4 *impact_out
+)
+{
+    Ii42SemanticArrayPairReader *reader = context;
+
+    if (reader->position >= reader->count)
+    {
+        return false;
+    }
+    *id_out = reader->ids[reader->position];
+    *impact_out = reader->impacts[reader->position];
+    reader->position++;
+    return true;
+}
+
+static bool
+sae_semantic_array_u32_read(void *context, uint32 *value_out)
+{
+    Ii42SemanticArrayU32Reader *reader = context;
+
+    if (reader->position >= reader->length)
+    {
+        return false;
+    }
+    *value_out = reader->values[reader->position++];
+    return true;
+}
+
+static void
+sae_semantic_stringinfo_write(
+    void *context,
+    const uint8 *bytes,
+    size_t length
+)
+{
+    appendBinaryStringInfo(
+        (StringInfo) context,
+        (const char *) bytes,
+        length
+    );
+}
+
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_build_compact_generation);
 bytea *
 ii42_semantic_build_compact_payload(
@@ -7008,37 +4772,143 @@ ii42_semantic_build_compact_payload(
 {
     StringInfoData buf;
     bytea *result;
+    Ii42SemanticArrayPairReader doc_reader = {
+        doc_atom_ids,
+        doc_impacts,
+        doc_pair_count,
+        0
+    };
+    Ii42SemanticArrayPairReader head_reader = {
+        head_doc_ords,
+        head_impacts,
+        head_pair_count,
+        0
+    };
+    Ii42SemanticArrayU32Reader head_start_reader = {
+        head_starts,
+        atom_count + 1,
+        0
+    };
+
+    initStringInfo(&buf);
+    ii42_semantic_write_compact_payload(
+        impact_head_size,
+        doc_count,
+        atom_count,
+        doc_starts,
+        sae_semantic_array_pair_read,
+        &doc_reader,
+        doc_pair_count,
+        sae_semantic_array_u32_read,
+        &head_start_reader,
+        sae_semantic_array_pair_read,
+        &head_reader,
+        head_pair_count,
+        sae_semantic_stringinfo_write,
+        &buf
+    );
+
+    result = sae_stringinfo_to_bytea(&buf);
+    pfree(buf.data);
+    return result;
+}
+
+static void
+sae_semantic_payload_write_u32(
+    Ii42SemanticPayloadWriteFn write_payload,
+    void *write_context,
+    uint32 value
+)
+{
+    uint8 bytes[4];
+
+    bytes[0] = (uint8) (value & 0xffu);
+    bytes[1] = (uint8) ((value >> 8) & 0xffu);
+    bytes[2] = (uint8) ((value >> 16) & 0xffu);
+    bytes[3] = (uint8) ((value >> 24) & 0xffu);
+    write_payload(write_context, bytes, sizeof(bytes));
+}
+
+static void
+sae_semantic_payload_write_f32(
+    Ii42SemanticPayloadWriteFn write_payload,
+    void *write_context,
+    float4 value
+)
+{
+    uint32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    sae_semantic_payload_write_u32(write_payload, write_context, bits);
+}
+
+void
+ii42_semantic_write_compact_payload(
+    uint32 impact_head_size,
+    uint32 doc_count,
+    uint32 atom_count,
+    const uint32 *doc_starts,
+    Ii42SemanticPairReadFn doc_pair_read,
+    void *doc_pair_context,
+    uint32 doc_pair_count,
+    Ii42SemanticU32ReadFn head_start_read,
+    void *head_start_context,
+    Ii42SemanticPairReadFn head_pair_read,
+    void *head_pair_context,
+    uint32 head_pair_count,
+    Ii42SemanticPayloadWriteFn write_payload,
+    void *write_context
+)
+{
     uint32 i;
+    uint32 previous_head_start = 0;
 
     if (impact_head_size == 0)
     {
         ereport(ERROR, (errmsg("semantic impact head size must be positive")));
     }
-    if (doc_starts == NULL || head_starts == NULL)
+    if (doc_starts == NULL || head_start_read == NULL ||
+        write_payload == NULL)
     {
-        ereport(ERROR, (errmsg("semantic posting starts are required")));
+        ereport(ERROR, (errmsg("semantic posting streams are required")));
     }
-    if ((doc_pair_count > 0 &&
-         (doc_atom_ids == NULL || doc_impacts == NULL)) ||
-        (head_pair_count > 0 &&
-         (head_doc_ords == NULL || head_impacts == NULL)))
+    if ((doc_pair_count > 0 && doc_pair_read == NULL) ||
+        (head_pair_count > 0 && head_pair_read == NULL))
     {
-        ereport(ERROR, (errmsg("semantic posting pairs are incomplete")));
+        ereport(ERROR, (errmsg("semantic posting pair readers are required")));
     }
-    if (doc_starts[0] != 0 || doc_starts[doc_count] != doc_pair_count ||
-        head_starts[0] != 0 || head_starts[atom_count] != head_pair_count)
+    if (doc_starts[0] != 0 || doc_starts[doc_count] != doc_pair_count)
     {
         ereport(ERROR, (errmsg("semantic posting starts do not cover pairs")));
     }
 
-    initStringInfo(&buf);
-    appendBinaryStringInfo(&buf, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN);
-    sae_write_u32(&buf, EATM_EVIDENCE_VERSION);
-    sae_write_u32(&buf, impact_head_size);
-    sae_write_u32(&buf, doc_count);
-    sae_write_u32(&buf, atom_count);
-    sae_write_u32(&buf, doc_pair_count);
-    sae_write_u32(&buf, head_pair_count);
+    write_payload(
+        write_context,
+        (const uint8 *) EATM_EVIDENCE_COMPACT_MAGIC,
+        SBMX_MAGIC_LEN
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        EATM_EVIDENCE_VERSION
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        impact_head_size
+    );
+    sae_semantic_payload_write_u32(write_payload, write_context, doc_count);
+    sae_semantic_payload_write_u32(write_payload, write_context, atom_count);
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        doc_pair_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        head_pair_count
+    );
 
     for (i = 0; i <= doc_count; i++)
     {
@@ -7046,50 +4916,340 @@ ii42_semantic_build_compact_payload(
         {
             ereport(ERROR, (errmsg("semantic doc starts are not monotonic")));
         }
-        sae_write_u32(&buf, doc_starts[i]);
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            doc_starts[i]
+        );
     }
     for (i = 0; i < doc_pair_count; i++)
     {
-        if (doc_atom_ids[i] >= atom_count || !isfinite(doc_impacts[i]))
+        uint32 atom_id;
+        float4 impact;
+
+        if (!doc_pair_read(doc_pair_context, &atom_id, &impact) ||
+            atom_id >= atom_count || !isfinite(impact))
         {
             ereport(
                 ERROR,
                 (
                     errmsg("semantic document pair is invalid"),
-                    errdetail(
-                        "Pair %u has atom %u (atom_count %u) and impact %g.",
-                        i,
-                        doc_atom_ids[i],
-                        atom_count,
-                        (double) doc_impacts[i]
-                    )
+                    errdetail("Pair %u could not be read or validated.", i)
                 )
             );
         }
-        sae_write_u32(&buf, doc_atom_ids[i]);
-        sae_write_f32(&buf, doc_impacts[i]);
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            atom_id
+        );
+        sae_semantic_payload_write_f32(
+            write_payload,
+            write_context,
+            impact
+        );
     }
     for (i = 0; i <= atom_count; i++)
     {
-        if (i > 0 && head_starts[i] < head_starts[i - 1])
+        uint32 head_start;
+
+        if (!head_start_read(head_start_context, &head_start) ||
+            (i == 0 && head_start != 0) ||
+            (i > 0 && head_start < previous_head_start) ||
+            (i == atom_count && head_start != head_pair_count))
         {
-            ereport(ERROR, (errmsg("semantic head starts are not monotonic")));
+            ereport(ERROR, (errmsg("semantic head starts are invalid")));
         }
-        sae_write_u32(&buf, head_starts[i]);
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            head_start
+        );
+        previous_head_start = head_start;
     }
     for (i = 0; i < head_pair_count; i++)
     {
-        if (head_doc_ords[i] >= doc_count || !isfinite(head_impacts[i]))
+        uint32 doc_ord;
+        float4 impact;
+
+        if (!head_pair_read(head_pair_context, &doc_ord, &impact) ||
+            doc_ord >= doc_count || !isfinite(impact))
         {
             ereport(ERROR, (errmsg("semantic impact-head pair is invalid")));
         }
-        sae_write_u32(&buf, head_doc_ords[i]);
-        sae_write_f32(&buf, head_impacts[i]);
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            doc_ord
+        );
+        sae_semantic_payload_write_f32(
+            write_payload,
+            write_context,
+            impact
+        );
+    }
+}
+
+void
+ii42_semantic_write_unified_payload(
+    const Ii42SemanticUnifiedPayloadInput *input,
+    Ii42SemanticPayloadWriteFn write_payload,
+    void *write_context
+)
+{
+    uint32 previous_head_start = 0;
+
+    if (input == NULL || write_payload == NULL ||
+        input->impact_head_size == 0 || input->doc_starts == NULL ||
+        input->lexical_starts == NULL ||
+        input->semantic_frontier_starts == NULL ||
+        input->head_start_read == NULL ||
+        (input->doc_count > 0 && input->doc_lengths == NULL) ||
+        input->lexical_dims == 0 ||
+        input->lexical_dims >= input->atom_count ||
+        input->method > 4u || input->idf_method > 4u ||
+        !isfinite((double) input->k1) || input->k1 < 0.0f ||
+        !isfinite((double) input->b) || input->b < 0.0f ||
+        input->b > 1.0f ||
+        !isfinite((double) input->delta) || input->delta < 0.0f ||
+        !isfinite((double) input->semantic_budget_ratio) ||
+        input->semantic_budget_ratio <= 0.0f)
+    {
+        ereport(ERROR, (errmsg("unified semantic payload contract is invalid")));
+    }
+    if ((input->doc_pair_count > 0 && input->doc_pair_read == NULL) ||
+        (input->lexical_pair_count > 0 &&
+         input->lexical_pair_read == NULL) ||
+        (input->semantic_frontier_pair_count > 0 &&
+         input->semantic_frontier_pair_read == NULL) ||
+        (input->head_pair_count > 0 && input->head_pair_read == NULL) ||
+        input->doc_starts[0] != 0 ||
+        input->doc_starts[input->doc_count] != input->doc_pair_count ||
+        input->lexical_starts[0] != 0 ||
+        input->lexical_starts[input->doc_count] !=
+            input->lexical_pair_count ||
+        input->semantic_frontier_starts[0] != 0 ||
+        input->semantic_frontier_starts[input->doc_count] !=
+            input->semantic_frontier_pair_count)
+    {
+        ereport(ERROR, (errmsg("unified semantic posting streams are invalid")));
     }
 
-    result = sae_stringinfo_to_bytea(&buf);
-    pfree(buf.data);
-    return result;
+    write_payload(
+        write_context,
+        (const uint8 *) EATM_EVIDENCE_UNIFIED_MAGIC,
+        SBMX_MAGIC_LEN
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        EATM_EVIDENCE_VERSION
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->impact_head_size
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->doc_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->atom_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->doc_pair_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->head_pair_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->lexical_dims
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->lexical_pair_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->semantic_frontier_pair_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->method
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->idf_method
+    );
+    sae_semantic_payload_write_f32(write_payload, write_context, input->k1);
+    sae_semantic_payload_write_f32(write_payload, write_context, input->b);
+    sae_semantic_payload_write_f32(write_payload, write_context, input->delta);
+    sae_semantic_payload_write_f32(
+        write_payload,
+        write_context,
+        input->semantic_budget_ratio
+    );
+
+    for (uint32 i = 0; i <= input->doc_count; i++)
+    {
+        if (i > 0 && input->doc_starts[i] < input->doc_starts[i - 1])
+        {
+            ereport(ERROR, (errmsg("unified semantic doc starts are invalid")));
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            input->doc_starts[i]
+        );
+    }
+    for (uint32 i = 0; i < input->doc_pair_count; i++)
+    {
+        uint32 atom_id;
+        float4 impact;
+
+        if (!input->doc_pair_read(
+                input->doc_pair_context,
+                &atom_id,
+                &impact) ||
+            atom_id >= input->atom_count ||
+            !isfinite((double) impact) || impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("unified semantic document pair is invalid")));
+        }
+        sae_semantic_payload_write_u32(write_payload, write_context, atom_id);
+        sae_semantic_payload_write_f32(write_payload, write_context, impact);
+    }
+    for (uint32 i = 0; i <= input->atom_count; i++)
+    {
+        uint32 head_start;
+
+        if (!input->head_start_read(
+                input->head_start_context,
+                &head_start) ||
+            (i == 0 && head_start != 0) ||
+            (i > 0 && head_start < previous_head_start) ||
+            (i == input->atom_count &&
+             head_start != input->head_pair_count))
+        {
+            ereport(ERROR, (errmsg("unified semantic head starts are invalid")));
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            head_start
+        );
+        previous_head_start = head_start;
+    }
+    for (uint32 i = 0; i < input->head_pair_count; i++)
+    {
+        uint32 doc_ord;
+        float4 impact;
+
+        if (!input->head_pair_read(
+                input->head_pair_context,
+                &doc_ord,
+                &impact) ||
+            doc_ord >= input->doc_count ||
+            !isfinite((double) impact) || impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("unified semantic head pair is invalid")));
+        }
+        sae_semantic_payload_write_u32(write_payload, write_context, doc_ord);
+        sae_semantic_payload_write_f32(write_payload, write_context, impact);
+    }
+
+    for (uint32 i = 0; i < input->doc_count; i++)
+    {
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            input->doc_lengths[i]
+        );
+    }
+    for (uint32 i = 0; i <= input->doc_count; i++)
+    {
+        if (i > 0 &&
+            input->lexical_starts[i] < input->lexical_starts[i - 1])
+        {
+            ereport(ERROR, (errmsg("unified lexical starts are invalid")));
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            input->lexical_starts[i]
+        );
+    }
+    for (uint32 i = 0; i < input->lexical_pair_count; i++)
+    {
+        uint32 atom_id;
+        uint32 term_frequency;
+
+        if (!input->lexical_pair_read(
+                input->lexical_pair_context,
+                &atom_id,
+                &term_frequency) ||
+            atom_id >= input->lexical_dims || term_frequency == 0)
+        {
+            ereport(ERROR, (errmsg("unified lexical pair is invalid")));
+        }
+        sae_semantic_payload_write_u32(write_payload, write_context, atom_id);
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            term_frequency
+        );
+    }
+    for (uint32 i = 0; i <= input->doc_count; i++)
+    {
+        if (i > 0 &&
+            input->semantic_frontier_starts[i] <
+                input->semantic_frontier_starts[i - 1])
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic frontier starts are invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            input->semantic_frontier_starts[i]
+        );
+    }
+    for (uint32 i = 0; i < input->semantic_frontier_pair_count; i++)
+    {
+        uint32 atom_id;
+        float4 impact;
+
+        if (!input->semantic_frontier_pair_read(
+                input->semantic_frontier_pair_context,
+                &atom_id,
+                &impact) ||
+            atom_id < input->lexical_dims || atom_id >= input->atom_count ||
+            !isfinite((double) impact) || impact <= 0.0f)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic frontier pair is invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(write_payload, write_context, atom_id);
+        sae_semantic_payload_write_f32(write_payload, write_context, impact);
+    }
 }
 
 Datum
@@ -7985,6 +6145,86 @@ ii42_ort_active_provider(const OrtApi *ort, const char *requested_provider)
     return (char *) requested_provider;
 }
 
+static char *
+ii42_p2_ort_active_provider(
+    const OrtApi *ort,
+    const char *requested_provider,
+    Datum semantic_runtime)
+{
+    char *validated_provider = ii42_model_jsonb_text_path(
+        semantic_runtime,
+        "validation",
+        "provider",
+        "CPUExecutionProvider"
+    );
+    const char *validated_request;
+
+    if (strcmp(validated_provider, "CPUExecutionProvider") == 0)
+    {
+        validated_request = "cpu";
+    }
+    else if (strcmp(validated_provider, "CUDAExecutionProvider") == 0)
+    {
+        validated_request = "cuda";
+    }
+    else if (strcmp(validated_provider, "CoreMLExecutionProvider") == 0)
+    {
+        validated_request = "coreml";
+    }
+    else
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported P2 validation provider"),
+                errdetail(
+                    "semantic_runtime.validation.provider=%s",
+                    validated_provider)
+            )
+        );
+    }
+
+    if (strcmp(requested_provider, "auto") == 0)
+    {
+        if (strcmp(validated_request, "cpu") == 0)
+        {
+            return "cpu";
+        }
+        if (strcmp(validated_request, "cuda") == 0 &&
+            ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+        {
+            return "cuda";
+        }
+        if (strcmp(validated_request, "coreml") == 0 &&
+            ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+        {
+            return "coreml";
+        }
+        return "cpu";
+    }
+    if (strcmp(requested_provider, "cpu") == 0)
+    {
+        return "cpu";
+    }
+    if (strcmp(requested_provider, validated_request) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("requested provider is not validated for this P2 model"),
+                errdetail(
+                    "requested=%s, semantic_runtime.validation.provider=%s",
+                    requested_provider,
+                    validated_provider),
+                errhint(
+                    "Use provider=cpu or publish a checkout validated with "
+                    "the requested execution provider.")
+            )
+        );
+    }
+    return ii42_ort_active_provider(ort, requested_provider);
+}
+
 static void
 ii42_ort_append_cuda_provider(
     const OrtApi *ort,
@@ -8166,6 +6406,17 @@ ii42_ort_cache_session(
             ort->CreateSessionOptions(&build->session_options),
             "CreateSessionOptions"
         );
+        if (ii42_onnxruntime_intra_op_threads > 0)
+        {
+            ii42_ort_check(
+                ort,
+                ort->SetIntraOpNumThreads(
+                    build->session_options,
+                    ii42_onnxruntime_intra_op_threads
+                ),
+                "SetIntraOpNumThreads"
+            );
+        }
         ii42_ort_configure_provider(
             ort,
             build->session_options,
@@ -8258,12 +6509,492 @@ ii42_ort_cache_session(
 #endif
 
 #ifdef II42_ENABLE_ONNXRUNTIME
+#define II42_P2_DEFAULT_WINDOW_OVERLAP 64
+#define II42_P2_DEFAULT_MAX_WINDOWS 64
+#define II42_P2_MAX_RUNTIME_WINDOWS 256
+
+typedef struct Ii42P2SemanticAtoms
+{
+    int64 *ids;
+    float *weights;
+    int32 count;
+} Ii42P2SemanticAtoms;
+
+typedef struct Ii42P2WindowReference
+{
+    uint32 row_index;
+    const Ii42P2TokenizedInput *input;
+} Ii42P2WindowReference;
+
+typedef struct Ii42P2SemanticCandidate
+{
+    int64 id;
+    float weight;
+} Ii42P2SemanticCandidate;
+
+static int
+ii42_p2_compare_semantic_candidate(const void *left, const void *right)
+{
+    const Ii42P2SemanticCandidate *left_candidate = left;
+    const Ii42P2SemanticCandidate *right_candidate = right;
+
+    if (left_candidate->weight > right_candidate->weight)
+    {
+        return -1;
+    }
+    if (left_candidate->weight < right_candidate->weight)
+    {
+        return 1;
+    }
+    if (left_candidate->id < right_candidate->id)
+    {
+        return -1;
+    }
+    if (left_candidate->id > right_candidate->id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static void
+ii42_p2_semantic_atoms_free(
+    Ii42P2SemanticAtoms *semantic,
+    uint32 row_count
+)
+{
+    if (semantic == NULL)
+    {
+        return;
+    }
+    for (uint32 i = 0; i < row_count; i++)
+    {
+        if (semantic[i].ids != NULL)
+        {
+            pfree(semantic[i].ids);
+        }
+        if (semantic[i].weights != NULL)
+        {
+            pfree(semantic[i].weights);
+        }
+    }
+    pfree(semantic);
+}
+
+static Ii42P2SemanticAtoms *
+ii42_p2_run_semantic_windows(
+    const OrtApi *ort,
+    OrtSession *session,
+    const char *const input_names[2],
+    const char *const output_names[2],
+    const Ii42P2TokenizedWindows *tokenized,
+    uint32 row_count,
+    int32 semantic_dims,
+    int32 semantic_max_atoms,
+    int32 max_batch_size
+)
+{
+    Ii42P2WindowReference *references;
+    Ii42P2SemanticAtoms *result;
+    Ii42P2SemanticCandidate *candidates;
+    float *max_weights;
+    uint32 total_windows = 0;
+    uint32 reference_index = 0;
+    uint64 dense_value_count;
+
+    if (row_count == 0 || semantic_dims <= 0 || semantic_max_atoms <= 0 ||
+        max_batch_size <= 0)
+    {
+        ereport(ERROR, (errmsg("invalid P2 semantic window configuration")));
+    }
+    for (uint32 row = 0; row < row_count; row++)
+    {
+        if (tokenized[row].window_count <= 0)
+        {
+            ereport(ERROR, (errmsg("P2 tokenizer produced no windows")));
+        }
+        if ((uint64) total_windows +
+            (uint64) tokenized[row].window_count > PG_UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("P2 semantic window count is too large")));
+        }
+        total_windows += (uint32) tokenized[row].window_count;
+    }
+    dense_value_count = (uint64) row_count * (uint64) semantic_dims;
+    if (dense_value_count > (uint64) MaxAllocSize / sizeof(*max_weights))
+    {
+        ereport(ERROR, (errmsg("P2 semantic aggregation is too large")));
+    }
+
+    references = palloc(
+        sizeof(*references) * (Size) total_windows
+    );
+    result = palloc0(sizeof(*result) * (Size) row_count);
+    max_weights = palloc0(
+        sizeof(*max_weights) * (Size) dense_value_count
+    );
+    candidates = palloc(
+        sizeof(*candidates) * (Size) semantic_dims
+    );
+    for (uint32 row = 0; row < row_count; row++)
+    {
+        for (int32 window = 0;
+             window < tokenized[row].window_count;
+             window++)
+        {
+            references[reference_index].row_index = row;
+            references[reference_index].input =
+                &tokenized[row].windows[window];
+            reference_index++;
+        }
+    }
+
+    for (uint32 offset = 0; offset < total_windows;)
+    {
+        uint32 chunk_count = Min(
+            (uint32) max_batch_size,
+            total_windows - offset
+        );
+        Ii42OrtRunResources run_resources = {0};
+        int64 *input_ids = NULL;
+        int64 *attention_mask = NULL;
+        int64 input_shape[2];
+        int32 sequence_length = 0;
+
+        run_resources.ort = ort;
+        for (uint32 i = 0; i < chunk_count; i++)
+        {
+            sequence_length = Max(
+                sequence_length,
+                references[offset + i].input->token_count
+            );
+        }
+        input_ids = palloc0(
+            sizeof(*input_ids) * (Size) chunk_count *
+            (Size) sequence_length
+        );
+        attention_mask = palloc0(
+            sizeof(*attention_mask) * (Size) chunk_count *
+            (Size) sequence_length
+        );
+        for (uint32 i = 0; i < chunk_count; i++)
+        {
+            const Ii42P2TokenizedInput *window =
+                references[offset + i].input;
+            Size row_offset = (Size) i * (Size) sequence_length;
+            Size row_bytes = sizeof(*input_ids) *
+                (Size) window->token_count;
+
+            memcpy(input_ids + row_offset, window->input_ids, row_bytes);
+            memcpy(
+                attention_mask + row_offset,
+                window->attention_mask,
+                row_bytes
+            );
+        }
+        input_shape[0] = (int64) chunk_count;
+        input_shape[1] = (int64) sequence_length;
+
+        PG_TRY();
+        {
+            size_t atom_dimension_count = 0;
+            size_t weight_dimension_count = 0;
+            int64 atom_dimensions[2] = {0, 0};
+            int64 weight_dimensions[2] = {0, 0};
+            size_t atom_count = 0;
+            size_t weight_count = 0;
+            enum ONNXTensorElementDataType atom_element_type;
+            enum ONNXTensorElementDataType weight_element_type;
+            int64 *atom_data = NULL;
+            float *weight_data = NULL;
+            int32 semantic_width;
+
+            ii42_ort_check(
+                ort,
+                ort->CreateCpuMemoryInfo(
+                    OrtArenaAllocator,
+                    OrtMemTypeDefault,
+                    &run_resources.memory_info
+                ),
+                "CreateCpuMemoryInfo(P2 windows)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->CreateTensorWithDataAsOrtValue(
+                    run_resources.memory_info,
+                    input_ids,
+                    sizeof(*input_ids) * (Size) chunk_count *
+                        (Size) sequence_length,
+                    input_shape,
+                    2,
+                    ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+                    &run_resources.inputs[0]
+                ),
+                "CreateTensorWithDataAsOrtValue(P2 window input_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->CreateTensorWithDataAsOrtValue(
+                    run_resources.memory_info,
+                    attention_mask,
+                    sizeof(*attention_mask) * (Size) chunk_count *
+                        (Size) sequence_length,
+                    input_shape,
+                    2,
+                    ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+                    &run_resources.inputs[1]
+                ),
+                "CreateTensorWithDataAsOrtValue(P2 window attention_mask)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->Run(
+                    session,
+                    NULL,
+                    input_names,
+                    (const OrtValue *const *) run_resources.inputs,
+                    2,
+                    output_names,
+                    2,
+                    run_resources.outputs
+                ),
+                "Run(P2 windows)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorTypeAndShape(
+                    run_resources.outputs[0],
+                    &run_resources.atom_shape
+                ),
+                "GetTensorTypeAndShape(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorTypeAndShape(
+                    run_resources.outputs[1],
+                    &run_resources.weight_shape
+                ),
+                "GetTensorTypeAndShape(P2 window semantic_weights)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetDimensionsCount(
+                    run_resources.atom_shape,
+                    &atom_dimension_count
+                ),
+                "GetDimensionsCount(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetDimensionsCount(
+                    run_resources.weight_shape,
+                    &weight_dimension_count
+                ),
+                "GetDimensionsCount(P2 window semantic_weights)"
+            );
+            if (atom_dimension_count != 2 || weight_dimension_count != 2)
+            {
+                ereport(ERROR, (errmsg("invalid P2 ONNX window output rank")));
+            }
+            ii42_ort_check(
+                ort,
+                ort->GetDimensions(
+                    run_resources.atom_shape,
+                    atom_dimensions,
+                    2
+                ),
+                "GetDimensions(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetDimensions(
+                    run_resources.weight_shape,
+                    weight_dimensions,
+                    2
+                ),
+                "GetDimensions(P2 window semantic_weights)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorShapeElementCount(
+                    run_resources.atom_shape,
+                    &atom_count
+                ),
+                "GetTensorShapeElementCount(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorShapeElementCount(
+                    run_resources.weight_shape,
+                    &weight_count
+                ),
+                "GetTensorShapeElementCount(P2 window semantic_weights)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorElementType(
+                    run_resources.atom_shape,
+                    &atom_element_type
+                ),
+                "GetTensorElementType(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorElementType(
+                    run_resources.weight_shape,
+                    &weight_element_type
+                ),
+                "GetTensorElementType(P2 window semantic_weights)"
+            );
+            if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 ||
+                weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+                atom_dimensions[0] != (int64) chunk_count ||
+                weight_dimensions[0] != (int64) chunk_count ||
+                atom_dimensions[1] <= 0 ||
+                atom_dimensions[1] > semantic_max_atoms ||
+                weight_dimensions[1] != atom_dimensions[1] ||
+                atom_count != weight_count)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("invalid P2 ONNX window output shape"),
+                        errdetail(
+                            "ids=[%lld,%lld] weights=[%lld,%lld] "
+                            "batch=%u max=%d",
+                            (long long) atom_dimensions[0],
+                            (long long) atom_dimensions[1],
+                            (long long) weight_dimensions[0],
+                            (long long) weight_dimensions[1],
+                            chunk_count,
+                            semantic_max_atoms
+                        )
+                    )
+                );
+            }
+            semantic_width = (int32) atom_dimensions[1];
+            ii42_ort_check(
+                ort,
+                ort->GetTensorMutableData(
+                    run_resources.outputs[0],
+                    (void **) &atom_data
+                ),
+                "GetTensorMutableData(P2 window semantic_ids)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->GetTensorMutableData(
+                    run_resources.outputs[1],
+                    (void **) &weight_data
+                ),
+                "GetTensorMutableData(P2 window semantic_weights)"
+            );
+            for (uint32 i = 0; i < chunk_count; i++)
+            {
+                uint32 row = references[offset + i].row_index;
+                Size semantic_offset = (Size) i * (Size) semantic_width;
+                Size dense_offset = (Size) row * (Size) semantic_dims;
+
+                for (int32 j = 0; j < semantic_width; j++)
+                {
+                    int64 atom_id = atom_data[semantic_offset + (Size) j];
+                    float weight = weight_data[semantic_offset + (Size) j];
+                    float *current;
+
+                    if (atom_id < 0 || atom_id >= semantic_dims)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("P2 semantic atom id is out of range"))
+                        );
+                    }
+                    if (!isfinite((double) weight) || weight < 0.0f)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("invalid P2 semantic atom weight"))
+                        );
+                    }
+                    if (weight == 0.0f)
+                    {
+                        continue;
+                    }
+                    current = &max_weights[
+                        dense_offset + (Size) atom_id
+                    ];
+                    if (weight > *current)
+                    {
+                        *current = weight;
+                    }
+                }
+            }
+        }
+        PG_FINALLY();
+        {
+            ii42_ort_release_run_resources(&run_resources);
+        }
+        PG_END_TRY();
+
+        pfree(input_ids);
+        pfree(attention_mask);
+        offset += chunk_count;
+    }
+
+    for (uint32 row = 0; row < row_count; row++)
+    {
+        Size dense_offset = (Size) row * (Size) semantic_dims;
+        int32 candidate_count = 0;
+        int32 output_count;
+
+        for (int32 atom_id = 0; atom_id < semantic_dims; atom_id++)
+        {
+            float weight = max_weights[dense_offset + (Size) atom_id];
+
+            if (weight > 0.0f)
+            {
+                candidates[candidate_count].id = atom_id;
+                candidates[candidate_count].weight = weight;
+                candidate_count++;
+            }
+        }
+        if (candidate_count == 0)
+        {
+            ereport(ERROR, (errmsg("P2 semantic encoder produced no atoms")));
+        }
+        qsort(
+            candidates,
+            candidate_count,
+            sizeof(*candidates),
+            ii42_p2_compare_semantic_candidate
+        );
+        output_count = Min(candidate_count, semantic_max_atoms);
+        result[row].ids = palloc(
+            sizeof(*result[row].ids) * (Size) output_count
+        );
+        result[row].weights = palloc(
+            sizeof(*result[row].weights) * (Size) output_count
+        );
+        result[row].count = output_count;
+        for (int32 i = 0; i < output_count; i++)
+        {
+            result[row].ids[i] = candidates[i].id;
+            result[row].weights[i] = candidates[i].weight;
+        }
+    }
+
+    pfree(candidates);
+    pfree(max_weights);
+    pfree(references);
+    return result;
+}
+
 static char *
 ii42_p2_onnxruntime_query_atoms_json(
     const char *model_path,
-    char *query_text,
+    const char *query_text,
     Datum manifest,
-    const char *encoder_path
+    const char *encoder_path,
+    const char *runtime_abi
 )
 {
     char *tokenizer_vocabulary_relpath;
@@ -8280,8 +7011,9 @@ ii42_p2_onnxruntime_query_atoms_json(
     const OrtApi *ort;
     Ii42OrtRunResources *resources;
     OrtSession *session = NULL;
-    Ii42P2TokenizedInput tokenized;
-    Ii42P2CompiledAtoms compiled;
+    Ii42P2TokenizedWindows tokenized = {0};
+    Ii42P2SemanticAtoms *semantic = NULL;
+    Ii42P2CompiledAtoms compiled = {0};
     char *input_ids_name;
     char *attention_mask_name;
     char *semantic_ids_name;
@@ -8290,13 +7022,11 @@ ii42_p2_onnxruntime_query_atoms_json(
     char *active_provider;
     const char *input_names[2];
     const char *output_names[2];
-    enum ONNXTensorElementDataType atom_element_type;
-    enum ONNXTensorElementDataType weight_element_type;
-    size_t atom_count = 0;
-    size_t weight_count = 0;
-    int64 *atom_data = NULL;
-    float *weight_data = NULL;
     int32 max_length;
+    int32 window_overlap;
+    int32 window_stride;
+    int32 max_windows;
+    int32 max_batch_size;
     int32 max_output_atoms;
     int32 semantic_max_atoms;
     int32 lexical_dims;
@@ -8320,14 +7050,6 @@ ii42_p2_onnxruntime_query_atoms_json(
         manifest,
         "tokenizer_merges"
     );
-    lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
-        manifest,
-        "lexical_vocabulary"
-    );
-    calibration_relpath = ii42_model_manifest_artifact_relpath(
-        manifest,
-        "query_calibration_runtime"
-    );
     tokenizer_vocabulary_path = ii42_model_artifact_path(
         model_path,
         "tokenizer_vocabulary",
@@ -8337,6 +7059,14 @@ ii42_p2_onnxruntime_query_atoms_json(
         model_path,
         "tokenizer_merges",
         tokenizer_merges_relpath
+    );
+    lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "lexical_vocabulary"
+    );
+    calibration_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "query_calibration_runtime"
     );
     lexical_vocabulary_path = ii42_model_artifact_path(
         model_path,
@@ -8370,6 +7100,29 @@ ii42_p2_onnxruntime_query_atoms_json(
         3,
         4096
     );
+    window_overlap = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "window_overlap",
+        Min(II42_P2_DEFAULT_WINDOW_OVERLAP, max_length - 3),
+        0,
+        max_length - 3
+    );
+    window_stride = max_length - 2 - window_overlap;
+    max_windows = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "max_windows",
+        II42_P2_DEFAULT_MAX_WINDOWS,
+        1,
+        II42_P2_MAX_RUNTIME_WINDOWS
+    );
+    max_batch_size = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "max_batch_size",
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
+        1,
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
     max_output_atoms = ii42_model_jsonb_int_path(
         manifest,
         "runtime_output",
@@ -8378,14 +7131,28 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         65536
     );
-    semantic_max_atoms = ii42_model_jsonb_int_path(
-        manifest,
-        "runtime_output",
-        "semantic_max_atoms",
-        50,
-        1,
-        65536
-    );
+    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0)
+    {
+        semantic_max_atoms = ii42_model_jsonb_int_path(
+            manifest,
+            "runtime_output",
+            "query_semantic_max_atoms",
+            50,
+            1,
+            65536
+        );
+    }
+    else
+    {
+        semantic_max_atoms = ii42_model_jsonb_int_path(
+            manifest,
+            "runtime_output",
+            "semantic_max_atoms",
+            50,
+            1,
+            65536
+        );
+    }
     lexical_dims = ii42_model_jsonb_int_path(
         atom_space,
         "lexical",
@@ -8472,7 +7239,11 @@ ii42_p2_onnxruntime_query_atoms_json(
 
     ort = ii42_ort_api();
     requested_provider = ii42_ort_requested_provider(manifest);
-    active_provider = ii42_ort_active_provider(ort, requested_provider);
+    active_provider = ii42_p2_ort_active_provider(
+        ort,
+        requested_provider,
+        semantic_runtime
+    );
     ii42_ort_record_provider(requested_provider, active_provider);
     resources = palloc0(sizeof(*resources));
     resources->ort = ort;
@@ -8496,260 +7267,697 @@ ii42_p2_onnxruntime_query_atoms_json(
     PG_TRY();
     {
         started_ms = ii42_monotonic_ms();
-        ii42_p2_tokenize_roberta(
-        tokenizer_vocabulary_path,
-        tokenizer_merges_path,
-        query_text,
-        max_length,
-        &tokenized
+        ii42_p2_tokenize_roberta_windows(
+            tokenizer_vocabulary_path,
+            tokenizer_merges_path,
+            query_text,
+            max_length,
+            window_stride,
+            max_windows,
+            &tokenized
         );
-    ii42_ort_check(
-        ort,
-        ort->CreateCpuMemoryInfo(
-            OrtArenaAllocator,
-            OrtMemTypeDefault,
-            &resources->memory_info
-        ),
-        "CreateCpuMemoryInfo"
-    );
-    ii42_ort_check(
-        ort,
-        ort->CreateTensorWithDataAsOrtValue(
-            resources->memory_info,
-            tokenized.input_ids,
-            sizeof(int64) * (size_t) tokenized.token_count,
-            tokenized.shape,
-            2,
-            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &resources->inputs[0]
-        ),
-        "CreateTensorWithDataAsOrtValue(input_ids)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->CreateTensorWithDataAsOrtValue(
-            resources->memory_info,
-            tokenized.attention_mask,
-            sizeof(int64) * (size_t) tokenized.token_count,
-            tokenized.shape,
-            2,
-            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &resources->inputs[1]
-        ),
-        "CreateTensorWithDataAsOrtValue(attention_mask)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->Run(
+        semantic = ii42_p2_run_semantic_windows(
+            ort,
             session,
-            NULL,
             input_names,
-            (const OrtValue *const *) resources->inputs,
-            2,
             output_names,
-            2,
-            resources->outputs
-        ),
-        "Run"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorTypeAndShape(
-            resources->outputs[0],
-            &resources->atom_shape
-        ),
-        "GetTensorTypeAndShape(semantic_ids)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorShapeElementCount(resources->atom_shape, &atom_count),
-        "GetTensorShapeElementCount(semantic_ids)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorElementType(
-            resources->atom_shape,
-            &atom_element_type
-        ),
-        "GetTensorElementType(semantic_ids)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorTypeAndShape(
-            resources->outputs[1],
-            &resources->weight_shape
-        ),
-        "GetTensorTypeAndShape(semantic_weights)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorShapeElementCount(
-            resources->weight_shape,
-            &weight_count
-        ),
-        "GetTensorShapeElementCount(semantic_weights)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorElementType(
-            resources->weight_shape,
-            &weight_element_type
-        ),
-        "GetTensorElementType(semantic_weights)"
-    );
-    if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 ||
-        weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
-    {
-        ereport(
-            ERROR,
-            (errmsg("invalid P2 ONNX semantic output data types"))
+            &tokenized,
+            1,
+            total_dims - lexical_dims,
+            semantic_max_atoms,
+            max_batch_size
         );
-    }
-    if (atom_count == 0 || atom_count != weight_count ||
-        atom_count > (size_t) semantic_max_atoms)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("invalid P2 ONNX semantic output shape"),
-                errdetail(
-                    "semantic_ids=%zu semantic_weights=%zu max=%d",
-                    atom_count,
-                    weight_count,
-                    semantic_max_atoms
-                )
-            )
+        ii42_p2_compile_unified_atoms(
+            lexical_vocabulary_path,
+            calibration_path,
+            query_text,
+            semantic[0].ids,
+            semantic[0].weights,
+            semantic[0].count,
+            lexical_dims,
+            total_dims,
+            global_scale,
+            multiplier,
+            clip_min,
+            clip_max,
+            &compiled
         );
-    }
-    ii42_ort_check(
-        ort,
-        ort->GetTensorMutableData(
-            resources->outputs[0],
-            (void **) &atom_data
-        ),
-        "GetTensorMutableData(semantic_ids)"
-    );
-    ii42_ort_check(
-        ort,
-        ort->GetTensorMutableData(
-            resources->outputs[1],
-            (void **) &weight_data
-        ),
-        "GetTensorMutableData(semantic_weights)"
-    );
-    ii42_p2_compile_unified_atoms(
-        lexical_vocabulary_path,
-        calibration_path,
-        query_text,
-        atom_data,
-        weight_data,
-        (int32) atom_count,
-        lexical_dims,
-        total_dims,
-        global_scale,
-        multiplier,
-        clip_min,
-        clip_max,
-        &compiled
-    );
-    if (compiled.atom_count > max_output_atoms)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("P2 compiler output exceeds runtime atom limit"),
-                errdetail(
-                    "atoms=%d max_atoms=%d",
-                    compiled.atom_count,
-                    max_output_atoms
-                )
-            )
-        );
-    }
-    elapsed_ms = ii42_monotonic_ms() - started_ms;
-    ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
-    ii42_ort_session_cache.last_atom_count = (size_t) compiled.atom_count;
-    ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
-    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
-    {
-        if (ii42_ort_session_cache.entries[i].session == session)
+        if (compiled.atom_count > max_output_atoms)
         {
-            ii42_ort_session_cache.entries[i].last_run_ms =
-                ii42_ort_session_cache.last_run_ms;
-            ii42_ort_session_cache.entries[i].last_atom_count =
-                (size_t) compiled.atom_count;
-            ii42_ort_session_cache.entries[i].last_used_at =
-                ii42_ort_session_cache.last_used_at;
-            break;
+            ereport(
+                ERROR,
+                (
+                    errmsg("P2 compiler output exceeds runtime atom limit"),
+                    errdetail(
+                        "atoms=%d max_atoms=%d",
+                        compiled.atom_count,
+                        max_output_atoms
+                    )
+                )
+            );
         }
-    }
+        elapsed_ms = ii42_monotonic_ms() - started_ms;
+        ii42_ort_session_cache.last_run_ms =
+            elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
+        ii42_ort_session_cache.last_atom_count =
+            (size_t) compiled.atom_count;
+        ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+        for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+        {
+            if (ii42_ort_session_cache.entries[i].session == session)
+            {
+                ii42_ort_session_cache.entries[i].last_run_ms =
+                    ii42_ort_session_cache.last_run_ms;
+                ii42_ort_session_cache.entries[i].last_atom_count =
+                    (size_t) compiled.atom_count;
+                ii42_ort_session_cache.entries[i].last_used_at =
+                    ii42_ort_session_cache.last_used_at;
+                break;
+            }
+        }
 
-    initStringInfo(&json);
-    appendStringInfoString(&json, "{\"atoms\":[");
-    for (int32 i = 0; i < compiled.atom_count; i++)
-    {
-        if (i > 0)
+        initStringInfo(&json);
+        appendStringInfoString(&json, "{\"atoms\":[");
+        for (int32 i = 0; i < compiled.atom_count; i++)
         {
-            appendStringInfoChar(&json, ',');
+            if (i > 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(&json, "%d", compiled.atom_ids[i]);
         }
-        appendStringInfo(&json, "%d", compiled.atom_ids[i]);
-    }
-    appendStringInfoString(&json, "],\"weights\":[");
-    for (int32 i = 0; i < compiled.atom_count; i++)
-    {
-        if (i > 0)
+        appendStringInfoString(&json, "],\"weights\":[");
+        for (int32 i = 0; i < compiled.atom_count; i++)
         {
-            appendStringInfoChar(&json, ',');
+            if (i > 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "%.9g",
+                (double) compiled.atom_weights[i]
+            );
         }
+        appendStringInfoString(
+            &json,
+            "],\"runtime\":\"onnxruntime\",\"runtime_abi\":"
+        );
+        ii42_append_json_string(&json, runtime_abi);
+        appendStringInfoString(&json, ",\"runtime_io\":{\"input_ids\":");
+        ii42_append_json_string(&json, input_ids_name);
+        appendStringInfoString(&json, ",\"attention_mask\":");
+        ii42_append_json_string(&json, attention_mask_name);
+        appendStringInfoString(&json, ",\"semantic_ids\":");
+        ii42_append_json_string(&json, semantic_ids_name);
+        appendStringInfoString(&json, ",\"semantic_weights\":");
+        ii42_append_json_string(&json, semantic_weights_name);
+        appendStringInfoString(&json, "},\"provider\":{\"requested\":");
+        ii42_append_json_string(&json, requested_provider);
+        appendStringInfoString(&json, ",\"active\":");
+        ii42_append_json_string(&json, active_provider);
+        appendStringInfoString(&json, ",\"available\":");
+        ii42_ort_append_available_providers_json(ort, &json);
         appendStringInfo(
             &json,
-            "%.9g",
-            (double) compiled.atom_weights[i]
+            "},\"tokenizer\":{\"type\":\"roberta_byte_bpe\","
+            "\"max_length\":%d,\"token_count\":%d,"
+            "\"window_count\":%d,\"window_stride\":%d,"
+            "\"window_overlap\":%d,\"aggregation\":"
+            "\"dimension_max_top_k\",\"truncated\":false},"
+            "\"compiler\":{\"lexical_atoms\":%d,"
+            "\"semantic_atoms\":%d,\"lexical_proxy\":%.9g,"
+            "\"semantic_proxy\":%.9g,\"query_scale\":%.9g},"
+            "\"atom_count\":%d,\"latency_ms\":%.3f,"
+            "\"session_cache_hit\":%s,\"session_load_ms\":%.3f}",
+            max_length,
+            tokenized.full_token_count,
+            tokenized.window_count,
+            tokenized.window_stride,
+            window_overlap,
+            compiled.lexical_atom_count,
+            compiled.semantic_atom_count,
+            compiled.lexical_proxy,
+            compiled.semantic_proxy,
+            compiled.query_scale,
+            compiled.atom_count,
+            elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
+            cache_hit ? "true" : "false",
+            load_ms < 0.0 ? 0.0 : load_ms
         );
-    }
-    appendStringInfoString(
-        &json,
-        "],\"runtime\":\"onnxruntime\","
-        "\"runtime_abi\":\"ii42_p2_unified_text_atoms_v1\","
-        "\"runtime_io\":{\"input_ids\":"
-    );
-    ii42_append_json_string(&json, input_ids_name);
-    appendStringInfoString(&json, ",\"attention_mask\":");
-    ii42_append_json_string(&json, attention_mask_name);
-    appendStringInfoString(&json, ",\"semantic_ids\":");
-    ii42_append_json_string(&json, semantic_ids_name);
-    appendStringInfoString(&json, ",\"semantic_weights\":");
-    ii42_append_json_string(&json, semantic_weights_name);
-    appendStringInfoString(&json, "},\"provider\":{\"requested\":");
-    ii42_append_json_string(&json, requested_provider);
-    appendStringInfoString(&json, ",\"active\":");
-    ii42_append_json_string(&json, active_provider);
-    appendStringInfoString(&json, ",\"available\":");
-    ii42_ort_append_available_providers_json(ort, &json);
-    appendStringInfo(
-        &json,
-        "},\"tokenizer\":{\"type\":\"roberta_byte_bpe\","
-        "\"max_length\":%d,\"token_count\":%d},"
-        "\"compiler\":{\"lexical_atoms\":%d,"
-        "\"semantic_atoms\":%d,\"lexical_proxy\":%.9g,"
-        "\"semantic_proxy\":%.9g,\"query_scale\":%.9g},"
-        "\"atom_count\":%d,\"latency_ms\":%.3f,"
-        "\"session_cache_hit\":%s,\"session_load_ms\":%.3f}",
-        max_length,
-        tokenized.token_count,
-        compiled.lexical_atom_count,
-        compiled.semantic_atom_count,
-        compiled.lexical_proxy,
-        compiled.semantic_proxy,
-        compiled.query_scale,
-        compiled.atom_count,
-        elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
-        cache_hit ? "true" : "false",
-        load_ms < 0.0 ? 0.0 : load_ms
-    );
     }
     PG_FINALLY();
     {
+        if (compiled.atom_ids != NULL)
+        {
+            pfree(compiled.atom_ids);
+        }
+        if (compiled.atom_weights != NULL)
+        {
+            pfree(compiled.atom_weights);
+        }
+        ii42_p2_semantic_atoms_free(semantic, 1);
+        ii42_p2_tokenized_windows_free(&tokenized);
+        ii42_ort_release_run_resources(resources);
+    }
+    PG_END_TRY();
+    return json.data;
+}
+
+static void
+ii42_p2_append_compiled_atoms_json(
+    StringInfo json,
+    const Ii42P2CompiledAtoms *compiled,
+    const Ii42P2TokenizedWindows *tokenized,
+    const char *compiler_role
+)
+{
+    appendStringInfoString(json, "{\"compiler_role\":");
+    ii42_append_json_string(json, compiler_role);
+    appendStringInfoString(json, ",\"atoms\":[");
+    for (int32 i = 0; i < compiled->atom_count; i++)
+    {
+        if (i > 0)
+        {
+            appendStringInfoChar(json, ',');
+        }
+        appendStringInfo(json, "%d", compiled->atom_ids[i]);
+    }
+    appendStringInfoString(json, "],\"weights\":[");
+    for (int32 i = 0; i < compiled->atom_count; i++)
+    {
+        if (i > 0)
+        {
+            appendStringInfoChar(json, ',');
+        }
+        appendStringInfo(
+            json,
+            "%.9g",
+            (double) compiled->atom_weights[i]
+        );
+    }
+    appendStringInfo(
+        json,
+        "],\"token_count\":%d,\"window_count\":%d,"
+        "\"window_stride\":%d,\"aggregation\":"
+        "\"dimension_max_top_k\",\"truncated\":false,\"compiler\":{"
+        "\"lexical_atoms\":%d,\"semantic_atoms\":%d,"
+        "\"lexical_proxy\":%.9g,\"semantic_proxy\":%.9g,"
+        "\"query_scale\":%.9g},\"atom_count\":%d}",
+        tokenized->full_token_count,
+        tokenized->window_count,
+        tokenized->window_stride,
+        compiled->lexical_atom_count,
+        compiled->semantic_atom_count,
+        compiled->lexical_proxy,
+        compiled->semantic_proxy,
+        compiled->query_scale,
+        compiled->atom_count
+    );
+}
+
+static char *
+ii42_p2_onnxruntime_atoms_batch_json(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    Datum manifest,
+    const char *encoder_path,
+    const char *runtime_abi,
+    bool document_mode
+)
+{
+    char *tokenizer_vocabulary_relpath;
+    char *tokenizer_merges_relpath;
+    char *lexical_vocabulary_relpath = NULL;
+    char *calibration_relpath = NULL;
+    char *tokenizer_vocabulary_path;
+    char *tokenizer_merges_path;
+    char *lexical_vocabulary_path = NULL;
+    char *calibration_path = NULL;
+    Datum scoring = (Datum) 0;
+    Datum atom_space;
+    Datum semantic_runtime;
+    const OrtApi *ort;
+    Ii42OrtRunResources *resources;
+    OrtSession *session = NULL;
+    Ii42P2TokenizedWindows *tokenized;
+    Ii42P2SemanticAtoms *semantic = NULL;
+    Ii42P2CompiledAtoms *compiled;
+    char *input_ids_name;
+    char *attention_mask_name;
+    char *semantic_ids_name;
+    char *semantic_weights_name;
+    char *requested_provider;
+    char *active_provider;
+    const char *input_names[2];
+    const char *output_names[2];
+    int32 max_length;
+    int32 window_overlap;
+    int32 window_stride;
+    int32 max_windows;
+    int32 max_output_atoms;
+    int32 semantic_max_atoms;
+    int32 lexical_dims;
+    int32 total_dims;
+    int32 manifest_dims;
+    int32 max_batch_size;
+    int32 sequence_length = 0;
+    double global_scale = 0.0;
+    double multiplier = 0.0;
+    double clip_min = 0.0;
+    double clip_max = 0.0;
+    StringInfoData json;
+    double started_ms;
+    double elapsed_ms;
+    double load_ms;
+    size_t total_compiled_atoms = 0;
+    uint32 total_window_count = 0;
+    bool cache_hit;
+
+    if (batch_count == 0 ||
+        batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    {
+        ereport(ERROR, (errmsg("invalid P2 ONNX batch size")));
+    }
+    max_batch_size = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "max_batch_size",
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
+        1,
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+    if (batch_count > (uint32) max_batch_size)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("P2 ONNX batch exceeds the model runtime limit"),
+                errdetail(
+                    "batch_count=%u max_batch_size=%d",
+                    batch_count,
+                    max_batch_size
+                )
+            )
+        );
+    }
+
+    tokenizer_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "tokenizer_vocabulary"
+    );
+    tokenizer_merges_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "tokenizer_merges"
+    );
+    tokenizer_vocabulary_path = ii42_model_artifact_path(
+        model_path,
+        "tokenizer_vocabulary",
+        tokenizer_vocabulary_relpath
+    );
+    tokenizer_merges_path = ii42_model_artifact_path(
+        model_path,
+        "tokenizer_merges",
+        tokenizer_merges_relpath
+    );
+    if (!document_mode)
+    {
+        lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+            manifest,
+            "lexical_vocabulary"
+        );
+        calibration_relpath = ii42_model_manifest_artifact_relpath(
+            manifest,
+            "query_calibration_runtime"
+        );
+        lexical_vocabulary_path = ii42_model_artifact_path(
+            model_path,
+            "lexical_vocabulary",
+            lexical_vocabulary_relpath
+        );
+        calibration_path = ii42_model_artifact_path(
+            model_path,
+            "query_calibration_runtime",
+            calibration_relpath
+        );
+        scoring = ii42_model_artifact_jsonb(
+            manifest,
+            model_path,
+            "scoring_profile"
+        );
+    }
+    atom_space = ii42_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "atom_space"
+    );
+    semantic_runtime = ii42_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "semantic_runtime"
+    );
+    max_length = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "max_length",
+        512,
+        3,
+        4096
+    );
+    window_overlap = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "window_overlap",
+        Min(II42_P2_DEFAULT_WINDOW_OVERLAP, max_length - 3),
+        0,
+        max_length - 3
+    );
+    window_stride = max_length - 2 - window_overlap;
+    max_windows = ii42_model_jsonb_int_key(
+        semantic_runtime,
+        "max_windows",
+        II42_P2_DEFAULT_MAX_WINDOWS,
+        1,
+        II42_P2_MAX_RUNTIME_WINDOWS
+    );
+    max_output_atoms = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "max_atoms",
+        512,
+        1,
+        65536
+    );
+    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0)
+    {
+        semantic_max_atoms = ii42_model_jsonb_int_path(
+            manifest,
+            "runtime_output",
+            document_mode
+                ? "document_semantic_max_atoms"
+                : "query_semantic_max_atoms",
+            document_mode ? 192 : 50,
+            1,
+            65536
+        );
+    }
+    else
+    {
+        if (document_mode)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 document compiler requires runtime ABI v2"))
+            );
+        }
+        semantic_max_atoms = ii42_model_jsonb_int_path(
+            manifest,
+            "runtime_output",
+            "semantic_max_atoms",
+            50,
+            1,
+            65536
+        );
+    }
+    lexical_dims = ii42_model_jsonb_int_path(
+        atom_space,
+        "lexical",
+        "end_exclusive",
+        0,
+        1,
+        PG_INT32_MAX
+    );
+    total_dims = ii42_model_jsonb_int_key(
+        atom_space,
+        "latent_dims",
+        0,
+        lexical_dims + 1,
+        PG_INT32_MAX
+    );
+    manifest_dims = ii42_model_jsonb_int_key(
+        manifest,
+        "latent_dims",
+        0,
+        lexical_dims + 1,
+        PG_INT32_MAX
+    );
+    if (manifest_dims != total_dims)
+    {
+        ereport(ERROR, (errmsg("P2 atom-space dimensions do not match")));
+    }
+    if (!document_mode)
+    {
+        global_scale = ii42_model_jsonb_double_path(
+            scoring,
+            "query_compiler",
+            "global_scale",
+            0.0,
+            1.0e12
+        );
+        multiplier = ii42_model_jsonb_double_path(
+            scoring,
+            "query_compiler",
+            "multiplier",
+            0.0,
+            1.0e12
+        );
+        clip_min = ii42_model_jsonb_double_path(
+            scoring,
+            "query_compiler",
+            "clip_min",
+            0.0,
+            1.0e12
+        );
+        clip_max = ii42_model_jsonb_double_path(
+            scoring,
+            "query_compiler",
+            "clip_max",
+            clip_min,
+            1.0e12
+        );
+    }
+
+    input_ids_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "input_ids",
+        "input_ids"
+    );
+    attention_mask_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "attention_mask",
+        "attention_mask"
+    );
+    semantic_ids_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "semantic_ids",
+        "semantic_ids"
+    );
+    semantic_weights_name = ii42_model_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "semantic_weights",
+        "semantic_weights"
+    );
+    input_names[0] = input_ids_name;
+    input_names[1] = attention_mask_name;
+    output_names[0] = semantic_ids_name;
+    output_names[1] = semantic_weights_name;
+
+    ort = ii42_ort_api();
+    requested_provider = ii42_ort_requested_provider(manifest);
+    active_provider = ii42_p2_ort_active_provider(
+        ort,
+        requested_provider,
+        semantic_runtime
+    );
+    ii42_ort_record_provider(requested_provider, active_provider);
+    resources = palloc0(sizeof(*resources));
+    resources->ort = ort;
+    session = ii42_ort_cache_session(
+        ort,
+        manifest,
+        model_path,
+        encoder_path,
+        requested_provider,
+        active_provider,
+        &resources->owned_env,
+        &resources->owned_session_options,
+        &cache_hit,
+        &load_ms
+    );
+    if (resources->owned_env != NULL)
+    {
+        resources->owned_session = session;
+    }
+
+    tokenized = palloc0(sizeof(*tokenized) * (Size) batch_count);
+    compiled = palloc0(sizeof(*compiled) * (Size) batch_count);
+    PG_TRY();
+    {
+        started_ms = ii42_monotonic_ms();
+        for (uint32 i = 0; i < batch_count; i++)
+        {
+            ii42_p2_tokenize_roberta_windows(
+                tokenizer_vocabulary_path,
+                tokenizer_merges_path,
+                texts[i],
+                max_length,
+                window_stride,
+                max_windows,
+                &tokenized[i]
+            );
+            total_window_count += (uint32) tokenized[i].window_count;
+            for (int32 window = 0;
+                 window < tokenized[i].window_count;
+                 window++)
+            {
+                sequence_length = Max(
+                    sequence_length,
+                    tokenized[i].windows[window].token_count
+                );
+            }
+        }
+        semantic = ii42_p2_run_semantic_windows(
+            ort,
+            session,
+            input_names,
+            output_names,
+            tokenized,
+            batch_count,
+            total_dims - lexical_dims,
+            semantic_max_atoms,
+            max_batch_size
+        );
+        for (uint32 i = 0; i < batch_count; i++)
+        {
+            if (document_mode)
+            {
+                ii42_p2_compile_document_semantic_atoms(
+                    semantic[i].ids,
+                    semantic[i].weights,
+                    semantic[i].count,
+                    lexical_dims,
+                    total_dims,
+                    &compiled[i]
+                );
+            }
+            else
+            {
+                ii42_p2_compile_unified_atoms(
+                    lexical_vocabulary_path,
+                    calibration_path,
+                    texts[i],
+                    semantic[i].ids,
+                    semantic[i].weights,
+                    semantic[i].count,
+                    lexical_dims,
+                    total_dims,
+                    global_scale,
+                    multiplier,
+                    clip_min,
+                    clip_max,
+                    &compiled[i]
+                );
+            }
+            if (compiled[i].atom_count > max_output_atoms)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("P2 compiler output exceeds runtime atom limit"),
+                        errdetail(
+                            "row=%u atoms=%d max_atoms=%d",
+                            i + 1,
+                            compiled[i].atom_count,
+                            max_output_atoms
+                        )
+                    )
+                );
+            }
+            total_compiled_atoms += (size_t) compiled[i].atom_count;
+        }
+        elapsed_ms = ii42_monotonic_ms() - started_ms;
+        ii42_ort_session_cache.last_run_ms =
+            elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
+        ii42_ort_session_cache.last_atom_count = total_compiled_atoms;
+        ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+        for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+        {
+            if (ii42_ort_session_cache.entries[i].session == session)
+            {
+                ii42_ort_session_cache.entries[i].last_run_ms =
+                    ii42_ort_session_cache.last_run_ms;
+                ii42_ort_session_cache.entries[i].last_atom_count =
+                    total_compiled_atoms;
+                ii42_ort_session_cache.entries[i].last_used_at =
+                    ii42_ort_session_cache.last_used_at;
+                break;
+            }
+        }
+
+        initStringInfo(&json);
+        appendStringInfoString(&json, "{\"results\":[");
+        for (uint32 i = 0; i < batch_count; i++)
+        {
+            if (i > 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            ii42_p2_append_compiled_atoms_json(
+                &json,
+                &compiled[i],
+                &tokenized[i],
+                document_mode ? "document" : "query"
+            );
+        }
+        appendStringInfoString(
+            &json,
+            "],\"runtime\":\"onnxruntime\","
+            "\"runtime_abi\":"
+        );
+        ii42_append_json_string(&json, runtime_abi);
+        appendStringInfoString(&json, ",\"compiler_role\":");
+        ii42_append_json_string(
+            &json,
+            document_mode ? "document" : "query"
+        );
+        appendStringInfoString(&json, ",\"provider\":{\"requested\":");
+        ii42_append_json_string(&json, requested_provider);
+        appendStringInfoString(&json, ",\"active\":");
+        ii42_append_json_string(&json, active_provider);
+        appendStringInfo(
+            &json,
+            "},\"batch_size\":%u,\"sequence_length\":%d,"
+            "\"window_count\":%u,"
+            "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
+            "\"session_load_ms\":%.3f}",
+            batch_count,
+            sequence_length,
+            total_window_count,
+            elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
+            cache_hit ? "true" : "false",
+            load_ms < 0.0 ? 0.0 : load_ms
+        );
+    }
+    PG_FINALLY();
+    {
+        for (uint32 i = 0; i < batch_count; i++)
+        {
+            ii42_p2_tokenized_windows_free(&tokenized[i]);
+            if (compiled[i].atom_ids != NULL)
+            {
+                pfree(compiled[i].atom_ids);
+            }
+            if (compiled[i].atom_weights != NULL)
+            {
+                pfree(compiled[i].atom_weights);
+            }
+        }
+        ii42_p2_semantic_atoms_free(semantic, batch_count);
+        pfree(tokenized);
+        pfree(compiled);
         ii42_ort_release_run_resources(resources);
     }
     PG_END_TRY();
@@ -8759,7 +7967,7 @@ ii42_p2_onnxruntime_query_atoms_json(
 static char *
 ii42_onnxruntime_query_atoms_json(
     const char *model_path,
-    char *query_text
+    const char *query_text
 )
 {
     char *manifest_text;
@@ -8803,20 +8011,36 @@ ii42_onnxruntime_query_atoms_json(
     manifest_text = ii42_model_read_manifest_text(model_path, NULL);
     manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
     ii42_model_validate_manifest(manifest, NULL, model_path);
-    encoder_relpath = ii42_model_manifest_artifact_relpath(manifest, "encoder");
-    encoder_path = ii42_model_artifact_path(model_path, "encoder", encoder_relpath);
     runtime_abi = ii42_model_jsonb_text_key(
         manifest,
         "runtime_abi",
         ""
     );
-    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0)
+    if (
+        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0 ||
+        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
+    )
     {
+        const char *artifact_name =
+            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
+                ? "query_encoder"
+                : "encoder";
+
+        encoder_relpath = ii42_model_manifest_artifact_relpath(
+            manifest,
+            artifact_name
+        );
+        encoder_path = ii42_model_artifact_path(
+            model_path,
+            artifact_name,
+            encoder_relpath
+        );
         return ii42_p2_onnxruntime_query_atoms_json(
             model_path,
             query_text,
             manifest,
-            encoder_path
+            encoder_path,
+            runtime_abi
         );
     }
     if (strcmp(runtime_abi, "ii42_onnx_text_atoms_v1") != 0)
@@ -8829,6 +8053,12 @@ ii42_onnxruntime_query_atoms_json(
             )
         );
     }
+    encoder_relpath = ii42_model_manifest_artifact_relpath(manifest, "encoder");
+    encoder_path = ii42_model_artifact_path(
+        model_path,
+        "encoder",
+        encoder_relpath
+    );
     input_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
@@ -9079,6 +8309,160 @@ ii42_onnxruntime_query_atoms_json(
     }
     PG_END_TRY();
 
+    return json.data;
+}
+
+static char *
+ii42_onnxruntime_atoms_batch_json(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    bool document_mode
+)
+{
+    char *manifest_text;
+    Datum manifest;
+    char *runtime_abi;
+    char *encoder_relpath;
+    char *encoder_path;
+    int32 max_batch_size;
+    StringInfoData json;
+    double started_ms;
+    double elapsed_ms;
+
+    if (model_path == NULL || model_path[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("model path is required")));
+    }
+    if (batch_count == 0 ||
+        batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    {
+        ereport(ERROR, (errmsg("invalid ONNX text-to-atoms batch size")));
+    }
+    for (uint32 i = 0; i < batch_count; i++)
+    {
+        if (texts[i] == NULL || texts[i][0] == '\0')
+        {
+            ereport(
+                ERROR,
+                (errmsg("ONNX text-to-atoms batch must not contain empty text"))
+            );
+        }
+    }
+
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest(manifest, NULL, model_path);
+    max_batch_size = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "max_batch_size",
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
+        1,
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+    if (batch_count > (uint32) max_batch_size)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ONNX batch exceeds the model runtime limit"),
+                errdetail(
+                    "batch_count=%u max_batch_size=%d",
+                    batch_count,
+                    max_batch_size
+                )
+            )
+        );
+    }
+    runtime_abi = ii42_model_jsonb_text_key(
+        manifest,
+        "runtime_abi",
+        ""
+    );
+    if (
+        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0 ||
+        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
+    )
+    {
+        const char *artifact_name;
+
+        if (
+            document_mode &&
+            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0
+        )
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 document compiler requires runtime ABI v2"))
+            );
+        }
+        artifact_name = document_mode ? "document_encoder" :
+            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
+                ? "query_encoder"
+                : "encoder";
+        encoder_relpath = ii42_model_manifest_artifact_relpath(
+            manifest,
+            artifact_name
+        );
+        encoder_path = ii42_model_artifact_path(
+            model_path,
+            artifact_name,
+            encoder_relpath
+        );
+        return ii42_p2_onnxruntime_atoms_batch_json(
+            model_path,
+            texts,
+            batch_count,
+            manifest,
+            encoder_path,
+            runtime_abi,
+            document_mode
+        );
+    }
+    if (document_mode)
+    {
+        ereport(
+            ERROR,
+            (errmsg("document encoding requires the P2 runtime ABI v2"))
+        );
+    }
+    if (strcmp(runtime_abi, "ii42_onnx_text_atoms_v1") != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported II-42 ONNX runtime ABI"),
+                errdetail("runtime_abi=%s", runtime_abi)
+            )
+        );
+    }
+
+    /* Legacy fixtures have a fixed batch dimension; preserve them row-wise. */
+    started_ms = ii42_monotonic_ms();
+    initStringInfo(&json);
+    appendStringInfoString(&json, "{\"results\":[");
+    for (uint32 i = 0; i < batch_count; i++)
+    {
+        char *row_json;
+
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        row_json = ii42_onnxruntime_query_atoms_json(model_path, texts[i]);
+        appendStringInfoString(&json, row_json);
+    }
+    elapsed_ms = ii42_monotonic_ms() - started_ms;
+    appendStringInfo(
+        &json,
+        "],\"runtime\":\"onnxruntime\","
+        "\"runtime_abi\":\"ii42_onnx_text_atoms_v1\","
+        "\"batch_size\":%u,\"native_batch\":false,"
+        "\"latency_ms\":%.3f}",
+        batch_count,
+        elapsed_ms < 0.0 ? 0.0 : elapsed_ms
+    );
     return json.data;
 }
 #endif
@@ -9337,9 +8721,17 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint64 queue_waits = 0;
     uint64 queue_total_wait_ms = 0;
     uint64 queue_max_wait_ms = 0;
+    uint64 runtime_runs = 0;
+    uint64 runtime_total_us = 0;
+    uint64 runtime_max_us = 0;
+    uint64 encoded_texts = 0;
+    uint64 batch_successes = 0;
     uint32 queue_depth = 0;
     uint32 queue_capacity = II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
     uint32 queue_max_depth = 0;
+    uint32 processing_batch_count = 0;
+    uint32 last_batch_size = 0;
+    uint32 max_observed_batch_size = 0;
     TimestampTz worker_started_at = 0;
     TimestampTz last_request_at = 0;
     TimestampTz last_response_at = 0;
@@ -9370,8 +8762,18 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         queue_waits = ii42_runtime_service->queue_waits;
         queue_total_wait_ms = ii42_runtime_service->queue_total_wait_ms;
         queue_max_wait_ms = ii42_runtime_service->queue_max_wait_ms;
+        runtime_runs = ii42_runtime_service->runtime_runs;
+        runtime_total_us = ii42_runtime_service->runtime_total_us;
+        runtime_max_us = ii42_runtime_service->runtime_max_us;
+        encoded_texts = ii42_runtime_service->encoded_texts;
+        batch_successes = ii42_runtime_service->batch_successes;
         queue_depth = ii42_runtime_service->queue_count;
         queue_max_depth = ii42_runtime_service->queue_max_depth;
+        processing_batch_count =
+            ii42_runtime_service->processing_batch_count;
+        last_batch_size = ii42_runtime_service->last_batch_size;
+        max_observed_batch_size =
+            ii42_runtime_service->max_observed_batch_size;
         worker_started_at = ii42_runtime_service->worker_started_at;
         last_request_at = ii42_runtime_service->last_request_at;
         last_response_at = ii42_runtime_service->last_response_at;
@@ -9427,9 +8829,40 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         (unsigned long long) queue_total_wait_ms);
     appendStringInfo(json, "\"queue_max_wait_ms\":%llu,",
         (unsigned long long) queue_max_wait_ms);
+    appendStringInfo(json, "\"runtime_runs\":%llu,",
+        (unsigned long long) runtime_runs);
+    appendStringInfo(json, "\"runtime_total_us\":%llu,",
+        (unsigned long long) runtime_total_us);
+    appendStringInfo(json, "\"runtime_max_us\":%llu,",
+        (unsigned long long) runtime_max_us);
+    appendStringInfo(json, "\"encoded_texts\":%llu,",
+        (unsigned long long) encoded_texts);
+    appendStringInfo(json, "\"batch_successes\":%llu,",
+        (unsigned long long) batch_successes);
     appendStringInfo(json, "\"queue_depth\":%u,", queue_depth);
     appendStringInfo(json, "\"queue_capacity\":%u,", queue_capacity);
     appendStringInfo(json, "\"queue_max_depth\":%u,", queue_max_depth);
+    appendStringInfo(
+        json,
+        "\"processing_batch_count\":%u,",
+        processing_batch_count
+    );
+    appendStringInfo(json, "\"last_batch_size\":%u,", last_batch_size);
+    appendStringInfo(
+        json,
+        "\"max_observed_batch_size\":%u,",
+        max_observed_batch_size
+    );
+    appendStringInfo(
+        json,
+        "\"max_supported_batch_size\":%u,",
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+    appendStringInfo(
+        json,
+        "\"onnxruntime_intra_op_threads\":%d,",
+        ii42_onnxruntime_intra_op_threads
+    );
     appendStringInfoString(json, "\"queue_policy\":\"fifo_bounded\",");
     appendStringInfoString(json, "\"queue_timeout_policy\":\"none\",");
     appendStringInfo(json, "\"worker_started_at\":%lld,",
@@ -9481,6 +8914,8 @@ static void
 ii42_runtime_service_store_response(
     uint64 request_id,
     pid_t owner_pid,
+    uint32 batch_count,
+    uint64 runtime_us,
     const char *result_json,
     const char *error_message
 )
@@ -9493,6 +8928,18 @@ ii42_runtime_service_store_response(
     ii42_runtime_service->request_processing = false;
     ii42_runtime_service->processing_request_id = 0;
     ii42_runtime_service->processing_owner_pid = 0;
+    ii42_runtime_service->processing_batch_count = 0;
+    ii42_runtime_service->runtime_runs++;
+    ii42_runtime_service->runtime_total_us += runtime_us;
+    ii42_runtime_service->runtime_max_us = Max(
+        ii42_runtime_service->runtime_max_us,
+        runtime_us
+    );
+    ii42_runtime_service->last_batch_size = batch_count;
+    ii42_runtime_service->max_observed_batch_size = Max(
+        ii42_runtime_service->max_observed_batch_size,
+        batch_count
+    );
     ii42_runtime_service->response_ready = true;
     ii42_runtime_service->response_error = error_message != NULL;
     ii42_runtime_service->response_owner_pid = owner_pid;
@@ -9501,6 +8948,11 @@ ii42_runtime_service_store_response(
     if (error_message == NULL)
     {
         ii42_runtime_service->successes++;
+        ii42_runtime_service->encoded_texts += batch_count;
+        if (batch_count > 1)
+        {
+            ii42_runtime_service->batch_successes++;
+        }
         ii42_runtime_service->error[0] = '\0';
         ii42_runtime_service->result_len = strlen(result_json);
         if (ii42_runtime_service->result_len >=
@@ -9531,37 +8983,87 @@ ii42_runtime_service_store_response(
     SpinLockRelease(&ii42_runtime_service->mutex);
 }
 
-PG_FUNCTION_INFO_V1(ii42_runtime_service_query_atoms);
-Datum
-ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
+static char *
+ii42_runtime_service_submit(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    ii42_runtime_request_kind request_kind,
+    bool batch_response
+)
 {
-    char *model_path;
-    char *query_text;
-    Size query_len;
+    Size text_lengths[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    Size query_len = 0;
     uint64 request_id = 0;
     char *result_json = NULL;
     char *error_message = NULL;
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    if (model_path == NULL || model_path[0] == '\0')
     {
-        ereport(ERROR, (errmsg("model path and query text are required")));
+        ereport(ERROR, (errmsg("model path must not be empty")));
     }
-
-    ii42_model_require_superuser();
-    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    query_len = strlen(query_text);
-    if (model_path[0] == '\0' || query_len == 0)
+    if (batch_count == 0 ||
+        batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
     {
-        ereport(ERROR, (errmsg("model path and query text must not be empty")));
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 runtime batch size"),
+                errdetail(
+                    "batch_count=%u max_batch_size=%u",
+                    batch_count,
+                    II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+                )
+            )
+        );
+    }
+    if (
+        request_kind != II42_RUNTIME_REQUEST_QUERY &&
+        request_kind != II42_RUNTIME_REQUEST_DOCUMENT
+    )
+    {
+        ereport(ERROR, (errmsg("invalid ii42 runtime request kind")));
+    }
+    if (request_kind == II42_RUNTIME_REQUEST_DOCUMENT && !batch_response)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 document runtime requests require batch output"))
+        );
     }
     if (strlen(model_path) >= MAXPGPATH)
     {
         ereport(ERROR, (errmsg("model path is too long for ii42 runtime service")));
     }
-    if (query_len >= II42_RUNTIME_SERVICE_TEXT_MAX_BYTES)
+    for (uint32 i = 0; i < batch_count; i++)
     {
-        ereport(ERROR, (errmsg("query text is too long for ii42 runtime service")));
+        Size text_len;
+
+        if (texts[i] == NULL || texts[i][0] == '\0')
+        {
+            ereport(
+                ERROR,
+                (errmsg("runtime batch text %u must not be empty", i + 1))
+            );
+        }
+        text_len = strlen(texts[i]);
+        if (text_len >= II42_RUNTIME_SERVICE_TEXT_MAX_BYTES ||
+            query_len > II42_RUNTIME_SERVICE_TEXT_MAX_BYTES - text_len - 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("text batch is too large for ii42 runtime service"),
+                    errdetail(
+                        "batch_count=%u total_limit=%u bytes",
+                        batch_count,
+                        II42_RUNTIME_SERVICE_TEXT_MAX_BYTES - 1
+                    )
+                )
+            );
+        }
+        text_lengths[i] = text_len;
+        query_len += text_len + 1;
     }
     if (!ii42_runtime_service_available())
     {
@@ -9606,17 +9108,31 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
                 ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
                 ii42_runtime_service->queue[slot].enqueued_ms =
                     ii42_monotonic_ms();
+                ii42_runtime_service->queue[slot].request_kind = request_kind;
+                ii42_runtime_service->queue[slot].batch_response =
+                    batch_response;
+                ii42_runtime_service->queue[slot].batch_count = batch_count;
                 strlcpy(
                     ii42_runtime_service->queue[slot].model_path,
                     model_path,
                     sizeof(ii42_runtime_service->queue[slot].model_path)
                 );
-                memcpy(
-                    ii42_runtime_service->queue[slot].query_text,
-                    query_text,
-                    query_len
-                );
-                ii42_runtime_service->queue[slot].query_text[query_len] = '\0';
+                query_len = 0;
+                for (uint32 i = 0; i < batch_count; i++)
+                {
+                    ii42_runtime_service->queue[slot].text_offsets[i] =
+                        (uint32) query_len;
+                    memcpy(
+                        ii42_runtime_service->queue[slot].query_text + query_len,
+                        texts[i],
+                        text_lengths[i]
+                    );
+                    query_len += text_lengths[i];
+                    ii42_runtime_service->queue[slot].query_text[query_len++] =
+                        '\0';
+                }
+                ii42_runtime_service->queue[slot].text_offsets[batch_count] =
+                    (uint32) query_len;
                 ii42_runtime_service->queue[slot].query_len = query_len;
                 ii42_runtime_service->queue_tail =
                     (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
@@ -9732,19 +9248,143 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
         );
     }
 
+    return result_json;
+}
+
+PG_FUNCTION_INFO_V1(ii42_runtime_service_query_atoms);
+Datum
+ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
+{
+    char *model_path;
+    char *query_text;
+    const char *texts[1];
+    char *result_json;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and query text are required")));
+    }
+
+    ii42_model_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    texts[0] = query_text;
+    result_json = ii42_runtime_service_submit(
+        model_path,
+        texts,
+        1,
+        II42_RUNTIME_REQUEST_QUERY,
+        false
+    );
+
     PG_RETURN_DATUM(DirectFunctionCall1(
         jsonb_in,
         CStringGetDatum(result_json)
     ));
 }
 
+static Datum
+ii42_runtime_service_atoms_batch(
+    FunctionCallInfo fcinfo,
+    ii42_runtime_request_kind request_kind
+)
+{
+    char *model_path;
+    ArrayType *texts_array;
+    Datum *text_datums;
+    bool *text_nulls;
+    int text_count;
+    const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    char *result_json;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and text batch are required")));
+    }
+    ii42_model_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    texts_array = PG_GETARG_ARRAYTYPE_P(1);
+    if (ARR_NDIM(texts_array) != 1)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime text batch must be one-dimensional")));
+    }
+    deconstruct_array(
+        texts_array,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT,
+        &text_datums,
+        &text_nulls,
+        &text_count
+    );
+    if (text_count <= 0 ||
+        text_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 runtime text batch size"),
+                errdetail(
+                    "batch_count=%d max_batch_size=%u",
+                    text_count,
+                    II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+                )
+            )
+        );
+    }
+    for (int i = 0; i < text_count; i++)
+    {
+        if (text_nulls[i])
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 runtime text batch must not contain nulls"))
+            );
+        }
+        texts[i] = text_to_cstring(DatumGetTextPP(text_datums[i]));
+    }
+    result_json = ii42_runtime_service_submit(
+        model_path,
+        texts,
+        (uint32) text_count,
+        request_kind,
+        true
+    );
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(result_json)
+    ));
+}
+
+PG_FUNCTION_INFO_V1(ii42_runtime_service_query_atoms_batch);
+Datum
+ii42_runtime_service_query_atoms_batch(PG_FUNCTION_ARGS)
+{
+    return ii42_runtime_service_atoms_batch(
+        fcinfo,
+        II42_RUNTIME_REQUEST_QUERY
+    );
+}
+
+PG_FUNCTION_INFO_V1(ii42_runtime_service_document_atoms_batch);
+Datum
+ii42_runtime_service_document_atoms_batch(PG_FUNCTION_ARGS)
+{
+    return ii42_runtime_service_atoms_batch(
+        fcinfo,
+        II42_RUNTIME_REQUEST_DOCUMENT
+    );
+}
+
 PGDLLEXPORT void
 ii42_runtime_worker_main(Datum main_arg)
 {
     BackgroundWorkerUnblockSignals();
-    BackgroundWorkerInitializeConnectionByOid(
-        Template1DbOid,
-        BOOTSTRAP_SUPERUSERID,
+    BackgroundWorkerInitializeConnection(
+        "postgres",
+        NULL,
         BGWORKER_BYPASS_ALLOWCONN | BGWORKER_BYPASS_ROLELOGINCHECK
     );
 
@@ -9765,6 +9405,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 ii42_runtime_service->processing_request_id;
             ii42_runtime_service->processing_request_id = 0;
             ii42_runtime_service->processing_owner_pid = 0;
+            ii42_runtime_service->processing_batch_count = 0;
             ii42_runtime_service->result_len = 0;
             ii42_runtime_service->result_json[0] = '\0';
             strlcpy(
@@ -9797,12 +9438,19 @@ ii42_runtime_worker_main(Datum main_arg)
         bool has_request = false;
         uint64 request_id = 0;
         pid_t owner_pid = 0;
+        uint32 batch_count = 0;
+        uint32 request_kind = II42_RUNTIME_REQUEST_QUERY;
+        bool batch_response = false;
         char model_path[MAXPGPATH];
-        char query_text[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
+        char text_data[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
+        const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+        uint32 text_offsets[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE + 1];
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
         bool started_xact = false;
         bool pushed_snapshot = false;
+        double runtime_started_ms = 0.0;
+        uint64 runtime_us = 0;
 
         CHECK_FOR_INTERRUPTS();
         if (!ii42_runtime_service_available())
@@ -9828,19 +9476,28 @@ ii42_runtime_worker_main(Datum main_arg)
             has_request = true;
             request_id = ii42_runtime_service->queue[slot].request_id;
             owner_pid = ii42_runtime_service->queue[slot].caller_pid;
+            batch_count = ii42_runtime_service->queue[slot].batch_count;
+            request_kind = ii42_runtime_service->queue[slot].request_kind;
+            batch_response =
+                ii42_runtime_service->queue[slot].batch_response;
             ii42_runtime_service->processing_request_id = request_id;
             ii42_runtime_service->processing_owner_pid =
                 owner_pid;
+            ii42_runtime_service->processing_batch_count = batch_count;
             strlcpy(
                 model_path,
                 ii42_runtime_service->queue[slot].model_path,
                 sizeof(model_path));
             memcpy(
-                query_text,
+                text_data,
                 ii42_runtime_service->queue[slot].query_text,
                 query_len
             );
-            query_text[query_len] = '\0';
+            memcpy(
+                text_offsets,
+                ii42_runtime_service->queue[slot].text_offsets,
+                sizeof(uint32) * (batch_count + 1)
+            );
             queued_ms = Max(
                 ii42_monotonic_ms() -
                     ii42_runtime_service->queue[slot].enqueued_ms,
@@ -9877,72 +9534,172 @@ ii42_runtime_worker_main(Datum main_arg)
             continue;
         }
 
-#ifdef II42_ENABLE_ONNXRUNTIME
-        StartTransactionCommand();
-        started_xact = true;
-        PushActiveSnapshot(GetTransactionSnapshot());
-        pushed_snapshot = true;
-        PG_TRY();
+        if (batch_count == 0 ||
+            batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE ||
+            text_offsets[batch_count] == 0 ||
+            text_offsets[batch_count] > II42_RUNTIME_SERVICE_TEXT_MAX_BYTES)
         {
-            result_json = ii42_onnxruntime_query_atoms_json(
-                model_path,
-                query_text
-            );
-            if (strlen(result_json) >= II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
-            {
-                snprintf(
-                    error_message,
-                    sizeof(error_message),
-                    "runtime result exceeds shared response buffer"
-                );
-                result_json = NULL;
-            }
-            else
-            {
-                MemoryContext old_context;
-
-                /*
-                 * The ONNX helper runs inside the worker transaction and its
-                 * StringInfo is allocated in the current transaction context.
-                 * Copy it before CommitTransactionCommand() resets that
-                 * context; otherwise the shared response copy can read freed
-                 * memory and crash the runtime background worker.
-                 */
-                old_context = MemoryContextSwitchTo(TopMemoryContext);
-                result_json = pstrdup(result_json);
-                MemoryContextSwitchTo(old_context);
-            }
-            PopActiveSnapshot();
-            pushed_snapshot = false;
-            CommitTransactionCommand();
-            started_xact = false;
-        }
-        PG_CATCH();
-        {
-            ErrorData *edata;
-
-            edata = CopyErrorData();
-            FlushErrorState();
-            if (pushed_snapshot)
-            {
-                PopActiveSnapshot();
-                pushed_snapshot = false;
-            }
-            if (started_xact)
-            {
-                AbortCurrentTransaction();
-                started_xact = false;
-            }
             snprintf(
                 error_message,
                 sizeof(error_message),
-                "%s",
-                edata->message ? edata->message : "unknown runtime error"
+                "runtime request contains an invalid text batch"
             );
-            FreeErrorData(edata);
-            result_json = NULL;
         }
-        PG_END_TRY();
+        else if (
+            request_kind != II42_RUNTIME_REQUEST_QUERY &&
+            request_kind != II42_RUNTIME_REQUEST_DOCUMENT
+        )
+        {
+            snprintf(
+                error_message,
+                sizeof(error_message),
+                "runtime request contains an invalid compiler role"
+            );
+        }
+        else if (
+            request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+            !batch_response
+        )
+        {
+            snprintf(
+                error_message,
+                sizeof(error_message),
+                "document runtime request requires batch output"
+            );
+        }
+        else
+        {
+            for (uint32 i = 0; i < batch_count; i++)
+            {
+                if (text_offsets[i] >= text_offsets[i + 1] ||
+                    text_data[text_offsets[i + 1] - 1] != '\0')
+                {
+                    snprintf(
+                        error_message,
+                        sizeof(error_message),
+                        "runtime request contains invalid text offsets"
+                    );
+                    break;
+                }
+                texts[i] = text_data + text_offsets[i];
+            }
+        }
+        runtime_started_ms = ii42_monotonic_ms();
+
+#ifdef II42_ENABLE_ONNXRUNTIME
+        if (error_message[0] == '\0')
+        {
+            StartTransactionCommand();
+            started_xact = true;
+            PushActiveSnapshot(GetTransactionSnapshot());
+            pushed_snapshot = true;
+            PG_TRY();
+            {
+                if (request_kind == II42_RUNTIME_REQUEST_DOCUMENT)
+                {
+                    result_json = ii42_onnxruntime_atoms_batch_json(
+                        model_path,
+                        texts,
+                        batch_count,
+                        true
+                    );
+                }
+                else if (batch_response)
+                {
+                    result_json = ii42_onnxruntime_atoms_batch_json(
+                        model_path,
+                        texts,
+                        batch_count,
+                        false
+                    );
+                }
+                else
+                {
+                    if (batch_count != 1)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("single runtime request has batch size %u",
+                                batch_count))
+                        );
+                    }
+                    result_json = ii42_onnxruntime_query_atoms_json(
+                        model_path,
+                        texts[0]
+                    );
+                }
+                if (strlen(result_json) >=
+                    II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
+                {
+                    snprintf(
+                        error_message,
+                        sizeof(error_message),
+                        "runtime result exceeds shared response buffer"
+                    );
+                    result_json = NULL;
+                }
+                else
+                {
+                    MemoryContext old_context;
+
+                    /* Preserve the response across transaction cleanup. */
+                    old_context = MemoryContextSwitchTo(TopMemoryContext);
+                    result_json = pstrdup(result_json);
+                    MemoryContextSwitchTo(old_context);
+                }
+                PopActiveSnapshot();
+                pushed_snapshot = false;
+                CommitTransactionCommand();
+                started_xact = false;
+            }
+            PG_CATCH();
+            {
+                ErrorData *edata;
+                const char *error_detail;
+
+                edata = CopyErrorData();
+                FlushErrorState();
+                if (pushed_snapshot)
+                {
+                    PopActiveSnapshot();
+                    pushed_snapshot = false;
+                }
+                if (started_xact)
+                {
+                    AbortCurrentTransaction();
+                    started_xact = false;
+                }
+                error_detail = edata->detail_log != NULL
+                    ? edata->detail_log
+                    : edata->detail;
+                if (error_detail != NULL && error_detail[0] != '\0')
+                {
+                    snprintf(
+                        error_message,
+                        sizeof(error_message),
+                        "%s: %s",
+                        edata->message != NULL
+                            ? edata->message
+                            : "unknown runtime error",
+                        error_detail
+                    );
+                }
+                else
+                {
+                    snprintf(
+                        error_message,
+                        sizeof(error_message),
+                        "%s",
+                        edata->message != NULL
+                            ? edata->message
+                            : "unknown runtime error"
+                    );
+                }
+                FreeErrorData(edata);
+                result_json = NULL;
+            }
+            PG_END_TRY();
+        }
 #else
         snprintf(
             error_message,
@@ -9950,6 +9707,11 @@ ii42_runtime_worker_main(Datum main_arg)
             "ii42 was built without ONNX Runtime CPU support"
         );
 #endif
+
+        runtime_us = (uint64) Max(
+            (ii42_monotonic_ms() - runtime_started_ms) * 1000.0,
+            0.0
+        );
 
         if (ii42_runtime_service_available())
         {
@@ -9978,6 +9740,8 @@ ii42_runtime_worker_main(Datum main_arg)
         ii42_runtime_service_store_response(
             request_id,
             owner_pid,
+            batch_count,
+            runtime_us,
             result_json,
             error_message[0] == '\0' ? NULL : error_message
         );
@@ -10013,8 +9777,10 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
 #ifndef II42_ENABLE_ONNXRUNTIME
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
         "{\"enabled\":false,\"has_session\":false,"
-        "\"configured_max_sessions\":%d}",
-        ii42_onnxruntime_session_cache_size))));
+        "\"configured_max_sessions\":%d,"
+        "\"configured_intra_op_threads\":%d}",
+        ii42_onnxruntime_session_cache_size,
+        ii42_onnxruntime_intra_op_threads))));
 #else
     const OrtApi *ort;
     StringInfoData json;
@@ -10035,7 +9801,9 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
     appendStringInfo(
         &json,
         "{\"enabled\":true,\"has_session\":%s,"
-        "\"configured_max_sessions\":%d,\"cached_sessions\":%d,"
+        "\"configured_max_sessions\":%d,"
+        "\"configured_intra_op_threads\":%d,"
+        "\"cached_sessions\":%d,"
         "\"hits\":%llu,\"misses\":%llu,\"loads\":%llu,"
         "\"evictions\":%llu,\"errors\":%llu,"
         "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
@@ -10043,6 +9811,7 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         "\"last_used_at\":%lld,\"provider\":{\"requested\":",
         ii42_ort_session_cache.entry_count > 0 ? "true" : "false",
         ii42_ort_effective_cache_size(),
+        ii42_onnxruntime_intra_op_threads,
         ii42_ort_session_cache.entry_count,
         (unsigned long long) ii42_ort_session_cache.hits,
         (unsigned long long) ii42_ort_session_cache.misses,
@@ -10144,266 +9913,32 @@ ii42_index_checkout_manifest_internal_c(PG_FUNCTION_ARGS)
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     manifest_text = ii42_model_read_manifest_text(model_path, NULL);
     manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
-    ii42_model_validate_manifest(manifest, NULL, model_path);
+    /* Artifact bytes are verified by the runtime worker before inference. */
+    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
 }
 
-PG_FUNCTION_INFO_V1(ii42_model_artifact_json);
+PG_FUNCTION_INFO_V1(ii42_index_checkout_validate_internal_c);
 Datum
-ii42_model_artifact_json(PG_FUNCTION_ARGS)
+ii42_index_checkout_validate_internal_c(PG_FUNCTION_ARGS)
 {
     char *model_path;
-    char *artifact_key;
     char *manifest_text;
     Datum manifest;
-    char *artifact_relpath;
-    char *artifact_text;
-    Datum artifact_json;
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    if (PG_ARGISNULL(0))
     {
-        ereport(ERROR, (errmsg("model path and artifact key are required")));
+        ereport(ERROR, (errmsg("ii42 model path is required")));
     }
 
     ii42_model_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    artifact_key = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    if (artifact_key[0] == '\0')
-    {
-        ereport(ERROR, (errmsg("artifact key must not be empty")));
-    }
-
     manifest_text = ii42_model_read_manifest_text(model_path, NULL);
     manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    /* Status is the authoritative deep audit, not a runtime cache lookup. */
+    ii42_model_validation_cache_clear();
     ii42_model_validate_manifest(manifest, NULL, model_path);
-    artifact_relpath = ii42_model_manifest_artifact_relpath(manifest, artifact_key);
-    artifact_text = ii42_model_read_artifact_text(
-        model_path,
-        artifact_key,
-        artifact_relpath,
-        NULL);
-    artifact_json = ii42_model_manifest_jsonb_from_text(artifact_text);
-    PG_RETURN_DATUM(artifact_json);
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_create_table);
-Datum
-ii42_model_create_table(PG_FUNCTION_ARGS)
-{
-    char *schema_name;
-    char *table_name;
-    char *quoted_schema;
-    char *quoted_table;
-    char *query;
-    int spi_result;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
-    {
-        ereport(ERROR, (errmsg("schema name and table name are required")));
-    }
-
-    schema_name = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    table_name = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    if (schema_name[0] == '\0' || table_name[0] == '\0')
-    {
-        ereport(ERROR, (errmsg("schema name and table name must not be empty")));
-    }
-
-    quoted_schema = sae_quote_identifier(schema_name);
-    quoted_table = sae_quote_identifier(table_name);
-    query = psprintf(
-        "CREATE TABLE IF NOT EXISTS %s.%s ("
-        "model_id text PRIMARY KEY, "
-        "model_path text NOT NULL, "
-        "manifest jsonb NOT NULL, "
-        "metadata jsonb NOT NULL DEFAULT '{}'::jsonb, "
-        "manifest_fingerprint text NOT NULL, "
-        "created_at timestamptz NOT NULL DEFAULT now())",
-        quoted_schema,
-        quoted_table);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute(query, false, 0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not create ii42 model table")));
-    }
-    SPI_finish();
-    PG_RETURN_VOID();
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_register);
-Datum
-ii42_model_register(PG_FUNCTION_ARGS)
-{
-    Oid model_relation;
-    text *model_id;
-    char *model_path;
-    char *relation_name;
-    char *query;
-    char *manifest_text;
-    char *fingerprint;
-    Size manifest_len;
-    Datum manifest;
-    Datum metadata = (Datum) 0;
-    Oid argtypes[5] = {TEXTOID, TEXTOID, JSONBOID, JSONBOID, TEXTOID};
-    Datum values[5];
-    char nulls[5] = {' ', ' ', ' ', 'n', ' '};
-    int spi_result;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "model table, model id, and model path are required")
-            )
-        );
-    }
-
-    ii42_model_require_superuser();
-    model_relation = PG_GETARG_OID(0);
-    model_id = PG_GETARG_TEXT_PP(1);
-    model_path = text_to_cstring(PG_GETARG_TEXT_PP(2));
-    if (VARSIZE_ANY_EXHDR(model_id) == 0)
-    {
-        ereport(ERROR, (errmsg("ii42 model id must not be empty")));
-    }
-    if (!PG_ARGISNULL(3))
-    {
-        metadata = PG_GETARG_DATUM(3);
-        nulls[3] = ' ';
-    }
-
-    manifest_text = ii42_model_read_manifest_text(model_path, &manifest_len);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
-    ii42_model_validate_manifest(manifest, model_id, model_path);
-    fingerprint = ii42_model_manifest_fingerprint(manifest_text, manifest_len);
-
-    relation_name = sae_relation_name(model_relation);
-    query = psprintf(
-        "INSERT INTO %s("
-        "model_id, model_path, manifest, metadata, manifest_fingerprint"
-        ") VALUES ($1, $2, $3, COALESCE($4, '{}'::jsonb), $5) "
-        "ON CONFLICT (model_id) DO UPDATE SET "
-        "model_path = EXCLUDED.model_path, "
-        "manifest = EXCLUDED.manifest, "
-        "metadata = EXCLUDED.metadata, "
-        "manifest_fingerprint = EXCLUDED.manifest_fingerprint, "
-        "created_at = now()",
-        relation_name);
-    values[0] = PointerGetDatum(model_id);
-    values[1] = CStringGetTextDatum(model_path);
-    values[2] = manifest;
-    values[3] = metadata;
-    values[4] = CStringGetTextDatum(fingerprint);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute_with_args(
-        query,
-        5,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not register ii42 model")));
-    }
-    SPI_finish();
-    PG_RETURN_VOID();
-}
-
-PG_FUNCTION_INFO_V1(ii42_model_list);
-Datum
-ii42_model_list(PG_FUNCTION_ARGS)
-{
-    Oid model_relation;
-    char *relation_name;
-    char *query;
-    int spi_result;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-
-    if (PG_ARGISNULL(0))
-    {
-        ereport(ERROR, (errmsg("ii42 model table is required")));
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-    MemoryContextSwitchTo(oldcontext);
-
-    model_relation = PG_GETARG_OID(0);
-    relation_name = sae_relation_name(model_relation);
-    query = psprintf(
-        "SELECT model_id, model_path, manifest, metadata, "
-        "manifest_fingerprint, created_at "
-        "FROM %s ORDER BY model_id",
-        relation_name);
-
-    spi_result = SPI_connect();
-    if (spi_result != SPI_OK_CONNECT)
-    {
-        ereport(ERROR, (errmsg("could not connect to SPI")));
-    }
-    spi_result = SPI_execute(query, true, 0);
-    if (spi_result < 0)
-    {
-        SPI_finish();
-        ereport(ERROR, (errmsg("could not list ii42 models")));
-    }
-
-    for (uint64 i = 0; i < SPI_processed; i++)
-    {
-        Datum values[II42_MODEL_LIST_COLS];
-        bool nulls[II42_MODEL_LIST_COLS] = {false};
-        bool isnull = false;
-
-        for (int col = 0; col < II42_MODEL_LIST_COLS; col++)
-        {
-            values[col] = SPI_getbinval(
-                SPI_tuptable->vals[i],
-                SPI_tuptable->tupdesc,
-                col + 1,
-                &isnull);
-            nulls[col] = isnull;
-        }
-        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
-    }
-    SPI_finish();
-    return (Datum) 0;
+    PG_RETURN_BOOL(true);
 }
 
 static bool
@@ -10412,7 +9947,23 @@ sae_tid_for_doc_ord(const SaeTidMap *map, uint32 doc_ord, Datum *datum_out)
     ItemPointer src;
     ItemPointerData *copy;
 
-    if (map->datums == NULL || doc_ord >= (uint32) map->count)
+    if (map == NULL || doc_ord >= (uint32) map->count)
+    {
+        return false;
+    }
+    if (map->read != NULL)
+    {
+        copy = palloc(sizeof(*copy));
+        if (!map->read(map->read_context, doc_ord, copy) ||
+            !ItemPointerIsValid(copy))
+        {
+            pfree(copy);
+            return false;
+        }
+        *datum_out = ItemPointerGetDatum(copy);
+        return true;
+    }
+    if (map->datums == NULL)
     {
         return false;
     }
@@ -10428,9 +9979,81 @@ sae_tid_for_doc_ord(const SaeTidMap *map, uint32 doc_ord, Datum *datum_out)
 }
 
 static bool
+sae_semantic_reader_read_tid(
+    void *context,
+    uint32 doc_ord,
+    ItemPointerData *destination
+)
+{
+    SaeSemanticTidContext *tid_context =
+        (SaeSemanticTidContext *) context;
+    ItemPointerData heap_tid;
+    bool call_again = false;
+    bool all_dead = false;
+
+    if (tid_context == NULL || tid_context->reader == NULL ||
+        tid_context->fetch == NULL || tid_context->slot == NULL ||
+        tid_context->snapshot == NULL)
+    {
+        return false;
+    }
+
+    if (doc_ord < tid_context->base_doc_count)
+    {
+        if (!ii42_semantic_reader_read_tid(
+                tid_context->reader,
+                doc_ord,
+                &heap_tid))
+        {
+            return false;
+        }
+    }
+    else
+    {
+        uint32 delta_index = doc_ord - tid_context->base_doc_count;
+
+        if (tid_context->delta == NULL ||
+            delta_index >= tid_context->delta->document_count)
+        {
+            return false;
+        }
+        heap_tid = tid_context->delta->documents[delta_index].heap_tid;
+    }
+
+    table_index_fetch_reset(tid_context->fetch);
+    do
+    {
+        if (table_index_fetch_tuple(
+                tid_context->fetch,
+                &heap_tid,
+                tid_context->snapshot,
+                tid_context->slot,
+                &call_again,
+                &all_dead))
+        {
+            if (ItemPointerIsValid(&tid_context->slot->tts_tid))
+            {
+                *destination = tid_context->slot->tts_tid;
+            }
+            else
+            {
+                *destination = heap_tid;
+            }
+            ExecClearTuple(tid_context->slot);
+            return true;
+        }
+        ExecClearTuple(tid_context->slot);
+    } while (call_again);
+
+    return false;
+}
+
+static bool
 sae_doc_visible(const SaeTidMap *map, uint32 doc_ord)
 {
-    if (map == NULL || map->datums == NULL)
+    ItemPointerData visible_tid;
+
+    if (map == NULL)
     {
         return true;
     }
@@ -10438,89 +10061,19 @@ sae_doc_visible(const SaeTidMap *map, uint32 doc_ord)
     {
         return false;
     }
+    if (map->read != NULL)
+    {
+        return map->read(map->read_context, doc_ord, &visible_tid);
+    }
+    if (map->datums == NULL)
+    {
+        return true;
+    }
     if (map->nulls != NULL && map->nulls[doc_ord])
     {
         return false;
     }
     return true;
-}
-
-static void
-sae_emit_row(
-    Tuplestorestate *tupstore,
-    TupleDesc tupdesc,
-    const SaePayload *payload,
-    const SaeQueryRow *query,
-    const SaeQueryResult *result,
-    const SaeTidMap *tid_map,
-    uint32 rank,
-    uint64 memory_bytes)
-{
-    const SaeScoreRow *row = &result->rows[rank];
-    Datum values[SBMX_RESULT_COLS];
-    bool nulls[SBMX_RESULT_COLS] = {false};
-    Datum tid_datum;
-
-    values[0] = CStringGetTextDatum(query->query_id);
-    values[1] = Int32GetDatum((int32) rank + 1);
-    if (sae_tid_for_doc_ord(tid_map, row->doc_ord, &tid_datum))
-    {
-        values[2] = tid_datum;
-    }
-    else
-    {
-        nulls[2] = true;
-        values[2] = (Datum) 0;
-    }
-    values[3] = Int32GetDatum((int32) row->doc_ord);
-    values[4] = CStringGetTextDatum(payload->docs[row->doc_ord].document_id);
-    values[5] = Float8GetDatum(row->score);
-    values[6] = Int32GetDatum((int32) result->trace.opened_blocks);
-    values[7] = Int32GetDatum((int32) result->trace.opened_docs);
-    values[8] = Int32GetDatum((int32) result->trace.scored_docs);
-    values[9] = Int64GetDatum((int64) result->trace.block_entry_visits);
-    values[10] = Int64GetDatum((int64) result->trace.block_entry_binary_steps);
-    values[11] = Int64GetDatum((int64) result->trace.posting_slice_hits);
-    values[12] = Int64GetDatum((int64) result->trace.decoded_postings);
-    values[13] = Int64GetDatum((int64) memory_bytes);
-    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
-}
-
-static void
-sae_emit_generation_row(
-    Tuplestorestate *tupstore,
-    TupleDesc tupdesc,
-    const SaeQueryResult *result,
-    const SaeTidMap *tid_map,
-    uint32 rank,
-    uint64 memory_bytes)
-{
-    const SaeScoreRow *row = &result->rows[rank];
-    Datum values[SBMX_GENERATION_RESULT_COLS];
-    bool nulls[SBMX_GENERATION_RESULT_COLS] = {false};
-    Datum tid_datum;
-
-    values[0] = Int32GetDatum((int32) rank + 1);
-    if (sae_tid_for_doc_ord(tid_map, row->doc_ord, &tid_datum))
-    {
-        values[1] = tid_datum;
-    }
-    else
-    {
-        nulls[1] = true;
-        values[1] = (Datum) 0;
-    }
-    values[2] = Int32GetDatum((int32) row->doc_ord);
-    values[3] = Float8GetDatum(row->score);
-    values[4] = Int32GetDatum((int32) result->trace.opened_blocks);
-    values[5] = Int32GetDatum((int32) result->trace.opened_docs);
-    values[6] = Int32GetDatum((int32) result->trace.scored_docs);
-    values[7] = Int64GetDatum((int64) result->trace.block_entry_visits);
-    values[8] = Int64GetDatum((int64) result->trace.block_entry_binary_steps);
-    values[9] = Int64GetDatum((int64) result->trace.posting_slice_hits);
-    values[10] = Int64GetDatum((int64) result->trace.decoded_postings);
-    values[11] = Int64GetDatum((int64) memory_bytes);
-    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
 }
 
 static void
@@ -11471,7 +11024,7 @@ ii42_unified_payload_query_by_id(PG_FUNCTION_ARGS)
             generation_relation,
             generation_id_cstr,
             revision,
-            (uint8) SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+            (uint8) SAE_GENERATION_PAYLOAD_UNIFIED,
             &shared_view))
     {
         PG_TRY();
@@ -11506,7 +11059,7 @@ ii42_unified_payload_query_by_id(PG_FUNCTION_ARGS)
             generation_relation,
             generation_id_cstr,
             revision,
-            (uint8) SAE_GENERATION_PAYLOAD_BLOCK_MAX,
+            (uint8) SAE_GENERATION_PAYLOAD_UNIFIED,
             VARDATA_ANY(raw_payload),
             VARSIZE_ANY_EXHDR(raw_payload));
     }
@@ -11546,275 +11099,6 @@ ii42_unified_payload_query_by_id(PG_FUNCTION_ARGS)
     {
         pfree(revision);
     }
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_block_max_query);
-Datum
-ii42_sae_block_max_query(PG_FUNCTION_ARGS)
-{
-    bytea *raw_payload;
-    char *query_filter = NULL;
-    ArrayType *tid_array = NULL;
-    SaePayload *payload;
-    SaeTidMap tid_map;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-    uint64 memory_bytes;
-
-    if (PG_ARGISNULL(0))
-    {
-        ereport(ERROR, (errmsg("payload must not be null")));
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    raw_payload = PG_GETARG_BYTEA_PP(0);
-    if (!PG_ARGISNULL(1))
-    {
-        query_filter = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    }
-    if (!PG_ARGISNULL(2))
-    {
-        tid_array = PG_GETARG_ARRAYTYPE_P(2);
-    }
-
-    payload = sae_load_payload(raw_payload);
-    memory_bytes = sae_payload_memory_bytes(payload);
-    sae_deconstruct_tid_map(tid_array, &tid_map);
-
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    for (uint32 i = 0; i < payload->query_count; i++)
-    {
-        SaeQueryRow *query = &payload->queries[i];
-        SaeQueryResult result;
-
-        if (query_filter != NULL && strcmp(query_filter, query->query_id) != 0)
-        {
-            continue;
-        }
-        result = sae_run_query(payload, query, &tid_map);
-        for (uint32 rank = 0; rank < result.row_count; rank++)
-        {
-            sae_emit_row(
-                tupstore,
-                tupdesc,
-                payload,
-                query,
-                &result,
-                &tid_map,
-                rank,
-                memory_bytes);
-        }
-        pfree(result.rows);
-    }
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_block_max_query_generation);
-Datum
-ii42_sae_block_max_query_generation(PG_FUNCTION_ARGS)
-{
-    bytea *raw_generation;
-    ArrayType *dims_array;
-    ArrayType *weights_array;
-    int32 top_k;
-    ArrayType *tid_array = NULL;
-    SaePayload *payload;
-    SaeQueryRow query;
-    SaeQueryResult result;
-    SaeTidMap tid_map;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-    uint64 memory_bytes;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (errmsg("generation, query_dims, and query_weights are required"))
-        );
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    top_k = PG_GETARG_INT32(3);
-    if (top_k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    raw_generation = PG_GETARG_BYTEA_PP(0);
-    dims_array = PG_GETARG_ARRAYTYPE_P(1);
-    weights_array = PG_GETARG_ARRAYTYPE_P(2);
-    if (!PG_ARGISNULL(4))
-    {
-        tid_array = PG_GETARG_ARRAYTYPE_P(4);
-    }
-
-    payload = sae_load_generation(raw_generation);
-    payload->top_k = (uint32) top_k;
-    memory_bytes = sae_payload_memory_bytes(payload);
-    query = sae_query_from_arrays(dims_array, weights_array);
-    sae_deconstruct_tid_map(tid_array, &tid_map);
-
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    result = sae_run_query(payload, &query, &tid_map);
-    for (uint32 rank = 0; rank < result.row_count; rank++)
-    {
-        sae_emit_generation_row(
-            tupstore,
-            tupdesc,
-            &result,
-            &tid_map,
-            rank,
-            memory_bytes);
-    }
-    pfree(result.rows);
-
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_candidate_rerank_generation);
-Datum
-ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
-{
-    bytea *raw_generation;
-    ArrayType *dims_array;
-    ArrayType *weights_array;
-    int32 top_k;
-    int32 active_dims;
-    int32 postings_per_dim;
-    ArrayType *tid_array = NULL;
-    SaePayload *payload;
-    SaeQueryRow query;
-    SaeCandidateResult result;
-    SaeTidMap tid_map;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-    uint64 memory_bytes;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
-    {
-        ereport(
-            ERROR,
-            (errmsg("generation, query_dims, and query_weights are required"))
-        );
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    top_k = PG_GETARG_INT32(3);
-    active_dims = PG_GETARG_INT32(4);
-    postings_per_dim = PG_GETARG_INT32(5);
-    if (top_k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-    if (active_dims < 0 || postings_per_dim < 0)
-    {
-        ereport(
-            ERROR,
-            (errmsg("active_dims and postings_per_dim must be non-negative"))
-        );
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    raw_generation = PG_GETARG_BYTEA_PP(0);
-    dims_array = PG_GETARG_ARRAYTYPE_P(1);
-    weights_array = PG_GETARG_ARRAYTYPE_P(2);
-    if (!PG_ARGISNULL(6))
-    {
-        tid_array = PG_GETARG_ARRAYTYPE_P(6);
-    }
-
-    payload = sae_load_generation(raw_generation);
-    payload->top_k = (uint32) top_k;
-    memory_bytes = sae_payload_memory_bytes(payload);
-    query = sae_query_from_arrays(dims_array, weights_array);
-    sae_deconstruct_tid_map(tid_array, &tid_map);
-
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    result = sae_run_candidate_query(
-        payload,
-        &query,
-        &tid_map,
-        (uint32) active_dims,
-        (uint32) postings_per_dim);
-    for (uint32 rank = 0; rank < result.row_count; rank++)
-    {
-        sae_emit_candidate_row(
-            tupstore,
-            tupdesc,
-            NULL,
-            NULL,
-            &result,
-            &tid_map,
-            rank,
-            memory_bytes,
-            false);
-    }
-    pfree(result.rows);
-
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
 }
@@ -12356,20 +11640,864 @@ ii42_evidence_atom_query_relation_delta(PG_FUNCTION_ARGS)
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_semantic_query_internal);
+
+static int
+sae_compare_item_pointer_data(
+    const ItemPointerData *left,
+    const ItemPointerData *right
+)
+{
+    BlockNumber left_block = ItemPointerGetBlockNumberNoCheck(left);
+    BlockNumber right_block = ItemPointerGetBlockNumberNoCheck(right);
+    OffsetNumber left_offset;
+    OffsetNumber right_offset;
+
+    if (left_block < right_block)
+    {
+        return -1;
+    }
+    if (left_block > right_block)
+    {
+        return 1;
+    }
+    left_offset = ItemPointerGetOffsetNumberNoCheck(left);
+    right_offset = ItemPointerGetOffsetNumberNoCheck(right);
+    if (left_offset < right_offset)
+    {
+        return -1;
+    }
+    if (left_offset > right_offset)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_unified_live_doc(const void *left_ptr, const void *right_ptr)
+{
+    const SaeUnifiedLiveDoc *left = left_ptr;
+    const SaeUnifiedLiveDoc *right = right_ptr;
+
+    return sae_compare_item_pointer_data(&left->heap_tid, &right->heap_tid);
+}
+
+static int
+sae_compare_unified_semantic_pair(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const SaeUnifiedSemanticPair *left = left_ptr;
+    const SaeUnifiedSemanticPair *right = right_ptr;
+
+    if (left->impact > right->impact)
+    {
+        return -1;
+    }
+    if (left->impact < right->impact)
+    {
+        return 1;
+    }
+    if (left->atom_id < right->atom_id)
+    {
+        return -1;
+    }
+    if (left->atom_id > right->atom_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_unified_extra_candidate(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const SaeUnifiedExtraCandidate *left = left_ptr;
+    const SaeUnifiedExtraCandidate *right = right_ptr;
+    int tid_comparison;
+
+    if (left->impact > right->impact)
+    {
+        return -1;
+    }
+    if (left->impact < right->impact)
+    {
+        return 1;
+    }
+    tid_comparison = sae_compare_item_pointer_data(
+        &left->heap_tid,
+        &right->heap_tid
+    );
+    if (tid_comparison != 0)
+    {
+        return tid_comparison;
+    }
+    if (left->atom_id < right->atom_id)
+    {
+        return -1;
+    }
+    if (left->atom_id > right->atom_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_unified_head_candidate(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const SaeUnifiedHeadCandidate *left = left_ptr;
+    const SaeUnifiedHeadCandidate *right = right_ptr;
+
+    if (left->impact > right->impact)
+    {
+        return -1;
+    }
+    if (left->impact < right->impact)
+    {
+        return 1;
+    }
+    if (left->live_doc_ord < right->live_doc_ord)
+    {
+        return -1;
+    }
+    if (left->live_doc_ord > right->live_doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_unified_scored_doc(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const SaeUnifiedScoredDoc *left = left_ptr;
+    const SaeUnifiedScoredDoc *right = right_ptr;
+
+    if (left->score > right->score)
+    {
+        return -1;
+    }
+    if (left->score < right->score)
+    {
+        return 1;
+    }
+    if (left->live_doc_ord < right->live_doc_ord)
+    {
+        return -1;
+    }
+    if (left->live_doc_ord > right->live_doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static SaeUnifiedLiveDoc *
+sae_load_unified_live_docs(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDelta *delta,
+    const SaeTidMap *tid_map,
+    uint32 *live_count_out,
+    uint64 *lexical_pair_count_out,
+    SaeUnifiedSemanticPair **semantic_pairs_out,
+    uint32 *semantic_pair_count_out
+)
+{
+    Size capacity = (Size) resident->doc_count + delta->document_count;
+    SaeUnifiedLiveDoc *live_docs;
+    SaeUnifiedSemanticPair *semantic_pairs;
+    uint64 lexical_pair_count = 0;
+    uint64 semantic_pair_count = 0;
+    uint32 live_count = 0;
+    uint32 semantic_cursor = 0;
+
+    if (capacity > MaxAllocSize / sizeof(*live_docs))
+    {
+        sae_payload_error("unified live document set is too large");
+    }
+    live_docs = palloc0(capacity * sizeof(*live_docs));
+    for (uint32 doc_ord = 0; doc_ord < resident->doc_count; doc_ord++)
+    {
+        ItemPointerData heap_tid;
+        uint32 lexical_start;
+        uint32 lexical_end;
+        uint32 semantic_start;
+        uint32 semantic_end;
+
+        if (tid_map == NULL || tid_map->read == NULL ||
+            !tid_map->read(tid_map->read_context, doc_ord, &heap_tid))
+        {
+            continue;
+        }
+        lexical_start = sae_resident_lexical_start(resident, doc_ord);
+        lexical_end = sae_resident_lexical_start(resident, doc_ord + 1u);
+        semantic_start = sae_resident_semantic_frontier_start(
+            resident,
+            doc_ord
+        );
+        semantic_end = sae_resident_semantic_frontier_start(
+            resident,
+            doc_ord + 1u
+        );
+        if (lexical_start > lexical_end ||
+            lexical_end > resident->lexical_pair_count ||
+            semantic_start > semantic_end ||
+            semantic_end > resident->semantic_frontier_pair_count)
+        {
+            sae_payload_error("unified base document row is invalid");
+        }
+        live_docs[live_count].heap_tid = heap_tid;
+        live_docs[live_count].doc_ord = doc_ord;
+        live_docs[live_count].source_index = doc_ord;
+        live_docs[live_count].doc_length = sae_resident_doc_length(
+            resident,
+            doc_ord
+        );
+        live_docs[live_count].semantic_count =
+            semantic_end - semantic_start;
+        live_docs[live_count].base_document = true;
+        lexical_pair_count += lexical_end - lexical_start;
+        semantic_pair_count += semantic_end - semantic_start;
+        live_count++;
+    }
+    for (uint32 i = 0; i < delta->document_count; i++)
+    {
+        const Ii42UnifiedDeltaDocument *source = &delta->documents[i];
+        ItemPointerData heap_tid;
+
+        if (tid_map == NULL || tid_map->read == NULL ||
+            !tid_map->read(
+                tid_map->read_context,
+                source->doc_ord,
+                &heap_tid))
+        {
+            continue;
+        }
+        live_docs[live_count].heap_tid = heap_tid;
+        live_docs[live_count].doc_ord = source->doc_ord;
+        live_docs[live_count].source_index = i;
+        live_docs[live_count].doc_length = source->doc_length;
+        live_docs[live_count].semantic_count = source->semantic_atom_count;
+        live_docs[live_count].base_document = false;
+        lexical_pair_count += source->lexical_atom_count;
+        semantic_pair_count += source->semantic_atom_count;
+        live_count++;
+    }
+    if (semantic_pair_count > UINT32_MAX ||
+        semantic_pair_count > MaxAllocSize / sizeof(*semantic_pairs))
+    {
+        pfree(live_docs);
+        sae_payload_error("unified semantic frontier is too large");
+    }
+    qsort(
+        live_docs,
+        live_count,
+        sizeof(*live_docs),
+        sae_compare_unified_live_doc
+    );
+    semantic_pairs = palloc0(
+        (Size) semantic_pair_count * sizeof(*semantic_pairs)
+    );
+    for (uint32 i = 0; i < live_count; i++)
+    {
+        SaeUnifiedLiveDoc *document = &live_docs[i];
+
+        document->semantic_start = semantic_cursor;
+        if (document->base_document)
+        {
+            uint32 source_start = sae_resident_semantic_frontier_start(
+                resident,
+                document->source_index
+            );
+
+            for (uint32 j = 0; j < document->semantic_count; j++)
+            {
+                semantic_pairs[semantic_cursor + j].atom_id =
+                    sae_resident_semantic_frontier_atom_id(
+                        resident,
+                        source_start + j
+                    );
+                semantic_pairs[semantic_cursor + j].impact =
+                    sae_resident_semantic_frontier_impact(
+                        resident,
+                        source_start + j
+                    );
+            }
+        }
+        else
+        {
+            const Ii42UnifiedDeltaDocument *source =
+                &delta->documents[document->source_index];
+
+            for (uint32 j = 0; j < document->semantic_count; j++)
+            {
+                uint32 atom_id = source->semantic_atom_ids[j];
+                float4 impact = source->semantic_atom_weights[j];
+
+                if (atom_id < resident->lexical_dims ||
+                    atom_id >= resident->atom_count ||
+                    !isfinite((double) impact) || impact <= 0.0f)
+                {
+                    pfree(semantic_pairs);
+                    pfree(live_docs);
+                    sae_payload_error("unified delta semantic row is invalid");
+                }
+                semantic_pairs[semantic_cursor + j].atom_id = atom_id;
+                semantic_pairs[semantic_cursor + j].impact = impact;
+            }
+        }
+        if (document->semantic_count > 1)
+        {
+            qsort(
+                semantic_pairs + semantic_cursor,
+                document->semantic_count,
+                sizeof(*semantic_pairs),
+                sae_compare_unified_semantic_pair
+            );
+        }
+        semantic_cursor += document->semantic_count;
+    }
+    *live_count_out = live_count;
+    *lexical_pair_count_out = lexical_pair_count;
+    *semantic_pairs_out = semantic_pairs;
+    *semantic_pair_count_out = (uint32) semantic_pair_count;
+    return live_docs;
+}
+
+static void
+sae_select_unified_semantic_budget(
+    const SaeEvidenceResidentPayload *resident,
+    SaeUnifiedLiveDoc *live_docs,
+    uint32 live_count,
+    uint64 lexical_pair_count,
+    SaeUnifiedSemanticPair *semantic_pairs,
+    uint32 semantic_pair_count
+)
+{
+    uint32 low = 0;
+    uint32 high = 0;
+    uint32 base_k;
+    uint32 target = 0;
+    uint64 base_count = 0;
+    uint32 remainder;
+    SaeUnifiedExtraCandidate *extras;
+    uint32 extra_count = 0;
+
+    if (semantic_pair_count == 0)
+    {
+        return;
+    }
+    {
+        double requested = rint(
+            (double) lexical_pair_count *
+                (double) resident->semantic_budget_ratio
+        );
+
+        requested = Max(1.0, requested);
+        target = requested >= (double) semantic_pair_count
+            ? semantic_pair_count
+            : (uint32) requested;
+    }
+    for (uint32 i = 0; i < live_count; i++)
+    {
+        high = Max(high, live_docs[i].semantic_count);
+    }
+    while (low < high)
+    {
+        uint32 middle = low + (high - low + 1u) / 2u;
+        uint64 required = 0;
+
+        for (uint32 i = 0; i < live_count; i++)
+        {
+            required += Min(live_docs[i].semantic_count, middle);
+            if (required > target)
+            {
+                break;
+            }
+        }
+        if (required <= target)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle - 1u;
+        }
+    }
+    base_k = low;
+    extras = palloc0((Size) live_count * sizeof(*extras));
+    for (uint32 i = 0; i < live_count; i++)
+    {
+        SaeUnifiedLiveDoc *document = &live_docs[i];
+
+        document->semantic_keep_count = Min(
+            document->semantic_count,
+            base_k
+        );
+        base_count += document->semantic_keep_count;
+        if (document->semantic_count > document->semantic_keep_count)
+        {
+            const SaeUnifiedSemanticPair *candidate =
+                &semantic_pairs[
+                    document->semantic_start +
+                    document->semantic_keep_count
+                ];
+
+            extras[extra_count].heap_tid = document->heap_tid;
+            extras[extra_count].live_doc_ord = i;
+            extras[extra_count].atom_id = candidate->atom_id;
+            extras[extra_count].impact = candidate->impact;
+            extra_count++;
+        }
+    }
+    if (base_count > target)
+    {
+        pfree(extras);
+        sae_payload_error("unified semantic base budget overflow");
+    }
+    remainder = target - (uint32) base_count;
+    if (remainder > extra_count)
+    {
+        pfree(extras);
+        sae_payload_error("unified semantic budget cannot be satisfied");
+    }
+    qsort(
+        extras,
+        extra_count,
+        sizeof(*extras),
+        sae_compare_unified_extra_candidate
+    );
+    for (uint32 i = 0; i < remainder; i++)
+    {
+        SaeUnifiedLiveDoc *document =
+            &live_docs[extras[i].live_doc_ord];
+
+        document->semantic_keep_count++;
+        document->semantic_extra = true;
+    }
+    pfree(extras);
+}
+
+static uint32
+sae_unified_document_term_frequency(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDelta *delta,
+    const SaeUnifiedLiveDoc *document,
+    uint32 atom_id
+)
+{
+    uint32 low = 0;
+    uint32 high;
+
+    if (document->base_document)
+    {
+        uint32 start = sae_resident_lexical_start(
+            resident,
+            document->source_index
+        );
+        uint32 end = sae_resident_lexical_start(
+            resident,
+            document->source_index + 1u
+        );
+
+        high = end - start;
+        while (low < high)
+        {
+            uint32 middle = low + (high - low) / 2u;
+            uint32 candidate = sae_resident_lexical_atom_id(
+                resident,
+                start + middle
+            );
+
+            if (candidate < atom_id)
+            {
+                low = middle + 1u;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        if (low < end - start &&
+            sae_resident_lexical_atom_id(resident, start + low) == atom_id)
+        {
+            return sae_resident_lexical_term_frequency(
+                resident,
+                start + low
+            );
+        }
+        return 0;
+    }
+    else
+    {
+        const Ii42UnifiedDeltaDocument *source =
+            &delta->documents[document->source_index];
+
+        high = source->lexical_atom_count;
+        while (low < high)
+        {
+            uint32 middle = low + (high - low) / 2u;
+            uint32 candidate = source->lexical_atom_ids[middle];
+
+            if (candidate < atom_id)
+            {
+                low = middle + 1u;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        if (low < source->lexical_atom_count &&
+            source->lexical_atom_ids[low] == atom_id)
+        {
+            if (atom_id >= resident->lexical_dims)
+            {
+                sae_payload_error("unified delta lexical atom is out of range");
+            }
+            return source->lexical_term_frequencies[low];
+        }
+        return 0;
+    }
+}
+
+static float4
+sae_unified_document_atom_impact(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDelta *delta,
+    const SaeUnifiedLiveDoc *document,
+    const SaeUnifiedSemanticPair *semantic_pairs,
+    uint32 atom_id,
+    double average_doc_length,
+    double lexical_idf
+)
+{
+    if (atom_id < resident->lexical_dims)
+    {
+        uint32 term_frequency = sae_unified_document_term_frequency(
+            resident,
+            delta,
+            document,
+            atom_id
+        );
+        double score;
+
+        if (term_frequency == 0)
+        {
+            return 0.0f;
+        }
+        score = lexical_idf * ii42_score_tfc(
+            (ii42_method) resident->method,
+            (double) term_frequency,
+            (double) document->doc_length,
+            average_doc_length,
+            (double) resident->k1,
+            (double) resident->b,
+            (double) resident->delta
+        );
+        if (ii42_method_requires_nonoccurrence(
+                (ii42_method) resident->method))
+        {
+            score -= lexical_idf * ii42_score_tfc(
+                (ii42_method) resident->method,
+                0.0,
+                average_doc_length,
+                average_doc_length,
+                (double) resident->k1,
+                (double) resident->b,
+                (double) resident->delta
+            );
+        }
+        if (!isfinite(score) || score <= 0.0 || score > FLT_MAX)
+        {
+            return 0.0f;
+        }
+        return (float4) score;
+    }
+
+    for (uint32 i = 0; i < document->semantic_keep_count; i++)
+    {
+        const SaeUnifiedSemanticPair *pair =
+            &semantic_pairs[document->semantic_start + i];
+
+        if (pair->atom_id == atom_id)
+        {
+            return pair->impact;
+        }
+    }
+    return 0.0f;
+}
+
+static SaeCandidateResult
+sae_run_unified_overlay_query(
+    const SaeEvidenceResidentPayload *resident,
+    const SaeQueryRow *query,
+    const Ii42UnifiedDelta *delta,
+    const SaeTidMap *tid_map,
+    uint32 top_k
+)
+{
+    SaeCandidateResult result;
+    SaeQueryDim *query_dims = NULL;
+    uint32 query_dim_count = 0;
+    SaeUnifiedLiveDoc *live_docs = NULL;
+    uint32 live_count = 0;
+    uint64 lexical_pair_count = 0;
+    SaeUnifiedSemanticPair *semantic_pairs = NULL;
+    uint32 semantic_pair_count = 0;
+    double *lexical_idfs = NULL;
+    bool *candidate_docs = NULL;
+    SaeUnifiedHeadCandidate *head_candidates = NULL;
+    SaeUnifiedScoredDoc *scored_docs = NULL;
+    uint32 candidate_count = 0;
+    uint32 scored_count = 0;
+    double total_doc_length = 0.0;
+    double average_doc_length;
+
+    memset(&result, 0, sizeof(result));
+    if (top_k == 0)
+    {
+        result.rows = palloc0(0);
+        return result;
+    }
+    if (!resident->unified_generation)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("mutable P2 queries require a unified payload"),
+                errhint("REINDEX the ii42 index before accepting mutations.")
+            )
+        );
+    }
+    query_dims = sae_prepare_query_dims(
+        query,
+        resident->atom_count,
+        &query_dim_count
+    );
+    result.trace.query_terms = query_dim_count;
+    result.trace.selected_terms = query_dim_count;
+    live_docs = sae_load_unified_live_docs(
+        resident,
+        delta,
+        tid_map,
+        &live_count,
+        &lexical_pair_count,
+        &semantic_pairs,
+        &semantic_pair_count
+    );
+    if (query_dim_count == 0 || live_count == 0)
+    {
+        result.rows = palloc0(0);
+        pfree(semantic_pairs);
+        pfree(live_docs);
+        pfree(query_dims);
+        return result;
+    }
+    sae_select_unified_semantic_budget(
+        resident,
+        live_docs,
+        live_count,
+        lexical_pair_count,
+        semantic_pairs,
+        semantic_pair_count
+    );
+    for (uint32 i = 0; i < live_count; i++)
+    {
+        total_doc_length += (double) live_docs[i].doc_length;
+    }
+    average_doc_length = total_doc_length / (double) live_count;
+    if (average_doc_length <= 0.0)
+    {
+        average_doc_length = 1.0;
+    }
+
+    lexical_idfs = palloc0(
+        (Size) query_dim_count * sizeof(*lexical_idfs)
+    );
+    candidate_docs = palloc0((Size) live_count * sizeof(*candidate_docs));
+    head_candidates = palloc0(
+        (Size) live_count * sizeof(*head_candidates)
+    );
+    for (uint32 query_index = 0;
+         query_index < query_dim_count;
+         query_index++)
+    {
+        uint32 atom_id = query_dims[query_index].global_dim_id;
+        uint32 head_count = 0;
+
+        if (atom_id < resident->lexical_dims)
+        {
+            uint32 document_frequency = 0;
+
+            for (uint32 doc_index = 0;
+                 doc_index < live_count;
+                 doc_index++)
+            {
+                if (sae_unified_document_term_frequency(
+                        resident,
+                        delta,
+                        &live_docs[doc_index],
+                        atom_id) > 0)
+                {
+                    document_frequency++;
+                }
+            }
+            if (document_frequency > 0)
+            {
+                lexical_idfs[query_index] = ii42_score_idf(
+                    (ii42_method) resident->idf_method,
+                    (double) document_frequency,
+                    (double) live_count
+                );
+            }
+        }
+        for (uint32 doc_index = 0;
+             doc_index < live_count;
+             doc_index++)
+        {
+            float4 impact = sae_unified_document_atom_impact(
+                resident,
+                delta,
+                &live_docs[doc_index],
+                semantic_pairs,
+                atom_id,
+                average_doc_length,
+                lexical_idfs[query_index]
+            );
+
+            if (impact <= 0.0f)
+            {
+                continue;
+            }
+            head_candidates[head_count].live_doc_ord = doc_index;
+            head_candidates[head_count].impact = impact;
+            head_count++;
+        }
+        qsort(
+            head_candidates,
+            head_count,
+            sizeof(*head_candidates),
+            sae_compare_unified_head_candidate
+        );
+        head_count = Min(head_count, resident->impact_head_size);
+        result.trace.generator_entry_visits++;
+        result.trace.generator_decoded_postings += head_count;
+        result.trace.candidate_postings += head_count;
+        for (uint32 i = 0; i < head_count; i++)
+        {
+            candidate_docs[head_candidates[i].live_doc_ord] = true;
+        }
+    }
+    for (uint32 i = 0; i < live_count; i++)
+    {
+        if (candidate_docs[i])
+        {
+            candidate_count++;
+        }
+    }
+    result.trace.candidate_docs = candidate_count;
+    scored_docs = palloc0((Size) candidate_count * sizeof(*scored_docs));
+    for (uint32 doc_index = 0;
+         doc_index < live_count;
+         doc_index++)
+    {
+        double score = 0.0;
+
+        if (!candidate_docs[doc_index])
+        {
+            continue;
+        }
+        for (uint32 query_index = 0;
+             query_index < query_dim_count;
+             query_index++)
+        {
+            float4 impact = sae_unified_document_atom_impact(
+                resident,
+                delta,
+                &live_docs[doc_index],
+                semantic_pairs,
+                query_dims[query_index].global_dim_id,
+                average_doc_length,
+                lexical_idfs[query_index]
+            );
+
+            result.trace.rerank_doc_terms++;
+            if (impact != 0.0f)
+            {
+                score += (double) query_dims[query_index].query_weight *
+                    (double) impact;
+                result.trace.rerank_score_terms++;
+                result.trace.rerank_slice_hits++;
+            }
+        }
+        if (score <= 0.0)
+        {
+            continue;
+        }
+        scored_docs[scored_count].live_doc_ord = doc_index;
+        scored_docs[scored_count].source_doc_ord =
+            live_docs[doc_index].doc_ord;
+        scored_docs[scored_count].score = score;
+        scored_count++;
+    }
+    result.trace.scored_docs = scored_count;
+    qsort(
+        scored_docs,
+        scored_count,
+        sizeof(*scored_docs),
+        sae_compare_unified_scored_doc
+    );
+    result.row_count = Min(scored_count, top_k);
+    result.rows = palloc0((Size) scored_count * sizeof(*result.rows));
+    for (uint32 i = 0; i < scored_count; i++)
+    {
+        result.rows[i].doc_ord = scored_docs[i].source_doc_ord;
+        result.rows[i].score = scored_docs[i].score;
+    }
+
+    pfree(scored_docs);
+    pfree(head_candidates);
+    pfree(candidate_docs);
+    pfree(lexical_idfs);
+    pfree(semantic_pairs);
+    pfree(live_docs);
+    pfree(query_dims);
+    return result;
+}
+
 Datum
 ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
 {
     Oid index_oid;
+    Oid heap_oid;
+    AclResult acl_result;
+    HeapTuple class_tuple;
+    Form_pg_class class_form;
+    bool row_security_enabled;
     ArrayType *dims_array;
     ArrayType *weights_array;
     int32 top_k;
     uint32 doc_count;
-    ItemPointerData *doc_tids = NULL;
     SaeQueryRow query;
     SaeCandidateResult result;
     SaeTidMap tid_map;
+    SaeSemanticTidContext tid_context;
     SaeEvidenceResidentPayload resident_payload;
+    Ii42UnifiedDelta delta;
     Ii42SemanticReader *reader = NULL;
+    Relation heap_relation = NULL;
     ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
     TupleDesc tupdesc;
     Tuplestorestate *tupstore;
@@ -12402,10 +12530,48 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
 
     oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
     index_oid = PG_GETARG_OID(0);
+    heap_oid = IndexGetRelation(index_oid, false);
+    acl_result = pg_class_aclcheck(heap_oid, GetUserId(), ACL_SELECT);
+    if (acl_result != ACLCHECK_OK)
+    {
+        aclcheck_error(acl_result, OBJECT_TABLE, get_rel_name(heap_oid));
+    }
+    class_tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(heap_oid));
+    if (!HeapTupleIsValid(class_tuple))
+    {
+        ereport(ERROR, (errmsg("ii42 indexed relation does not exist")));
+    }
+    class_form = (Form_pg_class) GETSTRUCT(class_tuple);
+    row_security_enabled = class_form->relrowsecurity;
+    ReleaseSysCache(class_tuple);
+    if (row_security_enabled)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "ii42 search does not support row-level security on "
+                    "relation %s",
+                    get_rel_name(heap_oid)
+                ),
+                errdetail(
+                    "Filtering an already ranked top-k result cannot preserve "
+                    "correct row-level-security ranking semantics."
+                ),
+                errhint(
+                    "Use a non-RLS search table or a security-filtered "
+                    "materialized search relation."
+                )
+            )
+        );
+    }
     dims_array = PG_GETARG_ARRAYTYPE_P(1);
     weights_array = PG_GETARG_ARRAYTYPE_P(2);
     query = sae_query_from_arrays(dims_array, weights_array);
     memset(&tid_map, 0, sizeof(tid_map));
+    memset(&tid_context, 0, sizeof(tid_context));
+    memset(&delta, 0, sizeof(delta));
 
     tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
     tupstore = tuplestore_begin_heap(true, false, work_mem);
@@ -12413,266 +12579,97 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
+    heap_relation = table_open(heap_oid, AccessShareLock);
     reader = ii42_semantic_reader_open(index_oid);
     PG_TRY();
     {
         doc_count = ii42_semantic_reader_doc_count(reader);
-        doc_tids = palloc(sizeof(*doc_tids) * (Size) doc_count);
-        tid_map.datums = palloc(sizeof(*tid_map.datums) * (Size) doc_count);
-        tid_map.nulls = palloc0(sizeof(*tid_map.nulls) * (Size) doc_count);
-        tid_map.count = (int) doc_count;
-        ii42_semantic_reader_copy_tids(reader, doc_tids, doc_count);
-        for (uint32 i = 0; i < doc_count; i++)
+        ii42_unified_delta_load(index_oid, &delta);
+        if (doc_count > UINT32_MAX - delta.document_count)
         {
-            tid_map.datums[i] = ItemPointerGetDatum(&doc_tids[i]);
-            tid_map.nulls[i] = !ItemPointerIsValid(&doc_tids[i]);
+            ereport(ERROR, (errmsg("ii42 unified document count overflow")));
         }
-
-        memory_bytes = (uint64) ii42_semantic_reader_length(reader);
-        if (!sae_evidence_resident_reader_view_init(
-                (Size) memory_bytes,
-                ii42_semantic_reader_copy,
-                reader,
-                &resident_payload))
+        if (doc_count > 0 || delta.document_count > 0)
         {
-            ereport(ERROR, (errmsg("unsupported ii42 semantic payload")));
-        }
-        result = sae_run_evidence_atom_query_resident(
-            &resident_payload,
-            &query,
-            &tid_map,
-            (uint32) top_k
-        );
-        for (uint32 rank = 0; rank < result.row_count; rank++)
-        {
-            sae_emit_candidate_row(
-                tupstore,
-                tupdesc,
-                NULL,
-                &resident_payload,
-                &result,
-                &tid_map,
-                rank,
-                memory_bytes,
-                false
+            tid_context.reader = reader;
+            tid_context.delta = &delta;
+            tid_context.base_doc_count = doc_count;
+            tid_context.heap_relation = heap_relation;
+            tid_context.fetch = table_index_fetch_begin(heap_relation);
+            tid_context.slot = MakeSingleTupleTableSlot(
+                RelationGetDescr(heap_relation),
+                &TTSOpsBufferHeapTuple
             );
+            tid_context.snapshot = GetActiveSnapshot();
+            if (doc_count + delta.document_count > (uint32) INT_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 unified document count is too large")));
+            }
+            tid_map.count = (int) (doc_count + delta.document_count);
+            tid_map.read = sae_semantic_reader_read_tid;
+            tid_map.read_context = &tid_context;
+
+            memory_bytes = (uint64) ii42_semantic_reader_length(reader);
+            if (!sae_evidence_resident_reader_view_init(
+                    (Size) memory_bytes,
+                    ii42_semantic_reader_copy,
+                    reader,
+                    &resident_payload))
+            {
+                ereport(ERROR, (errmsg("unsupported ii42 semantic payload")));
+            }
+            if (delta.record_count > 0)
+            {
+                result = sae_run_unified_overlay_query(
+                    &resident_payload,
+                    &query,
+                    &delta,
+                    &tid_map,
+                    (uint32) top_k
+                );
+            }
+            else
+            {
+                result = sae_run_evidence_atom_query_resident(
+                    &resident_payload,
+                    &query,
+                    &tid_map,
+                    (uint32) top_k
+                );
+            }
+            memory_bytes += delta.payload_bytes;
+            for (uint32 rank = 0; rank < result.row_count; rank++)
+            {
+                sae_emit_candidate_row(
+                    tupstore,
+                    tupdesc,
+                    NULL,
+                    &resident_payload,
+                    &result,
+                    &tid_map,
+                    rank,
+                    memory_bytes,
+                    false
+                );
+            }
+            pfree(result.rows);
         }
-        pfree(result.rows);
     }
     PG_FINALLY();
     {
+        if (tid_context.slot != NULL)
+        {
+            ExecDropSingleTupleTableSlot(tid_context.slot);
+        }
+        if (tid_context.fetch != NULL)
+        {
+            table_index_fetch_end(tid_context.fetch);
+        }
+        ii42_unified_delta_free(&delta);
         ii42_semantic_reader_close(reader);
+        table_close(heap_relation, AccessShareLock);
     }
     PG_END_TRY();
-
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_block_max_query_generation_by_id);
-Datum
-ii42_sae_block_max_query_generation_by_id(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    ArrayType *dims_array;
-    ArrayType *weights_array;
-    int32 top_k;
-    ArrayType *tid_array = NULL;
-    SaePayload *payload;
-    SaeQueryRow query;
-    SaeQueryResult result;
-    SaeTidMap tid_map;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-    uint64 memory_bytes;
-
-    if (
-        PG_ARGISNULL(0)
-        || PG_ARGISNULL(1)
-        || PG_ARGISNULL(2)
-        || PG_ARGISNULL(3))
-    {
-        ereport(
-            ERROR,
-            (errmsg(
-                "generation table, generation id, query_dims, and "
-                "query_weights are required"))
-        );
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    top_k = PG_GETARG_INT32(4);
-    if (top_k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    dims_array = PG_GETARG_ARRAYTYPE_P(2);
-    weights_array = PG_GETARG_ARRAYTYPE_P(3);
-    if (!PG_ARGISNULL(5))
-    {
-        tid_array = PG_GETARG_ARRAYTYPE_P(5);
-    }
-
-    payload = sae_generation_cache_get_payload(
-        generation_relation,
-        generation_id,
-        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
-        &memory_bytes);
-    payload->top_k = (uint32) top_k;
-    query = sae_query_from_arrays(dims_array, weights_array);
-    sae_deconstruct_tid_map(tid_array, &tid_map);
-
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    result = sae_run_query(payload, &query, &tid_map);
-    for (uint32 rank = 0; rank < result.row_count; rank++)
-    {
-        sae_emit_generation_row(
-            tupstore,
-            tupdesc,
-            &result,
-            &tid_map,
-            rank,
-            memory_bytes);
-    }
-    pfree(result.rows);
-
-    MemoryContextSwitchTo(oldcontext);
-    return (Datum) 0;
-}
-
-PG_FUNCTION_INFO_V1(ii42_sae_candidate_rerank_generation_by_id);
-Datum
-ii42_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
-{
-    Oid generation_relation;
-    text *generation_id;
-    ArrayType *dims_array;
-    ArrayType *weights_array;
-    int32 top_k;
-    int32 active_dims;
-    int32 postings_per_dim;
-    ArrayType *tid_array = NULL;
-    SaePayload *payload;
-    SaeQueryRow query;
-    SaeCandidateResult result;
-    SaeTidMap tid_map;
-    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
-    TupleDesc tupdesc;
-    Tuplestorestate *tupstore;
-    MemoryContext oldcontext;
-    uint64 memory_bytes;
-
-    if (
-        PG_ARGISNULL(0)
-        || PG_ARGISNULL(1)
-        || PG_ARGISNULL(2)
-        || PG_ARGISNULL(3))
-    {
-        ereport(
-            ERROR,
-            (errmsg(
-                "generation table, generation id, query_dims, and "
-                "query_weights are required"))
-        );
-    }
-    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
-    {
-        ereport(ERROR, (errmsg("set-valued function called in context "
-                               "that cannot accept a set")));
-    }
-    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
-    {
-        ereport(ERROR, (errmsg("materialize mode is required")));
-    }
-    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
-    {
-        ereport(ERROR, (errmsg("could not resolve result record type")));
-    }
-
-    top_k = PG_GETARG_INT32(4);
-    active_dims = PG_GETARG_INT32(5);
-    postings_per_dim = PG_GETARG_INT32(6);
-    if (top_k < 0)
-    {
-        ereport(ERROR, (errmsg("k must be non-negative")));
-    }
-    if (active_dims < 0 || postings_per_dim < 0)
-    {
-        ereport(
-            ERROR,
-            (errmsg("active_dims and postings_per_dim must be non-negative"))
-        );
-    }
-
-    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
-    generation_relation = PG_GETARG_OID(0);
-    generation_id = PG_GETARG_TEXT_PP(1);
-    dims_array = PG_GETARG_ARRAYTYPE_P(2);
-    weights_array = PG_GETARG_ARRAYTYPE_P(3);
-    if (!PG_ARGISNULL(7))
-    {
-        tid_array = PG_GETARG_ARRAYTYPE_P(7);
-    }
-
-    payload = sae_generation_cache_get_payload(
-        generation_relation,
-        generation_id,
-        SAE_GENERATION_PAYLOAD_BLOCK_MAX,
-        &memory_bytes);
-    payload->top_k = (uint32) top_k;
-    query = sae_query_from_arrays(dims_array, weights_array);
-    sae_deconstruct_tid_map(tid_array, &tid_map);
-
-    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
-    tupstore = tuplestore_begin_heap(true, false, work_mem);
-    rsinfo->returnMode = SFRM_Materialize;
-    rsinfo->setResult = tupstore;
-    rsinfo->setDesc = tupdesc;
-
-    result = sae_run_candidate_query(
-        payload,
-        &query,
-        &tid_map,
-        (uint32) active_dims,
-        (uint32) postings_per_dim);
-    for (uint32 rank = 0; rank < result.row_count; rank++)
-    {
-        sae_emit_candidate_row(
-            tupstore,
-            tupdesc,
-            NULL,
-            NULL,
-            &result,
-            &tid_map,
-            rank,
-            memory_bytes,
-            false);
-    }
-    pfree(result.rows);
 
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;

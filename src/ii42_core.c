@@ -234,7 +234,7 @@ ii42_add_constant_inplace(float *scores, float value, size_t len)
     ii42_add_constant_impl(scores, value, len);
 }
 
-static bool
+bool
 ii42_method_requires_nonoccurrence(ii42_method method)
 {
     return method == II42_METHOD_BM25L ||
@@ -735,7 +735,7 @@ ii42_count_doc_terms(
     return II42_OK;
 }
 
-static double
+double
 ii42_score_tfc(
     ii42_method method,
     double tf,
@@ -770,7 +770,7 @@ ii42_score_tfc(
     return 0.0;
 }
 
-static double
+double
 ii42_score_idf(
     ii42_method method,
     double df,
@@ -975,6 +975,45 @@ ii42_build_csc(
 }
 
 static ii42_status
+ii42_build_empty_index(
+    const ii42_params *params,
+    uint32_t vocab_size,
+    bool create_empty_token,
+    bool has_empty_token,
+    uint32_t empty_token_id,
+    char **vocab,
+    ii42_index *index_out
+)
+{
+    uint64_t *indptr;
+
+    if (params == NULL || index_out == NULL || vocab_size == UINT32_MAX)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (create_empty_token && has_empty_token &&
+        empty_token_id >= vocab_size)
+    {
+        return II42_ERR_RANGE;
+    }
+
+    indptr = calloc((size_t) vocab_size + 1, sizeof(*indptr));
+    if (indptr == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    ii42_index_init(index_out);
+    index_out->params = *params;
+    index_out->vocab_size = vocab_size;
+    index_out->has_empty_token = create_empty_token && has_empty_token;
+    index_out->empty_token_id = empty_token_id;
+    index_out->indptr = indptr;
+    index_out->vocab = vocab;
+    return II42_OK;
+}
+
+static ii42_status
 ii42_build_index_internal(
     const ii42_doc_ids *docs,
     size_t num_docs,
@@ -1006,7 +1045,15 @@ ii42_build_index_internal(
 
     if (num_docs == 0)
     {
-        return II42_ERR_INVALID;
+        return ii42_build_empty_index(
+            params,
+            vocab_size,
+            create_empty_token,
+            has_empty_token,
+            empty_token_id,
+            vocab,
+            index_out
+        );
     }
 
     doc_terms = calloc(num_docs, sizeof(*doc_terms));
@@ -1445,7 +1492,8 @@ ii42_build_index_from_term_entry_reader(
     {
         return II42_ERR_INVALID;
     }
-    if (num_docs == 0 || num_entries > (uint64_t) SIZE_MAX)
+    if (num_entries > (uint64_t) SIZE_MAX ||
+        (num_docs == 0 && num_entries > 0))
     {
         return II42_ERR_INVALID;
     }
@@ -1456,6 +1504,32 @@ ii42_build_index_from_term_entry_reader(
     if (has_empty_token && empty_token_id >= vocab_size)
     {
         return II42_ERR_RANGE;
+    }
+    if (num_docs == 0)
+    {
+        status = ii42_copy_vocab(vocab, vocab_size, &vocab_copy);
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        status = ii42_build_empty_index(
+            params,
+            vocab_size,
+            create_empty_token,
+            has_empty_token,
+            empty_token_id,
+            vocab_copy,
+            index_out
+        );
+        if (status != II42_OK)
+        {
+            for (i = 0; i < vocab_size; i++)
+            {
+                free(vocab_copy[i]);
+            }
+            free(vocab_copy);
+        }
+        return status;
     }
 
     if (!ii42_checked_mul_size(num_docs, sizeof(*doc_lengths), &bytes))
@@ -1846,7 +1920,8 @@ ii42_build_index_from_ids(
     size_t i;
     size_t j;
 
-    if (docs == NULL || params == NULL || index_out == NULL)
+    if ((num_docs > 0 && docs == NULL) ||
+        params == NULL || index_out == NULL)
     {
         return II42_ERR_INVALID;
     }
@@ -1901,7 +1976,7 @@ ii42_build_index_from_ids(
         }
     }
 
-    if (!has_terms && !create_empty_token)
+    if (num_docs > 0 && !has_terms && !create_empty_token)
     {
         return II42_ERR_INVALID;
     }
@@ -1941,13 +2016,22 @@ ii42_build_index_from_ids_compact(
     size_t j;
     ii42_status status = II42_OK;
 
-    if (docs == NULL || params == NULL || index_out == NULL)
+    if ((num_docs > 0 && docs == NULL) ||
+        params == NULL || index_out == NULL)
     {
         return II42_ERR_INVALID;
     }
     if (num_docs == 0)
     {
-        return II42_ERR_INVALID;
+        return ii42_build_empty_index(
+            params,
+            create_empty_token ? 1 : 0,
+            create_empty_token,
+            create_empty_token,
+            0,
+            NULL,
+            index_out
+        );
     }
     if (num_docs > UINT32_MAX)
     {
@@ -2086,9 +2170,22 @@ ii42_build_index_from_tokens(
     size_t i;
     ii42_status status;
 
-    if (docs == NULL || params == NULL || index_out == NULL)
+    if ((num_docs > 0 && docs == NULL) ||
+        params == NULL || index_out == NULL)
     {
         return II42_ERR_INVALID;
+    }
+    if (num_docs == 0)
+    {
+        return ii42_build_empty_index(
+            params,
+            0,
+            false,
+            false,
+            0,
+            NULL,
+            index_out
+        );
     }
     memset(&vocab_map, 0, sizeof(vocab_map));
     status = ii42_strmap_init(&vocab_map, 8);
@@ -2241,13 +2338,22 @@ ii42_build_index_from_tokens_compact(
     size_t i;
     ii42_status status;
 
-    if (docs == NULL || params == NULL || index_out == NULL)
+    if ((num_docs > 0 && docs == NULL) ||
+        params == NULL || index_out == NULL)
     {
         return II42_ERR_INVALID;
     }
     if (num_docs == 0)
     {
-        return II42_ERR_INVALID;
+        return ii42_build_empty_index(
+            params,
+            0,
+            false,
+            false,
+            0,
+            NULL,
+            index_out
+        );
     }
 
     memset(&vocab_map, 0, sizeof(vocab_map));
@@ -2511,6 +2617,10 @@ ii42_scores_from_ids(
     }
 
     *scores_out = NULL;
+    if (index->num_docs == 0)
+    {
+        return II42_OK;
+    }
     if (!ii42_checked_mul_size(index->num_docs, sizeof(*scores), &bytes))
     {
         return II42_ERR_RANGE;
@@ -2610,6 +2720,11 @@ ii42_scores_from_ids_exact_stats(
     {
         return II42_ERR_INVALID;
     }
+    *scores_out = NULL;
+    if (index->num_docs == 0)
+    {
+        return II42_OK;
+    }
     if (index->term_frequencies == NULL ||
         index->doc_lengths == NULL ||
         index->doc_frequencies == NULL)
@@ -2617,7 +2732,6 @@ ii42_scores_from_ids_exact_stats(
         return II42_ERR_INVALID;
     }
 
-    *scores_out = NULL;
     if (!ii42_checked_mul_size(index->num_docs, sizeof(*scores), &bytes))
     {
         return II42_ERR_RANGE;
@@ -3252,7 +3366,7 @@ ii42_topk(
     size_t i;
     size_t bytes;
 
-    if (scores == NULL || result_out == NULL)
+    if ((num_scores > 0 && scores == NULL) || result_out == NULL)
     {
         return II42_ERR_INVALID;
     }

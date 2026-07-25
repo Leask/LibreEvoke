@@ -192,6 +192,7 @@ foreground query latency:
 
 | Builder | Automatic condition |
 | --- | --- |
+| `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget; posting construction and publication spill/stream. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard payload cap. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact payload cap. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. |
@@ -324,9 +325,11 @@ Current diagnostics:
 - `ii42_generation_cache_preload(index regclass)` warms the best
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application
-  traffic reaches the connection pool. For model-backed mutable indexes, it can
-  also publish eligible reusable semantic delta generations through the same
-  shared sparse-posting lifecycle used by ordinary lexical and tombstone deltas.
+  traffic reaches the connection pool. Model-backed indexes warm only their
+  active unified generation. They never publish a semantic-only delta. Pending
+  mutations remain relation-owned unified lexical-plus-semantic records until
+  normal maintenance folds them into the next generation; shared descriptors
+  are disposable acceleration state, not another mutation lifecycle.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps

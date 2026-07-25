@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 import re
+import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -18,20 +20,31 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
+    parser.add_argument('--host')
+    parser.add_argument('--port', type=int)
+    parser.add_argument('--user')
+    parser.add_argument(
+        '--pg-bin',
+        type=Path,
+        help=(
+            'Start an isolated PostgreSQL cluster with binaries from this '
+            'directory instead of using an existing server.'
+        ),
+    )
     parser.add_argument('--fresh-db', default='ii42_schema_fresh_smoke')
     parser.add_argument(
         '--relocate-db',
         default='ii42_schema_relocate_smoke',
     )
     parser.add_argument(
-        '--upgrade-db',
-        default='ii42_schema_upgrade_smoke',
+        '--pinned-version-db',
+        default='ii42_schema_pinned_version_smoke',
     )
     return parser.parse_args()
 
 
 def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
-    return [
+    command = [
         args.psql,
         '-X',
         '-d',
@@ -39,6 +52,13 @@ def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
         '-v',
         'ON_ERROR_STOP=1',
     ]
+    if args.host is not None:
+        command.extend(['-h', args.host])
+    if args.port is not None:
+        command.extend(['-p', str(args.port)])
+    if args.user is not None:
+        command.extend(['-U', args.user])
+    return command
 
 
 def run_psql(args: argparse.Namespace, dbname: str, sql: str) -> str:
@@ -65,6 +85,28 @@ def read_extension_version() -> str:
         if match is not None:
             return match.group(1)
     raise RuntimeError('could not read default_version from ii42.control')
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return int(sock.getsockname()[1])
+
+
+def run_command(command: list[str | Path]) -> None:
+    result = subprocess.run(
+        [str(item) for item in command],
+        cwd=REPO_ROOT,
+        text=True,
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
 
 
 def validate_database_name(dbname: str) -> None:
@@ -258,6 +300,8 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         2
     ) r;
 
+    SELECT ext.ii42_runtime_contract();
+
     SELECT count(*)
     FROM ext.ii42_hybrid_fuse_candidates(
         ARRAY[
@@ -362,16 +406,81 @@ def run_relocation_guard(args: argparse.Namespace) -> None:
         drop_database(args, args.relocate_db)
 
 
-def main() -> None:
-    args = parse_args()
+def run_all_cases(args: argparse.Namespace) -> None:
     current_version = read_extension_version()
     run_case(args, args.fresh_db, '')
     run_case(
         args,
-        args.upgrade_db,
+        args.pinned_version_db,
         f"VERSION '{current_version}'",
     )
     run_relocation_guard(args)
+
+
+def run_isolated(args: argparse.Namespace) -> None:
+    if args.pg_bin is None:
+        raise AssertionError('isolated schema smoke requires --pg-bin')
+
+    initdb = args.pg_bin / 'initdb'
+    pg_ctl = args.pg_bin / 'pg_ctl'
+    psql = args.pg_bin / 'psql'
+    for binary in (initdb, pg_ctl, psql):
+        if not binary.is_file():
+            raise FileNotFoundError(f'PostgreSQL binary is missing: {binary}')
+
+    with tempfile.TemporaryDirectory(prefix='ii42_schema_') as tmp:
+        root = Path(tmp)
+        data_dir = root / 'data'
+        socket_dir = root / 'socket'
+        log_path = root / 'postgres.log'
+        socket_dir.mkdir()
+        port = free_port()
+        started = False
+        try:
+            run_command(
+                [
+                    initdb,
+                    '-D',
+                    data_dir,
+                    '-A',
+                    'trust',
+                    '-U',
+                    'postgres',
+                ]
+            )
+            with (data_dir / 'postgresql.conf').open(
+                'a',
+                encoding='utf-8',
+            ) as handle:
+                handle.write("\nlisten_addresses = ''\n")
+                handle.write(
+                    f"unix_socket_directories = '{socket_dir}'\n"
+                )
+                handle.write(f'port = {port}\n')
+            run_command(
+                [pg_ctl, '-D', data_dir, '-l', log_path, 'start', '-w']
+            )
+            started = True
+            args.psql = str(psql)
+            args.host = str(socket_dir)
+            args.port = port
+            args.user = 'postgres'
+            run_all_cases(args)
+        except Exception:
+            if log_path.exists():
+                print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+            raise
+        finally:
+            if started:
+                run_command([pg_ctl, '-D', data_dir, 'stop', '-m', 'fast'])
+
+
+def main() -> None:
+    args = parse_args()
+    if args.pg_bin is None:
+        run_all_cases(args)
+    else:
+        run_isolated(args)
     print('extension schema smoke passed')
 
 
