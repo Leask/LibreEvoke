@@ -41,12 +41,16 @@ FROM postgres:18
 
 ARG II42_VERSION
 ARG ONNXRUNTIME_VERSION
+ARG II42_GIT_COMMIT
+ARG II42_GIT_TREE_STATE
 
 LABEL org.opencontainers.image.title='ii42 PostgreSQL 18'
 LABEL org.opencontainers.image.description='PostgreSQL 18 image with ii42 preinstalled'
 LABEL org.opencontainers.image.version="${II42_VERSION}"
 LABEL org.opencontainers.image.source='https://github.com/Intelligent-Internet/II-42-dev'
+LABEL org.opencontainers.image.revision="${II42_GIT_COMMIT}"
 LABEL org.opencontainers.image.onnxruntime.version="${ONNXRUNTIME_VERSION}"
+LABEL io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"
 
 COPY --from=build /tmp/ii42-stage/ /
 COPY --from=build /usr/local/lib/ /usr/local/lib/

@@ -1,0 +1,38 @@
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_release_builders_reject_dirty_trees_by_default() -> None:
+    for relative_path in (
+        'scripts/build_release_zip.sh',
+        'scripts/build_release_docker_image.sh',
+    ):
+        text = (REPO_ROOT / relative_path).read_text(encoding='utf-8')
+        assert '--allow-dirty' in text
+        assert 'git_tree_state' in text
+        assert (
+            'refusing to build a release from a dirty Git worktree'
+            in text
+        )
+
+
+def test_docker_release_records_git_provenance() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_docker_image.sh'
+    ).read_text(encoding='utf-8')
+    dockerfile = (
+        REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
+    ).read_text(encoding='utf-8')
+
+    assert 'II42_GIT_COMMIT=${git_commit}' in script
+    assert 'II42_GIT_TREE_STATE=${git_tree_state}' in script
+    assert (
+        'org.opencontainers.image.revision="${II42_GIT_COMMIT}"'
+        in dockerfile
+    )
+    assert (
+        'io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"'
+        in dockerfile
+    )

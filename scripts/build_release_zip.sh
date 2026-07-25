@@ -4,6 +4,7 @@ set -euo pipefail
 
 version=''
 pg_config=''
+allow_dirty=false
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -14,6 +15,10 @@ while [ "$#" -gt 0 ]; do
         --pg-config)
             pg_config="$2"
             shift 2
+            ;;
+        --allow-dirty)
+            allow_dirty=true
+            shift
             ;;
         *)
             echo "unknown argument: $1" >&2
@@ -56,6 +61,11 @@ else
         echo 'II42_GIT_COMMIT is required outside a Git worktree' >&2
         exit 1
     fi
+fi
+if [ "$git_tree_state" = 'dirty' ] && [ "$allow_dirty" != true ]; then
+    echo 'refusing to build a release from a dirty Git worktree' >&2
+    echo 'commit or stash changes, or pass --allow-dirty explicitly' >&2
+    exit 1
 fi
 control_version="$(sed -n \
     "s/^default_version = '\(.*\)'$/\1/p" \

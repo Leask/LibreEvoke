@@ -265,6 +265,77 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     CREATE INDEX docs_title_idx ON public.docs USING ii42 (title);
     CREATE INDEX docs_tokens_idx ON public.docs USING ii42 (tokens);
 
+    DO $$
+    DECLARE
+        function_oid oid;
+        function_signature text;
+        public_can_execute boolean;
+    BEGIN
+        function_oid := to_regprocedure(
+            'ext.ii42_search('
+            || 'regclass,text,integer,real[],boolean,text[],boolean,boolean'
+            || ')'
+        );
+        IF function_oid IS NULL OR NOT (
+            SELECT prosecdef
+            FROM pg_proc
+            WHERE oid = function_oid
+        ) THEN
+            RAISE EXCEPTION
+                'ii42_search must be the SECURITY DEFINER product boundary';
+        END IF;
+
+        FOREACH function_signature IN ARRAY ARRAY[
+            'ext.ii42_encode_text_internal(regclass,text)',
+            'ext.ii42_encode_document_batch_internal(regclass,text[])',
+            'ext.ii42_index_semantic_query_internal('
+                || 'regclass,integer[],real[],integer)',
+            'ext.ii42_search_semantic_internal(regclass,text,integer)'
+        ]
+        LOOP
+            function_oid := to_regprocedure(function_signature);
+            IF function_oid IS NULL THEN
+                RAISE EXCEPTION
+                    'required internal function is missing: %',
+                    function_signature;
+            END IF;
+            SELECT EXISTS (
+                SELECT 1
+                FROM aclexplode(
+                    COALESCE(
+                        procedure.proacl,
+                        acldefault('f', procedure.proowner)
+                    )
+                ) AS privilege
+                WHERE privilege.grantee = 0
+                  AND privilege.privilege_type = 'EXECUTE'
+            )
+            INTO public_can_execute
+            FROM pg_proc AS procedure
+            WHERE procedure.oid = function_oid;
+            IF public_can_execute THEN
+                RAISE EXCEPTION
+                    'PUBLIC can execute internal function %',
+                    function_signature;
+            END IF;
+        END LOOP;
+    END;
+    $$;
+
+    CREATE ROLE ii42_schema_app;
+    GRANT USAGE ON SCHEMA ext TO ii42_schema_app;
+    GRANT SELECT ON public.docs TO ii42_schema_app;
+    SET ROLE ii42_schema_app;
+    SELECT count(*)
+    FROM ext.ii42_search(
+        'public.docs_body_idx'::regclass,
+        'alpha',
+        2
+    );
+    RESET ROLE;
+    DROP OWNED BY ii42_schema_app;
+    DROP ROLE ii42_schema_app;
+
     SET search_path = pg_catalog;
 
     SELECT count(*)

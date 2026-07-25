@@ -149,9 +149,9 @@ old generation without rewriting pages.
 | --- | --- | --- |
 | `method` | `'lucene'` | BM25 scoring variant used for term weighting. Supported values are `'robertson'`, `'lucene'`, `'atire'`, `'bm25l'`, and `'bm25+'`. |
 | `idf_method` | `'lucene'` | IDF variant. It accepts the same values as `method`. |
-| `k1` | `1.5` | BM25 term-frequency saturation parameter. |
-| `b` | `0.75` | BM25 document-length normalization parameter. |
-| `delta` | `0.5` | Delta parameter used by the BM25L and BM25+ variants. |
+| `k1` | `1.5` | BM25 term-frequency saturation parameter. It must be nonnegative, finite, and representable as PostgreSQL `real`. |
+| `b` | `0.75` | BM25 document-length normalization parameter in the standard `[0, 1]` domain. |
+| `delta` | `0.5` | Delta parameter used by the BM25L and BM25+ variants. It must be nonnegative, finite, and representable as PostgreSQL `real`. |
 | `create_empty_token` | `true` | Adds an empty token for integer-token indexes so empty documents can still be represented consistently. |
 
 ## Text Processing Parameters
@@ -206,7 +206,7 @@ being set to their default values.
 | `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may compact in foreground paths. `'eventual'` keeps complete automatic-policy deltas queryable while compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
 | `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | Valid for `sae=false` realtime/eventual and `sae=true` eventual. It triggers consolidation from pending write/delete counts. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
 | `auto_rebuild_delta_bytes` | `0` | Valid only for `sae=false` realtime/eventual. Pending BM25 source-payload bytes before consolidation. Semantic-enabled unified-delta bytes remain observable but currently compact by count. |
-| `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. Pending changes divided by indexed document count. |
+| `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
 
 For `sae=false` realtime, threshold-bounded deferral preserves exact committed
 query results through bounded base-plus-delta reads or foreground maintenance.
@@ -267,8 +267,14 @@ On Linux, the extension also gives the shared-preload arena a best-effort
 should let resident generations use shared transparent huge pages and reduce
 fresh-backend page-table fault cost.
 
-These are global `SIGHUP` GUCs. Configure them in PostgreSQL configuration and
-reload or restart the server; they are intentionally not per-index knobs.
+The maintenance, preload timer, and rebuild-budget settings are global
+`SIGHUP` GUCs and take effect after a configuration reload.
+`ii42.sae_model_path` is also a `SIGHUP` deployment default; reloading it does
+not rewrite or reinterpret an existing index generation.
+`ii42.shared_generation_cache_size` and
+`ii42.onnxruntime_intra_op_threads` are postmaster settings because they size
+shared memory or initialize runtime worker resources; changing either requires
+a PostgreSQL restart. None of these settings is a per-index knob.
 
 Example configuration for the recommended shared-preload deployment:
 

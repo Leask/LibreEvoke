@@ -309,10 +309,10 @@ ALTER SYSTEM SET ii42.maintenance_rebuild_memory_budget = '32768MB';
 SELECT pg_reload_conf();
 ```
 
-`shared_generation_cache_size` requires `shared_preload_libraries` and a
-server restart because the shared arena is allocated during postmaster startup.
-The other GUCs are reloadable, but a restart is often simpler when changing the
-shared-preload deployment shape.
+`pg_reload_conf()` applies the four maintenance and timer settings. The
+`shared_generation_cache_size` value is recorded by `ALTER SYSTEM` but does not
+take effect until PostgreSQL restarts. It also requires `ii42` in
+`shared_preload_libraries`, which is itself a restart-level deployment change.
 
 Indexes opt into proactive warmup with a reloption:
 

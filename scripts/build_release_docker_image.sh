@@ -4,6 +4,7 @@ set -euo pipefail
 
 version=''
 image_tag=''
+allow_dirty=false
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -14,6 +15,10 @@ while [ "$#" -gt 0 ]; do
         --image-tag)
             image_tag="$2"
             shift 2
+            ;;
+        --allow-dirty)
+            allow_dirty=true
+            shift
             ;;
         *)
             echo "unknown argument: $1" >&2
@@ -28,6 +33,26 @@ if [ -z "$version" ]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git_commit="$(git -C "$repo_root" rev-parse HEAD)"
+    git_tree_state='clean'
+    if [ -n "$(git -C "$repo_root" status \
+        --porcelain --untracked-files=normal)" ]; then
+        git_tree_state='dirty'
+    fi
+else
+    git_commit="${II42_GIT_COMMIT:-}"
+    git_tree_state="${II42_GIT_TREE_STATE:-source-archive}"
+    if [ -z "$git_commit" ]; then
+        echo 'II42_GIT_COMMIT is required outside a Git worktree' >&2
+        exit 1
+    fi
+fi
+if [ "$git_tree_state" = 'dirty' ] && [ "$allow_dirty" != true ]; then
+    echo 'refusing to build a release from a dirty Git worktree' >&2
+    echo 'commit or stash changes, or pass --allow-dirty explicitly' >&2
+    exit 1
+fi
 control_version="$(sed -n \
     "s/^default_version = '\(.*\)'$/\1/p" \
     "${repo_root}/ii42.control")"
@@ -57,6 +82,8 @@ docker build \
     --pull \
     --build-arg "II42_VERSION=${version}" \
     --build-arg "ONNXRUNTIME_VERSION=${onnxruntime_version}" \
+    --build-arg "II42_GIT_COMMIT=${git_commit}" \
+    --build-arg "II42_GIT_TREE_STATE=${git_tree_state}" \
     --file "${repo_root}/packaging/docker/postgres18/Dockerfile" \
     --tag "${image_tag}" \
     "${repo_root}"

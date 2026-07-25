@@ -128,6 +128,8 @@ def upgrade_sql() -> str:
             extension_oid oid;
             function_oid oid;
             required_signature text;
+            restricted_signature text;
+            public_can_execute boolean;
             before_row before_upgrade%ROWTYPE;
             after_oid oid;
             after_relfilenode oid;
@@ -165,6 +167,55 @@ def upgrade_sql() -> str:
                     RAISE EXCEPTION
                         'required API is not an extension member: %',
                         required_signature;
+                END IF;
+            END LOOP;
+
+            function_oid := to_regprocedure(
+                'ext.ii42_search('
+                || 'regclass,text,integer,real[],boolean,text[],boolean,boolean'
+                || ')'
+            );
+            IF function_oid IS NULL OR NOT (
+                SELECT prosecdef
+                FROM pg_proc
+                WHERE oid = function_oid
+            ) THEN
+                RAISE EXCEPTION
+                    'upgraded ii42_search is not SECURITY DEFINER';
+            END IF;
+
+            FOREACH restricted_signature IN ARRAY ARRAY[
+                'ext.ii42_encode_text_internal(regclass,text)',
+                'ext.ii42_encode_document_batch_internal(regclass,text[])',
+                'ext.ii42_index_semantic_query_internal('
+                    || 'regclass,integer[],real[],integer)',
+                'ext.ii42_search_semantic_internal(regclass,text,integer)'
+            ]
+            LOOP
+                function_oid := to_regprocedure(restricted_signature);
+                IF function_oid IS NULL THEN
+                    RAISE EXCEPTION
+                        'upgraded internal function is missing: %',
+                        restricted_signature;
+                END IF;
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM aclexplode(
+                        COALESCE(
+                            procedure.proacl,
+                            acldefault('f', procedure.proowner)
+                        )
+                    ) AS privilege
+                    WHERE privilege.grantee = 0
+                      AND privilege.privilege_type = 'EXECUTE'
+                )
+                INTO public_can_execute
+                FROM pg_proc AS procedure
+                WHERE procedure.oid = function_oid;
+                IF public_can_execute THEN
+                    RAISE EXCEPTION
+                        'PUBLIC can execute upgraded internal function %',
+                        restricted_signature;
                 END IF;
             END LOOP;
 

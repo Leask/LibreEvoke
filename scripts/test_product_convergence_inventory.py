@@ -24,6 +24,7 @@ DOCKERFILE_PATH = (
     REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
 )
 RELEASE_ZIP_PATH = REPO_ROOT / 'scripts/build_release_zip.sh'
+RELEASE_DOCKER_PATH = REPO_ROOT / 'scripts/build_release_docker_image.sh'
 SYNC_PUBLIC_WORKFLOW_PATH = REPO_ROOT / '.github/workflows/sync-public.yml'
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
@@ -134,6 +135,11 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION ii42_index_options_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_runtime_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
+        'LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE',
         'PERFORM ii42_index_options(index_name);',
     )
     for needle in required:
@@ -154,11 +160,23 @@ def check_sql_contract(errors: list[str]) -> None:
         'ii42_index_options_internal',
         'ii42_index_options',
     )
+    search_block = function_block(
+        sql,
+        'ii42_search',
+        'ii42_prepared_query',
+    )
     maintain_block = function_block(
         sql,
         'ii42_index_maintain_due',
         'ii42_op_score_ids',
     )
+    if not search_block:
+        errors.append(f'{CURRENT_SQL_PATH.name}: missing ii42_search')
+    elif 'SECURITY DEFINER' not in search_block:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: ii42_search cannot reach revoked '
+            'internal helpers safely'
+        )
     for block_name, block in (
         ('ii42_index_options_internal', options_block),
         ('ii42_index_maintain_due', maintain_block),
@@ -278,12 +296,34 @@ def check_install_contract(errors: list[str]) -> None:
         'runtime_stage_dir',
         'ONNXRUNTIME-LICENSE',
         'Git tree: ${git_tree_state}',
+        '--allow-dirty',
+        'refusing to build a release from a dirty Git worktree',
         'zip -qry',
     ):
         if required_release_item not in release_zip:
             errors.append(
                 'release zip does not preserve the bundled runtime contract: '
                 f'{required_release_item}'
+            )
+    release_docker = RELEASE_DOCKER_PATH.read_text(encoding='utf-8')
+    for required_release_item in (
+        '--allow-dirty',
+        'refusing to build a release from a dirty Git worktree',
+        'II42_GIT_COMMIT=${git_commit}',
+        'II42_GIT_TREE_STATE=${git_tree_state}',
+    ):
+        if required_release_item not in release_docker:
+            errors.append(
+                'Docker release does not preserve clean provenance: '
+                f'{required_release_item}'
+            )
+    for required_label in (
+        'org.opencontainers.image.revision="${II42_GIT_COMMIT}"',
+        'io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"',
+    ):
+        if required_label not in dockerfile:
+            errors.append(
+                f'Docker image lacks provenance label: {required_label}'
             )
 
     readme = (REPO_ROOT / 'README.md').read_text(encoding='utf-8')
@@ -458,7 +498,7 @@ def check_privilege_smoke(errors: list[str]) -> None:
         'index policy should require source table SELECT privilege',
         'BM25 product search should reject row-level security',
         'model product search should reject row-level security',
-        'direct semantic query should reject row-level security',
+        'application role should not use the internal semantic scorer',
         'application role should not use the build-only batch encoder',
     )
     for needle in required:

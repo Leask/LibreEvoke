@@ -1929,7 +1929,7 @@ CREATE FUNCTION ii42_search(
     fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
@@ -6078,3 +6078,14 @@ REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(regclass)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_generation_status_internal(regclass)
 FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(regclass, text)
+FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
+    regclass, text[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(
+    regclass, int4[], real[], int4
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
+    regclass, text, int4
+) FROM PUBLIC;

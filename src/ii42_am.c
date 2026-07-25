@@ -8533,7 +8533,7 @@ ii42_init_reloptions(void)
         "BM25 k1 parameter",
         1.5,
         0.0,
-        DBL_MAX,
+        FLT_MAX,
         AccessExclusiveLock
     );
     add_real_reloption(
@@ -8542,7 +8542,7 @@ ii42_init_reloptions(void)
         "BM25 b parameter",
         0.75,
         0.0,
-        DBL_MAX,
+        1.0,
         AccessExclusiveLock
     );
     add_real_reloption(
@@ -8551,7 +8551,7 @@ ii42_init_reloptions(void)
         "BM25 delta parameter",
         0.5,
         0.0,
-        DBL_MAX,
+        FLT_MAX,
         AccessExclusiveLock
     );
     add_bool_reloption(
@@ -9518,6 +9518,37 @@ ii42_am_read_params(
 
     params_out->method = (ii42_method) options->method;
     params_out->idf_method = (ii42_method) options->idf_method;
+    if (!isfinite(options->k1) ||
+        !isfinite(options->b) ||
+        !isfinite(options->delta) ||
+        options->k1 < 0.0 ||
+        options->k1 > FLT_MAX ||
+        options->b < 0.0 ||
+        options->b > 1.0 ||
+        options->delta < 0.0 ||
+        options->delta > FLT_MAX)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg(
+                    "ii42 BM25 reloptions are outside the supported "
+                    "finite range"
+                ),
+                errdetail(
+                    "k1=%g, b=%g, delta=%g.",
+                    options->k1,
+                    options->b,
+                    options->delta
+                ),
+                errhint(
+                    "Use finite k1 and delta values representable as real, "
+                    "and set b between 0 and 1."
+                )
+            )
+        );
+    }
     params_out->k1 = (float) options->k1;
     params_out->b = (float) options->b;
     params_out->delta = (float) options->delta;
@@ -26378,6 +26409,7 @@ ii42_am_parse_stopwords_string(
     {
         const char *start = cursor;
         const char *end;
+        const char *separator;
         size_t token_len;
         char *token;
 
@@ -26390,6 +26422,7 @@ ii42_am_parse_stopwords_string(
         {
             end++;
         }
+        separator = end;
         while (end > start && isspace((unsigned char) end[-1]))
         {
             end--;
@@ -26401,10 +26434,19 @@ ii42_am_parse_stopwords_string(
             if (len == capacity)
             {
                 capacity = capacity == 0 ? 8 : capacity * 2;
-                stopwords = repalloc(
-                    stopwords,
-                    sizeof(*stopwords) * capacity
-                );
+                if (stopwords == NULL)
+                {
+                    stopwords = palloc(
+                        sizeof(*stopwords) * capacity
+                    );
+                }
+                else
+                {
+                    stopwords = repalloc(
+                        stopwords,
+                        sizeof(*stopwords) * capacity
+                    );
+                }
             }
 
             token = palloc(token_len + 1);
@@ -26413,7 +26455,7 @@ ii42_am_parse_stopwords_string(
             stopwords[len++] = token;
         }
 
-        cursor = *end == ',' ? end + 1 : end;
+        cursor = *separator == ',' ? separator + 1 : separator;
     }
 
     *stopword_len_out = len;

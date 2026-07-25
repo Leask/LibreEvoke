@@ -372,6 +372,10 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_runtime_signature_internal(regclass)',
             'ii42_index_generation_signature_internal(regclass)',
             'ii42_index_generation_status_internal(regclass)',
+            'ii42_encode_text_internal(regclass,text)',
+            'ii42_encode_document_batch_internal(regclass,text[])',
+            'ii42_index_semantic_query_internal(regclass,integer[],real[],integer)',
+            'ii42_search_semantic_internal(regclass,text,integer)',
             'ii42_evidence_atom_validate(bytea)'
         ];
     BEGIN
@@ -516,8 +520,8 @@ def privilege_sql(model_path: Path) -> str:
             10
         );
         RAISE EXCEPTION
-            'direct semantic query should reject row-level security';
-    EXCEPTION WHEN feature_not_supported THEN
+            'application role should not use the internal semantic scorer';
+    EXCEPTION WHEN insufficient_privilege THEN
         NULL;
     END;
     $$;

@@ -32,6 +32,8 @@ ${sudo_cmd} apt-get install -y \
     zip \
     build-essential \
     cmake \
+    python3-onnx \
+    python3-pytest \
     python3-psycopg
 
 ${sudo_cmd} install -d -m 0755 /etc/apt/keyrings
