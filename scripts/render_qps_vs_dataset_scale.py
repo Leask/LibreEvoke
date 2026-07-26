@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 
 
-ROOT = Path('/Users/leask/Documents/II/ii42')
+ROOT = Path(__file__).resolve().parents[1]
 INPUT_JSON = (
     ROOT
     / 'docs/performance/data/diagnostics/'

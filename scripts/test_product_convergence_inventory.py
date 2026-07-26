@@ -356,6 +356,9 @@ RETIRED_RESEARCH_C_MARKERS = (
     'generic_blob',
     'ii42_shared_resident',
 )
+RETIRED_LOCAL_SOURCE_ROOTS = (
+    '/Users/' 'leask/Documents/II/ii42',
+)
 
 
 def function_definition_count(sql: str, name: str) -> int:
@@ -693,6 +696,12 @@ def check_active_scripts(errors: list[str]) -> None:
             errors.append(
                 f'{path.relative_to(REPO_ROOT)}: calls a retired split API'
             )
+        for source_root in RETIRED_LOCAL_SOURCE_ROOTS:
+            if source_root in text:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: references retired '
+                    f'local source root {source_root}'
+                )
 
 
 def check_c_contract(errors: list[str]) -> None:
