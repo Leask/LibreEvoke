@@ -38,6 +38,7 @@
 #include "utils/acl.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
+#include "utils/hsearch.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
@@ -228,6 +229,12 @@ typedef struct SaeUnifiedDeltaRankCandidate
     uint32 local_rank;
 } SaeUnifiedDeltaRankCandidate;
 
+typedef struct SaeUnifiedBaseSemanticAddition
+{
+    SaeUnifiedExtraCandidate candidate;
+    uint32 local_rank;
+} SaeUnifiedBaseSemanticAddition;
+
 typedef struct SaeUnifiedDeltaCacheHeader
 {
     uint32 magic;
@@ -358,7 +365,15 @@ typedef struct SaeSemanticTidContext
     IndexFetchTableData *fetch;
     TupleTableSlot *slot;
     Snapshot snapshot;
+    HTAB *visibility_cache;
 } SaeSemanticTidContext;
+
+typedef struct SaeSemanticTidCacheEntry
+{
+    uint32 doc_ord;
+    ItemPointerData heap_tid;
+    bool visible;
+} SaeSemanticTidCacheEntry;
 
 static const SaeEvidenceResidentPayload *sae_sort_resident = NULL;
 
@@ -7750,6 +7765,43 @@ sae_tid_for_doc_ord(const SaeTidMap *map, uint32 doc_ord, Datum *datum_out)
 }
 
 static bool
+sae_semantic_reader_read_raw_tid(
+    void *context,
+    uint32 doc_ord,
+    ItemPointerData *destination
+)
+{
+    SaeSemanticTidContext *tid_context =
+        (SaeSemanticTidContext *) context;
+
+    if (tid_context == NULL || tid_context->reader == NULL)
+    {
+        return false;
+    }
+    if (doc_ord < tid_context->base_doc_count)
+    {
+        return ii42_semantic_reader_read_tid(
+            tid_context->reader,
+            doc_ord,
+            destination
+        );
+    }
+    else
+    {
+        uint32 delta_index = doc_ord - tid_context->base_doc_count;
+
+        if (tid_context->delta == NULL ||
+            delta_index >= tid_context->delta->document_count)
+        {
+            return false;
+        }
+        *destination =
+            tid_context->delta->documents[delta_index].heap_tid;
+        return ItemPointerIsValid(destination);
+    }
+}
+
+static bool
 sae_semantic_reader_read_tid(
     void *context,
     uint32 doc_ord,
@@ -7758,15 +7810,45 @@ sae_semantic_reader_read_tid(
 {
     SaeSemanticTidContext *tid_context =
         (SaeSemanticTidContext *) context;
+    SaeSemanticTidCacheEntry *cache_entry;
     ItemPointerData heap_tid;
     bool call_again = false;
     bool all_dead = false;
+    bool found;
 
     if (tid_context == NULL || tid_context->reader == NULL ||
         tid_context->fetch == NULL || tid_context->slot == NULL ||
         tid_context->snapshot == NULL)
     {
         return false;
+    }
+    if (tid_context->visibility_cache == NULL)
+    {
+        HASHCTL hash_control;
+
+        memset(&hash_control, 0, sizeof(hash_control));
+        hash_control.keysize = sizeof(uint32);
+        hash_control.entrysize = sizeof(SaeSemanticTidCacheEntry);
+        tid_context->visibility_cache = hash_create(
+            "ii42 semantic TID visibility cache",
+            128,
+            &hash_control,
+            HASH_ELEM | HASH_BLOBS
+        );
+    }
+    cache_entry = hash_search(
+        tid_context->visibility_cache,
+        &doc_ord,
+        HASH_FIND,
+        &found
+    );
+    if (found)
+    {
+        if (cache_entry->visible)
+        {
+            *destination = cache_entry->heap_tid;
+        }
+        return cache_entry->visible;
     }
 
     if (doc_ord < tid_context->base_doc_count)
@@ -7810,12 +7892,28 @@ sae_semantic_reader_read_tid(
             {
                 *destination = heap_tid;
             }
+            cache_entry = hash_search(
+                tid_context->visibility_cache,
+                &doc_ord,
+                HASH_ENTER,
+                &found
+            );
+            cache_entry->heap_tid = *destination;
+            cache_entry->visible = true;
             ExecClearTuple(tid_context->slot);
             return true;
         }
         ExecClearTuple(tid_context->slot);
     } while (call_again);
 
+    cache_entry = hash_search(
+        tid_context->visibility_cache,
+        &doc_ord,
+        HASH_ENTER,
+        &found
+    );
+    ItemPointerSetInvalid(&cache_entry->heap_tid);
+    cache_entry->visible = false;
     return false;
 }
 
@@ -8180,6 +8278,29 @@ sae_compare_delta_rank_candidate(
         return -1;
     }
     if (left->local_rank > right->local_rank)
+    {
+        return 1;
+    }
+    return sae_compare_unified_extra_candidate(
+        &left->candidate,
+        &right->candidate
+    );
+}
+
+static int
+sae_compare_base_semantic_addition(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const SaeUnifiedBaseSemanticAddition *left = left_ptr;
+    const SaeUnifiedBaseSemanticAddition *right = right_ptr;
+
+    if (left->candidate.atom_id < right->candidate.atom_id)
+    {
+        return -1;
+    }
+    if (left->candidate.atom_id > right->candidate.atom_id)
     {
         return 1;
     }
@@ -9181,6 +9302,185 @@ sae_unified_semantic_candidate_selected(
 }
 
 static void
+sae_unified_base_semantic_selection_build(
+    const SaeEvidenceResidentPayload *resident,
+    const SaeTidMap *tid_map,
+    SaeUnifiedSemanticSelection *selection
+)
+{
+    Ii42UnifiedDelta empty_delta;
+    SaeUnifiedDeltaCache empty_cache;
+    SaeUnifiedActiveDelta base_active;
+
+    memset(&empty_delta, 0, sizeof(empty_delta));
+    memset(&empty_cache, 0, sizeof(empty_cache));
+    memset(&base_active, 0, sizeof(base_active));
+    empty_cache.shared_lease = -1;
+    base_active.live_count = resident->doc_count;
+    base_active.total_doc_length = resident->total_doc_length;
+    base_active.lexical_pair_count = resident->lexical_pair_count;
+    base_active.semantic_pair_count =
+        resident->semantic_frontier_pair_count;
+    sae_unified_semantic_selection_build(
+        resident,
+        &empty_delta,
+        &empty_cache,
+        &base_active,
+        tid_map,
+        selection
+    );
+}
+
+static SaeUnifiedBaseSemanticAddition *
+sae_unified_base_semantic_additions_build(
+    const SaeEvidenceResidentPayload *resident,
+    const SaeUnifiedActiveDelta *active,
+    const SaeTidMap *tid_map,
+    const SaeUnifiedSemanticSelection *base_selection,
+    const SaeUnifiedSemanticSelection *selection,
+    uint32 *addition_count_out
+)
+{
+    SaeUnifiedBaseSemanticAddition *additions = NULL;
+    uint32 addition_count = 0;
+    uint32 addition_capacity = 0;
+    uint32 first_rank;
+    uint32 last_rank;
+
+    *addition_count_out = 0;
+    if (active->tombstone_count > 0 ||
+        selection->base_rank_count <
+            base_selection->base_rank_count ||
+        resident->semantic_rank_level_count == 0)
+    {
+        return NULL;
+    }
+    first_rank = base_selection->base_rank_count;
+    if (first_rank >= resident->semantic_rank_level_count)
+    {
+        return NULL;
+    }
+    last_rank = Min(
+        selection->base_rank_count,
+        resident->semantic_rank_level_count - 1u
+    );
+    for (uint32 local_rank = first_rank;
+         local_rank <= last_rank;
+         local_rank++)
+    {
+        uint32 cursor = sae_resident_semantic_rank_start(
+            resident,
+            local_rank
+        );
+        uint32 end = sae_resident_semantic_rank_start(
+            resident,
+            local_rank + 1u
+        );
+        SaeUnifiedExtraCandidate candidate;
+
+        while (sae_next_base_rank_candidate(
+                   resident,
+                   active,
+                   tid_map,
+                   local_rank,
+                   end,
+                   &cursor,
+                   &candidate))
+        {
+            bool was_selected =
+                sae_unified_semantic_candidate_selected(
+                    base_selection,
+                    &candidate.heap_tid,
+                    candidate.live_doc_ord,
+                    candidate.atom_id,
+                    candidate.impact,
+                    local_rank
+                );
+            bool now_selected =
+                sae_unified_semantic_candidate_selected(
+                    selection,
+                    &candidate.heap_tid,
+                    candidate.live_doc_ord,
+                    candidate.atom_id,
+                    candidate.impact,
+                    local_rank
+                );
+
+            if (!now_selected || was_selected)
+            {
+                continue;
+            }
+            if (addition_count == addition_capacity)
+            {
+                uint32 next_capacity = addition_capacity == 0
+                    ? 64u
+                    : addition_capacity * 2u;
+
+                if (next_capacity < addition_capacity ||
+                    (Size) next_capacity >
+                        MaxAllocSize / sizeof(*additions))
+                {
+                    if (additions != NULL)
+                    {
+                        pfree(additions);
+                    }
+                    sae_payload_error(
+                        "unified semantic additions are too large"
+                    );
+                }
+                additions = additions == NULL
+                    ? palloc(
+                        (Size) next_capacity * sizeof(*additions))
+                    : repalloc(
+                        additions,
+                        (Size) next_capacity * sizeof(*additions));
+                addition_capacity = next_capacity;
+            }
+            additions[addition_count].candidate = candidate;
+            additions[addition_count].local_rank = local_rank;
+            addition_count++;
+        }
+    }
+    if (addition_count > 1)
+    {
+        qsort(
+            additions,
+            addition_count,
+            sizeof(*additions),
+            sae_compare_base_semantic_addition
+        );
+    }
+    *addition_count_out = addition_count;
+    return additions;
+}
+
+static uint32
+sae_base_semantic_addition_lower_bound(
+    const SaeUnifiedBaseSemanticAddition *additions,
+    uint32 addition_count,
+    uint32 atom_id
+)
+{
+    uint32 low = 0;
+    uint32 high = addition_count;
+
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2u;
+
+        if (additions[middle].candidate.atom_id < atom_id)
+        {
+            low = middle + 1u;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+static void
 sae_unified_head_insert(
     SaeUnifiedPostingCandidate *head,
     uint32 *head_count,
@@ -9769,44 +10069,13 @@ sae_base_document_term_frequency(
     return 0;
 }
 
-static uint32
-sae_delta_document_term_frequency(
-    const Ii42UnifiedDeltaDocument *document,
-    uint32 atom_id
-)
-{
-    uint32 low = 0;
-    uint32 high = document->lexical_atom_count;
-
-    while (low < high)
-    {
-        uint32 middle = low + (high - low) / 2u;
-        uint32 candidate = document->lexical_atom_ids[middle];
-
-        if (candidate < atom_id)
-        {
-            low = middle + 1u;
-        }
-        else
-        {
-            high = middle;
-        }
-    }
-    if (low < document->lexical_atom_count &&
-        document->lexical_atom_ids[low] == atom_id)
-    {
-        return document->lexical_term_frequencies[low];
-    }
-    return 0;
-}
-
-static float4
-sae_base_document_semantic_impact(
+static bool
+sae_base_document_semantic_pair(
     const SaeEvidenceResidentPayload *resident,
-    const SaeUnifiedSemanticSelection *selection,
-    const ItemPointerData *heap_tid,
     uint32 doc_ord,
-    uint32 atom_id
+    uint32 atom_id,
+    uint32 *local_rank_out,
+    float4 *impact_out
 )
 {
     uint32 start = sae_resident_semantic_frontier_start(
@@ -9828,57 +10097,643 @@ sae_base_document_semantic_impact(
 
         if (candidate_atom == atom_id)
         {
+            *local_rank_out = local_rank;
+            *impact_out = sae_resident_semantic_frontier_impact(
+                resident,
+                pair_index
+            );
+            return true;
+        }
+    }
+    return false;
+}
+
+static double
+sae_score_unified_base_candidate(
+    const SaeEvidenceResidentPayload *resident,
+    const SaeUnifiedSemanticSelection *selection,
+    const SaeUnifiedQueryCandidate *candidate,
+    const float4 *query_weights,
+    const double *lexical_idfs,
+    uint32 *semantic_seen,
+    uint32 semantic_seen_marker,
+    double average_doc_length,
+    SaeCandidateTrace *trace
+)
+{
+    uint32 doc_ord = candidate->source_index;
+    uint32 doc_length = sae_resident_doc_length(resident, doc_ord);
+    uint32 lexical_start = sae_resident_lexical_start(
+        resident,
+        doc_ord
+    );
+    uint32 lexical_end = sae_resident_lexical_start(
+        resident,
+        doc_ord + 1u
+    );
+    uint32 semantic_start = sae_resident_semantic_frontier_start(
+        resident,
+        doc_ord
+    );
+    uint32 semantic_end = sae_resident_semantic_frontier_start(
+        resident,
+        doc_ord + 1u
+    );
+    double score = 0.0;
+
+    for (uint32 pair_index = lexical_start;
+         pair_index < lexical_end;
+         pair_index++)
+    {
+        uint32 atom_id = sae_resident_lexical_atom_id(
+            resident,
+            pair_index
+        );
+        float4 query_weight = query_weights[atom_id];
+
+        trace->rerank_doc_terms++;
+        if (query_weight != 0.0f)
+        {
+            float4 impact = sae_unified_lexical_impact(
+                resident,
+                doc_length,
+                sae_resident_lexical_term_frequency(
+                    resident,
+                    pair_index
+                ),
+                average_doc_length,
+                lexical_idfs[atom_id]
+            );
+
+            if (impact > 0.0f)
+            {
+                score += (double) query_weight * (double) impact;
+                trace->rerank_score_terms++;
+                trace->rerank_slice_hits++;
+            }
+        }
+    }
+    for (uint32 pair_index = semantic_start;
+         pair_index < semantic_end;
+         pair_index++)
+    {
+        uint32 atom_id = sae_resident_semantic_frontier_atom_id(
+            resident,
+            pair_index
+        );
+        float4 query_weight = query_weights[atom_id];
+
+        trace->rerank_doc_terms++;
+        if (query_weight != 0.0f &&
+            semantic_seen[atom_id] != semantic_seen_marker)
+        {
             float4 impact = sae_resident_semantic_frontier_impact(
                 resident,
                 pair_index
             );
+            uint32 local_rank = pair_index - semantic_start;
 
-            return sae_unified_semantic_candidate_selected(
+            semantic_seen[atom_id] = semantic_seen_marker;
+            if (sae_unified_semantic_candidate_selected(
                 selection,
-                heap_tid,
+                &candidate->heap_tid,
                 doc_ord,
                 atom_id,
                 impact,
                 local_rank
-            ) ? impact : 0.0f;
+            ))
+            {
+                score += (double) query_weight * (double) impact;
+                trace->rerank_score_terms++;
+                trace->rerank_slice_hits++;
+            }
         }
     }
-    return 0.0f;
+    return score;
 }
 
-static float4
-sae_delta_document_semantic_impact(
-    const Ii42UnifiedDelta *delta,
-    const SaeUnifiedDeltaCache *cache,
+static double
+sae_score_unified_delta_candidate(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDeltaDocument *document,
     const SaeUnifiedSemanticSelection *selection,
-    uint32 delta_index,
-    uint32 atom_id
+    const ItemPointerData *heap_tid,
+    const float4 *query_weights,
+    const double *lexical_idfs,
+    uint32 *semantic_seen,
+    uint32 semantic_seen_marker,
+    double average_doc_length,
+    SaeCandidateTrace *trace
 )
 {
-    uint32 cursor = sae_delta_semantic_lower_bound(cache, atom_id);
+    double score = 0.0;
 
-    while (cursor < cache->semantic_posting_count &&
-           cache->semantic_postings[cursor].atom_id == atom_id)
+    for (uint32 i = 0; i < document->lexical_atom_count; i++)
+    {
+        uint32 atom_id = document->lexical_atom_ids[i];
+        float4 query_weight = query_weights[atom_id];
+
+        trace->rerank_doc_terms++;
+        if (query_weight != 0.0f)
+        {
+            float4 impact = sae_unified_lexical_impact(
+                resident,
+                document->doc_length,
+                document->lexical_term_frequencies[i],
+                average_doc_length,
+                lexical_idfs[atom_id]
+            );
+
+            if (impact > 0.0f)
+            {
+                score += (double) query_weight * (double) impact;
+                trace->rerank_score_terms++;
+                trace->rerank_slice_hits++;
+            }
+        }
+    }
+    for (uint32 source_index = 0;
+         source_index < document->semantic_atom_count;
+         source_index++)
+    {
+        uint32 atom_id = document->semantic_atom_ids[source_index];
+        float4 query_weight = query_weights[atom_id];
+        float4 impact = document->semantic_atom_weights[source_index];
+
+        trace->rerank_doc_terms++;
+        if (query_weight != 0.0f &&
+            semantic_seen[atom_id] != semantic_seen_marker)
+        {
+            uint32 local_rank = 0;
+
+            for (uint32 rank_source = 0;
+                 rank_source < document->semantic_atom_count;
+                 rank_source++)
+            {
+                float4 rank_impact =
+                    document->semantic_atom_weights[rank_source];
+                uint32 rank_atom =
+                    document->semantic_atom_ids[rank_source];
+
+                if (rank_impact > impact ||
+                    (rank_impact == impact && rank_atom < atom_id))
+                {
+                    local_rank++;
+                }
+            }
+            semantic_seen[atom_id] = semantic_seen_marker;
+            if (sae_unified_semantic_candidate_selected(
+                    selection,
+                    heap_tid,
+                    document->doc_ord,
+                    atom_id,
+                    impact,
+                    local_rank))
+            {
+                score += (double) query_weight * (double) impact;
+                trace->rerank_score_terms++;
+                trace->rerank_slice_hits++;
+            }
+        }
+    }
+    return score;
+}
+
+static void
+sae_unified_lexical_head_build(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDelta *delta,
+    const SaeUnifiedDeltaCache *cache,
+    const SaeUnifiedActiveDelta *active,
+    const SaeTidMap *tid_map,
+    uint32 atom_id,
+    double average_doc_length,
+    SaeUnifiedPostingCandidate *head,
+    uint32 *head_count_out,
+    double *lexical_idf_out,
+    SaeCandidateTrace *trace
+)
+{
+    uint32 base_start = sae_resident_lexical_atom_start(
+        resident,
+        atom_id
+    );
+    uint32 base_end = sae_resident_lexical_atom_start(
+        resident,
+        atom_id + 1u
+    );
+    uint32 base_head_start = sae_resident_head_start(
+        resident,
+        atom_id
+    );
+    uint32 base_head_end = sae_resident_head_start(
+        resident,
+        atom_id + 1u
+    );
+    uint32 delta_start = sae_delta_lexical_lower_bound(cache, atom_id);
+    uint32 delta_end = sae_delta_lexical_lower_bound(cache, atom_id + 1u);
+    uint32 base_posting_count = base_end - base_start;
+    uint32 base_head_count = base_head_end - base_head_start;
+    uint32 document_frequency = base_posting_count;
+    uint32 head_count = 0;
+    double lexical_idf = 0.0;
+    bool complete_base_head =
+        base_posting_count == base_head_count &&
+        base_head_count <= resident->impact_head_size;
+
+    for (uint32 i = 0; i < active->tombstone_count; i++)
+    {
+        uint32 doc_ord = active->tombstone_doc_ords[i];
+
+        if (doc_ord < resident->doc_count &&
+            sae_base_document_term_frequency(
+                resident,
+                doc_ord,
+                atom_id) > 0)
+        {
+            if (document_frequency == 0)
+            {
+                sae_payload_error(
+                    "unified lexical document frequency underflow"
+                );
+            }
+            document_frequency--;
+        }
+    }
+    for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
+    {
+        if (active->live_documents[
+                cache->lexical_postings[cursor].delta_index])
+        {
+            document_frequency++;
+        }
+    }
+    if (document_frequency > 0)
+    {
+        lexical_idf = ii42_score_idf(
+            (ii42_method) resident->idf_method,
+            (double) document_frequency,
+            (double) active->live_count
+        );
+    }
+
+    if (complete_base_head)
+    {
+        for (uint32 cursor = base_head_start;
+             cursor < base_head_end;
+             cursor++)
+        {
+            SaeUnifiedPostingCandidate candidate;
+            uint32 doc_ord = sae_resident_head_doc_ord(
+                resident,
+                cursor
+            );
+            uint32 term_frequency;
+
+            trace->generator_decoded_postings++;
+            if (sae_active_tombstone_contains(active, doc_ord) ||
+                tid_map == NULL || tid_map->read == NULL ||
+                !tid_map->read(
+                    tid_map->read_context,
+                    doc_ord,
+                    &candidate.heap_tid))
+            {
+                continue;
+            }
+            term_frequency = sae_base_document_term_frequency(
+                resident,
+                doc_ord,
+                atom_id
+            );
+            if (term_frequency == 0)
+            {
+                sae_payload_error(
+                    "unified lexical head does not match posting data"
+                );
+            }
+            candidate.doc_ord = doc_ord;
+            candidate.source_index = doc_ord;
+            candidate.base_document = true;
+            candidate.impact = sae_unified_lexical_impact(
+                resident,
+                sae_resident_doc_length(resident, doc_ord),
+                term_frequency,
+                average_doc_length,
+                lexical_idf
+            );
+            if (candidate.impact > 0.0f)
+            {
+                sae_unified_head_insert(
+                    head,
+                    &head_count,
+                    resident->impact_head_size,
+                    &candidate
+                );
+            }
+        }
+    }
+    else
+    {
+        for (uint32 cursor = base_start; cursor < base_end; cursor++)
+        {
+            SaeUnifiedPostingCandidate candidate;
+            uint32 doc_ord = sae_resident_lexical_atom_doc_ord(
+                resident,
+                cursor
+            );
+
+            trace->generator_decoded_postings++;
+            if (sae_active_tombstone_contains(active, doc_ord) ||
+                tid_map == NULL || tid_map->read == NULL ||
+                !tid_map->read(
+                    tid_map->read_context,
+                    doc_ord,
+                    &candidate.heap_tid))
+            {
+                continue;
+            }
+            candidate.doc_ord = doc_ord;
+            candidate.source_index = doc_ord;
+            candidate.base_document = true;
+            candidate.impact = sae_unified_lexical_impact(
+                resident,
+                sae_resident_doc_length(resident, doc_ord),
+                sae_resident_lexical_atom_term_frequency(
+                    resident,
+                    cursor
+                ),
+                average_doc_length,
+                lexical_idf
+            );
+            if (candidate.impact > 0.0f)
+            {
+                sae_unified_head_insert(
+                    head,
+                    &head_count,
+                    resident->impact_head_size,
+                    &candidate
+                );
+            }
+        }
+    }
+
+    for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
+    {
+        const SaeUnifiedDeltaLexicalPosting *posting =
+            &cache->lexical_postings[cursor];
+        const Ii42UnifiedDeltaDocument *document =
+            &delta->documents[posting->delta_index];
+        SaeUnifiedPostingCandidate candidate;
+
+        trace->generator_decoded_postings++;
+        trace->delta_cache_decoded_postings++;
+        if (!active->live_documents[posting->delta_index])
+        {
+            continue;
+        }
+        candidate.heap_tid =
+            active->live_heap_tids[posting->delta_index];
+        candidate.doc_ord = document->doc_ord;
+        candidate.source_index = posting->delta_index;
+        candidate.base_document = false;
+        candidate.impact = sae_unified_lexical_impact(
+            resident,
+            document->doc_length,
+            posting->term_frequency,
+            average_doc_length,
+            lexical_idf
+        );
+        if (candidate.impact > 0.0f)
+        {
+            sae_unified_head_insert(
+                head,
+                &head_count,
+                resident->impact_head_size,
+                &candidate
+            );
+        }
+    }
+    *head_count_out = head_count;
+    *lexical_idf_out = lexical_idf;
+}
+
+static void
+sae_unified_semantic_head_build(
+    const SaeEvidenceResidentPayload *resident,
+    const Ii42UnifiedDelta *delta,
+    const SaeUnifiedDeltaCache *cache,
+    const SaeUnifiedActiveDelta *active,
+    const SaeTidMap *tid_map,
+    const SaeUnifiedSemanticSelection *selection,
+    const SaeUnifiedBaseSemanticAddition *additions,
+    uint32 addition_count,
+    bool semantic_head_fast,
+    uint32 atom_id,
+    SaeUnifiedPostingCandidate *head,
+    uint32 *head_count_out,
+    SaeCandidateTrace *trace
+)
+{
+    uint32 semantic_atom = atom_id - resident->lexical_dims;
+    uint32 base_start = sae_resident_semantic_atom_start(
+        resident,
+        semantic_atom
+    );
+    uint32 base_end = sae_resident_semantic_atom_start(
+        resident,
+        semantic_atom + 1u
+    );
+    uint32 base_head_start = sae_resident_head_start(
+        resident,
+        atom_id
+    );
+    uint32 base_head_end = sae_resident_head_start(
+        resident,
+        atom_id + 1u
+    );
+    uint32 delta_start = sae_delta_semantic_lower_bound(cache, atom_id);
+    uint32 delta_end = sae_delta_semantic_lower_bound(cache, atom_id + 1u);
+    uint32 original_head_count = base_head_end - base_head_start;
+    uint32 removed_head_count = 0;
+    uint32 head_count = 0;
+    bool require_full_scan = !semantic_head_fast;
+
+    if (!require_full_scan)
+    {
+        for (uint32 cursor = base_head_start;
+             cursor < base_head_end;
+             cursor++)
+        {
+            SaeUnifiedPostingCandidate candidate;
+            uint32 doc_ord = sae_resident_head_doc_ord(
+                resident,
+                cursor
+            );
+            uint32 local_rank;
+            float4 impact;
+
+            trace->generator_decoded_postings++;
+            if (sae_active_tombstone_contains(active, doc_ord) ||
+                tid_map == NULL || tid_map->read == NULL ||
+                !tid_map->read(
+                    tid_map->read_context,
+                    doc_ord,
+                    &candidate.heap_tid) ||
+                !sae_base_document_semantic_pair(
+                    resident,
+                    doc_ord,
+                    atom_id,
+                    &local_rank,
+                    &impact) ||
+                !sae_unified_semantic_candidate_selected(
+                    selection,
+                    &candidate.heap_tid,
+                    doc_ord,
+                    atom_id,
+                    impact,
+                    local_rank))
+            {
+                removed_head_count++;
+                continue;
+            }
+            candidate.doc_ord = doc_ord;
+            candidate.source_index = doc_ord;
+            candidate.base_document = true;
+            candidate.impact = impact;
+            sae_unified_head_insert(
+                head,
+                &head_count,
+                resident->impact_head_size,
+                &candidate
+            );
+        }
+        {
+            uint32 cursor = sae_base_semantic_addition_lower_bound(
+                additions,
+                addition_count,
+                atom_id
+            );
+
+            while (cursor < addition_count &&
+                   additions[cursor].candidate.atom_id == atom_id)
+            {
+                SaeUnifiedPostingCandidate candidate;
+                const SaeUnifiedExtraCandidate *addition =
+                    &additions[cursor++].candidate;
+
+                trace->generator_decoded_postings++;
+                candidate.heap_tid = addition->heap_tid;
+                candidate.doc_ord = addition->live_doc_ord;
+                candidate.source_index = addition->live_doc_ord;
+                candidate.base_document = true;
+                candidate.impact = addition->impact;
+                sae_unified_head_insert(
+                    head,
+                    &head_count,
+                    resident->impact_head_size,
+                    &candidate
+                );
+            }
+        }
+        if (removed_head_count > 0 &&
+            original_head_count == resident->impact_head_size)
+        {
+            require_full_scan = true;
+        }
+    }
+    if (require_full_scan)
+    {
+        head_count = 0;
+        for (uint32 cursor = base_start; cursor < base_end; cursor++)
+        {
+            SaeUnifiedPostingCandidate candidate;
+            uint32 doc_ord = sae_resident_semantic_atom_doc_ord(
+                resident,
+                cursor
+            );
+            uint32 local_rank =
+                sae_resident_semantic_atom_local_rank(
+                    resident,
+                    cursor
+                );
+            float4 impact;
+
+            trace->generator_decoded_postings++;
+            if (sae_active_tombstone_contains(active, doc_ord) ||
+                tid_map == NULL || tid_map->read == NULL ||
+                !tid_map->read(
+                    tid_map->read_context,
+                    doc_ord,
+                    &candidate.heap_tid))
+            {
+                continue;
+            }
+            sae_base_semantic_pair_at_rank(
+                resident,
+                doc_ord,
+                local_rank,
+                &candidate.source_index,
+                &impact
+            );
+            if (candidate.source_index != atom_id ||
+                !sae_unified_semantic_candidate_selected(
+                    selection,
+                    &candidate.heap_tid,
+                    doc_ord,
+                    atom_id,
+                    impact,
+                    local_rank))
+            {
+                continue;
+            }
+            candidate.doc_ord = doc_ord;
+            candidate.source_index = doc_ord;
+            candidate.base_document = true;
+            candidate.impact = impact;
+            sae_unified_head_insert(
+                head,
+                &head_count,
+                resident->impact_head_size,
+                &candidate
+            );
+        }
+    }
+
+    for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
     {
         const SaeUnifiedDeltaSemanticPosting *posting =
-            &cache->semantic_postings[cursor++];
+            &cache->semantic_postings[cursor];
+        const Ii42UnifiedDeltaDocument *document =
+            &delta->documents[posting->delta_index];
+        SaeUnifiedPostingCandidate candidate;
 
-        if (posting->delta_index == delta_index)
-        {
-            const Ii42UnifiedDeltaDocument *document =
-                &delta->documents[delta_index];
-
-            return sae_unified_semantic_candidate_selected(
+        trace->generator_decoded_postings++;
+        trace->delta_cache_decoded_postings++;
+        if (!active->live_documents[posting->delta_index] ||
+            !sae_unified_semantic_candidate_selected(
                 selection,
-                &posting->heap_tid,
+                &active->live_heap_tids[posting->delta_index],
                 document->doc_ord,
                 atom_id,
                 posting->impact,
-                posting->local_rank
-            ) ? posting->impact : 0.0f;
+                posting->local_rank))
+        {
+            continue;
         }
+        candidate.heap_tid =
+            active->live_heap_tids[posting->delta_index];
+        candidate.doc_ord = document->doc_ord;
+        candidate.source_index = posting->delta_index;
+        candidate.base_document = false;
+        candidate.impact = posting->impact;
+        sae_unified_head_insert(
+            head,
+            &head_count,
+            resident->impact_head_size,
+            &candidate
+        );
     }
-    return 0.0f;
+    *head_count_out = head_count;
 }
 
 static SaeCandidateResult
@@ -9887,7 +10742,8 @@ sae_run_unified_delta_cache_query(
     const SaeEvidenceResidentPayload *resident,
     const SaeQueryRow *query,
     const Ii42UnifiedDelta *delta,
-    const SaeTidMap *tid_map,
+    const SaeTidMap *structural_tid_map,
+    const SaeTidMap *visible_tid_map,
     uint32 top_k
 )
 {
@@ -9895,8 +10751,13 @@ sae_run_unified_delta_cache_query(
     SaeUnifiedDeltaCache cache;
     SaeUnifiedActiveDelta active;
     SaeUnifiedSemanticSelection selection;
+    SaeUnifiedSemanticSelection base_selection;
+    SaeUnifiedBaseSemanticAddition *semantic_additions = NULL;
+    uint32 semantic_addition_count = 0;
+    bool semantic_head_fast;
     SaeQueryDim *query_dims = NULL;
     uint32 query_dim_count = 0;
+    float4 *query_weights = NULL;
     double *lexical_idfs = NULL;
     SaeUnifiedPostingCandidate *head = NULL;
     SaeUnifiedQueryCandidate *candidates = NULL;
@@ -9904,6 +10765,7 @@ sae_run_unified_delta_cache_query(
     uint32 candidate_capacity;
     uint32 candidate_count = 0;
     uint32 score_count = 0;
+    uint32 *semantic_seen = NULL;
     double average_doc_length;
 
     memset(&result, 0, sizeof(result));
@@ -9924,7 +10786,7 @@ sae_run_unified_delta_cache_query(
     sae_unified_active_delta_build(
         resident,
         delta,
-        tid_map,
+        structural_tid_map,
         &active
     );
     query_dims = sae_prepare_query_dims(
@@ -9942,14 +10804,42 @@ sae_run_unified_delta_cache_query(
         sae_unified_delta_cache_free(&cache);
         return result;
     }
+    query_weights = palloc0(
+        (Size) resident->atom_count * sizeof(*query_weights)
+    );
+    for (uint32 i = 0; i < query_dim_count; i++)
+    {
+        query_weights[query_dims[i].global_dim_id] =
+            query_dims[i].query_weight;
+    }
     sae_unified_semantic_selection_build(
         resident,
         delta,
         &cache,
         &active,
-        tid_map,
+        structural_tid_map,
         &selection
     );
+    sae_unified_base_semantic_selection_build(
+        resident,
+        structural_tid_map,
+        &base_selection
+    );
+    semantic_head_fast =
+        active.tombstone_count == 0 &&
+        selection.base_rank_count >= base_selection.base_rank_count;
+    if (semantic_head_fast)
+    {
+        semantic_additions =
+            sae_unified_base_semantic_additions_build(
+                resident,
+                &active,
+                structural_tid_map,
+                &base_selection,
+                &selection,
+                &semantic_addition_count
+            );
+    }
     average_doc_length =
         (double) active.total_doc_length / (double) active.live_count;
     if (average_doc_length <= 0.0)
@@ -9967,7 +10857,7 @@ sae_run_unified_delta_cache_query(
         sae_payload_error("unified query candidate set is too large");
     }
     lexical_idfs = palloc0(
-        (Size) query_dim_count * sizeof(*lexical_idfs)
+        (Size) resident->atom_count * sizeof(*lexical_idfs)
     );
     head = palloc0(
         (Size) resident->impact_head_size * sizeof(*head)
@@ -9985,239 +10875,37 @@ sae_run_unified_delta_cache_query(
 
         if (atom_id < resident->lexical_dims)
         {
-            uint32 base_start = sae_resident_lexical_atom_start(
+            sae_unified_lexical_head_build(
                 resident,
-                atom_id
-            );
-            uint32 base_end = sae_resident_lexical_atom_start(
-                resident,
-                atom_id + 1u
-            );
-            uint32 delta_start = sae_delta_lexical_lower_bound(
+                delta,
                 &cache,
-                atom_id
+                &active,
+                structural_tid_map,
+                atom_id,
+                average_doc_length,
+                head,
+                &head_count,
+                &lexical_idfs[atom_id],
+                &result.trace
             );
-            uint32 delta_end = sae_delta_lexical_lower_bound(
-                &cache,
-                atom_id + 1u
-            );
-            uint32 document_frequency = 0;
-
-            for (uint32 cursor = base_start; cursor < base_end; cursor++)
-            {
-                uint32 doc_ord = sae_resident_lexical_atom_doc_ord(
-                    resident,
-                    cursor
-                );
-
-                if (!sae_active_tombstone_contains(&active, doc_ord))
-                {
-                    document_frequency++;
-                }
-            }
-            for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
-            {
-                if (active.live_documents[
-                        cache.lexical_postings[cursor].delta_index])
-                {
-                    document_frequency++;
-                }
-            }
-            if (document_frequency > 0)
-            {
-                lexical_idfs[query_index] = ii42_score_idf(
-                    (ii42_method) resident->idf_method,
-                    (double) document_frequency,
-                    (double) active.live_count
-                );
-            }
-            for (uint32 cursor = base_start; cursor < base_end; cursor++)
-            {
-                SaeUnifiedPostingCandidate candidate;
-                uint32 doc_ord = sae_resident_lexical_atom_doc_ord(
-                    resident,
-                    cursor
-                );
-
-                if (sae_active_tombstone_contains(&active, doc_ord) ||
-                    tid_map == NULL || tid_map->read == NULL ||
-                    !tid_map->read(
-                        tid_map->read_context,
-                        doc_ord,
-                        &candidate.heap_tid))
-                {
-                    continue;
-                }
-                candidate.doc_ord = doc_ord;
-                candidate.source_index = doc_ord;
-                candidate.base_document = true;
-                candidate.impact = sae_unified_lexical_impact(
-                    resident,
-                    sae_resident_doc_length(resident, doc_ord),
-                    sae_resident_lexical_atom_term_frequency(
-                        resident,
-                        cursor
-                    ),
-                    average_doc_length,
-                    lexical_idfs[query_index]
-                );
-                if (candidate.impact > 0.0f)
-                {
-                    sae_unified_head_insert(
-                        head,
-                        &head_count,
-                        resident->impact_head_size,
-                        &candidate
-                    );
-                }
-            }
-            for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
-            {
-                const SaeUnifiedDeltaLexicalPosting *posting =
-                    &cache.lexical_postings[cursor];
-                const Ii42UnifiedDeltaDocument *document =
-                    &delta->documents[posting->delta_index];
-                SaeUnifiedPostingCandidate candidate;
-
-                result.trace.delta_cache_decoded_postings++;
-                if (!active.live_documents[posting->delta_index])
-                {
-                    continue;
-                }
-                candidate.heap_tid =
-                    active.live_heap_tids[posting->delta_index];
-                candidate.doc_ord = document->doc_ord;
-                candidate.source_index = posting->delta_index;
-                candidate.base_document = false;
-                candidate.impact = sae_unified_lexical_impact(
-                    resident,
-                    document->doc_length,
-                    posting->term_frequency,
-                    average_doc_length,
-                    lexical_idfs[query_index]
-                );
-                if (candidate.impact > 0.0f)
-                {
-                    sae_unified_head_insert(
-                        head,
-                        &head_count,
-                        resident->impact_head_size,
-                        &candidate
-                    );
-                }
-            }
-            result.trace.generator_decoded_postings +=
-                (uint64) (base_end - base_start) +
-                (uint64) (delta_end - delta_start);
         }
         else
         {
-            uint32 semantic_atom = atom_id - resident->lexical_dims;
-            uint32 base_start = sae_resident_semantic_atom_start(
+            sae_unified_semantic_head_build(
                 resident,
-                semantic_atom
-            );
-            uint32 base_end = sae_resident_semantic_atom_start(
-                resident,
-                semantic_atom + 1u
-            );
-            uint32 delta_start = sae_delta_semantic_lower_bound(
+                delta,
                 &cache,
-                atom_id
+                &active,
+                structural_tid_map,
+                &selection,
+                semantic_additions,
+                semantic_addition_count,
+                semantic_head_fast,
+                atom_id,
+                head,
+                &head_count,
+                &result.trace
             );
-            uint32 delta_end = sae_delta_semantic_lower_bound(
-                &cache,
-                atom_id + 1u
-            );
-
-            for (uint32 cursor = base_start; cursor < base_end; cursor++)
-            {
-                SaeUnifiedPostingCandidate candidate;
-                uint32 doc_ord = sae_resident_semantic_atom_doc_ord(
-                    resident,
-                    cursor
-                );
-                uint32 local_rank =
-                    sae_resident_semantic_atom_local_rank(
-                        resident,
-                        cursor
-                    );
-                float4 impact;
-
-                if (sae_active_tombstone_contains(&active, doc_ord) ||
-                    tid_map == NULL || tid_map->read == NULL ||
-                    !tid_map->read(
-                        tid_map->read_context,
-                        doc_ord,
-                        &candidate.heap_tid))
-                {
-                    continue;
-                }
-                sae_base_semantic_pair_at_rank(
-                    resident,
-                    doc_ord,
-                    local_rank,
-                    &candidate.source_index,
-                    &impact
-                );
-                if (candidate.source_index != atom_id ||
-                    !sae_unified_semantic_candidate_selected(
-                        &selection,
-                        &candidate.heap_tid,
-                        doc_ord,
-                        atom_id,
-                        impact,
-                        local_rank))
-                {
-                    continue;
-                }
-                candidate.doc_ord = doc_ord;
-                candidate.source_index = doc_ord;
-                candidate.base_document = true;
-                candidate.impact = impact;
-                sae_unified_head_insert(
-                    head,
-                    &head_count,
-                    resident->impact_head_size,
-                    &candidate
-                );
-            }
-            for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
-            {
-                const SaeUnifiedDeltaSemanticPosting *posting =
-                    &cache.semantic_postings[cursor];
-                const Ii42UnifiedDeltaDocument *document =
-                    &delta->documents[posting->delta_index];
-                SaeUnifiedPostingCandidate candidate;
-
-                result.trace.delta_cache_decoded_postings++;
-                if (!active.live_documents[posting->delta_index] ||
-                    !sae_unified_semantic_candidate_selected(
-                        &selection,
-                        &active.live_heap_tids[posting->delta_index],
-                        document->doc_ord,
-                        atom_id,
-                        posting->impact,
-                        posting->local_rank))
-                {
-                    continue;
-                }
-                candidate.heap_tid =
-                    active.live_heap_tids[posting->delta_index];
-                candidate.doc_ord = document->doc_ord;
-                candidate.source_index = posting->delta_index;
-                candidate.base_document = false;
-                candidate.impact = posting->impact;
-                sae_unified_head_insert(
-                    head,
-                    &head_count,
-                    resident->impact_head_size,
-                    &candidate
-                );
-            }
-            result.trace.generator_decoded_postings +=
-                (uint64) (base_end - base_start) +
-                (uint64) (delta_end - delta_start);
         }
         result.trace.generator_entry_visits++;
         result.trace.candidate_postings += head_count;
@@ -10233,79 +10921,40 @@ sae_run_unified_delta_cache_query(
     }
     result.trace.candidate_docs = candidate_count;
     scores = palloc0((Size) candidate_count * sizeof(*scores));
+    semantic_seen = palloc0(
+        (Size) resident->atom_count * sizeof(*semantic_seen)
+    );
     for (uint32 candidate_index = 0;
          candidate_index < candidate_count;
          candidate_index++)
     {
         const SaeUnifiedQueryCandidate *candidate =
             &candidates[candidate_index];
-        double score = 0.0;
+        double score = candidate->base_document
+            ? sae_score_unified_base_candidate(
+                resident,
+                &selection,
+                candidate,
+                query_weights,
+                lexical_idfs,
+                semantic_seen,
+                candidate_index + 1u,
+                average_doc_length,
+                &result.trace
+            )
+            : sae_score_unified_delta_candidate(
+                resident,
+                &delta->documents[candidate->source_index],
+                &selection,
+                &candidate->heap_tid,
+                query_weights,
+                lexical_idfs,
+                semantic_seen,
+                candidate_index + 1u,
+                average_doc_length,
+                &result.trace
+            );
 
-        for (uint32 query_index = 0;
-             query_index < query_dim_count;
-             query_index++)
-        {
-            uint32 atom_id = query_dims[query_index].global_dim_id;
-            float4 impact;
-
-            if (atom_id < resident->lexical_dims)
-            {
-                uint32 term_frequency = candidate->base_document
-                    ? sae_base_document_term_frequency(
-                        resident,
-                        candidate->source_index,
-                        atom_id
-                    )
-                    : sae_delta_document_term_frequency(
-                        &delta->documents[candidate->source_index],
-                        atom_id
-                    );
-                uint32 doc_length = candidate->base_document
-                    ? sae_resident_doc_length(
-                        resident,
-                        candidate->source_index
-                    )
-                    : delta->documents[
-                        candidate->source_index
-                    ].doc_length;
-
-                impact = sae_unified_lexical_impact(
-                    resident,
-                    doc_length,
-                    term_frequency,
-                    average_doc_length,
-                    lexical_idfs[query_index]
-                );
-            }
-            else if (candidate->base_document)
-            {
-                impact = sae_base_document_semantic_impact(
-                    resident,
-                    &selection,
-                    &candidate->heap_tid,
-                    candidate->source_index,
-                    atom_id
-                );
-            }
-            else
-            {
-                impact = sae_delta_document_semantic_impact(
-                    delta,
-                    &cache,
-                    &selection,
-                    candidate->source_index,
-                    atom_id
-                );
-            }
-            result.trace.rerank_doc_terms++;
-            if (impact > 0.0f)
-            {
-                score += (double) query_dims[query_index].query_weight *
-                    (double) impact;
-                result.trace.rerank_score_terms++;
-                result.trace.rerank_slice_hits++;
-            }
-        }
         if (score <= 0.0)
         {
             continue;
@@ -10325,19 +10974,30 @@ sae_run_unified_delta_cache_query(
             sae_compare_final_score
         );
     }
-    result.row_count = Min(score_count, top_k);
     result.rows = palloc0((Size) score_count * sizeof(*result.rows));
     for (uint32 i = 0; i < score_count; i++)
     {
         result.rows[i].doc_ord = scores[i].doc_ord;
         result.rows[i].score = scores[i].score;
     }
+    result.row_count = sae_select_visible_top_rows(
+        result.rows,
+        score_count,
+        visible_tid_map,
+        top_k
+    );
 
     pfree(scores);
+    pfree(semantic_seen);
     pfree(candidates);
     pfree(head);
     pfree(lexical_idfs);
+    pfree(query_weights);
     pfree(query_dims);
+    if (semantic_additions != NULL)
+    {
+        pfree(semantic_additions);
+    }
     sae_unified_active_delta_free(&active);
     sae_unified_delta_cache_free(&cache);
     return result;
@@ -10606,6 +11266,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     SaeQueryRow query;
     SaeCandidateResult result;
     SaeTidMap tid_map;
+    SaeTidMap structural_tid_map;
     SaeSemanticTidContext tid_context;
     SaeEvidenceResidentPayload resident_payload;
     Ii42UnifiedDelta delta;
@@ -10683,6 +11344,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     weights_array = PG_GETARG_ARRAYTYPE_P(2);
     query = sae_query_from_arrays(dims_array, weights_array);
     memset(&tid_map, 0, sizeof(tid_map));
+    memset(&structural_tid_map, 0, sizeof(structural_tid_map));
     memset(&tid_context, 0, sizeof(tid_context));
     memset(&delta, 0, sizeof(delta));
 
@@ -10721,6 +11383,9 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
             tid_map.count = (int) (doc_count + delta.document_count);
             tid_map.read = sae_semantic_reader_read_tid;
             tid_map.read_context = &tid_context;
+            structural_tid_map.count = tid_map.count;
+            structural_tid_map.read = sae_semantic_reader_read_raw_tid;
+            structural_tid_map.read_context = &tid_context;
 
             memory_bytes = (uint64) ii42_semantic_reader_length(reader);
             if (!sae_evidence_resident_reader_view_init(
@@ -10750,6 +11415,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                         &resident_payload,
                         &query,
                         &delta,
+                        &structural_tid_map,
                         &tid_map,
                         (uint32) top_k
                     );
@@ -10788,6 +11454,10 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         if (tid_context.fetch != NULL)
         {
             table_index_fetch_end(tid_context.fetch);
+        }
+        if (tid_context.visibility_cache != NULL)
+        {
+            hash_destroy(tid_context.visibility_cache);
         }
         ii42_unified_delta_free(&delta);
         ii42_semantic_reader_close(reader);

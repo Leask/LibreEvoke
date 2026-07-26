@@ -280,8 +280,17 @@ def query_once(
                                 delta_cache_decoded_postings,
                             'generator_decoded_postings',
                                 generator_decoded_postings,
+                            'candidate_postings', candidate_postings,
                             'candidate_docs', candidate_docs,
-                            'scored_docs', scored_docs
+                            'scored_docs', scored_docs,
+                            'rerank_binary_steps',
+                                rerank_binary_steps,
+                            'rerank_slice_hits',
+                                rerank_slice_hits,
+                            'rerank_score_terms',
+                                rerank_score_terms,
+                            'rerank_doc_terms',
+                                rerank_doc_terms
                         )
                         FROM result
                         ORDER BY rank
