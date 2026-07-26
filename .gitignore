@@ -9,11 +9,14 @@
 /dist/
 /.local/
 /data/
-/outputs/**/*.npz
+/outputs/
 /runs/
 .DS_Store
-/outputs/m575_selector_gate_sweep/m575_selector_gate_sweep.json
-/outputs/m601_stage2_audit_rebuild/*.json
+/ii42-m*.json
+/ii42-m*.jsonl
+/ii42-m*.sha256
+/ii42-m*.txt
+/m[0-9]*.json
 __pycache__/
 *.py[cod]
 .pytest_cache/

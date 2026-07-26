@@ -10,7 +10,13 @@ import pytest
 
 
 ROOT = Path(__file__).parents[1]
-MANIFEST = ROOT / 'ii42-m1520-ursi-baseline-manifest.json'
+MANIFEST = (
+    ROOT
+    / 'tests'
+    / 'fixtures'
+    / 'research'
+    / 'ii42-m1520-ursi-baseline-manifest.json'
+)
 SCRIPTS = ROOT / 'scripts'
 SCRIPT = SCRIPTS / 'verify_m1520_ursi_baseline_manifest.py'
 SPEC = importlib.util.spec_from_file_location('m1520_manifest', SCRIPT)

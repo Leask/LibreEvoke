@@ -128,12 +128,12 @@ done
 "${PYTHON}" scripts/summarize_m1917_tri_parent_native.py \
     --input-root "${RESULT_ROOT}" \
     --datasets "${DATASETS_CSV}" \
-    --output-json ii42-m1917-tri-parent-native-matrix.json \
+    --output-json "${ROOT}/m1917-tri-parent-native-matrix.json" \
     --output-md docs/research-reports/m1900-m1999/ii42-m1917-tri-parent-native-report.md
 
 "${PYTHON}" scripts/audit_m1917_parent_complementarity.py \
     --input-root "${RESULT_ROOT}" \
     --dense-root "${DENSE_ROOT}" \
     --datasets "${DATASETS_CSV}" \
-    --output-json ii42-m1917-parent-complementarity.json \
+    --output-json "${ROOT}/m1917-parent-complementarity.json" \
     --output-md docs/research-reports/m1900-m1999/ii42-m1917-parent-complementarity-report.md

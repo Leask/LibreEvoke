@@ -8,6 +8,9 @@ VENV=${VENV:-/runs/venv}
 TRAIN_LIMIT=${TRAIN_LIMIT:-512}
 HELDOUT_LIMIT=${HELDOUT_LIMIT:-256}
 OUTPUT_NAME=${OUTPUT_NAME:-teacher-observability-s1b-canary}
+M1917_COMPLEMENTARITY_JSON=${M1917_COMPLEMENTARITY_JSON:-\
+/workspace/runs/m1917_tri_parent_common_native_v1/\
+m1917-parent-complementarity.json}
 
 docker run --rm --gpus all --ipc=host \
     -v "$REPO_DIR:/workspace" \
@@ -18,7 +21,7 @@ docker run --rm --gpus all --ipc=host \
         --data-dir /runs/data/rlhn_nq_hotpot_fever \
         --model-summary /runs/models/summary.json \
         --m1917-complementarity-json \
-            /workspace/ii42-m1917-parent-complementarity.json \
+            "$M1917_COMPLEMENTARITY_JSON" \
         --opensearch-model /runs/models/opensearch-sparse-v2-distill \
         --granite-model /runs/models/granite-embedding-30m-sparse \
         --pplx-model /runs/models/pplx-embed-v1-0.6B \

@@ -102,5 +102,5 @@ done
     --candidate-root "${RESULT_ROOT}" \
     --datasets "${DATASETS_CSV}" \
     --threshold "${THRESHOLD}" \
-    --output-json ii42-m1920-thresholded-checkpoint-native.json \
+    --output-json "${ROOT}/m1920-thresholded-checkpoint-native.json" \
     --output-md docs/research-reports/m1900-m1999/ii42-m1920-thresholded-checkpoint-native-report.md

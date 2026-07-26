@@ -1,6 +1,6 @@
 # SAE / II-42 Research Report Archive
 
-Updated: 2026-07-13
+Updated: 2026-07-26
 
 This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
@@ -11,9 +11,11 @@ small enough to browse on GitHub. Files without an II-42 experiment number use
 the `designs/` or `milestones/` collections. The older pre-numbered SAE archive
 remains directly in this directory to preserve its established links.
 
-Machine-readable JSON evidence remains in its existing locations for now.
-Moving those files requires a separate compatibility pass because evaluators,
-runners, and audit scripts may use their paths as defaults.
+Machine-readable evidence is not part of the product source tree. The frozen
+archive, checksums, and path mapping are documented in
+[Research Artifacts](../research-artifacts/README.md). Small fixtures required
+by tests remain under `tests/fixtures/research/`; active experiment output
+belongs under the ignored `runs/` directory.
 
 ## Numbered Stages
 
@@ -21,7 +23,7 @@ runners, and audit scripts may use their paths as defaults.
 | --- | ---: |
 | [M0100-M0199](m0100-m0199/) | 29 |
 | [M0200-M0299](m0200-m0299/) | 2 |
-| [M0300-M0399](m0300-m0399/) | 74 |
+| [M0300-M0399](m0300-m0399/) | 75 |
 | [M0400-M0499](m0400-m0499/) | 30 |
 | [M0500-M0599](m0500-m0599/) | 77 |
 | [M0600-M0699](m0600-m0699/) | 236 |
@@ -36,7 +38,7 @@ runners, and audit scripts may use their paths as defaults.
 | [M1600-M1699](m1600-m1699/) | 37 |
 | [M1700-M1799](m1700-m1799/) | 30 |
 | [M1800-M1899](m1800-m1899/) | 14 |
-| [M1900-M1999](m1900-m1999/) | 75 |
+| [M1900-M1999](m1900-m1999/) | 95 |
 
 Numbers absent from this table currently have no root-level research Markdown
 documents to archive. New reports should be written directly to the matching
@@ -56,14 +58,19 @@ cover the original SAE, SPLADE, block-max, candidate-budget, PostgreSQL, and
 unified-payload work. Keeping those stable avoids rewriting a large historical
 link graph while the numbered II-42 series is independently organized.
 
-Historical bare filenames in older documents should be interpreted relative
-to this archive. For numbered II-42 documents, use the experiment number to
-select the corresponding stage directory.
+Historical bare Markdown filenames should be interpreted relative to this
+archive. Bare JSON, JSONL, checksum, checkpoint, or log filenames should be
+looked up by `original_path` in the
+[research artifact manifest](../research-artifacts/manifest.jsonl). For
+numbered II-42 documents, use the experiment number to select the matching
+report stage directory.
 
 ## Archive Rules
 
 - Do not delete experiment reports when a route closes; move them here.
-- Keep reports, plans, and conclusions as Markdown; keep raw evidence as JSON.
+- Keep reports, plans, and conclusions as Markdown.
+- Keep raw evidence under ignored `runs/` while active, then freeze it in the
+  external artifact archive.
 - Write new numbered reports directly into their stage directory.
 - Update links and runner output defaults when moving a document.
 - Create a new stage directory only when the first report in that range exists.

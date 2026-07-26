@@ -121,5 +121,5 @@ done
     --input-root "${RESULT_ROOT}" \
     --datasets "${DATASETS_CSV}" \
     --m1914-reference-root "${SURFACE_ROOT}" \
-    --output-json ii42-m1916-p1-m1914-common-native-matrix.json \
+    --output-json "${ROOT}/m1916-p1-m1914-common-native-matrix.json" \
     --output-md docs/research-reports/m1900-m1999/ii42-m1916-p1-m1914-common-native-report.md

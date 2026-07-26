@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,6 +44,19 @@ LIFECYCLE_SMOKE_PATH = (
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
 PRIVILEGE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py'
+)
+RESEARCH_ARTIFACT_README_PATH = (
+    REPO_ROOT / 'docs/research-artifacts/README.md'
+)
+RESEARCH_ARTIFACT_MANIFEST_PATH = (
+    REPO_ROOT / 'docs/research-artifacts/manifest.jsonl'
+)
+RESEARCH_FIXTURE_PATH = (
+    REPO_ROOT
+    / 'tests'
+    / 'fixtures'
+    / 'research'
+    / 'ii42-m1520-ursi-baseline-manifest.json'
 )
 
 PRODUCT_DOCS = (
@@ -305,6 +320,13 @@ RETIRED_UPGRADE_SIGNATURES = (
         'ii42_evidence_atom_table_status('
         'regclass,name,name,name,name)'
     ),
+)
+
+ROOT_RESEARCH_ARTIFACT_RE = re.compile(
+    r'(?:ii42-m.*\.(?:json|jsonl|md|sha256|txt)|m[0-9].*\.json)'
+)
+RESEARCH_ARTIFACT_MANIFEST_SHA256 = (
+    '8ec1fa4dfe4fbdd1ca79a024ad0669a0b8ac15feaf282dd1c711819dd54051dd'
 )
 
 RETIRED_RESEARCH_C_MARKERS = (
@@ -910,6 +932,67 @@ def check_product_docs(errors: list[str]) -> None:
                 )
 
 
+def repository_inventory_paths() -> tuple[Path, ...]:
+    result = subprocess.run(
+        ['git', '-C', str(REPO_ROOT), 'ls-files', '-z'],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return tuple(
+            Path(value)
+            for value in result.stdout.split('\0')
+            if value
+        )
+    return tuple(
+        path.relative_to(REPO_ROOT)
+        for path in REPO_ROOT.rglob('*')
+        if path.is_file() and '.git' not in path.parts
+    )
+
+
+def check_repository_layout(errors: list[str]) -> None:
+    for path in (
+        RESEARCH_ARTIFACT_README_PATH,
+        RESEARCH_ARTIFACT_MANIFEST_PATH,
+        RESEARCH_FIXTURE_PATH,
+    ):
+        if not path.is_file():
+            errors.append(
+                f'{path.relative_to(REPO_ROOT)}: missing research archive '
+                'contract'
+            )
+
+    if RESEARCH_ARTIFACT_MANIFEST_PATH.is_file():
+        content = RESEARCH_ARTIFACT_MANIFEST_PATH.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        if digest != RESEARCH_ARTIFACT_MANIFEST_SHA256:
+            errors.append(
+                'docs/research-artifacts/manifest.jsonl: digest does not '
+                'match the frozen archive'
+            )
+        line_count = len(content.splitlines())
+        if line_count != 1401:
+            errors.append(
+                'docs/research-artifacts/manifest.jsonl: expected 1401 '
+                f'artifacts, found {line_count}'
+            )
+
+    for relative in repository_inventory_paths():
+        if relative.parts and relative.parts[0] in {'runs', 'outputs'}:
+            errors.append(
+                f'{relative}: generated research output is tracked'
+            )
+        if (
+            len(relative.parts) == 1
+            and ROOT_RESEARCH_ARTIFACT_RE.fullmatch(relative.name)
+        ):
+            errors.append(
+                f'{relative}: root-level research artifact is tracked'
+            )
+
+
 def main() -> int:
     errors: list[str] = []
     check_sql_contract(errors)
@@ -920,6 +1003,7 @@ def main() -> int:
     check_maturity_suite(errors)
     check_privilege_smoke(errors)
     check_product_docs(errors)
+    check_repository_layout(errors)
     if errors:
         for error in errors:
             print(error, file=sys.stderr)

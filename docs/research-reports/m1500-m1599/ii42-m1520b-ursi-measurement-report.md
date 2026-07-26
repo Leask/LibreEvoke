@@ -12,7 +12,7 @@ M1520B adds a representation-agnostic exact posting evaluator:
 - `scripts/audit_m1520_ursi_posting_surface.py`;
 - `scripts/verify_m1520_ursi_baseline_manifest.py`;
 - `docs/research-reports/m1500-m1599/ii42-m1520-ursi-measurement-contract.md`;
-- `ii42-m1520-ursi-baseline-manifest.json`;
+- `tests/fixtures/research/ii42-m1520-ursi-baseline-manifest.json`;
 - focused runtime and manifest tests.
 
 The evaluator accepts new concept/route keys and existing II42 `atom_ids`
