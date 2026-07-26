@@ -4,6 +4,7 @@
 #include "postgres.h"
 
 #define II42_MODEL_SIGNATURE_HEX_LEN 64
+#define II42_AM_SEMANTIC_SIGNATURE_LEN 32
 
 void ii42_model_checkout_signature(
     const char *model_path,
@@ -125,8 +126,38 @@ typedef struct Ii42UnifiedDeltaDocument
     float4 *semantic_atom_weights;
 } Ii42UnifiedDeltaDocument;
 
+typedef struct Ii42UnifiedDeltaIdentity
+{
+    RelFileLocator locator;
+    uint32 meta_magic;
+    uint16 meta_version;
+    uint16 page_kind;
+    uint16 cache_epoch;
+    uint16 flags;
+    Oid source_type;
+    uint32 storage_version;
+    uint32 active_generation;
+    BlockNumber active_start_blkno;
+    uint32 active_data_pages;
+    uint32 base_doc_count;
+    uint64 tid_bytes_len;
+    uint64 index_bytes_len;
+    BlockNumber semantic_start_blkno;
+    uint32 semantic_data_pages;
+    uint32 semantic_record_count;
+    uint64 semantic_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    BlockNumber delta_start_blkno;
+    uint32 delta_data_pages;
+    uint32 delta_record_count;
+    uint64 delta_bytes_len;
+    uint32 pending_write_tuples;
+    uint32 pending_delete_tuples;
+} Ii42UnifiedDeltaIdentity;
+
 typedef struct Ii42UnifiedDelta
 {
+    Ii42UnifiedDeltaIdentity identity;
     Ii42UnifiedDeltaDocument *documents;
     uint32 document_count;
     uint32 *tombstone_doc_ords;
@@ -165,5 +196,19 @@ void ii42_semantic_reader_close(Ii42SemanticReader *reader);
 
 void ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out);
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
+bool ii42_unified_delta_shared_attach(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    const void **payload_out,
+    Size *payload_size_out,
+    int *lease_out
+);
+bool ii42_unified_delta_shared_publish(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    const void *payload,
+    Size payload_size
+);
+void ii42_unified_delta_shared_release(int lease);
 
 #endif

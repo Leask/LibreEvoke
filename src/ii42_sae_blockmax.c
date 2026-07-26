@@ -62,6 +62,8 @@
 #define SBMX_CANDIDATE_RESULT_COLS 22
 #define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
+#define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
+#define SAE_UNIFIED_DELTA_CACHE_VERSION 1u
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
@@ -226,15 +228,37 @@ typedef struct SaeUnifiedDeltaRankCandidate
     uint32 local_rank;
 } SaeUnifiedDeltaRankCandidate;
 
-typedef struct SaeUnifiedDeltaCache
+typedef struct SaeUnifiedDeltaCacheHeader
 {
-    SaeUnifiedDeltaLexicalPosting *lexical_postings;
+    uint32 magic;
+    uint16 version;
+    uint16 reserved;
+    uint64 total_size;
+    uint32 record_count;
+    uint32 document_count;
+    uint32 tombstone_count;
     uint32 lexical_posting_count;
-    SaeUnifiedDeltaSemanticPosting *semantic_postings;
     uint32 semantic_posting_count;
-    SaeUnifiedDeltaRankCandidate *rank_candidates;
     uint32 rank_candidate_count;
     uint32 max_semantic_rank;
+    uint64 lexical_postings_offset;
+    uint64 semantic_postings_offset;
+    uint64 rank_candidates_offset;
+} SaeUnifiedDeltaCacheHeader;
+
+typedef struct SaeUnifiedDeltaCache
+{
+    const SaeUnifiedDeltaCacheHeader *header;
+    const SaeUnifiedDeltaLexicalPosting *lexical_postings;
+    uint32 lexical_posting_count;
+    const SaeUnifiedDeltaSemanticPosting *semantic_postings;
+    uint32 semantic_posting_count;
+    const SaeUnifiedDeltaRankCandidate *rank_candidates;
+    uint32 rank_candidate_count;
+    uint32 max_semantic_rank;
+    void *owned_block;
+    Size block_size;
+    int shared_lease;
 } SaeUnifiedDeltaCache;
 
 typedef struct SaeUnifiedActiveDelta
@@ -8236,44 +8260,205 @@ sae_compare_final_score(const void *left_ptr, const void *right_ptr)
     return 0;
 }
 
+static Size
+sae_unified_delta_cache_layout(
+    uint32 lexical_posting_count,
+    uint32 semantic_posting_count,
+    uint32 rank_candidate_count,
+    Size *lexical_postings_offset,
+    Size *semantic_postings_offset,
+    Size *rank_candidates_offset
+)
+{
+    Size cursor = MAXALIGN(sizeof(SaeUnifiedDeltaCacheHeader));
+
+    *lexical_postings_offset = cursor;
+    cursor = sae_resident_add_size(
+        cursor,
+        sae_resident_mul_size(
+            (Size) lexical_posting_count,
+            sizeof(SaeUnifiedDeltaLexicalPosting)
+        )
+    );
+    cursor = MAXALIGN(cursor);
+    *semantic_postings_offset = cursor;
+    cursor = sae_resident_add_size(
+        cursor,
+        sae_resident_mul_size(
+            (Size) semantic_posting_count,
+            sizeof(SaeUnifiedDeltaSemanticPosting)
+        )
+    );
+    cursor = MAXALIGN(cursor);
+    *rank_candidates_offset = cursor;
+    cursor = sae_resident_add_size(
+        cursor,
+        sae_resident_mul_size(
+            (Size) rank_candidate_count,
+            sizeof(SaeUnifiedDeltaRankCandidate)
+        )
+    );
+    return MAXALIGN(cursor);
+}
+
+static bool
+sae_unified_delta_cache_view_init(
+    const void *block,
+    Size block_size,
+    const Ii42UnifiedDelta *delta,
+    SaeUnifiedDeltaCache *cache
+)
+{
+    const SaeUnifiedDeltaCacheHeader *header;
+    Size lexical_postings_offset;
+    Size semantic_postings_offset;
+    Size rank_candidates_offset;
+    Size expected_size;
+
+    memset(cache, 0, sizeof(*cache));
+    cache->shared_lease = -1;
+    if (block == NULL || delta == NULL ||
+        block_size < sizeof(SaeUnifiedDeltaCacheHeader))
+    {
+        return false;
+    }
+    header = block;
+    if (header->magic != SAE_UNIFIED_DELTA_CACHE_MAGIC ||
+        header->version != SAE_UNIFIED_DELTA_CACHE_VERSION ||
+        header->reserved != 0 ||
+        header->total_size != (uint64) block_size ||
+        header->record_count != delta->record_count ||
+        header->document_count != delta->document_count ||
+        header->tombstone_count != delta->tombstone_count ||
+        header->rank_candidate_count !=
+            header->semantic_posting_count ||
+        header->max_semantic_rank >
+            header->semantic_posting_count)
+    {
+        return false;
+    }
+    expected_size = sae_unified_delta_cache_layout(
+        header->lexical_posting_count,
+        header->semantic_posting_count,
+        header->rank_candidate_count,
+        &lexical_postings_offset,
+        &semantic_postings_offset,
+        &rank_candidates_offset
+    );
+    if (expected_size != block_size ||
+        header->lexical_postings_offset !=
+            (uint64) lexical_postings_offset ||
+        header->semantic_postings_offset !=
+            (uint64) semantic_postings_offset ||
+        header->rank_candidates_offset !=
+            (uint64) rank_candidates_offset)
+    {
+        return false;
+    }
+
+    cache->header = header;
+    cache->lexical_postings =
+        (const SaeUnifiedDeltaLexicalPosting *)
+            ((const char *) block + lexical_postings_offset);
+    cache->lexical_posting_count = header->lexical_posting_count;
+    cache->semantic_postings =
+        (const SaeUnifiedDeltaSemanticPosting *)
+            ((const char *) block + semantic_postings_offset);
+    cache->semantic_posting_count = header->semantic_posting_count;
+    cache->rank_candidates =
+        (const SaeUnifiedDeltaRankCandidate *)
+            ((const char *) block + rank_candidates_offset);
+    cache->rank_candidate_count = header->rank_candidate_count;
+    cache->max_semantic_rank = header->max_semantic_rank;
+    cache->block_size = block_size;
+    return true;
+}
+
 static void
 sae_unified_delta_cache_build(
     const Ii42UnifiedDelta *delta,
     SaeUnifiedDeltaCache *cache
 )
 {
+    SaeUnifiedDeltaCacheHeader *header;
+    SaeUnifiedDeltaLexicalPosting *lexical_postings;
+    SaeUnifiedDeltaSemanticPosting *semantic_postings;
+    SaeUnifiedDeltaRankCandidate *rank_candidates;
+    void *block;
+    Size lexical_postings_offset;
+    Size semantic_postings_offset;
+    Size rank_candidates_offset;
+    Size block_size;
     uint64 lexical_count = 0;
     uint64 semantic_count = 0;
+    uint32 max_semantic_rank = 0;
     uint32 lexical_cursor = 0;
     uint32 semantic_cursor = 0;
     uint32 rank_cursor = 0;
 
-    memset(cache, 0, sizeof(*cache));
     for (uint32 i = 0; i < delta->document_count; i++)
     {
         lexical_count += delta->documents[i].lexical_atom_count;
         semantic_count += delta->documents[i].semantic_atom_count;
+        max_semantic_rank = Max(
+            max_semantic_rank,
+            delta->documents[i].semantic_atom_count
+        );
     }
     if (lexical_count > UINT32_MAX ||
-        lexical_count > MaxAllocSize / sizeof(*cache->lexical_postings) ||
-        semantic_count > UINT32_MAX ||
-        semantic_count > MaxAllocSize / sizeof(*cache->semantic_postings) ||
-        semantic_count > MaxAllocSize / sizeof(*cache->rank_candidates))
+        semantic_count > UINT32_MAX)
     {
         sae_payload_error("unified delta cache is too large");
     }
-    cache->lexical_posting_count = (uint32) lexical_count;
-    cache->semantic_posting_count = (uint32) semantic_count;
-    cache->rank_candidate_count = (uint32) semantic_count;
-    cache->lexical_postings = palloc0(
-        (Size) lexical_count * sizeof(*cache->lexical_postings)
+    block_size = sae_unified_delta_cache_layout(
+        (uint32) lexical_count,
+        (uint32) semantic_count,
+        (uint32) semantic_count,
+        &lexical_postings_offset,
+        &semantic_postings_offset,
+        &rank_candidates_offset
     );
-    cache->semantic_postings = palloc0(
-        (Size) semantic_count * sizeof(*cache->semantic_postings)
-    );
-    cache->rank_candidates = palloc0(
-        (Size) semantic_count * sizeof(*cache->rank_candidates)
-    );
+    if (block_size > MaxAllocSize)
+    {
+        sae_payload_error("unified delta cache is too large");
+    }
+    block = palloc0(block_size);
+    header = block;
+    header->magic = SAE_UNIFIED_DELTA_CACHE_MAGIC;
+    header->version = SAE_UNIFIED_DELTA_CACHE_VERSION;
+    header->total_size = (uint64) block_size;
+    header->record_count = delta->record_count;
+    header->document_count = delta->document_count;
+    header->tombstone_count = delta->tombstone_count;
+    header->lexical_posting_count = (uint32) lexical_count;
+    header->semantic_posting_count = (uint32) semantic_count;
+    header->rank_candidate_count = (uint32) semantic_count;
+    header->max_semantic_rank = max_semantic_rank;
+    header->lexical_postings_offset =
+        (uint64) lexical_postings_offset;
+    header->semantic_postings_offset =
+        (uint64) semantic_postings_offset;
+    header->rank_candidates_offset =
+        (uint64) rank_candidates_offset;
+    if (!sae_unified_delta_cache_view_init(
+            block,
+            block_size,
+            delta,
+            cache))
+    {
+        pfree(block);
+        sae_payload_error("unified delta cache layout is invalid");
+    }
+    cache->owned_block = block;
+    lexical_postings =
+        (SaeUnifiedDeltaLexicalPosting *)
+            ((char *) block + lexical_postings_offset);
+    semantic_postings =
+        (SaeUnifiedDeltaSemanticPosting *)
+            ((char *) block + semantic_postings_offset);
+    rank_candidates =
+        (SaeUnifiedDeltaRankCandidate *)
+            ((char *) block + rank_candidates_offset);
 
     for (uint32 delta_index = 0;
          delta_index < delta->document_count;
@@ -8286,7 +8471,7 @@ sae_unified_delta_cache_build(
         for (uint32 i = 0; i < document->lexical_atom_count; i++)
         {
             SaeUnifiedDeltaLexicalPosting *posting =
-                &cache->lexical_postings[lexical_cursor++];
+                &lexical_postings[lexical_cursor++];
 
             posting->atom_id = document->lexical_atom_ids[i];
             posting->delta_index = delta_index;
@@ -8313,18 +8498,14 @@ sae_unified_delta_cache_build(
                 sae_compare_unified_semantic_pair
             );
         }
-        cache->max_semantic_rank = Max(
-            cache->max_semantic_rank,
-            document->semantic_atom_count
-        );
         for (uint32 local_rank = 0;
              local_rank < document->semantic_atom_count;
              local_rank++)
         {
             SaeUnifiedDeltaSemanticPosting *posting =
-                &cache->semantic_postings[semantic_cursor++];
+                &semantic_postings[semantic_cursor++];
             SaeUnifiedDeltaRankCandidate *rank =
-                &cache->rank_candidates[rank_cursor++];
+                &rank_candidates[rank_cursor++];
 
             posting->heap_tid = document->heap_tid;
             posting->atom_id = row[local_rank].atom_id;
@@ -8352,24 +8533,24 @@ sae_unified_delta_cache_build(
     if (cache->lexical_posting_count > 1)
     {
         qsort(
-            cache->lexical_postings,
+            lexical_postings,
             cache->lexical_posting_count,
-            sizeof(*cache->lexical_postings),
+            sizeof(*lexical_postings),
             sae_compare_delta_lexical_posting
         );
     }
     if (cache->semantic_posting_count > 1)
     {
         qsort(
-            cache->semantic_postings,
+            semantic_postings,
             cache->semantic_posting_count,
-            sizeof(*cache->semantic_postings),
+            sizeof(*semantic_postings),
             sae_compare_delta_semantic_posting
         );
         qsort(
-            cache->rank_candidates,
+            rank_candidates,
             cache->rank_candidate_count,
-            sizeof(*cache->rank_candidates),
+            sizeof(*rank_candidates),
             sae_compare_delta_rank_candidate
         );
     }
@@ -8378,19 +8559,60 @@ sae_unified_delta_cache_build(
 static void
 sae_unified_delta_cache_free(SaeUnifiedDeltaCache *cache)
 {
-    if (cache->lexical_postings != NULL)
+    if (cache->shared_lease >= 0)
     {
-        pfree(cache->lexical_postings);
+        ii42_unified_delta_shared_release(cache->shared_lease);
     }
-    if (cache->semantic_postings != NULL)
+    if (cache->owned_block != NULL)
     {
-        pfree(cache->semantic_postings);
-    }
-    if (cache->rank_candidates != NULL)
-    {
-        pfree(cache->rank_candidates);
+        pfree(cache->owned_block);
     }
     memset(cache, 0, sizeof(*cache));
+    cache->shared_lease = -1;
+}
+
+static void
+sae_unified_delta_cache_acquire(
+    Oid index_oid,
+    const Ii42UnifiedDelta *delta,
+    SaeUnifiedDeltaCache *cache,
+    SaeCandidateTrace *trace
+)
+{
+    const void *shared_payload = NULL;
+    Size shared_payload_size = 0;
+    int shared_lease = -1;
+
+    if (ii42_unified_delta_shared_attach(
+            index_oid,
+            &delta->identity,
+            &shared_payload,
+            &shared_payload_size,
+            &shared_lease))
+    {
+        if (!sae_unified_delta_cache_view_init(
+                shared_payload,
+                shared_payload_size,
+                delta,
+                cache))
+        {
+            ii42_unified_delta_shared_release(shared_lease);
+            sae_payload_error("shared unified delta cache is invalid");
+        }
+        cache->shared_lease = shared_lease;
+        trace->delta_cache_hits++;
+        return;
+    }
+
+    trace->delta_cache_misses++;
+    sae_unified_delta_cache_build(delta, cache);
+    trace->delta_cache_builds++;
+    (void) ii42_unified_delta_shared_publish(
+        index_oid,
+        &delta->identity,
+        cache->owned_block,
+        cache->block_size
+    );
 }
 
 static uint32
@@ -9661,6 +9883,7 @@ sae_delta_document_semantic_impact(
 
 static SaeCandidateResult
 sae_run_unified_delta_cache_query(
+    Oid index_oid,
     const SaeEvidenceResidentPayload *resident,
     const SaeQueryRow *query,
     const Ii42UnifiedDelta *delta,
@@ -9691,9 +9914,12 @@ sae_run_unified_delta_cache_query(
         result.rows = palloc0(0);
         return result;
     }
-    sae_unified_delta_cache_build(delta, &cache);
-    result.trace.delta_cache_builds = 1;
-    result.trace.delta_cache_misses = 1;
+    sae_unified_delta_cache_acquire(
+        index_oid,
+        delta,
+        &cache,
+        &result.trace
+    );
     result.trace.overlay_delta_docs_scanned = delta->document_count;
     sae_unified_active_delta_build(
         resident,
@@ -10520,6 +10746,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                 else
                 {
                     result = sae_run_unified_delta_cache_query(
+                        index_oid,
                         &resident_payload,
                         &query,
                         &delta,

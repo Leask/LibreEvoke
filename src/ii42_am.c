@@ -95,7 +95,6 @@
 #define II42_AM_PAGE_GENERATION_DATA 4
 #define II42_AM_PAGE_SEMANTIC_DATA 5
 
-#define II42_AM_SEMANTIC_SIGNATURE_LEN 32
 #define II42_AM_SEMANTIC_IMPACT_HEAD_SIZE 256
 
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)
@@ -804,6 +803,7 @@ typedef enum ii42_am_shared_generation_kind
 {
     II42_AM_SHARED_GENERATION_BASE = 0,
     II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE = 1,
+    II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE = 2,
     II42_AM_SHARED_GENERATION_TOMBSTONE = 3,
     II42_AM_SHARED_GENERATION_UNIFIED_WARM = 4
 } ii42_am_shared_generation_kind;
@@ -2766,6 +2766,84 @@ ii42_am_delta_generation_identity_matches(
         cached->pending_delete_tuples == current->pending_delete_tuples;
 }
 
+static void
+ii42_am_unified_delta_identity_init(
+    const Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    Ii42UnifiedDeltaIdentity *identity
+)
+{
+    memset(identity, 0, sizeof(*identity));
+    identity->locator = indexRelation->rd_locator;
+    identity->meta_magic = meta->magic;
+    identity->meta_version = meta->version;
+    identity->page_kind = meta->page_kind;
+    identity->cache_epoch = meta->cache_epoch;
+    identity->flags = meta->flags;
+    identity->source_type = meta->source_type;
+    identity->storage_version = meta->storage_version;
+    identity->active_generation = meta->active_generation;
+    identity->active_start_blkno = meta->active_start_blkno;
+    identity->active_data_pages = meta->active_data_pages;
+    identity->base_doc_count = meta->num_docs;
+    identity->tid_bytes_len = meta->tid_bytes_len;
+    identity->index_bytes_len = meta->index_bytes_len;
+    identity->semantic_start_blkno = meta->semantic_start_blkno;
+    identity->semantic_data_pages = meta->semantic_data_pages;
+    identity->semantic_record_count = meta->semantic_record_count;
+    identity->semantic_bytes_len = meta->semantic_bytes_len;
+    memcpy(
+        identity->semantic_signature,
+        meta->semantic_signature,
+        sizeof(identity->semantic_signature)
+    );
+    identity->delta_start_blkno = meta->delta_start_blkno;
+    identity->delta_data_pages = meta->delta_data_pages;
+    identity->delta_record_count = meta->delta_record_count;
+    identity->delta_bytes_len = meta->delta_bytes_len;
+    identity->pending_write_tuples = meta->pending_write_tuples;
+    identity->pending_delete_tuples = meta->pending_delete_tuples;
+}
+
+static bool
+ii42_am_unified_delta_identity_matches(
+    const Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const Ii42UnifiedDeltaIdentity *identity
+)
+{
+    return identity != NULL &&
+        RelFileLocatorEquals(identity->locator, indexRelation->rd_locator) &&
+        identity->meta_magic == meta->magic &&
+        identity->meta_version == meta->version &&
+        identity->page_kind == meta->page_kind &&
+        identity->cache_epoch == meta->cache_epoch &&
+        identity->flags == meta->flags &&
+        identity->source_type == meta->source_type &&
+        identity->storage_version == meta->storage_version &&
+        identity->active_generation == meta->active_generation &&
+        identity->active_start_blkno == meta->active_start_blkno &&
+        identity->active_data_pages == meta->active_data_pages &&
+        identity->base_doc_count == meta->num_docs &&
+        identity->tid_bytes_len == meta->tid_bytes_len &&
+        identity->index_bytes_len == meta->index_bytes_len &&
+        identity->semantic_start_blkno == meta->semantic_start_blkno &&
+        identity->semantic_data_pages == meta->semantic_data_pages &&
+        identity->semantic_record_count == meta->semantic_record_count &&
+        identity->semantic_bytes_len == meta->semantic_bytes_len &&
+        memcmp(
+            identity->semantic_signature,
+            meta->semantic_signature,
+            sizeof(identity->semantic_signature)
+        ) == 0 &&
+        identity->delta_start_blkno == meta->delta_start_blkno &&
+        identity->delta_data_pages == meta->delta_data_pages &&
+        identity->delta_record_count == meta->delta_record_count &&
+        identity->delta_bytes_len == meta->delta_bytes_len &&
+        identity->pending_write_tuples == meta->pending_write_tuples &&
+        identity->pending_delete_tuples == meta->pending_delete_tuples;
+}
+
 static bool
 ii42_am_generation_descriptor_matches(
     const ii42_am_generation_descriptor *descriptor,
@@ -4370,6 +4448,7 @@ ii42_am_shared_preload_entry_same_kind_generation(
             );
             break;
         case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
+        case II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE:
         case II42_AM_SHARED_GENERATION_TOMBSTONE:
             identity_matches = ii42_am_delta_generation_identity_matches(
                 &shared_entry->meta,
@@ -4394,6 +4473,10 @@ ii42_am_shared_preload_entry_same_kind_generation(
     {
         return shared_entry->mapped_size > 0 &&
             shared_entry->mapped_size % sizeof(uint32_t) == 0;
+    }
+    if (kind == II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE)
+    {
+        return shared_entry->mapped_size > 0;
     }
     if (kind == II42_AM_SHARED_GENERATION_UNIFIED_WARM)
     {
@@ -5511,6 +5594,193 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
         ii42_am_shared_preload_try_rewind_locked();
     }
     SpinLockRelease(&ii42_shared_preload->mutex);
+}
+
+bool
+ii42_unified_delta_shared_attach(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    const void **payload_out,
+    Size *payload_size_out,
+    int *lease_out
+)
+{
+    Relation index_relation;
+    ii42_am_meta_page meta;
+    Size offset = 0;
+    Size mapped_size = 0;
+    char *arena_base;
+    uint32 i;
+    int slot = -1;
+    bool identity_matches = false;
+
+    if (payload_out == NULL || payload_size_out == NULL ||
+        lease_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 shared delta outputs are required")));
+    }
+    *payload_out = NULL;
+    *payload_size_out = 0;
+    *lease_out = -1;
+    if (!ii42_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    index_relation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &meta);
+        identity_matches =
+            ii42_am_sae_enabled(index_relation) &&
+            ii42_am_unified_delta_identity_matches(
+                index_relation,
+                &meta,
+                identity);
+        if (identity_matches)
+        {
+            SpinLockAcquire(&ii42_shared_preload->mutex);
+            for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
+            {
+                ii42_am_shared_preload_entry *entry =
+                    &ii42_shared_preload->entries[i];
+
+                if (!ii42_am_shared_preload_entry_matches_kind(
+                        entry,
+                        index_relation,
+                        &meta,
+                        II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE) ||
+                    entry->refcount == UINT32_MAX)
+                {
+                    continue;
+                }
+                offset = entry->offset;
+                mapped_size = entry->mapped_size;
+                entry->refcount++;
+                ii42_am_shared_preload_touch_entry_locked(entry);
+                slot = (int) i;
+                break;
+            }
+            SpinLockRelease(&ii42_shared_preload->mutex);
+        }
+    }
+    PG_CATCH();
+    {
+        index_close(index_relation, AccessShareLock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    index_close(index_relation, AccessShareLock);
+
+    if (slot < 0 || mapped_size == 0)
+    {
+        return false;
+    }
+    arena_base = ii42_am_shared_preload_arena_base();
+    if (arena_base == NULL ||
+        offset > ii42_shared_preload->arena_size ||
+        mapped_size > ii42_shared_preload->arena_size - offset)
+    {
+        ii42_am_shared_preload_release_ref(slot);
+        return false;
+    }
+    *payload_out = arena_base + offset;
+    *payload_size_out = mapped_size;
+    *lease_out = slot;
+    return true;
+}
+
+bool
+ii42_unified_delta_shared_publish(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    const void *payload,
+    Size payload_size
+)
+{
+    Relation index_relation;
+    ii42_am_meta_page meta;
+    Size offset = 0;
+    int slot = -1;
+    bool reserved_new = false;
+    bool existing_loading = false;
+    bool published = false;
+    bool reservation_done = false;
+    bool identity_matches = false;
+    bool reserve_succeeded = false;
+    char *arena_base;
+
+    if (identity == NULL || payload == NULL || payload_size == 0 ||
+        !ii42_am_shared_preload_cache_available())
+    {
+        return false;
+    }
+    index_relation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &meta);
+        identity_matches =
+            ii42_am_sae_enabled(index_relation) &&
+            ii42_am_unified_delta_identity_matches(
+                index_relation,
+                &meta,
+                identity);
+        if (identity_matches)
+        {
+            reserve_succeeded = ii42_am_shared_preload_reserve_entry(
+                index_relation,
+                &meta,
+                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE,
+                payload_size,
+                &offset,
+                &slot,
+                &reserved_new,
+                &existing_loading
+            );
+        }
+        if (reserve_succeeded && !existing_loading && !reserved_new)
+        {
+            published = true;
+        }
+        else if (reserve_succeeded && !existing_loading)
+        {
+            ii42_am_reserved_preload_slot = slot;
+            arena_base = ii42_am_shared_preload_arena_base();
+            if (arena_base == NULL)
+            {
+                ii42_am_shared_preload_entry_publish(slot, false);
+            }
+            else
+            {
+                memcpy(arena_base + offset, payload, payload_size);
+                ii42_am_shared_preload_entry_publish(slot, true);
+                published = true;
+            }
+            ii42_am_shared_preload_release_ref(slot);
+            ii42_am_reserved_preload_slot = -1;
+            reservation_done = true;
+        }
+    }
+    PG_CATCH();
+    {
+        if (!reservation_done && reserved_new && slot >= 0)
+        {
+            ii42_am_shared_preload_entry_publish(slot, false);
+            ii42_am_shared_preload_release_ref(slot);
+            ii42_am_reserved_preload_slot = -1;
+        }
+        index_close(index_relation, AccessShareLock);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    index_close(index_relation, AccessShareLock);
+    return published;
+}
+
+void
+ii42_unified_delta_shared_release(int lease)
+{
+    ii42_am_shared_preload_release_ref(lease);
 }
 
 static ii42_am_auto_preload_attempt
@@ -16596,6 +16866,11 @@ ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out)
         {
             ereport(ERROR, (errmsg("unsupported ii42 index storage layout")));
         }
+        ii42_am_unified_delta_identity_init(
+            index_relation,
+            &meta,
+            &delta_out->identity
+        );
         delta_out->record_count = meta.delta_record_count;
         delta_out->payload_bytes = meta.delta_bytes_len;
         if (meta.delta_record_count > 0)
