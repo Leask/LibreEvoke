@@ -27,6 +27,8 @@ BM25-only and model-backed indexes.
      source provenance contracts.
 4. **Lifecycle qualification**
    - test fresh install and atomic BM25-to-model `REINDEX` conversion;
+   - test side-by-side source-table migration from a package-bound
+     `psql_bm25s` installation in a separate extension schema;
    - test realtime, eventual, and manual CRUD convergence;
    - test rollback, savepoints, HOT update, VACUUM, REINDEX, concurrent DDL,
      restart, immediate crash, corruption, and drop;

@@ -383,6 +383,7 @@ def main() -> int:
                 'scripts/test_runtime_service_privilege_smoke.py',
                 'scripts/test_runtime_service_restart_smoke.py',
                 'scripts/test_replication_lifecycle_smoke.py',
+                'scripts/test_psql_bm25s_source_migration_smoke.py',
                 'scripts/test_model_lifecycle_medium_perf.py',
                 'scripts/benchmark_ii42_product_path.py',
                 'scripts/run_product_maturity_suite.py',

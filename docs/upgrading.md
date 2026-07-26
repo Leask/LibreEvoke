@@ -66,19 +66,29 @@ SELECT ii42_index_drop('docs_search_idx'::regclass);
 There is no in-place catalog rename from the historical `psql_bm25s`
 extension. Use a side-by-side index migration:
 
-1. Keep the source table and old index online.
-2. Install the current II-42 package and run `CREATE EXTENSION ii42`.
+1. Keep the source table, old extension schema, and old index online.
+2. Install II-42 into a different schema. Both extensions define some
+   same-signature operators, so they cannot coexist in one schema:
+
+   ```sql
+   CREATE SCHEMA ii42_ext;
+   CREATE EXTENSION ii42 WITH SCHEMA ii42_ext;
+   ```
+
 3. Build a new `USING ii42` index, preferably with
    `CREATE INDEX CONCURRENTLY` on a populated writable table.
-4. Validate `ii42_index_status(...)`, representative result identities, and
-   scores.
-5. Switch application queries to `ii42_search(...)`.
+4. Validate `ii42_ext.ii42_index_status(...)`, representative result
+   identities, and scores.
+5. Switch application queries to `ii42_ext.ii42_search(...)`, or put
+   `ii42_ext` before the application schema in a controlled `search_path`.
 6. Drop the old index and extension only after validation and dependency
    checks pass.
 
 This is the only supported historical product migration. It preserves source
 rows and allows rollback before cutover without carrying old runtime symbols,
 catalog objects, or semantic payload readers in the current extension.
+The `ii42` access method name is cluster-global, so `USING ii42` remains
+unchanged even when its SQL API is installed in `ii42_ext`.
 
 ## Deployment Boundary
 

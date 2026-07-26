@@ -143,6 +143,21 @@ filenode replacement, and final index drop on the standby. Both index modes
 must independently exercise `INSERT`, indexed-column `UPDATE`, and `DELETE`;
 testing one mutation family through each mode is not sufficient.
 
+The only historical compatibility gate is source-table migration from an
+internally consistent `psql_bm25s` package. It installs II-42 in a separate
+schema, keeps both indexes queryable during concurrent build, verifies exact
+BM25 identity and score parity, tests rollback before cutover, applies CRUD
+through both indexes, and removes the old extension only after validation:
+
+```bash
+python3 scripts/test_psql_bm25s_source_migration_smoke.py \
+    --source-package-root /path/to/psql_bm25s-package \
+    --output /tmp/ii42-source-migration.json
+```
+
+This test does not load an old II-42 catalog or payload. A mismatched
+`psql_bm25s` control/SQL/binary installation is rejected before migration.
+
 The runtime-service smoke also forces `work_mem = '64kB'` for a 4,096-document
 model-backed `CREATE INDEX` and `REINDEX`. It requires an atomic generation,
 unchanged document count, a rotated generation id after rebuild, successful

@@ -68,6 +68,7 @@ Current validation coverage includes:
 - restart smoke
 - crash-recovery smoke
 - physical-replication smoke
+- package-bound `psql_bm25s` source-table migration smoke
 - concurrent maintenance stability smoke and broader stress runs
 
 For the full test matrix, smoke scripts, schema-placement checks, hybrid-search

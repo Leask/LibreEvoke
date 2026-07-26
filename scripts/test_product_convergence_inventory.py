@@ -47,6 +47,9 @@ SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
 )
+SOURCE_MIGRATION_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_psql_bm25s_source_migration_smoke.py'
+)
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
 BUMP_VERSION_PATH = REPO_ROOT / 'scripts/bump_extension_version.py'
 PRIVILEGE_SMOKE_PATH = (
@@ -937,6 +940,40 @@ def check_replication_smoke(errors: list[str]) -> None:
             )
 
 
+def check_source_migration_smoke(errors: list[str]) -> None:
+    smoke = SOURCE_MIGRATION_SMOKE_PATH.read_text(encoding='utf-8')
+    required = (
+        '--source-package-root',
+        'CREATE EXTENSION psql_bm25s WITH SCHEMA public',
+        'CREATE EXTENSION ii42 WITH SCHEMA ii42_ext',
+        'CREATE INDEX CONCURRENTLY docs_new_idx',
+        'side_by_side_score_parity',
+        'pre_cutover_rollback',
+        'dual_index_crud_parity',
+        'DROP EXTENSION psql_bm25s',
+        'source_rows_preserved',
+    )
+    for needle in required:
+        if needle not in smoke:
+            errors.append(
+                f'{SOURCE_MIGRATION_SMOKE_PATH.name}: missing migration '
+                f'gate {needle!r}'
+            )
+
+    upgrading = (
+        REPO_ROOT / 'docs/upgrading.md'
+    ).read_text(encoding='utf-8')
+    for needle in (
+        'CREATE SCHEMA ii42_ext',
+        'CREATE EXTENSION ii42 WITH SCHEMA ii42_ext',
+        'cannot coexist in one schema',
+    ):
+        if needle not in upgrading:
+            errors.append(
+                f'docs/upgrading.md: missing migration boundary {needle!r}'
+            )
+
+
 def check_privilege_smoke(errors: list[str]) -> None:
     smoke = PRIVILEGE_SMOKE_PATH.read_text(encoding='utf-8')
     required = (
@@ -1337,6 +1374,7 @@ def main() -> int:
     check_lifecycle_smoke(errors)
     check_maturity_suite(errors)
     check_replication_smoke(errors)
+    check_source_migration_smoke(errors)
     check_privilege_smoke(errors)
     check_product_docs(errors)
     check_markdown_links(errors)
