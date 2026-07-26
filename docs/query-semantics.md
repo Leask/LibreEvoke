@@ -72,8 +72,8 @@ they can use bounded verification over ranked candidates.
 
 ## Prepared Query Values
 
-`ii42_prepared_query(...)` creates an explicit index-bound prepared query
-value for the same raw-query surface used by
+For extension-owner diagnostics, `ii42_prepared_query(...)` creates an explicit
+index-bound prepared query value for the same raw-query surface used by
 `ii42_query(...)`.
 
 That prepared value can then be executed as top-k retrieval through:
@@ -92,22 +92,21 @@ execution still belongs to the query functions. The local match and
 score helpers reuse the same query parsing and normalization controls,
 but they evaluate one provided document value at a time.
 
-The local match and score helpers are document-local helpers. They are
-useful for SQL composition and diagnostics, but they are not a
-replacement for the canonical top-k retrieval path.
+The local match and score helpers are owner-only document-local diagnostics.
+They are not granted to `PUBLIC` and are not a replacement for the canonical
+top-k retrieval path.
 
-Use `ii42_search(...)` for application retrieval. Use `ii42_query(...)` only
-when explicitly testing exact BM25, or `ii42_query_prepared(...)` when SQL
-composition already owns an exact-BM25 prepared query value.
+Use `ii42_search(...)` for application retrieval. Extension owners and test
+harnesses may use `ii42_query(...)` to test exact BM25, or
+`ii42_query_prepared(...)` when a diagnostic already owns an exact-BM25
+prepared query value.
 
-For scalar `text` and `varchar`, these helper overloads are also the
-clearest non-index-scan way to apply explicit query normalization
-options to a raw document value. When a scalar index is named and those
-options are omitted, index-bound helpers resolve them from the index
-reloptions. `ii42_prepared_query(index_name, ...)` stores the concrete
-values in the prepared-query payload, and
-`ii42_query_prepared(...)` routes through that same
-prepared-query path.
+For owner diagnostics over scalar `text` and `varchar`, these helper overloads
+also apply explicit query normalization options to a raw document value. When
+a scalar index is named and those options are omitted, index-bound helpers
+resolve them from the index reloptions. `ii42_prepared_query(index_name, ...)`
+stores the concrete values in the prepared-query payload, and
+`ii42_query_prepared(...)` routes through that same prepared-query path.
 
 In particular, the local score helpers should be read as:
 
@@ -301,7 +300,7 @@ row" together, the preferred SQL surface is:
 
 - `ii42_search(index_name, query_text, ...)`
 
-Exact-BM25 composition and diagnostics may instead use
+Owner-only exact-BM25 composition and diagnostics may instead use
 `ii42_query(...)` or `ii42_query_prepared(...)`.
 
 These return `ii42_result_hit` rows with:
@@ -321,14 +320,14 @@ because:
 - planner behavior stays easier to reason about
 - the API shape makes it clearer that the score is query-scoped
 
-When an application needs to combine two query-scoped result sets, the
-intended low-risk helper is:
+For owner-run regression or benchmark composition of two query-scoped result
+sets, the low-risk helper is:
 
 - `ii42_fusion(left_hits, left_weight, right_hits, right_weight, k)`
 
 This helper performs weighted score fusion after exact retrieval. It
 operates only on already-materialized top-k hit rows, so it does
-not alter the underlying index access path.
+not alter the underlying index access path. It is not granted to `PUBLIC`.
 
 For a small number of field- or index-specific prepared queries, the
 more structured helper is:
@@ -360,11 +359,12 @@ further:
 For concrete SQL examples of weighted multi-field search, see
 [Multi-Field Search](multi-field-search.md).
 
-## Hybrid Vector/BM25 Fusion
+## Owner-Only Hybrid Vector/BM25 Fusion
 
-Hybrid search extends the same late-fusion model to non-BM25 sources. The
-core extension still does not depend on vector extensions. Instead, vector
-queries supply ordinary candidates with:
+The owner-only hybrid diagnostic extends the same late-fusion model to
+non-BM25 sources. The core extension still does not depend on vector
+extensions. Instead, diagnostic vector queries supply ordinary candidates
+with:
 
 - `ctid`
 - raw distance or similarity
@@ -373,7 +373,8 @@ queries supply ordinary candidates with:
 - normalization metadata
 
 `ii42_hybrid_fuse_candidates(...)` then combines those candidates with
-BM25 candidates inside PostgreSQL.
+BM25 candidates inside PostgreSQL. This helper is not an application route;
+applications use `ii42_search(...)`.
 
 The default fusion method is `rrf`, because it uses only source-local ranks
 and weights. This avoids comparing raw BM25 scores with vector distances.

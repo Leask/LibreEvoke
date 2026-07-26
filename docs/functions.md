@@ -115,12 +115,15 @@ ii42_index_drop(index_name regclass) -> jsonb
 ```
 
 The physical index relation owns every corpus payload. PostgreSQL `DROP INDEX`
-is also complete; the wrapper returns structured operation metadata.
+is also complete; the wrapper reports the primary payload, mutable delta, and
+tombstones that were removed. SAE indexes additionally report their unified
+posting section.
 
 ## Exact BM25 Support
 
-These helpers expose the lexical engine for diagnostics and SQL composition.
-They do not select the product route.
+These owner-only helpers expose the lexical engine for diagnostics and SQL
+composition. They are not granted to `PUBLIC` and do not select the product
+route.
 
 | Function | Purpose |
 | --- | --- |
@@ -133,8 +136,8 @@ They do not select the product route.
 | `ii42_filter_query(...)` | Extract the predicate query from a ranked query. |
 | `ii42_order_tokens(...)` | Produce tokens for `<=>` ordering. |
 
-Use `ii42_search(...)` in application code unless exact lexical diagnostics are
-the explicit goal.
+Use `ii42_search(...)` in application code. Exact lexical diagnostics require
+the extension owner or an explicit per-function grant.
 
 ## Index Diagnostics
 
@@ -151,7 +154,8 @@ the explicit goal.
 ## SQL Operators
 
 - `@@` is a document-local raw query predicate.
-- `@@@` accepts an explicit prepared query.
+- `@@@` is owner-only and accepts an explicit prepared query constructed by
+  diagnostic helpers.
 - `<=>` is an ordered retrieval surface when PostgreSQL uses an ii42 index.
 
 These operators do not replace `ii42_search(...)` as the application top-k
@@ -159,9 +163,9 @@ contract.
 
 ## Fusion Helpers
 
-II-42 retains generic score-fusion helpers for applications that explicitly
-compose independent result sets. They are not part of the unified model index
-and are never called by `sae = true` search.
+II-42 retains owner-only generic score-fusion helpers for regression and
+benchmark composition. They are not granted to `PUBLIC`, are not part of the
+unified model index, and are never called by `sae = true` search.
 
 ## Internal Functions
 

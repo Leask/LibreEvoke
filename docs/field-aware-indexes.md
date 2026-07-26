@@ -1,13 +1,14 @@
 # Field-Aware Indexes
 
-`ii42` supports field-aware retrieval in two production shapes:
+`ii42` retains two field-aware storage/comparison shapes:
 
-- separate single-column indexes fused at query time
+- owner-only fusion of separate single-column indexes for diagnostics
 - one multicolumn index with `field_aware = true`
 
-The second shape is the single-index field-aware mode. It preserves field
-identity inside one BM25 payload and allows query-time field weighting without
-building one index per field.
+The second shape is the product mode. It preserves field identity inside one
+BM25 payload without building one index per field. Applications query it
+through `ii42_search(...)` with equal field weights; custom query-time weights
+remain owner-only diagnostics.
 
 ## When To Use This
 
@@ -15,11 +16,12 @@ Use a field-aware index when:
 
 - the table has several searchable text-like fields
 - one index object is operationally simpler than several field indexes
-- queries need weights such as `title^3 + body^1`
+- owner-run diagnostics need weights such as `title^3 + body^1`
 - BM25F-style per-field length normalization is not required
 
-For the strongest field-isolated model, keep separate field indexes and use
-the multi-index helpers documented in [Multi-Field Search](multi-field-search.md).
+For an owner-only field-isolated reference model, keep separate field indexes
+and use the diagnostic helpers documented in
+[Multi-Field Search](multi-field-search.md).
 For columns that are simply one logical document, use the default fused
 multicolumn index documented in
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
@@ -63,9 +65,27 @@ CREATE INDEX docs_text_field_bm25_idx
 fused-document index: columns are appended into one logical token stream and
 field identity is not preserved.
 
-## Query With Field Weights
+## Application Query
 
-For token arrays, use `ii42_field_aware_query_tokens(...)`:
+Applications use the same product entrypoint as every other index:
+
+```sql
+SELECT d.id, h.score
+FROM ii42_search(
+    'docs_field_bm25_idx'::regclass,
+    'bird migration',
+    10
+) AS h
+JOIN docs AS d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
+```
+
+This searches every field with equal weight.
+
+## Owner-Only Field-Weight Diagnostics
+
+Extension owners may use `ii42_field_aware_query_tokens(...)` for token-array
+diagnostics:
 
 ```sql
 SELECT d.id, h.score
@@ -80,7 +100,7 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-For scalar `text` or `varchar` fields, use
+For scalar `text` or `varchar` diagnostics, use
 `ii42_field_aware_query(...)` so the query text is tokenized with
 the index text options before field-aware retrieval:
 
@@ -101,15 +121,14 @@ Pass `NULL` for weights, or omit the argument, to use equal weights.
 
 ## Generic Query Behavior
 
-Generic direct APIs work on field-aware indexes:
+Owner-only exact APIs also work on field-aware indexes:
 
 - `ii42_query_tokens(...)`
 - `ii42_query(...)`
 
-On `field_aware = true` indexes, these APIs search every indexed field with
-equal weight for token queries and simple raw term queries. Use the explicit
-field-aware APIs when the query needs custom weights or only a subset of
-fields.
+On `field_aware = true` indexes, these diagnostics search every indexed field
+with equal weight for token queries and simple raw term queries. Explicit
+field-aware diagnostics can use custom weights or only a subset of fields.
 
 Complex raw-query semantics such as phrase and boolean filters remain
 available on non-field-aware fused indexes. Field-aware generic raw queries

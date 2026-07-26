@@ -376,7 +376,11 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_encode_document_batch_internal(regclass,text[])',
             'ii42_index_semantic_query_internal(regclass,integer[],real[],integer)',
             'ii42_search_semantic_internal(regclass,text,integer)',
-            'ii42_evidence_atom_validate(bytea)'
+            'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
+            'ii42_query_ids(regclass,integer[],integer,real[])',
+            'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)',
+            'ii42_fusion(ii42_result_hit[],integer)',
+            'ii42_hybrid_candidate(text,tid,real,integer,real,text,text)'
         ];
     BEGIN
         IF NOT has_function_privilege(
@@ -398,6 +402,94 @@ def privilege_sql(model_path: Path) -> str:
                     function_signature;
             END IF;
         END LOOP;
+    END;
+    $$;
+
+    DO $$
+    DECLARE
+        exposed_diagnostics text[];
+        exposed_result_routes text[];
+    BEGIN
+        SELECT array_agg(
+            procedure.oid::regprocedure::text
+            ORDER BY procedure.oid::regprocedure::text
+        )
+        INTO exposed_diagnostics
+        FROM pg_catalog.pg_proc AS procedure
+        JOIN pg_catalog.pg_extension AS extension
+          ON extension.extnamespace = procedure.pronamespace
+        WHERE extension.extname = 'ii42'
+          AND procedure.proname = ANY (ARRAY[
+              'ii42_query_ids',
+              'ii42_query_tokens',
+              'ii42_field_aware_query_tokens',
+              'ii42_field_aware_query',
+              'ii42_query',
+              'ii42_prepared_query',
+              'ii42_ranked_query',
+              'ii42_fusion_weighted_query',
+              'ii42_fusion_weighted_queries',
+              'ii42_fusion_field_query',
+              'ii42_fusion_field_queries',
+              'ii42_query_prepared',
+              'ii42_filter_query',
+              'ii42_order_tokens',
+              'ii42_op_match_prepared_query',
+              'ii42_op_match_prepared_query_scalar',
+              'ii42_match_prepared_query',
+              'ii42_match_query',
+              'ii42_score_prepared_query',
+              'ii42_score_query',
+              'ii42_fusion',
+              'ii42_fusion_query',
+              'ii42_fusion_query_fields',
+              'ii42_fusion_query_weighted',
+              'ii42_hybrid_candidate',
+              'ii42_hybrid_bm25_candidate',
+              'ii42_hybrid_vector_candidate',
+              'ii42_hybrid_bm25_candidates',
+              'ii42_hybrid_fuse_candidates'
+          ])
+          AND pg_catalog.has_function_privilege(
+              current_user,
+              procedure.oid,
+              'EXECUTE'
+          );
+        IF exposed_diagnostics IS NOT NULL THEN
+            RAISE EXCEPTION
+                'application role can execute diagnostic query functions: %',
+                exposed_diagnostics;
+        END IF;
+
+        SELECT array_agg(
+            procedure.oid::regprocedure::text
+            ORDER BY procedure.oid::regprocedure::text
+        )
+        INTO exposed_result_routes
+        FROM pg_catalog.pg_proc AS procedure
+        JOIN pg_catalog.pg_extension AS extension
+          ON extension.extnamespace = procedure.pronamespace
+        JOIN pg_catalog.pg_type AS result_type
+          ON result_type.oid = procedure.prorettype
+        WHERE extension.extname = 'ii42'
+          AND procedure.proretset
+          AND result_type.typnamespace = procedure.pronamespace
+          AND result_type.typname = ANY (ARRAY[
+              'ii42_result_hit',
+              'ii42_result_hybrid_candidate',
+              'ii42_result_hybrid_hit'
+          ])
+          AND procedure.proname <> 'ii42_search'
+          AND pg_catalog.has_function_privilege(
+              current_user,
+              procedure.oid,
+              'EXECUTE'
+          );
+        IF exposed_result_routes IS NOT NULL THEN
+            RAISE EXCEPTION
+                'application role can execute alternate top-k routes: %',
+                exposed_result_routes;
+        END IF;
     END;
     $$;
 
@@ -487,8 +579,8 @@ def privilege_sql(model_path: Path) -> str:
             10
         );
         RAISE EXCEPTION
-            'direct BM25 query should reject row-level security';
-    EXCEPTION WHEN feature_not_supported THEN
+            'application role should not execute direct BM25 diagnostics';
+    EXCEPTION WHEN insufficient_privilege THEN
         NULL;
     END;
     $$;

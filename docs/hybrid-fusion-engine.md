@@ -1,5 +1,9 @@
 # Hybrid Fusion Engine
 
+> **Owner-only diagnostic surface.** These functions are not granted to
+> `PUBLIC` and are not an alternate product query route. Applications use
+> `ii42_search(...)`.
+
 The hybrid fusion engine is the implementation layer behind
 [Hybrid Vector/BM25 Search](hybrid-search.md). It lets PostgreSQL combine
 lexical BM25 candidates, vector candidates, and other ranked candidate sources
@@ -18,14 +22,14 @@ de-duplication, fusion, and ordering step.
 
 ## What Is Complete
 
-The current implementation includes the pieces needed for production-style
-hybrid ranking experiments inside PostgreSQL:
+The current implementation includes the pieces needed for controlled
+owner-run hybrid ranking experiments inside PostgreSQL:
 
 - A generic candidate type, `ii42_result_hybrid_candidate`.
 - A generic hit type, `ii42_result_hybrid_hit`.
 - BM25 candidate constructors and a direct BM25 index adapter.
 - Vector candidate constructors that accept ordinary SQL distances.
-- A public C-backed fusion function,
+- An owner-only C-backed fusion function,
   `ii42_hybrid_fuse_candidates(...)`.
 - Reciprocal-rank fusion through `fusion => 'rrf'`.
 - Weighted score fusion through `fusion => 'score'`.
@@ -44,7 +48,7 @@ just SQL that emits hybrid candidates.
 
 ## Execution Model
 
-The public fusion function accepts an array of candidate rows:
+The owner-only fusion function accepts an array of candidate rows:
 
 ```sql
 ii42_hybrid_fuse_candidates(
@@ -118,7 +122,7 @@ Degenerate cases are explicit:
 - Zero-variance `zscore` sources normalize to `0.0`.
 - NULL, NaN, and infinite raw values are ignored.
 
-## Recommended Query Shape
+## Diagnostic Query Shape
 
 For RAG-style search with SQL filters, keep retrieval source ownership clear:
 
@@ -190,9 +194,9 @@ avoids building one large composite array before fusion.
 See [Hybrid Fusion Benchmark](performance/reports/hybrid-fusion-benchmark.md)
 for measured results.
 
-## Operational Guidance
+## Diagnostic Guidance
 
-Use the public C-backed function in application queries:
+Extension owners may use the C-backed function in controlled diagnostics:
 
 ```sql
 ii42_hybrid_fuse_candidates(...)

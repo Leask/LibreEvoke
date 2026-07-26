@@ -1,22 +1,27 @@
 # Multi-Field Search
 
-This page shows the intended advanced SQL patterns for multi-field
-search on top of the current stable helper surface.
+> **Owner-only diagnostic surface.** The fusion helpers on this page are not
+> granted to `PUBLIC`. Applications use one `ii42` index and
+> `ii42_search(...)`; these examples remain for exact-BM25 regression and
+> benchmark comparison.
+
+This page shows advanced SQL diagnostic patterns for multi-field search on top
+of the owner-only helper surface.
 
 If you want one BM25 index over several `text[]` columns instead, see
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-The goal is not drop-in compatibility with another extension. The goal
-is to make the common application shape easy to express while keeping
-the exact retrieval path explicit.
+The goal is not drop-in compatibility with another extension. The goal is to
+keep historical multi-index comparisons reproducible while making the exact
+retrieval path explicit.
 
 ## When To Use This
 
-Use this pattern when:
+Use this diagnostic pattern when:
 
 - one logical document has multiple indexed fields
 - fields should contribute with different weights
-- the application wants one final ranked result set
+- an owner-run comparison needs one final ranked result set
 - the query-time score should stay attached to the current search
 
 Typical examples:
@@ -116,7 +121,7 @@ This is the reference mental model for the higher-level helpers below.
 
 ## Level 2: Structured Field Queries
 
-When the application has several weighted fields, the more structured
+When an owner-run diagnostic has several weighted fields, the more structured
 surface is:
 
 - `ii42_fusion_field_query(...)`
@@ -217,9 +222,9 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-Recommendation:
+Diagnostic recommendation:
 
-- use the named form in real applications
+- use the named form in long-lived regression fixtures
 - keep the short form for smaller SQL snippets or quick experiments
 
 ## Understanding `k` And `candidate_k`
@@ -242,7 +247,7 @@ scored well after combining fields.
 
 ## Getting Back Rows And Scores
 
-The intended application pattern is:
+The intended diagnostic pattern is:
 
 1. get query-scoped hit rows
 2. join hits back to rows

@@ -507,37 +507,36 @@ the index text options, and the resulting token stream enters the same
 BM25 build path as a single-column document. This is a storage and
 query-surface convenience; it does not change the BM25 scoring formula.
 
-The second pattern is explicit score fusion across separate indexes.
-Functions such as `ii42_fusion_query(...)` and
-`ii42_fusion_query_fields(...)` let an application retrieve
-field-specific candidates from independent BM25 indexes, apply
-query-time weights, and return one ranked result set. This keeps
-field weighting visible in SQL and preserves the canonical retrieval
-contract inside each participating index.
+The second pattern is owner-only score-fusion diagnostics across
+separate indexes. Functions such as `ii42_fusion_query(...)` and
+`ii42_fusion_query_fields(...)` let regression and benchmark harnesses
+retrieve field-specific candidates from independent BM25 indexes,
+apply query-time weights, and return one ranked result set. They are
+not granted to `PUBLIC`; applications query one index through
+`ii42_search(...)`.
 
 For `field_aware = true` multicolumn indexes, one BM25 payload preserves
-field-scoped internal terms and can be queried with query-time field
-weights. This is still a PostgreSQL-native BM25 index, not a separate
-BM25F engine and not multiple hidden sub-indexes.
+field-scoped internal terms. Applications query all indexed fields with
+equal weight through `ii42_search(...)`; custom query-time field weights
+are an owner-only diagnostic surface. This is still a
+PostgreSQL-native BM25 index, not a separate BM25F engine and not
+multiple hidden sub-indexes.
 
-These lexical fusion surfaces also make BM25 usable in hybrid
-BM25/vector retrieval systems. `ii42` does not implement dense
+The owner-only lexical fusion surfaces also keep historical
+BM25/vector comparisons reproducible. `ii42` does not implement dense
 vector indexing; that role belongs to pgvector, VectorChord, or another
-vector access method. The extension's contribution is that BM25
-retrieval returns ordinary SQL-visible candidate rows and scores. A
-single SQL statement can therefore combine:
+vector access method. A diagnostic SQL statement can therefore combine:
 
 - relational filters
 - BM25 candidates from `ii42`
 - semantic candidates from a vector index
 - SQL-side normalization, gating, or weighted score fusion
-- a final ordered candidate set for application-level or AI reranking
+- a final ordered candidate set for comparison or AI reranking
 
-This is especially important for AI and RAG workloads. Vector search
-often supplies semantic recall, while BM25 supplies exact lexical and
-field-aware evidence. Keeping both signals composable in SQL lets the
-database perform candidate construction before later model-based
-reranking.
+This remains useful for controlled AI and RAG comparisons, but it is
+not the semantic-enabled product route. An SAE-enabled index compiles
+lexical and model evidence into one relation-owned unified posting
+generation, which applications query through `ii42_search(...)`.
 
 The detailed user-facing behavior is documented in
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md),
@@ -554,8 +553,8 @@ but adds database-specific fixed costs:
 - MVCC visibility checks
 - tuple materialization for SQL return values
 
-Those costs are intentionally kept outside the ranking core. The
-canonical `rowset` APIs therefore still follow the same
+Those costs are intentionally kept outside the ranking core. The exact
+owner-only `rowset` diagnostics therefore still follow the same
 algorithmic structure as the standalone core:
 
 $$

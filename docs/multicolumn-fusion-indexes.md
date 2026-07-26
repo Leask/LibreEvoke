@@ -54,10 +54,10 @@ It does not keep separate:
 - per-field query masks inside one index
 
 If you need per-field weighting or per-field retrieval semantics, use
-the stable multi-index fusion helpers documented in
-[Multi-Field Search](multi-field-search.md), or use the single-index
-field-aware mode enabled by `field_aware = true` and documented in
-[Field-Aware Indexes](field-aware-indexes.md).
+the single-index field-aware mode enabled by `field_aware = true` and
+documented in [Field-Aware Indexes](field-aware-indexes.md). Historical
+multi-index fusion helpers remain owner-only diagnostics documented in
+[Multi-Field Search](multi-field-search.md).
 
 ## Field-Aware Index
 
@@ -70,8 +70,9 @@ CREATE INDEX docs_field_bm25_idx
     WITH (field_aware = true);
 ```
 
-This mode stores field-scoped internal tokens and can be queried with
-query-time field weights:
+This mode stores field-scoped internal tokens. Applications query it through
+`ii42_search(...)`, which uses equal field weights. Extension owners can use
+the following diagnostic when validating custom query-time field weights:
 
 ```sql
 SELECT d.id, h.score
@@ -90,11 +91,11 @@ For scalar text columns, `ii42_field_aware_query(...)`
 tokenizes the query text with the index text options before the
 field-aware search.
 
-Generic text retrieval APIs search all indexed fields with equal weight
-on `field_aware = true` indexes for token and simple raw term queries.
-Use the field-aware APIs above when the query needs a field subset or
-custom per-field weights. Complex raw-query semantics such as phrases
-and boolean filters remain available on non-field-aware fused indexes.
+`ii42_search(...)` searches all indexed fields with equal weight on
+`field_aware = true` indexes for token and simple raw term queries. Owner-only
+field-aware diagnostics can select a field subset or custom per-field weights.
+Complex raw-query semantics such as phrases and boolean filters remain
+available on non-field-aware fused indexes.
 
 This is one BM25 payload with field-scoped terms, not BM25F and not
 multiple internal sub-indexes. Combined document length
@@ -102,27 +103,26 @@ normalization still applies.
 
 ## Current Query Surface
 
-Recommended APIs for multicolumn fusion indexes:
+The application API for multicolumn fusion indexes is:
 
-- `ii42_query_tokens(...)`
-- `ii42_query(...)`
-- prepared-query helpers built on the same regclass retrieval path
+- `ii42_search(...)`
 
-Example token query:
+Example application query:
 
 ```sql
 SELECT d.id, h.score
-FROM ii42_query_tokens(
+FROM ii42_search(
     'docs_fused_bm25_idx'::regclass,
-    ARRAY['cat', 'bird'],
-    10,
-    NULL
+    'cat bird',
+    10
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-Example raw query:
+Owner-only exact diagnostics may additionally use `ii42_query_tokens(...)`,
+`ii42_query(...)`, and prepared-query helpers built on the same regclass
+retrieval path. For example:
 
 ```sql
 SELECT d.id, h.score
@@ -156,14 +156,13 @@ Reason:
 
 So the practical rule is:
 
-- use direct regclass retrieval APIs for multicolumn fusion indexes
+- use `ii42_search(...)` for multicolumn fusion indexes
 - use operator scans on single-column indexes
-- on `field_aware = true` multicolumn indexes, generic direct APIs
-  search all fields with equal weight for token and simple raw term
-  queries
-- use `ii42_field_aware_query_tokens(...)` or
+- on `field_aware = true` multicolumn indexes, `ii42_search(...)` searches all
+  fields with equal weight for token and simple raw term queries
+- extension owners may use `ii42_field_aware_query_tokens(...)` or
   `ii42_field_aware_query(...)` when a `field_aware = true`
-  query needs custom field weights or a field subset
+  diagnostic needs custom field weights or a field subset
 
 ## Build And Refresh Semantics
 
@@ -226,14 +225,15 @@ Do not use the default fused-document multicolumn index when:
 - you need field-isolated phrase semantics
 - you want SQL operator scans over the same index
 
-For the exact reference model, keep separate single-column indexes and
-use:
+For owner-only exact reference comparisons, keep separate single-column
+indexes and use:
 
 - `ii42_fusion_query_weighted(...)`
 - `ii42_fusion_query_fields(...)`
 - `ii42_fusion_query(...)`
 
-If one index object is more important than BM25F-style field
-normalization, use `field_aware = true` and the field-aware
-helpers instead. See [Multi-Field Search](multi-field-search.md) and
+For the product route, use one multicolumn index and `ii42_search(...)`. If
+field identity is more important than BM25F-style field normalization, use
+`field_aware = true`; custom-weight helpers remain owner-only diagnostics.
+See [Multi-Field Search](multi-field-search.md) and
 [Field-Aware Indexes](field-aware-indexes.md).

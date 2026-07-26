@@ -166,14 +166,6 @@ lock contract instead of treating `caller_must_hold_maintenance_lock` as
 metadata.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_bytea_sha256(payload bytea)
-RETURNS text
-AS 'MODULE_PATHNAME', 'ii42_bytea_sha256'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_bytea_sha256(bytea) IS
-'Return a lowercase SHA-256 hex digest for payload integrity checks.';
-
 CREATE FUNCTION ii42_index_generation_status_internal(index_name regclass)
 RETURNS jsonb
 AS 'MODULE_PATHNAME', 'ii42_index_generation_status_internal_c'
@@ -358,13 +350,6 @@ AS $$
                         'shared_preload_has_reusable_slot=(true|false)'
                     )
                 )[1]::boolean,
-            'has_evictable_generic',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_has_evictable_generic=(true|false)'
-                    )
-                )[1]::boolean,
             'has_evictable_relation',
                 (
                     regexp_match(
@@ -421,41 +406,6 @@ AS $$
                         'shared_preload_refcounted_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'generic_blob_entries',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_generic_blob_entries=([0-9]+)'
-                    )
-                )[1]::int4,
-            'generic_blob_ready_entries',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_generic_blob_ready_entries=([0-9]+)'
-                    )
-                )[1]::int4,
-            'generic_blob_refcounted_entries',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_generic_blob_refcounted_entries=([0-9]+)'
-                    )
-                )[1]::int4,
-            'generic_blob_bytes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_generic_blob_bytes=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generic_blob_unref_bytes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_generic_blob_unref_bytes=([0-9]+)'
-                    )
-                )[1]::int8,
             'base_entries',
                 (
                     regexp_match(
@@ -2738,168 +2688,6 @@ RETURNS SETOF ii42_result_hybrid_hit
 AS 'MODULE_PATHNAME', 'ii42_hybrid_fuse_candidates'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION ii42_evidence_atom_query(
-    generation bytea,
-    query_atoms int4[],
-    query_weights real[],
-    k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
-)
-RETURNS TABLE(
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_terms int4,
-    candidate_docs int4,
-    scored_docs int4,
-    generator_entry_visits int8,
-    generator_decoded_postings int8,
-    candidate_postings int8,
-    rerank_binary_steps int8,
-    rerank_slice_hits int8,
-    rerank_score_terms int8,
-    rerank_doc_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_query(
-    bytea,
-    int4[],
-    real[],
-    int4,
-    tid[]
-) IS
-'Read-only evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
-
-CREATE FUNCTION ii42_evidence_atom_query_relation_delta(
-    index_name regclass,
-    expected_overlay_signature text,
-    expected_record_count int8,
-    query_atoms int4[],
-    query_weights real[],
-    k int4 DEFAULT 100
-)
-RETURNS TABLE(
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_terms int4,
-    candidate_docs int4,
-    scored_docs int4,
-    generator_entry_visits int8,
-    generator_decoded_postings int8,
-    candidate_postings int8,
-    rerank_binary_steps int8,
-    rerank_slice_hits int8,
-    rerank_score_terms int8,
-    rerank_doc_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_relation_delta'
-LANGUAGE C STABLE PARALLEL RESTRICTED STRICT;
-
-COMMENT ON FUNCTION ii42_evidence_atom_query_relation_delta(
-    regclass,
-    text,
-    int8,
-    int4[],
-    real[],
-    int4
-) IS
-$ii42_comment$
-Score a compact EATMH002 model delta directly from relation-owned index pages.
-The reader validates relation metadata, record count, page generation, payload
-length, and overlay signature while avoiding a backend-sized bytea copy.
-$ii42_comment$;
-
-CREATE FUNCTION ii42_evidence_atom_validate(generation bytea)
-RETURNS text
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_validate'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_validate(bytea) IS
-'Validate that an EATMH001/EATMH002 evidence-atom payload can be parsed.';
-
-CREATE FUNCTION ii42_evidence_atom_profile(generation bytea)
-RETURNS TABLE(
-    payload_format text,
-    compact boolean,
-    doc_count int4,
-    atom_count int4,
-    doc_vector_pairs int4,
-    impact_head_pairs int4,
-    impact_head_size int4,
-    doc_ids_available boolean,
-    missing_doc_id_rows int4,
-    duplicate_doc_id_rows int4,
-    present_doc_id_rows int4
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_profile'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_profile(bytea) IS
-'Return a C-parser profile for an EATMH001/EATMH002 evidence-atom payload.';
-
-CREATE FUNCTION ii42_evidence_atom_dump_docs(generation bytea)
-RETURNS TABLE(
-    doc_ord int4,
-    atom_ids int4[],
-    atom_weights real[]
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_dump_docs'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_dump_docs(bytea) IS
-'Dump EATMH001/EATMH002 document vectors as SQL arrays for diagnostics, payload validation, and generation rebuild tooling.';
-
-CREATE FUNCTION ii42_evidence_atom_dump_docs_with_ids(generation bytea)
-RETURNS TABLE(
-    doc_ord int4,
-    doc_id text,
-    atom_ids int4[],
-    atom_weights real[]
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_dump_docs_with_ids'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_dump_docs_with_ids(bytea) IS
-'Dump EATMH001 document ids and vectors as SQL arrays. EATMH002 compact payloads return NULL doc ids because compact payloads intentionally omit document-id metadata.';
-
-CREATE FUNCTION ii42_unified_payload_query(
-    payload bytea,
-    query_filter text DEFAULT NULL,
-    doc_tids tid[] DEFAULT NULL
-)
-RETURNS TABLE(
-    query_id text,
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_sae_terms int4,
-    bm25_terms int4,
-    sae_candidate_docs int4,
-    bm25_candidate_docs int4,
-    candidate_overlap_docs int4,
-    candidate_docs int4,
-    scored_docs int4,
-    sae_postings int8,
-    bm25_postings int8,
-    bm25_docs_touched int8,
-    rerank_doc_terms int8,
-    rerank_score_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_unified_payload_query'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_unified_payload_query(bytea, text, tid[]) IS
-'Research read-only unified BM25+SAE payload query with shared candidate generation and doc-vector rerank.';
-
 CREATE FUNCTION ii42_onnxruntime_probe()
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_onnxruntime_probe'
@@ -3278,839 +3066,6 @@ $$;
 
 COMMENT ON FUNCTION ii42_scoring_profile_contract(text) IS
 'Describe the product scoring contract for a semantic-enabled ii42 index.';
-
-CREATE FUNCTION ii42_evidence_atom_query_by_id(
-    generation_table regclass,
-    generation_id text,
-    query_atoms int4[],
-    query_weights real[],
-    k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
-)
-RETURNS TABLE(
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_terms int4,
-    candidate_docs int4,
-    scored_docs int4,
-    generator_entry_visits int8,
-    generator_decoded_postings int8,
-    candidate_postings int8,
-    rerank_binary_steps int8,
-    rerank_slice_hits int8,
-    rerank_score_terms int8,
-    rerank_doc_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_by_id'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_query_by_id(
-    regclass,
-    text,
-    int4[],
-    real[],
-    int4,
-    tid[]
-) IS
-$ii42_comment$
-Query an EATMH evidence-atom generation by id. Compact EATMH002 generations
-use the shared-resident direct traversal path when available and fall back to
-the parsed backend cache only when necessary.
-$ii42_comment$;
-
-CREATE FUNCTION ii42_evidence_atom_query_by_id_with_ids(
-    generation_table regclass,
-    generation_id text,
-    query_atoms int4[],
-    query_weights real[],
-    k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
-)
-RETURNS TABLE(
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    doc_id text,
-    score float8,
-    selected_terms int4,
-    candidate_docs int4,
-    scored_docs int4,
-    generator_entry_visits int8,
-    generator_decoded_postings int8,
-    candidate_postings int8,
-    rerank_binary_steps int8,
-    rerank_slice_hits int8,
-    rerank_score_terms int8,
-    rerank_doc_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_by_id_with_ids'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_query_by_id_with_ids(
-    regclass,
-    text,
-    int4[],
-    real[],
-    int4,
-    tid[]
-) IS
-$ii42_comment$
-Query an EATMH evidence-atom generation by id and return document ids when the
-payload carries them. This path is used by mutable overlay diagnostics where
-doc_ord can change after active-generation compaction. Shared-resident EATMH001
-payloads return ids directly from the resident byte view; compact EATMH002
-payloads return NULL ids because the compact format intentionally omits doc ids.
-$ii42_comment$;
-
-CREATE FUNCTION ii42_evidence_atom_build_generation(
-    impact_head_size int4,
-    doc_ids text[],
-    atom_names text[],
-    atom_sources int2[],
-    doc_starts int4[],
-    doc_atom_ids int4[],
-    doc_impacts real[],
-    head_starts int4[],
-    head_doc_ords int4[],
-    head_impacts real[]
-)
-RETURNS bytea
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_build_generation'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_build_generation(
-    int4,
-    text[],
-    text[],
-    int2[],
-    int4[],
-    int4[],
-    real[],
-    int4[],
-    int4[],
-    real[]
-) IS
-'Build an EATMH001 evidence-atom generation payload from flat document-vector and impact-head arrays.';
-
-CREATE FUNCTION ii42_evidence_atom_build_compact_generation(
-    impact_head_size int4,
-    doc_count int4,
-    atom_count int4,
-    doc_starts int4[],
-    doc_atom_ids int4[],
-    doc_impacts real[],
-    head_starts int4[],
-    head_doc_ords int4[],
-    head_impacts real[]
-)
-RETURNS bytea
-AS 'MODULE_PATHNAME', 'ii42_evidence_atom_build_compact_generation'
-LANGUAGE C IMMUTABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation(
-    int4,
-    int4,
-    int4,
-    int4[],
-    int4[],
-    real[],
-    int4[],
-    int4[],
-    real[]
-) IS
-'Build an EATMH002 compact evidence-atom generation payload without doc or atom metadata. This is the preferred hot query payload shape for shared-resident BM25+SAE generations.';
-
-CREATE FUNCTION ii42_evidence_atom_build_generation_from_table(
-    source_table regclass,
-    doc_id_column name,
-    atom_ids_column name,
-    atom_impacts_column name,
-    impact_head_size int4 DEFAULT 128,
-    atom_sources_column name DEFAULT NULL
-)
-RETURNS bytea
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    table_status jsonb;
-    rows_sql text;
-    doc_sql text;
-    postings_sql text;
-    source_sql text;
-    head_sql text;
-    doc_ids text[];
-    atom_names text[];
-    atom_sources int2[];
-    doc_starts int4[];
-    doc_atom_ids int4[];
-    doc_impacts real[];
-    head_starts int4[];
-    head_doc_ords int4[];
-    head_impacts real[];
-    max_atom_id int4;
-BEGIN
-    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
-        RAISE EXCEPTION 'impact_head_size must be positive';
-    END IF;
-
-    table_status := ii42_evidence_atom_table_status(
-        source_table,
-        doc_id_column,
-        atom_ids_column,
-        atom_impacts_column,
-        atom_sources_column
-    );
-    IF (
-        table_status->>'is_valid'
-    )::boolean IS DISTINCT FROM true THEN
-        RAISE EXCEPTION 'invalid ii42 document atom table: %',
-            table_status;
-    END IF;
-
-    IF atom_sources_column IS NULL THEN
-        rows_sql := format(
-            'SELECT %1$I::text AS doc_id, '
-            || '%2$I::int4[] AS atom_ids, '
-            || '%3$I::real[] AS atom_impacts, '
-            || 'NULL::int2[] AS atom_sources '
-            || 'FROM %4$s',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            source_table
-        );
-    ELSE
-        rows_sql := format(
-            'SELECT %1$I::text AS doc_id, '
-            || '%2$I::int4[] AS atom_ids, '
-            || '%3$I::real[] AS atom_impacts, '
-            || '%4$I::int2[] AS atom_sources '
-            || 'FROM %5$s',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            atom_sources_column,
-            source_table
-        );
-    END IF;
-
-    doc_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, '
-        || '        doc_id, cardinality(atom_ids)::int4 AS atom_count '
-        || ' FROM rows'
-        || '), doc_bounds AS ('
-        || ' SELECT doc_ord, doc_id, '
-        || '        sum(atom_count) OVER (ORDER BY doc_ord)::int4 AS end_pos '
-        || ' FROM ordered_rows'
-        || ') '
-        || 'SELECT array_agg(doc_id ORDER BY doc_ord), '
-        || '       ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord) '
-        || 'FROM doc_bounds';
-    EXECUTE doc_sql INTO doc_ids, doc_starts;
-
-    postings_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
-        || ' FROM rows'
-        || '), postings AS ('
-        || ' SELECT r.doc_ord::int4, p.ord::int4, '
-        || '        p.atom_id::int4, i.impact::real, '
-        || '        COALESCE(s.atom_source, 0)::int2 AS atom_source '
-        || ' FROM ordered_rows r '
-        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
-        || '      AS p(atom_id, ord) ON true '
-        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
-        || '      AS i(impact, ord) ON i.ord = p.ord '
-        || ' LEFT JOIN LATERAL unnest(r.atom_sources) WITH ORDINALITY '
-        || '      AS s(atom_source, ord) ON s.ord = p.ord'
-        || ') '
-        || 'SELECT array_agg(atom_id ORDER BY doc_ord, ord), '
-        || '       array_agg(impact ORDER BY doc_ord, ord), '
-        || '       max(atom_id)::int4 '
-        || 'FROM postings';
-    EXECUTE postings_sql INTO doc_atom_ids, doc_impacts, max_atom_id;
-
-    source_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
-        || ' FROM rows'
-        || '), postings AS ('
-        || ' SELECT p.atom_id::int4, '
-        || '        COALESCE(s.atom_source, 0)::int2 AS atom_source '
-        || ' FROM ordered_rows r '
-        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
-        || '      AS p(atom_id, ord) ON true '
-        || ' LEFT JOIN LATERAL unnest(r.atom_sources) WITH ORDINALITY '
-        || '      AS s(atom_source, ord) ON s.ord = p.ord'
-        || '), per_atom AS ('
-        || ' SELECT atom_id, min(atom_source)::int2 AS atom_source '
-        || ' FROM postings GROUP BY atom_id'
-        || ') '
-        || 'SELECT array_agg(format(''atom:%s'', g.atom_id) '
-        || '                 ORDER BY g.atom_id), '
-        || '       array_agg(COALESCE(p.atom_source, 0)::int2 '
-        || '                 ORDER BY g.atom_id) '
-        || 'FROM generate_series(0, $1) AS g(atom_id) '
-        || 'LEFT JOIN per_atom p USING (atom_id)';
-    EXECUTE source_sql USING max_atom_id INTO atom_names, atom_sources;
-
-    head_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
-        || ' FROM rows'
-        || '), postings AS ('
-        || ' SELECT r.doc_ord::int4, p.atom_id::int4, i.impact::real '
-        || ' FROM ordered_rows r '
-        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
-        || '      AS p(atom_id, ord) ON true '
-        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
-        || '      AS i(impact, ord) ON i.ord = p.ord'
-        || '), ranked AS ('
-        || ' SELECT atom_id, doc_ord, impact, '
-        || '        row_number() OVER ('
-        || '            PARTITION BY atom_id '
-        || '            ORDER BY impact DESC, doc_ord'
-        || '        ) AS rank '
-        || ' FROM postings'
-        || '), heads AS ('
-        || ' SELECT atom_id, doc_ord, impact '
-        || ' FROM ranked WHERE rank <= $2'
-        || '), counts AS ('
-        || ' SELECT g.atom_id, COALESCE(count(h.doc_ord), 0)::int4 AS count '
-        || ' FROM generate_series(0, $1) AS g(atom_id) '
-        || ' LEFT JOIN heads h USING (atom_id) '
-        || ' GROUP BY g.atom_id'
-        || '), starts AS ('
-        || ' SELECT atom_id, sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos '
-        || ' FROM counts'
-        || ') '
-        || 'SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id), '
-        || '       COALESCE((SELECT array_agg('
-        || '           doc_ord ORDER BY atom_id, impact DESC, doc_ord'
-        || '       ) FROM heads), ARRAY[]::int4[]), '
-        || '       COALESCE((SELECT array_agg('
-        || '           impact ORDER BY atom_id, impact DESC, doc_ord'
-        || '       ) FROM heads), ARRAY[]::real[]) '
-        || 'FROM starts';
-    EXECUTE head_sql
-    USING max_atom_id, impact_head_size
-    INTO head_starts, head_doc_ords, head_impacts;
-
-    RETURN ii42_evidence_atom_build_generation(
-        impact_head_size,
-        doc_ids,
-        atom_names,
-        atom_sources,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    );
-END;
-$$;
-
-COMMENT ON FUNCTION ii42_evidence_atom_build_generation_from_table(
-    regclass,
-    name,
-    name,
-    name,
-    int4,
-    name
-) IS
-'Build an EATMH001 evidence-atom generation payload from a table of document atom arrays.';
-
-CREATE FUNCTION ii42_evidence_atom_build_compact_generation_from_table(
-    source_table regclass,
-    doc_id_column name,
-    atom_ids_column name,
-    atom_impacts_column name,
-    impact_head_size int4 DEFAULT 128,
-    atom_sources_column name DEFAULT NULL
-)
-RETURNS bytea
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    table_status jsonb;
-    rows_sql text;
-    doc_sql text;
-    postings_sql text;
-    head_sql text;
-    doc_count int4;
-    atom_count int4;
-    doc_starts int4[];
-    doc_atom_ids int4[];
-    doc_impacts real[];
-    head_starts int4[];
-    head_doc_ords int4[];
-    head_impacts real[];
-    max_atom_id int4;
-BEGIN
-    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
-        RAISE EXCEPTION 'impact_head_size must be positive';
-    END IF;
-
-    table_status := ii42_evidence_atom_table_status(
-        source_table,
-        doc_id_column,
-        atom_ids_column,
-        atom_impacts_column,
-        atom_sources_column
-    );
-    IF (
-        table_status->>'is_valid'
-    )::boolean IS DISTINCT FROM true THEN
-        RAISE EXCEPTION 'invalid ii42 document atom table: %',
-            table_status;
-    END IF;
-
-    IF atom_sources_column IS NULL THEN
-        rows_sql := format(
-            'SELECT %1$I::text AS doc_id, '
-            || '%2$I::int4[] AS atom_ids, '
-            || '%3$I::real[] AS atom_impacts, '
-            || 'NULL::int2[] AS atom_sources '
-            || 'FROM %4$s',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            source_table
-        );
-    ELSE
-        rows_sql := format(
-            'SELECT %1$I::text AS doc_id, '
-            || '%2$I::int4[] AS atom_ids, '
-            || '%3$I::real[] AS atom_impacts, '
-            || '%4$I::int2[] AS atom_sources '
-            || 'FROM %5$s',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            atom_sources_column,
-            source_table
-        );
-    END IF;
-
-    doc_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, '
-        || '        cardinality(atom_ids)::int4 AS atom_count '
-        || ' FROM rows'
-        || '), doc_bounds AS ('
-        || ' SELECT doc_ord, '
-        || '        sum(atom_count) OVER (ORDER BY doc_ord)::int4 AS end_pos '
-        || ' FROM ordered_rows'
-        || ') '
-        || 'SELECT count(*)::int4, '
-        || '       ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord) '
-        || 'FROM doc_bounds';
-    EXECUTE doc_sql INTO doc_count, doc_starts;
-
-    postings_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
-        || ' FROM rows'
-        || '), postings AS ('
-        || ' SELECT r.doc_ord::int4, p.ord::int4, '
-        || '        p.atom_id::int4, i.impact::real '
-        || ' FROM ordered_rows r '
-        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
-        || '      AS p(atom_id, ord) ON true '
-        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
-        || '      AS i(impact, ord) ON i.ord = p.ord'
-        || ') '
-        || 'SELECT array_agg(atom_id ORDER BY doc_ord, ord), '
-        || '       array_agg(impact ORDER BY doc_ord, ord), '
-        || '       max(atom_id)::int4 '
-        || 'FROM postings';
-    EXECUTE postings_sql INTO doc_atom_ids, doc_impacts, max_atom_id;
-    atom_count := max_atom_id + 1;
-
-    head_sql := 'WITH rows AS ('
-        || rows_sql
-        || '), ordered_rows AS ('
-        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
-        || ' FROM rows'
-        || '), postings AS ('
-        || ' SELECT r.doc_ord::int4, p.atom_id::int4, i.impact::real '
-        || ' FROM ordered_rows r '
-        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
-        || '      AS p(atom_id, ord) ON true '
-        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
-        || '      AS i(impact, ord) ON i.ord = p.ord'
-        || '), ranked AS ('
-        || ' SELECT atom_id, doc_ord, impact, '
-        || '        row_number() OVER ('
-        || '            PARTITION BY atom_id '
-        || '            ORDER BY impact DESC, doc_ord'
-        || '        ) AS rank '
-        || ' FROM postings'
-        || '), heads AS ('
-        || ' SELECT atom_id, doc_ord, impact '
-        || ' FROM ranked WHERE rank <= $2'
-        || '), counts AS ('
-        || ' SELECT g.atom_id, COALESCE(count(h.doc_ord), 0)::int4 AS count '
-        || ' FROM generate_series(0, $1) AS g(atom_id) '
-        || ' LEFT JOIN heads h USING (atom_id) '
-        || ' GROUP BY g.atom_id'
-        || '), starts AS ('
-        || ' SELECT atom_id, sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos '
-        || ' FROM counts'
-        || ') '
-        || 'SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id), '
-        || '       COALESCE((SELECT array_agg('
-        || '           doc_ord ORDER BY atom_id, impact DESC, doc_ord'
-        || '       ) FROM heads), ARRAY[]::int4[]), '
-        || '       COALESCE((SELECT array_agg('
-        || '           impact ORDER BY atom_id, impact DESC, doc_ord'
-        || '       ) FROM heads), ARRAY[]::real[]) '
-        || 'FROM starts';
-    EXECUTE head_sql
-    USING max_atom_id, impact_head_size
-    INTO head_starts, head_doc_ords, head_impacts;
-
-    RETURN ii42_evidence_atom_build_compact_generation(
-        impact_head_size,
-        doc_count,
-        atom_count,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    );
-END;
-$$;
-
-COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation_from_table(
-    regclass,
-    name,
-    name,
-    name,
-    int4,
-    name
-) IS
-'Build an EATMH002 compact evidence-atom payload from a table of document atom arrays. Compact generations omit doc and atom metadata so pooled backends and future shared holders only parse query-hot arrays.';
-
-CREATE FUNCTION ii42_evidence_atom_table_status(
-    source_table regclass,
-    doc_id_column name,
-    atom_ids_column name,
-    atom_impacts_column name,
-    atom_sources_column name DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
-SET search_path FROM CURRENT
-AS $$
-DECLARE
-    status_sql text;
-    status jsonb;
-BEGIN
-    IF atom_sources_column IS NULL THEN
-        status_sql := format(
-            'WITH rows AS ('
-            || ' SELECT %1$I::text AS doc_id, '
-            || '        %2$I::int4[] AS atom_ids, '
-            || '        %3$I::real[] AS atom_impacts, '
-            || '        NULL::int2[] AS atom_sources '
-            || ' FROM %4$s'
-            || '), checked AS ('
-            || ' SELECT *, cardinality(atom_ids) AS atom_count, '
-            || '        cardinality(atom_impacts) AS impact_count, '
-            || '        0 AS source_count '
-            || ' FROM rows'
-            || '), postings AS ('
-            || ' SELECT c.doc_id, p.ord, p.atom_id, i.impact, '
-            || '        NULL::int2 AS atom_source '
-            || ' FROM checked c '
-            || ' LEFT JOIN LATERAL unnest(c.atom_ids) WITH ORDINALITY '
-            || '      AS p(atom_id, ord) ON true '
-            || ' LEFT JOIN LATERAL unnest(c.atom_impacts) WITH ORDINALITY '
-            || '      AS i(impact, ord) ON i.ord = p.ord'
-            || '), source_conflicts AS ('
-            || ' SELECT 0::int8 AS count'
-            || '), duplicate_docs AS ('
-            || ' SELECT count(*)::int8 AS count FROM ('
-            || '     SELECT doc_id FROM checked WHERE doc_id IS NOT NULL '
-            || '     GROUP BY doc_id HAVING count(*) > 1'
-            || ' ) d'
-            || '), duplicate_atoms AS ('
-            || ' SELECT count(*)::int8 AS count FROM ('
-            || '     SELECT doc_id FROM checked c '
-            || '     WHERE doc_id IS NOT NULL AND EXISTS ('
-            || '         SELECT 1 '
-            || '         FROM unnest(c.atom_ids) AS a(atom_id) '
-            || '         WHERE a.atom_id IS NOT NULL '
-            || '         GROUP BY a.atom_id HAVING count(*) > 1'
-            || '     )'
-            || ' ) d'
-            || '), summary AS ('
-            || ' SELECT count(*)::int8 AS document_count, '
-            || '        COALESCE(sum(atom_count), 0)::int8 AS posting_count, '
-            || '        count(*) FILTER (WHERE doc_id IS NULL)::int8 '
-            || '            AS null_doc_id_rows, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_ids IS NULL OR atom_impacts IS NULL'
-            || '        )::int8 AS null_array_rows, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_count IS DISTINCT FROM impact_count'
-            || '        )::int8 AS length_mismatch_rows, '
-            || '        0::int8 AS source_length_mismatch_rows '
-            || ' FROM checked'
-            || '), posting_summary AS ('
-            || ' SELECT max(atom_id)::int4 AS max_atom_id, '
-            || '        count(*) FILTER (WHERE atom_id IS NULL)::int8 '
-            || '            AS null_atom_postings, '
-            || '        count(*) FILTER (WHERE atom_id < 0)::int8 '
-            || '            AS negative_atom_postings, '
-            || '        count(*) FILTER ('
-            || '            WHERE impact IS NULL OR impact < 0 '
-            || '               OR impact::text IN (''NaN'', ''Infinity'', '
-            || '                   ''-Infinity'')'
-            || '        )::int8 AS bad_impact_postings, '
-            || '        0::int8 AS source_out_of_range_postings '
-            || ' FROM postings'
-            || ') '
-            || 'SELECT jsonb_build_object('
-            || '    ''source_table'', %5$L, '
-            || '    ''document_count'', summary.document_count, '
-            || '    ''posting_count'', summary.posting_count, '
-            || '    ''max_atom_id'', posting_summary.max_atom_id, '
-            || '    ''has_atom_sources'', false, '
-            || '    ''null_doc_id_rows'', summary.null_doc_id_rows, '
-            || '    ''duplicate_doc_id_rows'', duplicate_docs.count, '
-            || '    ''null_array_rows'', summary.null_array_rows, '
-            || '    ''length_mismatch_rows'', '
-            || '        summary.length_mismatch_rows, '
-            || '    ''source_length_mismatch_rows'', '
-            || '        summary.source_length_mismatch_rows, '
-            || '    ''duplicate_atom_document_rows'', duplicate_atoms.count, '
-            || '    ''null_atom_postings'', '
-            || '        posting_summary.null_atom_postings, '
-            || '    ''negative_atom_postings'', '
-            || '        posting_summary.negative_atom_postings, '
-            || '    ''bad_impact_postings'', '
-            || '        posting_summary.bad_impact_postings, '
-            || '    ''source_out_of_range_postings'', '
-            || '        posting_summary.source_out_of_range_postings, '
-            || '    ''conflicting_source_atom_count'', '
-            || '        source_conflicts.count, '
-            || '    ''is_valid'', '
-            || '        summary.document_count > 0 '
-            || '        AND summary.posting_count > 0 '
-            || '        AND summary.null_doc_id_rows = 0 '
-            || '        AND duplicate_docs.count = 0 '
-            || '        AND summary.null_array_rows = 0 '
-            || '        AND summary.length_mismatch_rows = 0 '
-            || '        AND duplicate_atoms.count = 0 '
-            || '        AND posting_summary.null_atom_postings = 0 '
-            || '        AND posting_summary.negative_atom_postings = 0 '
-            || '        AND posting_summary.bad_impact_postings = 0'
-            || ') '
-            || 'FROM summary, posting_summary, duplicate_docs, '
-            || '     duplicate_atoms, source_conflicts',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            source_table,
-            source_table::text
-        );
-    ELSE
-        status_sql := format(
-            'WITH rows AS ('
-            || ' SELECT %1$I::text AS doc_id, '
-            || '        %2$I::int4[] AS atom_ids, '
-            || '        %3$I::real[] AS atom_impacts, '
-            || '        %4$I::int2[] AS atom_sources '
-            || ' FROM %5$s'
-            || '), checked AS ('
-            || ' SELECT *, cardinality(atom_ids) AS atom_count, '
-            || '        cardinality(atom_impacts) AS impact_count, '
-            || '        cardinality(atom_sources) AS source_count '
-            || ' FROM rows'
-            || '), postings AS ('
-            || ' SELECT c.doc_id, p.ord, p.atom_id, i.impact, '
-            || '        s.atom_source '
-            || ' FROM checked c '
-            || ' LEFT JOIN LATERAL unnest(c.atom_ids) WITH ORDINALITY '
-            || '      AS p(atom_id, ord) ON true '
-            || ' LEFT JOIN LATERAL unnest(c.atom_impacts) WITH ORDINALITY '
-            || '      AS i(impact, ord) ON i.ord = p.ord '
-            || ' LEFT JOIN LATERAL unnest(c.atom_sources) WITH ORDINALITY '
-            || '      AS s(atom_source, ord) ON s.ord = p.ord'
-            || '), source_conflicts AS ('
-            || ' SELECT count(*)::int8 AS count FROM ('
-            || '     SELECT atom_id FROM postings '
-            || '     WHERE atom_id IS NOT NULL AND atom_source IS NOT NULL '
-            || '     GROUP BY atom_id HAVING count(DISTINCT atom_source) > 1'
-            || ' ) d'
-            || '), duplicate_docs AS ('
-            || ' SELECT count(*)::int8 AS count FROM ('
-            || '     SELECT doc_id FROM checked WHERE doc_id IS NOT NULL '
-            || '     GROUP BY doc_id HAVING count(*) > 1'
-            || ' ) d'
-            || '), duplicate_atoms AS ('
-            || ' SELECT count(*)::int8 AS count FROM ('
-            || '     SELECT doc_id FROM checked c '
-            || '     WHERE doc_id IS NOT NULL AND EXISTS ('
-            || '         SELECT 1 '
-            || '         FROM unnest(c.atom_ids) AS a(atom_id) '
-            || '         WHERE a.atom_id IS NOT NULL '
-            || '         GROUP BY a.atom_id HAVING count(*) > 1'
-            || '     )'
-            || ' ) d'
-            || '), summary AS ('
-            || ' SELECT count(*)::int8 AS document_count, '
-            || '        COALESCE(sum(atom_count), 0)::int8 AS posting_count, '
-            || '        count(*) FILTER (WHERE doc_id IS NULL)::int8 '
-            || '            AS null_doc_id_rows, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_ids IS NULL OR atom_impacts IS NULL '
-            || '               OR atom_sources IS NULL'
-            || '        )::int8 AS null_array_rows, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_count IS DISTINCT FROM impact_count'
-            || '        )::int8 AS length_mismatch_rows, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_count IS DISTINCT FROM source_count'
-            || '        )::int8 AS source_length_mismatch_rows '
-            || ' FROM checked'
-            || '), posting_summary AS ('
-            || ' SELECT max(atom_id)::int4 AS max_atom_id, '
-            || '        count(*) FILTER (WHERE atom_id IS NULL)::int8 '
-            || '            AS null_atom_postings, '
-            || '        count(*) FILTER (WHERE atom_id < 0)::int8 '
-            || '            AS negative_atom_postings, '
-            || '        count(*) FILTER ('
-            || '            WHERE impact IS NULL OR impact < 0 '
-            || '               OR impact::text IN (''NaN'', ''Infinity'', '
-            || '                   ''-Infinity'')'
-            || '        )::int8 AS bad_impact_postings, '
-            || '        count(*) FILTER ('
-            || '            WHERE atom_source IS NULL OR atom_source < 0 '
-            || '               OR atom_source > 255'
-            || '        )::int8 AS source_out_of_range_postings '
-            || ' FROM postings'
-            || ') '
-            || 'SELECT jsonb_build_object('
-            || '    ''source_table'', %6$L, '
-            || '    ''document_count'', summary.document_count, '
-            || '    ''posting_count'', summary.posting_count, '
-            || '    ''max_atom_id'', posting_summary.max_atom_id, '
-            || '    ''has_atom_sources'', true, '
-            || '    ''null_doc_id_rows'', summary.null_doc_id_rows, '
-            || '    ''duplicate_doc_id_rows'', duplicate_docs.count, '
-            || '    ''null_array_rows'', summary.null_array_rows, '
-            || '    ''length_mismatch_rows'', '
-            || '        summary.length_mismatch_rows, '
-            || '    ''source_length_mismatch_rows'', '
-            || '        summary.source_length_mismatch_rows, '
-            || '    ''duplicate_atom_document_rows'', duplicate_atoms.count, '
-            || '    ''null_atom_postings'', '
-            || '        posting_summary.null_atom_postings, '
-            || '    ''negative_atom_postings'', '
-            || '        posting_summary.negative_atom_postings, '
-            || '    ''bad_impact_postings'', '
-            || '        posting_summary.bad_impact_postings, '
-            || '    ''source_out_of_range_postings'', '
-            || '        posting_summary.source_out_of_range_postings, '
-            || '    ''conflicting_source_atom_count'', '
-            || '        source_conflicts.count, '
-            || '    ''is_valid'', '
-            || '        summary.document_count > 0 '
-            || '        AND summary.posting_count > 0 '
-            || '        AND summary.null_doc_id_rows = 0 '
-            || '        AND duplicate_docs.count = 0 '
-            || '        AND summary.null_array_rows = 0 '
-            || '        AND summary.length_mismatch_rows = 0 '
-            || '        AND summary.source_length_mismatch_rows = 0 '
-            || '        AND duplicate_atoms.count = 0 '
-            || '        AND posting_summary.null_atom_postings = 0 '
-            || '        AND posting_summary.negative_atom_postings = 0 '
-            || '        AND posting_summary.bad_impact_postings = 0 '
-            || '        AND posting_summary.source_out_of_range_postings = 0 '
-            || '        AND source_conflicts.count = 0'
-            || ') '
-            || 'FROM summary, posting_summary, duplicate_docs, '
-            || '     duplicate_atoms, source_conflicts',
-            doc_id_column,
-            atom_ids_column,
-            atom_impacts_column,
-            atom_sources_column,
-            source_table,
-            source_table::text
-        );
-    END IF;
-
-    EXECUTE status_sql INTO status;
-    RETURN status;
-END;
-$$;
-
-COMMENT ON FUNCTION ii42_evidence_atom_table_status(
-    regclass,
-    name,
-    name,
-    name,
-    name
-) IS
-'Inspect a table of precomputed document atom arrays before building an EATMH001 generation payload.';
-
-CREATE FUNCTION ii42_unified_payload_query_by_id(
-    generation_table regclass,
-    generation_id text,
-    query_filter text DEFAULT NULL,
-    doc_tids tid[] DEFAULT NULL
-)
-RETURNS TABLE(
-    query_id text,
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_sae_terms int4,
-    bm25_terms int4,
-    sae_candidate_docs int4,
-    bm25_candidate_docs int4,
-    candidate_overlap_docs int4,
-    candidate_docs int4,
-    scored_docs int4,
-    sae_postings int8,
-    bm25_postings int8,
-    bm25_docs_touched int8,
-    rerank_doc_terms int8,
-    rerank_score_terms int8,
-    memory_bytes int8
-)
-AS 'MODULE_PATHNAME', 'ii42_unified_payload_query_by_id'
-LANGUAGE C STABLE PARALLEL SAFE;
-
-COMMENT ON FUNCTION ii42_unified_payload_query_by_id(
-    regclass,
-    text,
-    text,
-    tid[]
-) IS
-'Query a research unified BM25+SAE resident payload by id. When the
-generation is published into the shared resident holder, the function reads the
-payload bytes from the holder before falling back to the generation table.';
 
 CREATE FUNCTION ii42_op_match_prepared_query(
     doc_tokens text[],
@@ -5977,11 +4932,21 @@ BEGIN
         ),
         'index_dropped', true,
         'payloads_dropped', CASE
+            WHEN relation_kind = 'I' THEN '[]'::jsonb
             WHEN COALESCE(
                 (options->>'sae_enabled')::boolean,
                 false
-            ) THEN jsonb_build_array('identity_map', 'unified_posting')
-            ELSE jsonb_build_array('bm25s')
+            ) THEN jsonb_build_array(
+                'identity_map',
+                'unified_posting',
+                'mutable_delta',
+                'tombstones'
+            )
+            ELSE jsonb_build_array(
+                'bm25s',
+                'mutable_delta',
+                'tombstones'
+            )
         END
     );
 END;
@@ -5994,10 +4959,168 @@ owned by the physical index relation, so PostgreSQL DROP INDEX performs the
 complete teardown without sidecar cleanup.
 $ii42_comment$;
 
--- Keep direct runtime and historical payload tooling outside the application
--- privilege surface. The extension owner and superusers retain access for
--- diagnostics; ordinary roles use ii42_search and relation-owned lifecycle
--- functions only.
+-- Keep direct runtime, exact rowset, fusion, and historical payload tooling
+-- outside the application top-k privilege surface. The extension owner and
+-- superusers retain access for diagnostics; cross-index application retrieval
+-- uses ii42_search.
+REVOKE EXECUTE ON FUNCTION ii42_query_ids(
+    regclass, int4[], int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_query_tokens(
+    regclass, text[], int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_field_aware_query_tokens(
+    regclass, text[], text[], real[], int4
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_field_aware_query(
+    regclass, text, text[], real[], int4
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_query(
+    regclass, text, int4, real[], boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_prepared_query(
+    regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_ranked_query(
+    ii42_result_prepared_query, int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_ranked_query(
+    regclass, text, int4, real[], boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_query(
+    ii42_result_prepared_query, real
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_query(
+    regclass, text, real, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_queries(
+    regclass[], text, real[], boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
+    text, ii42_result_fusion_weighted_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
+    text, ii42_result_prepared_query, real
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
+    text, regclass, text, real, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_field_queries(
+    text[], regclass[], text, real[], boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_query_prepared(
+    ii42_result_prepared_query, int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_filter_query(
+    ii42_result_ranked_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_order_tokens(
+    ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_order_tokens(
+    ii42_result_ranked_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_order_tokens(
+    regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_op_match_prepared_query(
+    text[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_op_match_prepared_query(
+    varchar[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_op_match_prepared_query_scalar(
+    text, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_op_match_prepared_query_scalar(
+    varchar, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_prepared_query(
+    text[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_prepared_query(
+    varchar[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_prepared_query(
+    text, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_prepared_query(
+    varchar, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_query(
+    text[], regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_query(
+    varchar[], regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_query(
+    text, regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_match_query(
+    varchar, regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_prepared_query(
+    text[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_prepared_query(
+    varchar[], ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_prepared_query(
+    text, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_prepared_query(
+    varchar, ii42_result_prepared_query
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_query(
+    text[], regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_query(
+    varchar[], regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_query(
+    text, regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_score_query(
+    varchar, regclass, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion(
+    ii42_result_hit[], real, ii42_result_hit[], real, int4
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion(
+    ii42_result_hit[], int4
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_query(
+    text[], regclass[], text, real[], int4, int4, real[], boolean, text[],
+    boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_query(
+    regclass[], text, real[], int4, int4, real[], boolean, text[], boolean,
+    boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_query_fields(
+    ii42_result_fusion_field_query[], int4, int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_query_weighted(
+    ii42_result_fusion_weighted_query[], int4, int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_fusion_query_weighted(
+    ii42_result_fusion_weighted_query[], text, int4, int4, real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_hybrid_candidate(
+    text, tid, real, int4, real, text, text
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_hybrid_bm25_candidate(
+    text, tid, real, int4, real, text
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_hybrid_vector_candidate(
+    text, tid, real, int4, real, text
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_hybrid_bm25_candidates(
+    text, regclass, text, real, int4, text, boolean, text[], boolean, boolean
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_hybrid_fuse_candidates(
+    ii42_result_hybrid_candidate[], int4, text, real, real
+) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_generation_cache_clear() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer) FROM PUBLIC;
@@ -6007,46 +5130,6 @@ REVOKE EXECUTE ON FUNCTION ii42_index_maintenance_unlock(regclass)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_maintenance_lock_held(regclass)
 FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_query(
-    bytea, int4[], real[], int4, tid[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_query_relation_delta(
-    regclass, text, int8, int4[], real[], int4
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_validate(bytea) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_profile(bytea) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_dump_docs(bytea) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_dump_docs_with_ids(bytea)
-FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_unified_payload_query(bytea, text, tid[])
-FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_query_by_id(
-    regclass, text, int4[], real[], int4, tid[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_query_by_id_with_ids(
-    regclass, text, int4[], real[], int4, tid[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_build_generation(
-    int4, text[], text[], int2[], int4[], int4[], real[], int4[], int4[],
-    real[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_build_compact_generation(
-    int4, int4, int4, int4[], int4[], real[], int4[], int4[], real[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_build_generation_from_table(
-    regclass, name, name, name, int4, name
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION
-ii42_evidence_atom_build_compact_generation_from_table(
-    regclass, name, name, name, int4, name
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_table_status(
-    regclass, name, name, name, name
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_unified_payload_query_by_id(
-    regclass, text, text, tid[]
-) FROM PUBLIC;
-
 REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_probe() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_query_atoms(text, text)
 FROM PUBLIC;

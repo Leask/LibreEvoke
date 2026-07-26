@@ -20,19 +20,19 @@ import psycopg
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_PATH = Path(
-    '/Volumes/Betty/Tmp/ii42-p2-beir15-native-v2/model-checkouts/'
-    'ii42_p2_m1934_b1125_nfcorpus_full'
+    '/Volumes/Betty/Tmp/ii42-p2-model-checkouts/'
+    'ii42_p2_p22_nfcorpus_v2_smoke'
 )
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
 SCORE_PARITY_ABS_TOLERANCE = 1e-4
 SCORE_PARITY_REL_TOLERANCE = 1e-6
 P2_SHORT_RUNTIME_BASELINES = {
-    'ii42_p2_m1934_b1125_nfcorpus_full': {
-        'What causes oxidative stress in human cells?': (
-            '993a496dd1e21657b5df77ebd2999c77'
+    'ii42_p2_p22_nfcorpus_v2_smoke': {
+        'short full-text window smoke': (
+            '640f39c35d7dde35c4accc3df197a102'
         ),
-        'retrieval systems with exact lexical and semantic evidence': (
-            'e2a04bce5a66cc9054314f1387505dc2'
+        'single and batch runtime parity': (
+            'd074a72c1ffd3d91f2e50410e7a1760e'
         ),
     },
 }
@@ -102,12 +102,9 @@ def load_manifest(model_path: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f'model manifest does not exist: {manifest_path}')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('runtime_abi') not in {
-        'ii42_p2_unified_text_atoms_v1',
-        'ii42_p2_unified_text_atoms_v2',
-    }:
+    if manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2':
         raise ValueError(
-            'model is not a P2 unified posting runtime: '
+            'model is not a current P2 unified posting runtime ABI v2: '
             f'{manifest.get("runtime_abi")!r}'
         )
     return manifest
@@ -2506,6 +2503,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     "SELECT ii42_index_drop("
                     "'p2_bm25.docs_idx'::regclass)"
                 )
+                bm25_drop_result = cursor.fetchone()[0]
                 cursor.execute(
                     "SELECT ii42_index_drop("
                     "'p2_mutable.docs_idx'::regclass)"
@@ -2519,12 +2517,24 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     """
                 )
                 dropped_index, source_rows = cursor.fetchone()
+            evidence['bm25_drop_result'] = bm25_drop_result
             evidence['drop_result'] = drop_result
             evidence['relations_after_drop'] = relation_names(connection)
             gates['drop_removes_complete_index_only'] = (
                 dropped_index is None
                 and int(source_rows) == 4
                 and bool(drop_result['index_dropped'])
+            )
+            gates['drop_reports_complete_relation_payloads'] = (
+                bm25_drop_result['payloads_dropped']
+                == ['bm25s', 'mutable_delta', 'tombstones']
+                and drop_result['payloads_dropped']
+                == [
+                    'identity_map',
+                    'unified_posting',
+                    'mutable_delta',
+                    'tombstones',
+                ]
             )
         except Exception:
             if log_path.exists():

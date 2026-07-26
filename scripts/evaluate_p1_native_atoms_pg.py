@@ -60,7 +60,6 @@ def parse_args() -> argparse.Namespace:
             'table',
             'postings',
             'postings_head',
-            'generation_shards',
         ),
         default='model',
     )
@@ -72,9 +71,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--atom-postings-head-table', default='')
     parser.add_argument('--postings-head-size', type=int, default=128)
     parser.add_argument('--postings-head-atom-batch-size', type=int, default=512)
-    parser.add_argument('--generation-table', default='ii42_p1.generations')
-    parser.add_argument('--generation-ids', default='')
-    parser.add_argument('--generation-id-file', type=Path)
     parser.add_argument('--query-mode', choices=('atom', 'hybrid'), default='atom')
     parser.add_argument('--bm25-index-regclass', default='')
     parser.add_argument('--docs-table', default='')
@@ -190,33 +186,6 @@ def load_dense_rankings(path: Path | None) -> dict[str, list[str]]:
             raise ValueError(f'{path}: dense ranking row has no doc ids')
         rankings[query_id] = doc_ids
     return rankings
-
-
-def parse_generation_ids(
-    *,
-    generation_id_file: Path | None,
-    generation_ids: str,
-) -> list[str]:
-    ids: list[str] = []
-    if generation_ids:
-        ids.extend(
-            value.strip()
-            for value in generation_ids.split(',')
-            if value.strip()
-        )
-    if generation_id_file is not None:
-        for line in generation_id_file.read_text(encoding='utf-8').splitlines():
-            stripped = line.strip()
-            if stripped and not stripped.startswith('#'):
-                ids.append(stripped)
-    seen: set[str] = set()
-    unique_ids: list[str] = []
-    for generation_id in ids:
-        if generation_id in seen:
-            continue
-        seen.add(generation_id)
-        unique_ids.append(generation_id)
-    return unique_ids
 
 
 def qident(*names: str) -> sql.Identifier:
@@ -1143,173 +1112,6 @@ def query_postings_head_hybrid(
     return [str(row[0]) for row in rows]
 
 
-def query_generation_shards_index(
-    conn: psycopg.Connection[Any],
-    *,
-    generation_ids: list[str],
-    generation_table: str,
-    k: int,
-    query: QueryAtoms,
-) -> list[tuple[str, float]]:
-    if not generation_ids:
-        raise ValueError('generation_shards backend requires generation ids')
-    if k <= 0:
-        raise ValueError('generation shard k must be positive')
-
-    best_scores: dict[str, float] = {}
-    for generation_id in generation_ids:
-        rows = conn.execute(
-            sql.SQL("""
-                SELECT doc_id, score
-                FROM ii42_evidence_atom_query_by_id_with_ids(
-                    {}::regclass,
-                    %s,
-                    %s::int4[],
-                    %s::real[],
-                    %s
-                )
-                WHERE doc_id IS NOT NULL
-            """).format(sql.Literal(generation_table)),
-            (
-                generation_id,
-                query.atom_ids,
-                query.atom_impacts,
-                k,
-            ),
-        ).fetchall()
-        for doc_id, score in rows:
-            doc_key = str(doc_id)
-            score_value = float(score)
-            previous = best_scores.get(doc_key)
-            if previous is None or score_value > previous:
-                best_scores[doc_key] = score_value
-
-    return sorted(
-        best_scores.items(),
-        key=lambda item: (-item[1], item[0]),
-    )[:k]
-
-
-def ensure_temp_semantic_hits(conn: psycopg.Connection[Any]) -> None:
-    conn.execute("""
-        CREATE TEMP TABLE IF NOT EXISTS m603_semantic_hits (
-            doc_id text PRIMARY KEY,
-            score real NOT NULL,
-            rank int4 NOT NULL
-        ) ON COMMIT PRESERVE ROWS
-    """)
-
-
-def load_temp_semantic_hits(
-    conn: psycopg.Connection[Any],
-    rows: list[tuple[str, float]],
-) -> None:
-    conn.execute('TRUNCATE m603_semantic_hits')
-    with conn.cursor() as cur:
-        with cur.copy(
-            'COPY m603_semantic_hits (doc_id, score, rank) FROM STDIN',
-        ) as copy:
-            for rank, (doc_id, score) in enumerate(rows, start=1):
-                copy.write_row((doc_id, float(score), rank))
-
-
-def fuse_temp_semantic_with_bm25(
-    conn: psycopg.Connection[Any],
-    *,
-    args: argparse.Namespace,
-    query: QueryAtoms,
-) -> list[str]:
-    if not args.bm25_index_regclass:
-        raise ValueError('--bm25-index-regclass is required in hybrid mode')
-    if not args.docs_table:
-        raise ValueError('--docs-table is required in hybrid mode')
-    if not query.text:
-        raise ValueError(f'query has no text for hybrid mode: {query.query_id}')
-    docs_schema, docs_table = parse_relation(args.docs_table)
-    rows = conn.execute(
-        sql.SQL("""
-            WITH semantic_candidates AS (
-                SELECT ii42_hybrid_candidate(
-                    'sae',
-                    d.ctid,
-                    s.score,
-                    s.rank,
-                    %s::real,
-                    %s,
-                    'higher_is_better'
-                ) AS c
-                FROM m603_semantic_hits s
-                JOIN {}.{} d ON d.doc_id = s.doc_id
-            ),
-            bm25_candidates AS (
-                SELECT c
-                FROM ii42_hybrid_bm25_candidates(
-                    'bm25',
-                    {}::regclass,
-                    %s,
-                    %s::real,
-                    %s,
-                    %s
-                ) AS c
-            ),
-            fused AS (
-                SELECT *
-                FROM ii42_hybrid_fuse_candidates(
-                    ARRAY(
-                        SELECT c FROM semantic_candidates
-                        UNION ALL
-                        SELECT c FROM bm25_candidates
-                    ),
-                    %s,
-                    %s,
-                    %s::real
-                )
-            )
-            SELECT d.doc_id
-            FROM fused f
-            JOIN {}.{} d ON d.ctid = f.ctid
-            ORDER BY f.score DESC, d.doc_id
-        """).format(
-            qident(docs_schema),
-            qident(docs_table),
-            sql.Literal(args.bm25_index_regclass),
-            qident(docs_schema),
-            qident(docs_table),
-        ),
-        (
-            args.semantic_weight,
-            args.semantic_normalizer,
-            plain_text_to_raw_terms(query.text),
-            args.bm25_weight,
-            args.bm25_candidate_k,
-            args.bm25_normalizer,
-            args.k,
-            args.fusion,
-            args.rrf_k,
-        ),
-    ).fetchall()
-    return [str(row[0]) for row in rows]
-
-
-def query_generation_shards_hybrid(
-    conn: psycopg.Connection[Any],
-    *,
-    args: argparse.Namespace,
-    generation_ids: list[str],
-    generation_table: str,
-    query: QueryAtoms,
-) -> list[str]:
-    semantic_rows = query_generation_shards_index(
-        conn,
-        generation_ids=generation_ids,
-        generation_table=generation_table,
-        k=args.semantic_candidate_k,
-        query=query,
-    )
-    load_temp_semantic_hits(conn, semantic_rows)
-    return fuse_temp_semantic_with_bm25(conn, args=args, query=query)
-
-
 def query_native_hybrid(
     conn: psycopg.Connection[Any],
     *,
@@ -1694,10 +1496,6 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     if args.limit_queries > 0:
         queries = queries[:args.limit_queries]
     dense_rankings = load_dense_rankings(args.dense_ranking_jsonl)
-    generation_ids = parse_generation_ids(
-        generation_id_file=args.generation_id_file,
-        generation_ids=args.generation_ids,
-    )
     postings_relation = (
         args.atom_postings_table
         or default_postings_relation(args.doc_atom_table)
@@ -1712,33 +1510,6 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     query_latencies_ms: list[float] = []
     native_storage: dict[str, Any] | None = None
     with psycopg.connect(args.dsn) as conn:
-        if args.semantic_backend == 'generation_shards':
-            if not generation_ids:
-                raise ValueError(
-                    'generation_shards backend requires --generation-ids '
-                    'or --generation-id-file'
-                )
-            generation_schema, generation_table_name = parse_relation(
-                args.generation_table,
-            )
-            missing_ids = conn.execute(
-                sql.SQL("""
-                    SELECT wanted.generation_id
-                    FROM unnest(%s::text[]) AS wanted(generation_id)
-                    LEFT JOIN {}.{} g USING (generation_id)
-                    WHERE g.generation_id IS NULL
-                    ORDER BY wanted.generation_id
-                """).format(
-                    qident(generation_schema),
-                    qident(generation_table_name),
-                ),
-                (generation_ids,),
-            ).fetchall()
-            if missing_ids:
-                missing = ', '.join(str(row[0]) for row in missing_ids)
-                raise ValueError(f'missing generation shards: {missing}')
-            if args.query_mode == 'hybrid':
-                ensure_temp_semantic_hits(conn)
         if args.semantic_backend == 'table' and args.ensure_atom_gin_index:
             ensure_atom_gin_index(
                 conn,
@@ -1826,26 +1597,6 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 continue
             query_started_ns = time.perf_counter_ns()
             if (
-                args.semantic_backend == 'generation_shards'
-                and args.query_mode == 'hybrid'
-            ):
-                ranked_docs = query_generation_shards_hybrid(
-                    conn,
-                    args=args,
-                    generation_ids=generation_ids,
-                    generation_table=args.generation_table,
-                    query=query,
-                )
-            elif args.semantic_backend == 'generation_shards':
-                generation_rows = query_generation_shards_index(
-                    conn,
-                    generation_ids=generation_ids,
-                    generation_table=args.generation_table,
-                    k=args.k,
-                    query=query,
-                )
-                ranked_docs = [doc_id for doc_id, _score in generation_rows]
-            elif (
                 args.semantic_backend == 'postings_head'
                 and args.query_mode == 'hybrid'
             ):
@@ -2012,14 +1763,6 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'query_rows': query_rows,
         'semantic_backend': args.semantic_backend,
         'semantic_weight': args.semantic_weight,
-        'generation_table': (
-            args.generation_table
-            if args.semantic_backend == 'generation_shards' else None
-        ),
-        'generation_ids': (
-            generation_ids
-            if args.semantic_backend == 'generation_shards' else None
-        ),
         'postings_head_size': (
             args.postings_head_size
             if args.semantic_backend == 'postings_head' else None

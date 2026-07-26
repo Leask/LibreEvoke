@@ -17,9 +17,9 @@ Convenience retrieval over text-backed indexes:
 
 - `ii42_search(...)` is the application API. It dispatches from the index
   `sae` contract to exact BM25 or semantic-enabled unified-posting search.
-- `ii42_query(...)` is the low-level exact-BM25 engine and diagnostic
-  implementation. It is not an alternate product route; applications do not
-  call it to select an index type.
+- `ii42_query(...)` is the owner-only exact-BM25 diagnostic implementation.
+  It is not granted to `PUBLIC` and cannot become an alternate application
+  route.
 
 The product API matrix is deliberately identical for both index types:
 
@@ -52,15 +52,14 @@ configuration is required.
 
 ## Exact BM25 Support And Diagnostics
 
-The following support APIs expose exact BM25 behavior without selecting the
-product route:
+The following owner-only support APIs expose exact BM25 behavior for regression
+tests and benchmarks:
 
 - `ii42_query_ids(regclass, int4[], k, weight_mask)`
 - `ii42_query_tokens(regclass, text[], k, weight_mask)`
 
-They are the BM25 ground-truth and benchmark surface, not an alternative to
-`ii42_search(...)` in application code. They reject `sae=true` indexes rather
-than reading a duplicate lexical payload.
+They are not granted to `PUBLIC`. They reject `sae=true` indexes rather than
+reading a duplicate lexical payload.
 
 For supported source-column types and their trade-offs, see
 [Supported Input Types](input-types.md). For exact multicolumn BM25
@@ -97,8 +96,8 @@ Prepared/index-bound query values:
 - `ii42_order_tokens(ranked_query)`
 - `ii42_order_tokens(index_name, query_text, ...)`
 
-These let SQL bind a parsed query configuration to an explicit index
-context without changing the canonical execution path.
+These owner-only helpers let diagnostics bind a parsed query configuration to
+an explicit index context without changing the canonical execution path.
 
 For scalar `text` and `varchar` indexes, omitted query options in
 index-bound raw-query helpers inherit the named index's text reloptions.
@@ -140,8 +139,8 @@ For one-index fused `text[]` retrieval across multiple indexed columns,
 see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
 For one-index field-aware retrieval over a multicolumn index
-created with `field_aware = true`, generic direct APIs search all fields
-with equal weight for token and simple raw term queries. Use
+created with `field_aware = true`, `ii42_search(...)` searches all fields
+with equal weight. Extension-owner diagnostics may use
 `ii42_field_aware_query_tokens(...)` or
 `ii42_field_aware_query(...)` when a query needs custom
 field weights or a field subset. The field-aware engine stores
@@ -149,30 +148,31 @@ field-scoped terms in one BM25 payload, but it does not implement BM25F
 or per-field length normalization. See
 [Field-Aware Indexes](field-aware-indexes.md).
 
-For BM25/vector late fusion that keeps vector extensions optional, see
+For owner-only BM25/vector late-fusion diagnostics, see
 [Hybrid Vector/BM25 Search](hybrid-search.md) and
 [Hybrid Fusion Engine](hybrid-fusion-engine.md).
 
 For type-specific usage guidance, see
 [Supported Input Types](input-types.md).
 
-Score-carrying SQL surfaces:
+The application score-carrying SQL surface is:
 
 - `ii42_search(...)`
+
+Owner-only exact and composition diagnostics also return the same row type:
+
 - `ii42_query(...)`
 - `ii42_query_prepared(...)`
 - `ii42_fusion(left_hits, left_weight, right_hits, right_weight, k)`
 
-These return `ii42_result_hit`, which carries the following fields. The first
-is the product route; the remaining functions are exact-BM25 diagnostics or
-explicit result-set composition helpers.
+These return `ii42_result_hit`, which carries the following fields:
 
 - `ctid`
 - `doc_id`
 - `score`
 
-The intended pattern is to join `ctid` back to application rows when a
-query needs both row data and the query-time score.
+Applications join the `ctid` returned by `ii42_search(...)` back to source
+rows when they need row data and the query-time score.
 
 This identity contract intentionally excludes partitioned parent indexes.
 Each child has an independent TID space and corpus calibration, while the
@@ -187,7 +187,7 @@ This is preferred over a hypothetical scalar `score(id)` API because:
 - SQL avoids row-by-row re-scoring outside the retrieval executor
 - planner behavior stays easier to reason about
 
-For limited multi-field or multi-index score fusion, use:
+For owner-run multi-field or multi-index score-fusion diagnostics, use:
 
 - `ii42_fusion(...)`
 - `ii42_fusion_weighted_query(...)`
@@ -196,8 +196,8 @@ For limited multi-field or multi-index score fusion, use:
 - `ii42_fusion_query_fields(...)`
 
 These helpers return `SETOF ii42_result_hit`. Fusion is post-retrieval
-composition of query-scoped hit rows, not a replacement for the
-underlying exact retrieval path.
+composition of query-scoped hit rows. The helpers are not granted to `PUBLIC`
+and are not a replacement for `ii42_search(...)`.
 
 `ii42_fusion_query_weighted(...)` is the more structured helper
 for a small set of field- or index-specific prepared queries with
@@ -225,10 +225,13 @@ For end-to-end examples, see
 For the opt-in single-index field-aware engine, see
 [Field-Aware Indexes](field-aware-indexes.md).
 
-## Hybrid Vector/BM25 Fusion
+## Owner-Only Hybrid Vector/BM25 Fusion
 
 Hybrid fusion accepts generic candidate rows and therefore does not require
 `pgvector`, VectorChord, or any vector type at extension install time.
+The whole family is retained for owner-run regression and benchmark
+diagnostics. It is not granted to `PUBLIC` and is not an application search
+surface.
 
 Types:
 
@@ -246,7 +249,8 @@ Fusion:
 
 - `ii42_hybrid_fuse_candidates(candidates, k, fusion, rrf_k, epsilon)`
 
-The public fusion function is C-backed and is the supported API surface.
+The owner-only fusion function is C-backed and remains a supported diagnostic
+surface.
 
 See [Hybrid Fusion Engine](hybrid-fusion-engine.md) for the execution model,
 performance boundary, and validation coverage.
@@ -265,23 +269,26 @@ Supported score normalizers:
 - `zscore`
 - `rank`
 
-Use `rrf` as the default for mixed BM25/vector retrieval. Use `score` only
-when the application has chosen and benchmarked a normalization strategy.
+For diagnostic comparisons, use `rrf` as the default for mixed BM25/vector
+retrieval. Use `score` only after benchmarking a normalization strategy.
 
 ## Operators
 
 Document predicate:
 
 - `tokens @@ 'query text'`
-- `tokens @@@ ii42_prepared_query(...)`
-- `tokens @@@ ii42_filter_query(ii42_ranked_query(...))`
 - `column @@ 'query text'`
-- `column @@@ ii42_prepared_query(...)`
 
 Ordered retrieval surface:
 
 - `ORDER BY tokens <=> ... ASC LIMIT k`
 - `ORDER BY token_ids <=> ... ASC LIMIT k`
+
+Owner-only prepared-query operator diagnostics:
+
+- `tokens @@@ ii42_prepared_query(...)`
+- `tokens @@@ ii42_filter_query(ii42_ranked_query(...))`
+- `column @@@ ii42_prepared_query(...)`
 - `ORDER BY tokens <=> ii42_order_tokens(ii42_prepared_query(...))`
 - `ORDER BY tokens <=> ii42_order_tokens(ii42_ranked_query(...))`
 - `ORDER BY tokens <=> ii42_order_tokens(index_name, query_text, ...)`
@@ -289,7 +296,7 @@ Ordered retrieval surface:
 Important:
 
 - `@@` is a boolean document-match predicate
-- `@@@` is the prepared-query boolean predicate
+- `@@@` is the owner-only prepared-query boolean predicate
 - if you want prepared-query filtering and SQL-native ranking together,
   use `@@@` plus `ii42_order_tokens(prepared_query)`
 - `@@` is useful for filtering, not for ranking
@@ -305,13 +312,20 @@ Important:
 
 ## Local Scalar / Token Helpers
 
-These helpers operate on one provided document value at a time. They are
-useful for SQL composition, diagnostics, UI rendering, and explicit scalar
-text handling outside an index scan. They do not run index top-k retrieval
-and should not be used as the primary search path for large tables.
+The following public text utilities operate on one provided value at a time:
 
 - `ii42_tokenize_text(text, ...)`
 - `ii42_normalize_tokens(text[], ...)`
+- `ii42_highlight(text[], text, ...)`
+- `ii42_highlight(text, text, ...)`
+- `ii42_highlight(varchar, text, ...)`
+- `ii42_snippet(text[], text, ...)`
+- `ii42_snippet(text, text, ...)`
+- `ii42_snippet(varchar, text, ...)`
+
+The following document-local exact matching and scoring helpers are owner-only
+diagnostics:
+
 - `ii42_match_prepared_query(text[], ii42_result_prepared_query)`
 - `ii42_match_prepared_query(text, ii42_result_prepared_query)`
 - `ii42_match_prepared_query(varchar, ii42_result_prepared_query)`
@@ -322,16 +336,11 @@ and should not be used as the primary search path for large tables.
 - `ii42_score_prepared_query(varchar, ii42_result_prepared_query)`
 - `ii42_score_query(text, index_name, query_text, ...)`
 - `ii42_score_query(varchar, index_name, query_text, ...)`
-- `ii42_highlight(text[], text, ...)`
-- `ii42_highlight(text, text, ...)`
-- `ii42_highlight(varchar, text, ...)`
-- `ii42_snippet(text[], text, ...)`
-- `ii42_snippet(text, text, ...)`
-- `ii42_snippet(varchar, text, ...)`
 
 Important:
 
 - the local match and score helpers are document-local convenience helpers
+- they are not granted to `PUBLIC`
 - they use the existing local token match/score paths
 - they do not access an index payload for top-k retrieval
 - they are not the canonical exact BM25 retrieval contract
@@ -374,7 +383,9 @@ The index-bound status wrapper uses extension-owner privileges for that deep
 server-local audit only after enforcing the caller's source-table ACL and RLS
 gates. The arbitrary-path validator remains unavailable to application roles.
 `ii42_index_drop(...)` is the common teardown operation; no sidecar cleanup is
-required for SAE indexes.
+required for SAE indexes. Its `payloads_dropped` result includes the primary
+payload, relation-owned mutable delta, tombstones, and the unified posting
+section when `sae=true`.
 
 `ii42_index_maintain(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.

@@ -68,7 +68,6 @@ def run_regression(
     output_dir: Path,
     *,
     regression_name: str,
-    shared_cache_mb: int,
 ) -> int:
     pg_regress = find_pg_regress(pg_bin)
     instance_dir = work_root / 'instance'
@@ -77,11 +76,6 @@ def run_regression(
         "shared_preload_libraries = 'ii42'",
         'max_worker_processes = 16',
     ]
-    if shared_cache_mb > 0:
-        config_lines.append(
-            'ii42.shared_generation_cache_size = '
-            f"'{shared_cache_mb}MB'"
-        )
     config_path.write_text(
         '\n'.join(config_lines) + '\n',
         encoding='utf-8',
@@ -126,25 +120,16 @@ def main() -> int:
         prefix='ii42-extension-regression-'
     ) as temp_dir:
         work_root = Path(temp_dir)
-        cases = (
-            ('core', 'ii42_integration', 0),
-            ('shared-resident', 'ii42_resident_integration', 64),
+        output_dir = args.output_dir or work_root / 'output'
+        result = run_regression(
+            args.pg_bin,
+            work_root,
+            output_dir,
+            regression_name='ii42_integration',
         )
-        for case_name, regression_name, shared_cache_mb in cases:
-            case_root = work_root / case_name
-            case_root.mkdir(parents=True, exist_ok=True)
-            output_root = args.output_dir or work_root / 'output'
-            output_dir = output_root / case_name
-            result = run_regression(
-                args.pg_bin,
-                case_root,
-                output_dir,
-                regression_name=regression_name,
-                shared_cache_mb=shared_cache_mb,
-            )
-            if result != 0:
-                return result
-        print('Isolated extension regressions passed')
+        if result != 0:
+            return result
+        print('Isolated extension regression passed')
         return 0
 
 

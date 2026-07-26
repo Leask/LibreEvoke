@@ -125,11 +125,14 @@ def upgrade_sql() -> str:
 
         DO $$
         DECLARE
+            exposed_diagnostics text[];
+            exposed_result_routes text[];
             extension_oid oid;
             function_oid oid;
             required_signature text;
             restricted_signature text;
             public_can_execute boolean;
+            retired_function_count integer;
             before_row before_upgrade%ROWTYPE;
             after_oid oid;
             after_relfilenode oid;
@@ -142,6 +145,36 @@ def upgrade_sql() -> str:
               AND extversion = '0.2.0';
             IF extension_oid IS NULL THEN
                 RAISE EXCEPTION 'extension did not reach 0.2.0';
+            END IF;
+
+            SELECT count(*)
+            INTO retired_function_count
+            FROM pg_proc AS procedure
+            JOIN pg_namespace AS namespace
+              ON namespace.oid = procedure.pronamespace
+            WHERE namespace.nspname = 'ext'
+              AND procedure.proname IN (
+                  'ii42_bytea_sha256',
+                  'ii42_evidence_atom_build_compact_generation',
+                  'ii42_evidence_atom_build_compact_generation_from_table',
+                  'ii42_evidence_atom_build_generation',
+                  'ii42_evidence_atom_build_generation_from_table',
+                  'ii42_evidence_atom_dump_docs',
+                  'ii42_evidence_atom_dump_docs_with_ids',
+                  'ii42_evidence_atom_profile',
+                  'ii42_evidence_atom_query',
+                  'ii42_evidence_atom_query_by_id',
+                  'ii42_evidence_atom_query_by_id_with_ids',
+                  'ii42_evidence_atom_query_relation_delta',
+                  'ii42_evidence_atom_table_status',
+                  'ii42_evidence_atom_validate',
+                  'ii42_unified_payload_query',
+                  'ii42_unified_payload_query_by_id'
+              );
+            IF retired_function_count <> 0 THEN
+                RAISE EXCEPTION
+                    'retired research API remains after upgrade: %',
+                    retired_function_count;
             END IF;
 
             FOREACH required_signature IN ARRAY ARRAY[
@@ -183,13 +216,40 @@ def upgrade_sql() -> str:
                 RAISE EXCEPTION
                     'upgraded ii42_search is not SECURITY DEFINER';
             END IF;
+            SELECT EXISTS (
+                SELECT 1
+                FROM aclexplode(
+                    COALESCE(
+                        procedure.proacl,
+                        acldefault('f', procedure.proowner)
+                    )
+                ) AS privilege
+                WHERE privilege.grantee = 0
+                  AND privilege.privilege_type = 'EXECUTE'
+            )
+            INTO public_can_execute
+            FROM pg_proc AS procedure
+            WHERE procedure.oid = function_oid;
+            IF NOT public_can_execute THEN
+                RAISE EXCEPTION
+                    'PUBLIC cannot execute upgraded ii42_search';
+            END IF;
 
             FOREACH restricted_signature IN ARRAY ARRAY[
                 'ext.ii42_encode_text_internal(regclass,text)',
                 'ext.ii42_encode_document_batch_internal(regclass,text[])',
                 'ext.ii42_index_semantic_query_internal('
                     || 'regclass,integer[],real[],integer)',
-                'ext.ii42_search_semantic_internal(regclass,text,integer)'
+                'ext.ii42_search_semantic_internal(regclass,text,integer)',
+                'ext.ii42_query('
+                    || 'regclass,text,integer,real[],boolean,text[],boolean,'
+                    || 'boolean)',
+                'ext.ii42_query_ids(regclass,integer[],integer,real[])',
+                'ext.ii42_prepared_query('
+                    || 'regclass,text,boolean,text[],boolean,boolean)',
+                'ext.ii42_fusion(ext.ii42_result_hit[],integer)',
+                'ext.ii42_hybrid_candidate('
+                    || 'text,tid,real,integer,real,text,text)'
             ]
             LOOP
                 function_oid := to_regprocedure(restricted_signature);
@@ -218,6 +278,99 @@ def upgrade_sql() -> str:
                         restricted_signature;
                 END IF;
             END LOOP;
+
+            SELECT array_agg(
+                procedure.oid::regprocedure::text
+                ORDER BY procedure.oid::regprocedure::text
+            )
+            INTO exposed_diagnostics
+            FROM pg_proc AS procedure
+            JOIN pg_namespace AS namespace
+              ON namespace.oid = procedure.pronamespace
+            WHERE namespace.nspname = 'ext'
+              AND procedure.proname = ANY (ARRAY[
+                  'ii42_query_ids',
+                  'ii42_query_tokens',
+                  'ii42_field_aware_query_tokens',
+                  'ii42_field_aware_query',
+                  'ii42_query',
+                  'ii42_prepared_query',
+                  'ii42_ranked_query',
+                  'ii42_fusion_weighted_query',
+                  'ii42_fusion_weighted_queries',
+                  'ii42_fusion_field_query',
+                  'ii42_fusion_field_queries',
+                  'ii42_query_prepared',
+                  'ii42_filter_query',
+                  'ii42_order_tokens',
+                  'ii42_op_match_prepared_query',
+                  'ii42_op_match_prepared_query_scalar',
+                  'ii42_match_prepared_query',
+                  'ii42_match_query',
+                  'ii42_score_prepared_query',
+                  'ii42_score_query',
+                  'ii42_fusion',
+                  'ii42_fusion_query',
+                  'ii42_fusion_query_fields',
+                  'ii42_fusion_query_weighted',
+                  'ii42_hybrid_candidate',
+                  'ii42_hybrid_bm25_candidate',
+                  'ii42_hybrid_vector_candidate',
+                  'ii42_hybrid_bm25_candidates',
+                  'ii42_hybrid_fuse_candidates'
+              ])
+              AND EXISTS (
+                  SELECT 1
+                  FROM aclexplode(
+                      COALESCE(
+                          procedure.proacl,
+                          acldefault('f', procedure.proowner)
+                      )
+                  ) AS privilege
+                  WHERE privilege.grantee = 0
+                    AND privilege.privilege_type = 'EXECUTE'
+              );
+            IF exposed_diagnostics IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'PUBLIC can execute upgraded diagnostic queries: %',
+                    exposed_diagnostics;
+            END IF;
+
+            SELECT array_agg(
+                procedure.oid::regprocedure::text
+                ORDER BY procedure.oid::regprocedure::text
+            )
+            INTO exposed_result_routes
+            FROM pg_proc AS procedure
+            JOIN pg_namespace AS namespace
+              ON namespace.oid = procedure.pronamespace
+            JOIN pg_type AS result_type
+              ON result_type.oid = procedure.prorettype
+            WHERE namespace.nspname = 'ext'
+              AND procedure.proretset
+              AND result_type.typnamespace = namespace.oid
+              AND result_type.typname = ANY (ARRAY[
+                  'ii42_result_hit',
+                  'ii42_result_hybrid_candidate',
+                  'ii42_result_hybrid_hit'
+              ])
+              AND procedure.proname <> 'ii42_search'
+              AND EXISTS (
+                  SELECT 1
+                  FROM aclexplode(
+                      COALESCE(
+                          procedure.proacl,
+                          acldefault('f', procedure.proowner)
+                      )
+                  ) AS privilege
+                  WHERE privilege.grantee = 0
+                    AND privilege.privilege_type = 'EXECUTE'
+              );
+            IF exposed_result_routes IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'PUBLIC can execute upgraded alternate top-k routes: %',
+                    exposed_result_routes;
+            END IF;
 
             SELECT *
             INTO STRICT before_row

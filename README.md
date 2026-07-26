@@ -33,15 +33,17 @@ Current mainline capabilities:
   weights
 - one product retrieval API:
   - `ii42_search(...)`
-- exact BM25 engine and diagnostic APIs, not alternate product routes:
+- owner-only exact BM25 engine and diagnostic APIs, not alternate product
+  routes:
   - `ii42_query(...)`
   - `ii42_query_tokens(...)`
   - `ii42_query_ids(...)`
-- SQL composition surfaces:
-  - `ii42_query_prepared(...)`
+- planner/operator integration:
   - `tokens @@ 'query text'`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
   - `ORDER BY token_ids <=> ... ASC LIMIT k`
+- owner-only prepared-query diagnostics:
+  - `ii42_query_prepared(...)`
 - text preprocessing helpers:
   - tokenization
   - normalization
@@ -283,9 +285,9 @@ maintenance policy examples, start with:
 
 - [Supported Input Types](docs/input-types.md)
 - [Query Semantics](docs/query-semantics.md)
-- [Multi-Field Search](docs/multi-field-search.md)
+- [Owner-Only Multi-Field Diagnostics](docs/multi-field-search.md)
 - [Field-Aware Indexes](docs/field-aware-indexes.md)
-- [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
+- [Owner-Only Hybrid Vector/BM25 Diagnostics](docs/hybrid-search.md)
 - [Index Policy](docs/index-policy.md)
 
 ## Product API Matrix
@@ -311,26 +313,29 @@ later operation dispatches automatically from the stored `sae` flag.
 
 ## Query Model
 
-The extension exposes three layers of query surface, but only the first is an
-application route selector:
+The extension retains three implementation layers, but only the first is a
+cross-index application route selector:
 
 1. Unified application retrieval
    - `ii42_search(...)`
-2. Exact BM25 engine diagnostics and benchmark APIs
+2. Owner-only exact BM25 diagnostics and benchmark APIs
    - `ii42_query_ids(...)`
    - `ii42_query_tokens(...)`
    - `ii42_query(...)`
    - `ii42_query_prepared(...)`
-3. Planner/operator integration
+3. Exact-BM25 planner/operator integration
    - `@@`
    - `<=>`
 
 `ii42_search(...)` dispatches from the index contract established by
 `CREATE INDEX`: `sae=false` uses exact BM25, while `sae=true` uses the
 unified-posting runtime and scorer. Applications never select an internal
-scorer. Exact BM25 rowset APIs remain available for BM25-only engine
-diagnostics, operator composition, and benchmark isolation. They reject SAE
-indexes rather than silently searching a second physical payload.
+scorer. Exact BM25 rowset APIs remain installed for the extension owner,
+regression tests, and benchmark isolation. `PUBLIC` cannot execute them. They
+reject SAE indexes rather than silently searching a second physical payload.
+Raw planner operators remain available for PostgreSQL BM25 integration, but
+they do not dispatch to SAE scoring and are not a second cross-index product
+route.
 
 Important semantic boundaries:
 
@@ -384,18 +389,18 @@ entrypoints.
 See [Unified Query API](docs/examples/model-backed-query-api-reference.md)
 and [Unified Index Operations](docs/examples/model-backed-operations-guide.md).
 
-## Hybrid BM25/Vector Fusion
+## Owner-Only Hybrid BM25/Vector Diagnostics
 
-For RAG-style ranking, `ii42` can combine BM25 candidates, vector
-candidates, and other ranked SQL candidate sources into one weighted top-k
-inside PostgreSQL. The fusion path is C-backed and keeps vector support
-optional: `pgvector`, VectorChord, or another vector extension can own vector
-retrieval, while `ii42` owns normalization, weighting, de-duplication,
-and final ordering.
+The extension retains a C-backed late-fusion engine for owner-run regression,
+benchmark, and migration diagnostics. It can combine BM25, vector, and other
+ranked SQL candidate sources, but it is not granted to `PUBLIC` and is not an
+alternate product route. Applications use `ii42_search(...)`; an SAE-enabled
+index stores lexical and semantic postings in one physical index rather than
+combining BM25 and ANN result sets at query time.
 
-Use [Hybrid Vector/BM25 Search](docs/hybrid-search.md) for query examples and
-[Hybrid Fusion Engine](docs/hybrid-fusion-engine.md) for implementation
-boundaries, performance guidance, and validation coverage.
+See [Hybrid Vector/BM25 Diagnostics](docs/hybrid-search.md) for owner-only
+examples and [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md) for
+implementation boundaries and validation coverage.
 
 ## Mutable-Workload Index Design
 

@@ -3611,9 +3611,6 @@ COPY (
     )
 ) TO STDOUT;
 {2,1,0}	{2.896755,2.0413523,1.7824633}
-\set ECHO none
-t
-t
 CREATE TABLE docs_partitioned (
     id int primary key,
     body text not null

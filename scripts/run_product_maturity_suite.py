@@ -386,7 +386,7 @@ def main() -> int:
             ],
         ),
         (
-            'isolated core and shared-resident regressions',
+            'isolated product regression',
             [
                 sys.executable,
                 'scripts/test_extension_regression_temp_pg.py',

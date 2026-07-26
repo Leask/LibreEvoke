@@ -30,15 +30,11 @@ from evaluate_p1_native_atoms_pg import DEFAULT_DSN
 from evaluate_p1_native_atoms_pg import QueryAtoms
 from evaluate_p1_native_atoms_pg import default_postings_doc_relation
 from evaluate_p1_native_atoms_pg import default_postings_relation
-from evaluate_p1_native_atoms_pg import ensure_temp_semantic_hits
 from evaluate_p1_native_atoms_pg import ensure_atom_postings_table
 from evaluate_p1_native_atoms_pg import load_qrels
-from evaluate_p1_native_atoms_pg import load_temp_semantic_hits
-from evaluate_p1_native_atoms_pg import parse_generation_ids
 from evaluate_p1_native_atoms_pg import parse_query_atoms
 from evaluate_p1_native_atoms_pg import parse_relation
 from evaluate_p1_native_atoms_pg import qident
-from evaluate_p1_native_atoms_pg import query_generation_shards_index
 from ii42_plain_query import plain_text_to_raw_terms
 
 
@@ -54,7 +50,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--base-schema', default=DEFAULT_BASE_SCHEMA)
     parser.add_argument(
         '--semantic-backend',
-        choices=('table', 'postings', 'generation_shards'),
+        choices=('table', 'postings'),
         default='table',
     )
     parser.add_argument('--doc-atom-table', required=True)
@@ -62,9 +58,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-id-field', default='id')
     parser.add_argument('--docs-table', required=True)
     parser.add_argument('--bm25-index-regclass', required=True)
-    parser.add_argument('--generation-table', default='ii42_p1.generations')
-    parser.add_argument('--generation-ids', default='')
-    parser.add_argument('--generation-id-file', type=Path)
     parser.add_argument('--ensure-atom-postings-table', action='store_true')
     parser.add_argument('--atom-postings-table', default='')
     parser.add_argument('--atom-index-tablespace', default='')
@@ -477,126 +470,6 @@ def query_table_candidate_features(
     return rows_to_candidate_dicts(rows)
 
 
-def query_temp_semantic_candidate_features(
-    conn: psycopg.Connection[Any],
-    *,
-    args: argparse.Namespace,
-    query: QueryAtoms,
-) -> list[dict[str, Any]]:
-    docs_schema, docs_table = parse_relation(args.docs_table)
-    rows = conn.execute(
-        sql.SQL("""
-            WITH semantic_candidates AS (
-                SELECT ii42_hybrid_candidate(
-                    'sae',
-                    d.ctid,
-                    s.score,
-                    s.rank,
-                    %s::real,
-                    %s,
-                    'higher_is_better'
-                ) AS c
-                FROM m603_semantic_hits s
-                JOIN {}.{} d ON d.doc_id = s.doc_id
-            ),
-            bm25_candidates AS (
-                SELECT c
-                FROM ii42_hybrid_bm25_candidates(
-                    'bm25',
-                    {}::regclass,
-                    %s,
-                    %s::real,
-                    %s,
-                    %s
-                ) AS c
-            ),
-            bm25_ranked AS (
-                SELECT
-                    d.doc_id,
-                    (c).raw_value::float8 AS score,
-                    (c).source_rank AS source_rank
-                FROM bm25_candidates
-                JOIN {}.{} d ON d.ctid = (c).ctid
-            ),
-            fused_hits AS (
-                SELECT *
-                FROM ii42_hybrid_fuse_candidates(
-                    ARRAY(
-                        SELECT c FROM semantic_candidates
-                        UNION ALL
-                        SELECT c FROM bm25_candidates
-                    ),
-                    %s,
-                    %s,
-                    %s::real
-                )
-            ),
-            fused_ranked AS (
-                SELECT
-                    d.doc_id,
-                    f.score::float8 AS score,
-                    f.source_count,
-                    f.source_names,
-                    f.raw_values,
-                    f.normalized_scores,
-                    f.weighted_scores,
-                    f.ranks,
-                    row_number() OVER (
-                        ORDER BY f.score DESC, d.doc_id
-                    )::int4 AS fused_rank
-                FROM fused_hits f
-                JOIN {}.{} d ON d.ctid = f.ctid
-            ),
-            all_docs AS (
-                SELECT doc_id FROM m603_semantic_hits
-                UNION
-                SELECT doc_id FROM bm25_ranked
-                UNION
-                SELECT doc_id FROM fused_ranked
-            )
-            SELECT
-                a.doc_id,
-                fr.fused_rank,
-                fr.score AS fused_score,
-                s.rank AS p1_rank,
-                s.score AS p1_score,
-                br.source_rank AS bm25_rank,
-                br.score AS bm25_score,
-                fr.source_count,
-                fr.source_names,
-                fr.raw_values,
-                fr.normalized_scores,
-                fr.weighted_scores,
-                fr.ranks
-            FROM all_docs a
-            LEFT JOIN fused_ranked fr USING (doc_id)
-            LEFT JOIN m603_semantic_hits s USING (doc_id)
-            LEFT JOIN bm25_ranked br USING (doc_id)
-            ORDER BY fr.fused_rank NULLS LAST, a.doc_id
-        """).format(
-            qident(docs_schema),
-            qident(docs_table),
-            sql.Literal(args.bm25_index_regclass),
-            qident(docs_schema),
-            qident(docs_table),
-            qident(docs_schema),
-            qident(docs_table),
-        ),
-        (
-            args.semantic_weight,
-            args.semantic_normalizer,
-            plain_text_to_raw_terms(query.text),
-            args.bm25_weight,
-            args.bm25_candidate_k,
-            args.bm25_normalizer,
-            args.candidate_k,
-            args.fusion,
-            args.rrf_k,
-        ),
-    ).fetchall()
-    return rows_to_candidate_dicts(rows)
-
-
 def query_postings_candidate_features(
     conn: psycopg.Connection[Any],
     *,
@@ -786,7 +659,6 @@ def query_candidate_features(
     conn: psycopg.Connection[Any],
     *,
     args: argparse.Namespace,
-    generation_ids: list[str],
     postings_relation: str,
     query: QueryAtoms,
 ) -> list[dict[str, Any]]:
@@ -799,15 +671,7 @@ def query_candidate_features(
             postings_relation=postings_relation,
             query=query,
         )
-    semantic_rows = query_generation_shards_index(
-        conn,
-        generation_ids=generation_ids,
-        generation_table=args.generation_table,
-        k=args.semantic_candidate_k,
-        query=query,
-    )
-    load_temp_semantic_hits(conn, semantic_rows)
-    return query_temp_semantic_candidate_features(conn, args=args, query=query)
+    raise ValueError(f'unsupported semantic backend: {args.semantic_backend}')
 
 
 def write_jsonl(path: Path, rows: Iterable[dict[str, Any]]) -> None:
@@ -892,10 +756,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     )
     if args.limit_queries > 0:
         queries = queries[:args.limit_queries]
-    generation_ids = parse_generation_ids(
-        generation_id_file=args.generation_id_file,
-        generation_ids=args.generation_ids,
-    )
     postings_relation = (
         args.atom_postings_table
         or default_postings_relation(args.doc_atom_table)
@@ -905,10 +765,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     complete_qrels: dict[str, dict[str, float]] = {}
 
     with psycopg.connect(args.dsn) as conn:
-        if args.semantic_backend == 'generation_shards':
-            if not generation_ids:
-                raise ValueError('generation_shards requires generation ids')
-            ensure_temp_semantic_hits(conn)
         if args.semantic_backend == 'postings':
             if args.ensure_atom_postings_table:
                 ensure_atom_postings_table(
@@ -935,7 +791,6 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             raw_rows = query_candidate_features(
                 conn,
                 args=args,
-                generation_ids=generation_ids,
                 postings_relation=postings_relation,
                 query=query,
             )

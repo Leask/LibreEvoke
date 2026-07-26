@@ -1,5 +1,9 @@
 # Hybrid Vector/BM25 Search
 
+> **Owner-only diagnostic surface.** These functions are not granted to
+> `PUBLIC`. They remain useful for regression and benchmark comparisons, but
+> applications use `ii42_search(...)`.
+
 Hybrid search combines lexical BM25 candidates with semantic vector
 candidates inside PostgreSQL. The implementation is intentionally a late
 fusion layer: each source keeps its own best index access path, and
@@ -12,7 +16,7 @@ metadata.
 
 ## When To Use It
 
-Use hybrid search when a RAG workload needs both:
+Use this diagnostic when an owner-run experiment needs both:
 
 - lexical precision from exact BM25 fields such as title, abstract, or body
 - semantic recall from vector embeddings
@@ -45,12 +49,13 @@ The output is a set of `ii42_result_hybrid_hit` rows with:
 - weighted scores
 - source ranks
 
-The debug fields are part of the API because hybrid ranking is only useful
+The debug fields are part of the diagnostic contract because hybrid ranking is
+only useful
 when the final order can be inspected and tuned.
 
 `ii42_hybrid_fuse_candidates(...)` uses a C fast path for the actual
-normalization, de-duplication, grouping, and final ordering. Application
-queries should use that public C-backed function directly.
+normalization, de-duplication, grouping, and final ordering. It remains
+owner-only and must not replace `ii42_search(...)` in application queries.
 
 For implementation boundaries, performance expectations, and validation
 coverage, see [Hybrid Fusion Engine](hybrid-fusion-engine.md).

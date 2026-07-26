@@ -19,6 +19,10 @@ if VERSION_MATCH is None:
     raise RuntimeError('ii42.control has no default_version')
 CURRENT_VERSION = VERSION_MATCH.group(1)
 CURRENT_SQL_PATH = REPO_ROOT / f'sql/ii42--{CURRENT_VERSION}.sql'
+LEGACY_INSTALL_SQL_PATH = REPO_ROOT / 'sql/ii42--0.1.2.sql'
+LEGACY_UPGRADE_SQL_PATH = (
+    REPO_ROOT / 'sql/ii42--0.1.2--0.2.0.sql'
+)
 MAKEFILE_PATH = REPO_ROOT / 'Makefile'
 DOCKERFILE_PATH = (
     REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
@@ -52,6 +56,22 @@ PRODUCT_DOCS = (
     'docs/examples/model-backed-query-api-reference.md',
 )
 
+OWNER_ONLY_DIAGNOSTIC_DOCS = (
+    'docs/hybrid-fusion-engine.md',
+    'docs/hybrid-search.md',
+    'docs/multi-field-search.md',
+    'docs/performance/reports/hybrid-fusion-benchmark.md',
+)
+
+RETIRED_PUBLIC_DOC_PHRASES = (
+    'The public fusion function',
+    'Application queries should use that public',
+    'Use the public C-backed function in application queries',
+    'When an application needs to combine two query-scoped result sets',
+    'use the named form in real applications',
+    'let an application retrieve',
+)
+
 PUBLIC_PRODUCT_FUNCTIONS = (
     'ii42_search',
     'ii42_index_options',
@@ -59,6 +79,138 @@ PUBLIC_PRODUCT_FUNCTIONS = (
     'ii42_index_maintain',
     'ii42_index_maintain_due',
     'ii42_index_drop',
+)
+
+RESTRICTED_QUERY_SIGNATURES = (
+    'ii42_query_ids(regclass,int4[],int4,real[])',
+    'ii42_query_tokens(regclass,text[],int4,real[])',
+    'ii42_field_aware_query_tokens(regclass,text[],text[],real[],int4)',
+    'ii42_field_aware_query(regclass,text,text[],real[],int4)',
+    'ii42_query(regclass,text,int4,real[],boolean,text[],boolean,boolean)',
+    'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)',
+    'ii42_ranked_query(ii42_result_prepared_query,int4,real[])',
+    (
+        'ii42_ranked_query('
+        'regclass,text,int4,real[],boolean,text[],boolean,boolean)'
+    ),
+    'ii42_fusion_weighted_query(ii42_result_prepared_query,real)',
+    (
+        'ii42_fusion_weighted_query('
+        'regclass,text,real,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_weighted_queries('
+        'regclass[],text,real[],boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_field_query('
+        'text,ii42_result_fusion_weighted_query)'
+    ),
+    'ii42_fusion_field_query(text,ii42_result_prepared_query,real)',
+    (
+        'ii42_fusion_field_query('
+        'text,regclass,text,real,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_field_queries('
+        'text[],regclass[],text,real[],boolean,text[],boolean,boolean)'
+    ),
+    'ii42_query_prepared(ii42_result_prepared_query,int4,real[])',
+    'ii42_filter_query(ii42_result_ranked_query)',
+    'ii42_order_tokens(ii42_result_prepared_query)',
+    'ii42_order_tokens(ii42_result_ranked_query)',
+    'ii42_order_tokens(regclass,text,boolean,text[],boolean,boolean)',
+    (
+        'ii42_op_match_prepared_query('
+        'text[],ii42_result_prepared_query)'
+    ),
+    (
+        'ii42_op_match_prepared_query('
+        'varchar[],ii42_result_prepared_query)'
+    ),
+    (
+        'ii42_op_match_prepared_query_scalar('
+        'text,ii42_result_prepared_query)'
+    ),
+    (
+        'ii42_op_match_prepared_query_scalar('
+        'varchar,ii42_result_prepared_query)'
+    ),
+    'ii42_match_prepared_query(text[],ii42_result_prepared_query)',
+    'ii42_match_prepared_query(varchar[],ii42_result_prepared_query)',
+    'ii42_match_prepared_query(text,ii42_result_prepared_query)',
+    'ii42_match_prepared_query(varchar,ii42_result_prepared_query)',
+    (
+        'ii42_match_query('
+        'text[],regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_match_query('
+        'varchar[],regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_match_query('
+        'text,regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_match_query('
+        'varchar,regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    'ii42_score_prepared_query(text[],ii42_result_prepared_query)',
+    'ii42_score_prepared_query(varchar[],ii42_result_prepared_query)',
+    'ii42_score_prepared_query(text,ii42_result_prepared_query)',
+    'ii42_score_prepared_query(varchar,ii42_result_prepared_query)',
+    (
+        'ii42_score_query('
+        'text[],regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_score_query('
+        'varchar[],regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_score_query('
+        'text,regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_score_query('
+        'varchar,regclass,text,boolean,text[],boolean,boolean)'
+    ),
+    'ii42_fusion(ii42_result_hit[],real,ii42_result_hit[],real,int4)',
+    'ii42_fusion(ii42_result_hit[],int4)',
+    (
+        'ii42_fusion_query('
+        'text[],regclass[],text,real[],int4,int4,real[],boolean,text[],'
+        'boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_query('
+        'regclass[],text,real[],int4,int4,real[],boolean,text[],boolean,'
+        'boolean)'
+    ),
+    (
+        'ii42_fusion_query_fields('
+        'ii42_result_fusion_field_query[],int4,int4,real[])'
+    ),
+    (
+        'ii42_fusion_query_weighted('
+        'ii42_result_fusion_weighted_query[],int4,int4,real[])'
+    ),
+    (
+        'ii42_fusion_query_weighted('
+        'ii42_result_fusion_weighted_query[],text,int4,int4,real[])'
+    ),
+    'ii42_hybrid_candidate(text,tid,real,int4,real,text,text)',
+    'ii42_hybrid_bm25_candidate(text,tid,real,int4,real,text)',
+    'ii42_hybrid_vector_candidate(text,tid,real,int4,real,text)',
+    (
+        'ii42_hybrid_bm25_candidates('
+        'text,regclass,text,real,int4,text,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_hybrid_fuse_candidates('
+        'ii42_result_hybrid_candidate[],int4,text,real,real)'
+    ),
 )
 
 RETIRED_PUBLIC_PREFIXES = (
@@ -76,6 +228,90 @@ RETIRED_SIDECAR_OPTIONS = (
     'document_identity_table',
 )
 
+RETIRED_UBMX_PRODUCT_MARKERS = (
+    'UBMX_UNIFIED_MAGIC',
+    'SAE_GENERATION_PAYLOAD_UNIFIED',
+    'ii42_unified_payload_query',
+)
+
+RETIRED_RESEARCH_FUNCTIONS = (
+    'ii42_bytea_sha256',
+    'ii42_evidence_atom_query',
+    'ii42_evidence_atom_query_relation_delta',
+    'ii42_evidence_atom_validate',
+    'ii42_evidence_atom_profile',
+    'ii42_evidence_atom_dump_docs',
+    'ii42_evidence_atom_dump_docs_with_ids',
+    'ii42_evidence_atom_query_by_id',
+    'ii42_evidence_atom_query_by_id_with_ids',
+    'ii42_evidence_atom_build_generation',
+    'ii42_evidence_atom_build_compact_generation',
+    'ii42_evidence_atom_build_generation_from_table',
+    'ii42_evidence_atom_build_compact_generation_from_table',
+    'ii42_evidence_atom_table_status',
+)
+
+RETIRED_C_ENTRYPOINTS = (
+    'ii42_highlight_tokens',
+    'ii42_index_describe',
+    'ii42_index_maintenance_policy',
+    'ii42_index_maintenance_policy_details',
+    'ii42_index_maintenance_state',
+    'ii42_recommend_maintenance_policy',
+    'ii42_search_query',
+    'ii42_snippet_tokens',
+)
+
+RETIRED_UPGRADE_SIGNATURES = (
+    'ii42_unified_payload_query(bytea,text,tid[])',
+    'ii42_unified_payload_query_by_id(regclass,text,text,tid[])',
+    'ii42_bytea_sha256(bytea)',
+    'ii42_evidence_atom_query(bytea,int4[],real[],int4,tid[])',
+    (
+        'ii42_evidence_atom_query_relation_delta('
+        'regclass,text,int8,int4[],real[],int4)'
+    ),
+    'ii42_evidence_atom_validate(bytea)',
+    'ii42_evidence_atom_profile(bytea)',
+    'ii42_evidence_atom_dump_docs(bytea)',
+    'ii42_evidence_atom_dump_docs_with_ids(bytea)',
+    (
+        'ii42_evidence_atom_query_by_id('
+        'regclass,text,int4[],real[],int4,tid[])'
+    ),
+    (
+        'ii42_evidence_atom_query_by_id_with_ids('
+        'regclass,text,int4[],real[],int4,tid[])'
+    ),
+    (
+        'ii42_evidence_atom_build_generation('
+        'int4,text[],text[],int2[],int4[],int4[],real[],int4[],int4[],'
+        'real[])'
+    ),
+    (
+        'ii42_evidence_atom_build_compact_generation('
+        'int4,int4,int4,int4[],int4[],real[],int4[],int4[],real[])'
+    ),
+    (
+        'ii42_evidence_atom_build_generation_from_table('
+        'regclass,name,name,name,int4,name)'
+    ),
+    (
+        'ii42_evidence_atom_build_compact_generation_from_table('
+        'regclass,name,name,name,int4,name)'
+    ),
+    (
+        'ii42_evidence_atom_table_status('
+        'regclass,name,name,name,name)'
+    ),
+)
+
+RETIRED_RESEARCH_C_MARKERS = (
+    'EATMH001',
+    'generic_blob',
+    'ii42_shared_resident',
+)
+
 
 def function_definition_count(sql: str, name: str) -> int:
     return len(re.findall(rf'CREATE FUNCTION {name}\(', sql))
@@ -91,8 +327,30 @@ def function_block(sql: str, name: str, next_name: str) -> str:
     return match.group(0)
 
 
+def compact_sql(sql: str) -> str:
+    return re.sub(r'\s+', '', sql).lower()
+
+
 def check_sql_contract(errors: list[str]) -> None:
     sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+
+    for path in (CURRENT_SQL_PATH, LEGACY_INSTALL_SQL_PATH):
+        install_sql = path.read_text(encoding='utf-8')
+        for marker in RETIRED_UBMX_PRODUCT_MARKERS:
+            if marker in install_sql:
+                errors.append(
+                    f'{path.name}: retired UBMX product surface remains: '
+                    f'{marker}'
+                )
+        for function_name in RETIRED_RESEARCH_FUNCTIONS:
+            if re.search(
+                rf'CREATE (?:OR REPLACE )?FUNCTION {function_name}\(',
+                install_sql,
+            ):
+                errors.append(
+                    f'{path.name}: retired research function remains: '
+                    f'{function_name}'
+                )
 
     for name in PUBLIC_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
@@ -122,9 +380,10 @@ def check_sql_contract(errors: list[str]) -> None:
         "'lifecycle', 'postgresql_index'",
         "WHEN sae_enabled THEN 'bm25s_sae'",
         "ELSE 'bm25s'",
-        "jsonb_build_array('identity_map', 'unified_posting')",
+        "'mutable_delta'",
+        "'tombstones'",
+        "WHEN relation_kind = 'I' THEN '[]'::jsonb",
         'REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(',
-        'REVOKE EXECUTE ON FUNCTION ii42_evidence_atom_query(',
         'REVOKE EXECUTE ON FUNCTION ii42_generation_cache_clear()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer)',
@@ -147,6 +406,26 @@ def check_sql_contract(errors: list[str]) -> None:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: unified contract lacks {needle!r}'
             )
+
+    target_version = CURRENT_SQL_PATH.name.removeprefix(
+        'ii42--'
+    ).removesuffix('.sql')
+    acl_paths = [CURRENT_SQL_PATH]
+    acl_paths.extend(
+        sorted((REPO_ROOT / 'sql').glob(f'ii42--*--{target_version}.sql'))
+    )
+    for path in acl_paths:
+        compact = compact_sql(path.read_text(encoding='utf-8'))
+        for signature in RESTRICTED_QUERY_SIGNATURES:
+            required_acl = compact_sql(
+                'REVOKE EXECUTE ON FUNCTION '
+                f'{signature} FROM PUBLIC;'
+            )
+            if required_acl not in compact:
+                errors.append(
+                    f'{path.name}: diagnostic query remains public: '
+                    f'{signature}'
+                )
 
     for prefix in RETIRED_PUBLIC_PREFIXES:
         if re.search(rf'CREATE FUNCTION {prefix}', sql):
@@ -265,6 +544,19 @@ def check_install_contract(errors: list[str]) -> None:
                 f'{source_version} to {current_version}'
             )
 
+    legacy_upgrade = compact_sql(
+        LEGACY_UPGRADE_SQL_PATH.read_text(encoding='utf-8')
+    )
+    for signature in RETIRED_UPGRADE_SIGNATURES:
+        required_drop = compact_sql(
+            f'DROP FUNCTION IF EXISTS {signature};'
+        )
+        if required_drop not in legacy_upgrade:
+            errors.append(
+                f'{LEGACY_UPGRADE_SQL_PATH.name}: retired research function '
+                f'is not dropped: {signature}'
+            )
+
     if not ONNXRUNTIME_VERSION_PATH.read_text(
         encoding='utf-8',
     ).strip():
@@ -376,6 +668,34 @@ def check_c_contract(errors: list[str]) -> None:
             f'{SAE_SOURCE_PATH.name}: missing ONNX CPU thread control'
         )
 
+    for marker in RETIRED_UBMX_PRODUCT_MARKERS:
+        if marker in sae_source:
+            errors.append(
+                f'{SAE_SOURCE_PATH.name}: retired UBMX runtime remains: '
+                f'{marker}'
+            )
+    if re.search(r'\b(?:Ubmx|ubmx_)', sae_source):
+        errors.append(
+            f'{SAE_SOURCE_PATH.name}: retired UBMX implementation remains'
+        )
+    for marker in RETIRED_RESEARCH_C_MARKERS:
+        for path, worker_source in (
+            (AM_SOURCE_PATH, source),
+            (SAE_SOURCE_PATH, sae_source),
+        ):
+            if marker in worker_source:
+                errors.append(
+                    f'{path.name}: retired research runtime remains: '
+                    f'{marker}'
+                )
+    for function_name in RETIRED_RESEARCH_FUNCTIONS:
+        c_export = f'PG_FUNCTION_INFO_V1({function_name})'
+        if c_export in sae_source:
+            errors.append(
+                f'{SAE_SOURCE_PATH.name}: retired C export remains: '
+                f'{function_name}'
+            )
+
     retired_active_symbols = (
         'ii42_am_semantic_bridge_configured',
         'ii42_am_try_publish_sql_semantic_delta_generation',
@@ -409,6 +729,13 @@ def check_c_contract(errors: list[str]) -> None:
                 errors.append(
                     f'{path.name}: retired C export remains: {prefix}'
                 )
+        for function_name in RETIRED_C_ENTRYPOINTS:
+            marker = f'PG_FUNCTION_INFO_V1({function_name})'
+            if marker in worker_source:
+                errors.append(
+                    f'{path.name}: retired C export remains: '
+                    f'{function_name}'
+                )
         if 'Template1DbOid' in worker_source:
             errors.append(
                 f'{path.name}: background worker still pins template1'
@@ -437,6 +764,7 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'consistency = eventual',
         'ii42_index_maintain(',
         'ii42_index_drop(',
+        'drop_reports_complete_relation_payloads',
         'legacy_split_api_is_not_public',
         'unified_generation_ready',
         "generation.get('atomic') is True",
@@ -492,6 +820,9 @@ def check_privilege_smoke(errors: list[str]) -> None:
     required = (
         'direct encoder should require source table SELECT privilege',
         'direct BM25 query should require source table SELECT privilege',
+        'application role can execute diagnostic query functions',
+        'application role can execute alternate top-k routes',
+        'application role should not execute direct BM25 diagnostics',
         'cache state should require source table SELECT privilege',
         'cache residency should require source table SELECT privilege',
         'index details should require source table SELECT privilege',
@@ -544,6 +875,34 @@ def check_product_docs(errors: list[str]) -> None:
             if f'`{option}`' in text or f'{option} =' in text:
                 errors.append(
                     f'{relative}: documents retired sidecar option {option}'
+                )
+
+    for path in sorted((REPO_ROOT / 'docs').rglob('*.md')):
+        text = path.read_text(encoding='utf-8')
+        for phrase in RETIRED_PUBLIC_DOC_PHRASES:
+            if phrase in text:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: documents owner-only '
+                    f'query helpers as public: {phrase!r}'
+                )
+
+    for relative in OWNER_ONLY_DIAGNOSTIC_DOCS:
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            errors.append(f'{relative}: missing diagnostic documentation')
+            continue
+        text = path.read_text(encoding='utf-8')
+        normalized = re.sub(r'\s+', ' ', text).lower()
+        for needle in (
+            'Owner-only',
+            'not',
+            'granted to',
+            '`PUBLIC`',
+            'ii42_search',
+        ):
+            if needle.lower() not in normalized:
+                errors.append(
+                    f'{relative}: missing diagnostic ACL boundary {needle!r}'
                 )
 
 
