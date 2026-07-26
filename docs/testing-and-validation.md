@@ -129,6 +129,13 @@ pending BM25 write/delete maintenance state across a crash. Historical
 generation-publication and sidecar tests are research archaeology, not product
 acceptance.
 
+The physical-replication smoke runs BM25-only and model-backed indexes through
+all CRUD operations on the primary. It requires WAL replay to preserve one
+atomic generation, document counts, exact native ranking results, REINDEX
+filenode replacement, and final index drop on the standby. Both index modes
+must independently exercise `INSERT`, indexed-column `UPDATE`, and `DELETE`;
+testing one mutation family through each mode is not sufficient.
+
 The runtime-service smoke also forces `work_mem = '64kB'` for a 4,096-document
 model-backed `CREATE INDEX` and `REINDEX`. It requires an atomic generation,
 unchanged document count, a rotated generation id after rebuild, successful

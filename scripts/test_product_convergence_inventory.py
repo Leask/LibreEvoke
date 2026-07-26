@@ -41,6 +41,9 @@ SAE_SOURCE_PATH = REPO_ROOT / 'src/ii42_sae_blockmax.c'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
 )
+REPLICATION_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
+)
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
 PRIVILEGE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py'
@@ -843,6 +846,28 @@ def check_maturity_suite(errors: list[str]) -> None:
             )
 
 
+def check_replication_smoke(errors: list[str]) -> None:
+    smoke = REPLICATION_SMOKE_PATH.read_text(encoding='utf-8')
+    required = (
+        'update_and_insert_replay',
+        'delete_and_update_replay',
+        'UPDATE docs_bm25',
+        'INSERT INTO docs_bm25',
+        'DELETE FROM docs_bm25',
+        'INSERT INTO docs_semantic',
+        'UPDATE docs_semantic',
+        'DELETE FROM docs_semantic',
+        'REINDEX INDEX docs_bm25_idx',
+        'REINDEX INDEX docs_semantic_idx',
+        "summary['checks']['drop'] = 'ok'",
+    )
+    for needle in required:
+        if needle not in smoke:
+            errors.append(
+                f'{REPLICATION_SMOKE_PATH.name}: missing gate {needle!r}'
+            )
+
+
 def check_privilege_smoke(errors: list[str]) -> None:
     smoke = PRIVILEGE_SMOKE_PATH.read_text(encoding='utf-8')
     required = (
@@ -1003,6 +1028,7 @@ def main() -> int:
     check_c_contract(errors)
     check_lifecycle_smoke(errors)
     check_maturity_suite(errors)
+    check_replication_smoke(errors)
     check_privilege_smoke(errors)
     check_product_docs(errors)
     check_repository_layout(errors)

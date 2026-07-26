@@ -505,8 +505,85 @@ def main() -> None:
                 }
 
         updated = wait_until('updated unified generations', update_replay)
-        summary['checks']['update_and_maintain'] = {
+        summary['checks']['update_and_insert_replay'] = {
             'semantic_hits': updated['semantic_hits'],
+        }
+
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute(
+                'INSERT INTO docs_bm25 (id, token_ids) VALUES (%s, %s)',
+                (4, [0, 4, 4, 4, 4]),
+            )
+            conn.execute('DELETE FROM docs_bm25 WHERE id = 3')
+            conn.execute(
+                '''
+                UPDATE docs_semantic
+                SET body = 'updated semantic replication target'
+                WHERE id = 2
+                ''',
+            )
+            conn.execute('DELETE FROM docs_semantic WHERE id = 4')
+            conn.execute(
+                "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
+            )
+            conn.execute(
+                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
+            )
+            conn.commit()
+
+        final_semantic_query = 'updated semantic replication target'
+        with psycopg.connect(primary_dsn) as conn:
+            primary_final_semantic_hits = semantic_hits(
+                conn,
+                final_semantic_query,
+            )
+        final_semantic_ids = {
+            doc_id for doc_id, _score in primary_final_semantic_hits
+        }
+        if 2 not in final_semantic_ids or 4 in final_semantic_ids:
+            raise RuntimeError(
+                'primary semantic update/delete was not visible to native '
+                'search'
+            )
+
+        def delete_and_update_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                bm25 = generation_ready(
+                    conn,
+                    'docs_bm25_idx',
+                    docs=3,
+                    semantic=False,
+                )
+                semantic = generation_ready(
+                    conn,
+                    'docs_semantic_idx',
+                    docs=3,
+                    semantic=True,
+                )
+                hits = semantic_hits(conn, final_semantic_query)
+                if (
+                    bm25 is None
+                    or semantic is None
+                    or bm25_top_hit(conn) != 4
+                    or hits != primary_final_semantic_hits
+                ):
+                    return None
+                return {
+                    'bm25': bm25,
+                    'semantic': semantic,
+                    'semantic_hits': hits,
+                }
+
+        final = wait_until(
+            'insert, update, and delete replay',
+            delete_and_update_replay,
+        )
+        summary['checks']['delete_and_update_replay'] = {
+            'bm25_generation': final['bm25']['generation']['generation_id'],
+            'semantic_generation': (
+                final['semantic']['generation']['generation_id']
+            ),
+            'semantic_hits': final['semantic_hits'],
         }
 
         with psycopg.connect(standby_dsn) as conn:
@@ -521,7 +598,7 @@ def main() -> None:
         with psycopg.connect(primary_dsn) as conn:
             primary_reindexed_semantic_hits = semantic_hits(
                 conn,
-                updated_semantic_query,
+                final_semantic_query,
             )
 
         def reindex_replay() -> dict[str, int] | None:
@@ -544,11 +621,11 @@ def main() -> None:
                     or generation_ready(
                         conn,
                         'docs_semantic_idx',
-                        docs=4,
+                        docs=3,
                         semantic=True,
                     ) is None
-                    or bm25_top_hit(conn) != 3
-                    or semantic_hits(conn, updated_semantic_query)
+                    or bm25_top_hit(conn) != 4
+                    or semantic_hits(conn, final_semantic_query)
                     != primary_reindexed_semantic_hits
                 ):
                     return None
