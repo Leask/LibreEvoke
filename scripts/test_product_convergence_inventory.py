@@ -315,6 +315,7 @@ ACTIVE_TEXT_SUFFIXES = {
     '.yml',
 }
 CURRENT_CONTRACT_DOCS = PRODUCT_DOCS + (
+    'CHANGELOG.md',
     'SECURITY.md',
     'docs/performance/README.md',
     'docs/release-readiness-plan.md',
