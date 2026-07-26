@@ -32,6 +32,7 @@ ${sudo_cmd} apt-get install -y \
     zip \
     build-essential \
     cmake \
+    pkg-config \
     python3-onnx \
     python3-pytest \
     python3-psycopg

@@ -33,6 +33,7 @@ SYNC_PUBLIC_WORKFLOW_PATH = REPO_ROOT / '.github/workflows/sync-public.yml'
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
+POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 SAE_SOURCE_PATH = REPO_ROOT / 'src/ii42_sae_blockmax.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
@@ -573,6 +574,13 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append('ONNX Runtime installer ignores the pinned version')
     if 'packaging/onnxruntime.sha256' not in installer:
         errors.append('ONNX Runtime installer ignores pinned checksums')
+    postgres_installer = POSTGRES_APT_INSTALLER_PATH.read_text(
+        encoding='utf-8',
+    )
+    if '    pkg-config \\\n' not in postgres_installer:
+        errors.append(
+            'PostgreSQL toolchain installer omits release-build pkg-config'
+        )
     dockerfile = DOCKERFILE_PATH.read_text(encoding='utf-8')
     if 'install-onnxruntime-c' not in dockerfile:
         errors.append('Docker image duplicates or omits the runtime installer')
