@@ -8,7 +8,6 @@ from dataclasses import asdict
 from pathlib import Path
 
 from benchmark_v2_policy_sweep import POLICIES
-from benchmark_v2_policy_sweep import PolicyConfig
 from benchmark_v2_policy_sweep import ScenarioConfig
 from benchmark_v2_policy_sweep import run_scenario
 from benchmark_v2_policy_sweep import summarize_scenario

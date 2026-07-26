@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import importlib
 import json
 import math
 import sys
@@ -29,7 +30,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from ii42_plain_query import plain_text_to_raw_terms
+plain_query_module = importlib.import_module('ii42_plain_query')
+plain_text_to_raw_terms = plain_query_module.plain_text_to_raw_terms
 
 
 DEFAULT_DSN = 'dbname=postgres'

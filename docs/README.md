@@ -50,7 +50,8 @@ semantic sidecar, or model generation.
 Research reports are historical evidence, not additional product APIs:
 
 - [Research reports](research-reports/README.md);
-- [machine artifact manifest](research-artifacts/README.md).
+- [machine artifact manifest](research-artifacts/README.md);
+- [historical source manifest](research-source/README.md).
 
 The current product contract is authoritative when an older report mentions a
 retired publisher, sidecar, model-prefixed function, or split lifecycle.

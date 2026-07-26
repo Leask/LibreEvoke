@@ -19,6 +19,8 @@ The machine-readable [manifest](manifest.jsonl) maps every original path to an
 artifact ID, SHA-256 digest, byte size, content type, experiment bucket, and
 archive key. Formal conclusions remain under
 [`docs/research-reports`](../research-reports/README.md).
+Historical experiment code has a separate
+[source archive](../research-source/README.md).
 
 Maintainers store the exact archive at:
 
@@ -32,12 +34,10 @@ manifest is the durable public integrity record. A maintainer restoring an
 artifact should select its `archive_key`, verify its `sha256`, and place active
 work under `runs/`, which is intentionally ignored by Git.
 
-Two assets remain in the source tree because code or documentation requires
-them:
-
-- the M1520 manifest is a test fixture under `tests/fixtures/research/`;
-- the M3xx route reassessment is a formal report under
-  `docs/research-reports/m0300-m0399/`.
+The M1520 manifest entry records the retained path that existed at the frozen
+source commit. It now lives only in the artifact and historical-source
+archives. Formal reports remain in the source tree, including the M3xx route
+reassessment under `docs/research-reports/m0300-m0399/`.
 
 Historical runners must write generated JSON, JSONL, checkpoints, and logs
 under `runs/` or another explicitly ignored output root. Product and release

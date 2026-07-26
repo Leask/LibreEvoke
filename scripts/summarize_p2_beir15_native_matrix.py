@@ -349,7 +349,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             '',
             f'## Per-Dataset {title}',
             '',
-            f'| Dataset | BM25s | VectorChord | P2.1 |',
+            '| Dataset | BM25s | VectorChord | P2.1 |',
             '| --- | ---: | ---: | ---: |',
         ])
         for row in payload['datasets']:

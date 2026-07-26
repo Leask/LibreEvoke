@@ -73,6 +73,14 @@ a real P2 model checkout. It validates:
 
 Any failed gate is a product failure, not a known-warning baseline.
 
+The focused concurrency smoke verifies that the canonical `ii42_search(...)`
+route remains bounded while another transaction holds unrelated row locks:
+
+```bash
+python3 scripts/test_unified_query_concurrency_smoke.py \
+    --dbname contrib_regression
+```
+
 ## Core And Resident Regressions
 
 Run the repository's PostgreSQL regressions against isolated temporary

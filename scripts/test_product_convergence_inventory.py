@@ -54,12 +54,11 @@ RESEARCH_ARTIFACT_README_PATH = (
 RESEARCH_ARTIFACT_MANIFEST_PATH = (
     REPO_ROOT / 'docs/research-artifacts/manifest.jsonl'
 )
-RESEARCH_FIXTURE_PATH = (
-    REPO_ROOT
-    / 'tests'
-    / 'fixtures'
-    / 'research'
-    / 'ii42-m1520-ursi-baseline-manifest.json'
+RESEARCH_SOURCE_README_PATH = (
+    REPO_ROOT / 'docs/research-source/README.md'
+)
+RESEARCH_SOURCE_MANIFEST_PATH = (
+    REPO_ROOT / 'docs/research-source/manifest.jsonl'
 )
 
 PRODUCT_DOCS = (
@@ -333,6 +332,20 @@ ROOT_RESEARCH_ARTIFACT_RE = re.compile(
 RESEARCH_ARTIFACT_MANIFEST_SHA256 = (
     '8ec1fa4dfe4fbdd1ca79a024ad0669a0b8ac15feaf282dd1c711819dd54051dd'
 )
+RESEARCH_SOURCE_MANIFEST_SHA256 = (
+    '8f01b3ae0adefcd959bf34328d5cb1aeaf31b79c841e8ab3e48b2268daf3dd25'
+)
+RESEARCH_SCRIPT_RE = re.compile(
+    r'(?:^research_|^test_research_|(?:^|_)m[0-9]{2,})',
+    re.IGNORECASE,
+)
+RETIRED_SOURCE_PATHS = {
+    Path('scripts/benchmark_hybrid_fusion.py'),
+    Path('scripts/test_bounded_fast_overlay_smoke.py'),
+    Path('scripts/test_v2_replication_smoke.py'),
+    Path('scripts/test_v2_restart_smoke.py'),
+    Path('tests/test_native_query_filters.py'),
+}
 
 RETIRED_RESEARCH_C_MARKERS = (
     'EATMH001',
@@ -961,7 +974,16 @@ def check_product_docs(errors: list[str]) -> None:
 
 def repository_inventory_paths() -> tuple[Path, ...]:
     result = subprocess.run(
-        ['git', '-C', str(REPO_ROOT), 'ls-files', '-z'],
+        [
+            'git',
+            '-C',
+            str(REPO_ROOT),
+            'ls-files',
+            '--cached',
+            '--others',
+            '--exclude-standard',
+            '-z',
+        ],
         check=False,
         capture_output=True,
         text=True,
@@ -970,7 +992,7 @@ def repository_inventory_paths() -> tuple[Path, ...]:
         return tuple(
             Path(value)
             for value in result.stdout.split('\0')
-            if value
+            if value and (REPO_ROOT / value).is_file()
         )
     return tuple(
         path.relative_to(REPO_ROOT)
@@ -983,7 +1005,8 @@ def check_repository_layout(errors: list[str]) -> None:
     for path in (
         RESEARCH_ARTIFACT_README_PATH,
         RESEARCH_ARTIFACT_MANIFEST_PATH,
-        RESEARCH_FIXTURE_PATH,
+        RESEARCH_SOURCE_README_PATH,
+        RESEARCH_SOURCE_MANIFEST_PATH,
     ):
         if not path.is_file():
             errors.append(
@@ -1006,7 +1029,26 @@ def check_repository_layout(errors: list[str]) -> None:
                 f'artifacts, found {line_count}'
             )
 
+    if RESEARCH_SOURCE_MANIFEST_PATH.is_file():
+        content = RESEARCH_SOURCE_MANIFEST_PATH.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        if digest != RESEARCH_SOURCE_MANIFEST_SHA256:
+            errors.append(
+                'docs/research-source/manifest.jsonl: digest does not match '
+                'the frozen archive'
+            )
+        line_count = len(content.splitlines())
+        if line_count != 1591:
+            errors.append(
+                'docs/research-source/manifest.jsonl: expected 1591 source '
+                f'files, found {line_count}'
+            )
+
     for relative in repository_inventory_paths():
+        if relative.name == '.DS_Store':
+            errors.append(f'{relative}: operating-system metadata is tracked')
+        if relative in RETIRED_SOURCE_PATHS:
+            errors.append(f'{relative}: retired source path is tracked')
         if relative.parts and relative.parts[0] in {'runs', 'outputs'}:
             errors.append(
                 f'{relative}: generated research output is tracked'
@@ -1017,6 +1059,18 @@ def check_repository_layout(errors: list[str]) -> None:
         ):
             errors.append(
                 f'{relative}: root-level research artifact is tracked'
+            )
+        if (
+            relative.parts
+            and relative.parts[0] == 'scripts'
+            and RESEARCH_SCRIPT_RE.search(relative.name)
+        ):
+            errors.append(
+                f'{relative}: historical research script is tracked'
+            )
+        if relative.parts and relative.parts[0] == 'patches':
+            errors.append(
+                f'{relative}: one-off research patch is tracked'
             )
 
 
