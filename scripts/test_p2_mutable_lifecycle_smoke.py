@@ -1004,8 +1004,15 @@ def run_mixed_soak(
 def delta_trace_query_rows(
     connection: psycopg.Connection[Any],
     query_text: str,
+    *,
+    oracle: bool = False,
 ) -> list[tuple[str, float]]:
     with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config("
+            "'ii42.test_unified_overlay_oracle', %s, false)",
+            ('on' if oracle else 'off',),
+        )
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
@@ -1146,6 +1153,14 @@ def run_unified_delta_crud_differential(
         query_text: delta_trace_query_rows(connection, query_text)
         for query_text in queries
     }
+    oracle_rows = {
+        query_text: delta_trace_query_rows(
+            connection,
+            query_text,
+            oracle=True,
+        )
+        for query_text in queries
+    }
     overlay_ids = {
         doc_id
         for rows in overlay_rows.values()
@@ -1190,6 +1205,10 @@ def run_unified_delta_crud_differential(
             query_text: query_digest(rows)
             for query_text, rows in overlay_rows.items()
         },
+        'oracle_digests': {
+            query_text: query_digest(rows)
+            for query_text, rows in oracle_rows.items()
+        },
         'maintain_result': maintain_result,
         'compacted_status': compacted_status,
         'compacted_digests': {
@@ -1204,6 +1223,12 @@ def run_unified_delta_crud_differential(
         'overlay_to_compaction_max_score_delta': (
             query_matrix_max_score_delta(overlay_rows, compacted_rows)
         ),
+        'overlay_to_oracle_max_score_delta': (
+            query_matrix_max_score_delta(overlay_rows, oracle_rows)
+        ),
+        'oracle_to_compaction_max_score_delta': (
+            query_matrix_max_score_delta(oracle_rows, compacted_rows)
+        ),
         'compaction_to_reindex_max_score_delta': (
             query_matrix_max_score_delta(compacted_rows, reindexed_rows)
         ),
@@ -1217,6 +1242,8 @@ def run_unified_delta_crud_differential(
             generation_identity(overlay_status) == initial_generation
             and int(overlay_status['details']['delta_records']) > 0
             and int(overlay_status['details']['delta_bytes']) > 0
+            and query_matrix_matches(overlay_rows, oracle_rows)
+            and query_matrix_matches(oracle_rows, compacted_rows)
             and query_matrix_matches(overlay_rows, compacted_rows)
             and query_matrix_matches(compacted_rows, reindexed_rows)
             and int(compacted_status['details']['delta_records']) == 0

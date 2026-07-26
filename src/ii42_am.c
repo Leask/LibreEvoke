@@ -16604,6 +16604,10 @@ ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out)
                 sizeof(*delta_out->documents) *
                     (Size) meta.delta_record_count
             );
+            delta_out->tombstone_doc_ords = palloc(
+                sizeof(*delta_out->tombstone_doc_ords) *
+                    (Size) meta.delta_record_count
+            );
             nblocks = ii42_am_relation_nblocks(index_relation);
             for (blkno = meta.delta_start_blkno;
                  blkno < ii42_am_delta_end_blkno(&meta, nblocks);
@@ -16706,6 +16710,31 @@ ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out)
                             (errmsg("corrupt ii42 tombstone record"))
                         );
                     }
+                    else
+                    {
+                        uint32 tombstone_doc_ord;
+
+                        memcpy(
+                            &tombstone_doc_ord,
+                            value_ptr,
+                            sizeof(tombstone_doc_ord)
+                        );
+                        if ((uint64) tombstone_doc_ord >=
+                            (uint64) meta.num_docs +
+                                (uint64) delta_document_index)
+                        {
+                            UnlockReleaseBuffer(buffer);
+                            ereport(
+                                ERROR,
+                                (errmsg(
+                                    "ii42 tombstone doc ordinal is out of range"
+                                ))
+                            );
+                        }
+                        delta_out->tombstone_doc_ords[
+                            delta_out->tombstone_count++
+                        ] = tombstone_doc_ord;
+                    }
 
                     record_index++;
                     offset += record_header_size + aligned_value_len;
@@ -16758,6 +16787,10 @@ ii42_unified_delta_free(Ii42UnifiedDelta *delta)
     if (delta->documents != NULL)
     {
         pfree(delta->documents);
+    }
+    if (delta->tombstone_doc_ords != NULL)
+    {
+        pfree(delta->tombstone_doc_ords);
     }
     memset(delta, 0, sizeof(*delta));
 }
@@ -23184,7 +23217,7 @@ ii42_ambulkdelete(
                     info->heaprel,
                     callback,
                     callback_state,
-                    !ii42_am_sae_enabled(info->index)
+                    true
                 );
             }
             else if (info->num_heap_tuples >= 0.0 &&

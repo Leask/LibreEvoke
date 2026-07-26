@@ -129,6 +129,8 @@ typedef struct Ii42UnifiedDelta
 {
     Ii42UnifiedDeltaDocument *documents;
     uint32 document_count;
+    uint32 *tombstone_doc_ords;
+    uint32 tombstone_count;
     uint32 record_count;
     uint64 payload_bytes;
 } Ii42UnifiedDelta;
