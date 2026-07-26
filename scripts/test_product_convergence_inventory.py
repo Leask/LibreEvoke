@@ -333,14 +333,18 @@ RESEARCH_ARTIFACT_MANIFEST_SHA256 = (
     '8ec1fa4dfe4fbdd1ca79a024ad0669a0b8ac15feaf282dd1c711819dd54051dd'
 )
 RESEARCH_SOURCE_MANIFEST_SHA256 = (
-    '8f01b3ae0adefcd959bf34328d5cb1aeaf31b79c841e8ab3e48b2268daf3dd25'
+    '70e0904f86b1cf15c753857e751f25b8df14151d5439a793036b580639c921cd'
 )
 RESEARCH_SCRIPT_RE = re.compile(
     r'(?:^research_|^test_research_|(?:^|_)m[0-9]{2,})',
     re.IGNORECASE,
 )
 RETIRED_SOURCE_PATHS = {
+    Path('scripts/collect_ii42_official_beir15_comparison.py'),
     Path('scripts/benchmark_hybrid_fusion.py'),
+    Path('scripts/summarize_p2_beir15_native_matrix.py'),
+    Path('scripts/summarize_p2_mteb10_native_matrix.py'),
+    Path('scripts/summarize_p2_product_matrix.py'),
     Path('scripts/test_bounded_fast_overlay_smoke.py'),
     Path('scripts/test_v2_replication_smoke.py'),
     Path('scripts/test_v2_restart_smoke.py'),
@@ -1038,9 +1042,9 @@ def check_repository_layout(errors: list[str]) -> None:
                 'the frozen archive'
             )
         line_count = len(content.splitlines())
-        if line_count != 1591:
+        if line_count != 1595:
             errors.append(
-                'docs/research-source/manifest.jsonl: expected 1591 source '
+                'docs/research-source/manifest.jsonl: expected 1595 source '
                 f'files, found {line_count}'
             )
 

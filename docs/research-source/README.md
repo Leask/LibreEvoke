@@ -7,16 +7,26 @@ validation tooling. Historical M-series experiments remain reproducible
 evidence, but their 1,000-plus runners, trainers, oracle probes, and one-off
 patches are not product entrypoints.
 
-The historical source snapshot was frozen before removal from Git:
+The historical source was frozen before removal from Git. The archive has two
+cleanup batches:
 
-- source commit:
+- initial source commit:
   `273832fecad72ce4cce8e9cf56fd66f237086692`;
-- source file count: `1,591`;
-- total bytes: `20,472,558`;
-- archive manifest SHA-256:
-  `8f01b3ae0adefcd959bf34328d5cb1aeaf31b79c841e8ab3e48b2268daf3dd25`;
-- checksum list SHA-256:
+- initial file count: `1,591`;
+- initial bytes: `20,472,558`;
+- initial checksum-list SHA-256:
   `571e503287dde506eefbc27a580ac3d605f0511c9fa05842a7edebdbd26387cf`.
+- final residue source commit:
+  `f9476560c53a0f4bc710e07fdc7602ea8cc1eb1f`;
+- final residue file count: `4`;
+- final residue bytes: `59,696`;
+- final residue checksum-list SHA-256:
+  `76b924a804f51123ce717182b36e926e2c1908f3250ee3edce05ee5becafdb7d`.
+
+The combined manifest contains `1,595` files and `20,532,254` bytes. Its
+SHA-256 is
+`70e0904f86b1cf15c753857e751f25b8df14151d5439a793036b580639c921cd`
+and is enforced by the product-convergence inventory.
 
 The machine-readable [manifest](manifest.jsonl) maps each original path to its
 source commit, archive key, byte size, media type, and SHA-256 digest. Formal
@@ -30,6 +40,7 @@ Maintainers store the exact source archive at:
 ```text
 /Volumes/Betty/II42-research-source/
   273832fecad72ce4cce8e9cf56fd66f237086692/
+  f9476560c53a0f4bc710e07fdc7602ea8cc1eb1f/
 ```
 
 That path is operational storage, not a build, test, or release dependency.
