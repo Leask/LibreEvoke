@@ -46,6 +46,12 @@ typedef bool (*Ii42SemanticLexicalPairReadFn)(
     uint32 *term_frequency_out
 );
 
+typedef bool (*Ii42SemanticOrdinalPairReadFn)(
+    void *context,
+    uint32 *first_out,
+    uint32 *second_out
+);
+
 typedef void (*Ii42SemanticPayloadWriteFn)(
     void *context,
     const uint8 *bytes,
@@ -82,6 +88,20 @@ typedef struct Ii42SemanticUnifiedPayloadInput
     Ii42SemanticPairReadFn head_pair_read;
     void *head_pair_context;
     uint32 head_pair_count;
+    uint64 total_doc_length;
+    const uint32 *lexical_atom_starts;
+    Ii42SemanticOrdinalPairReadFn lexical_atom_posting_read;
+    void *lexical_atom_posting_context;
+    uint32 lexical_atom_posting_count;
+    const uint32 *semantic_atom_starts;
+    Ii42SemanticOrdinalPairReadFn semantic_atom_posting_read;
+    void *semantic_atom_posting_context;
+    uint32 semantic_atom_posting_count;
+    const uint32 *semantic_rank_starts;
+    Ii42SemanticU32ReadFn semantic_rank_candidate_read;
+    void *semantic_rank_candidate_context;
+    uint32 semantic_rank_level_count;
+    uint32 semantic_rank_candidate_count;
 } Ii42SemanticUnifiedPayloadInput;
 
 void ii42_semantic_write_unified_payload(

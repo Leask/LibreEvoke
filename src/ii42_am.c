@@ -308,6 +308,12 @@ typedef struct ii42_am_lexical_pair
     uint32 term_frequency;
 } ii42_am_lexical_pair;
 
+typedef struct ii42_am_ordinal_pair
+{
+    uint32 first;
+    uint32 second;
+} ii42_am_ordinal_pair;
+
 typedef struct ii42_am_semantic_payload_writer
 {
     BufFile *file;
@@ -320,6 +326,14 @@ typedef struct ii42_am_doc_pair_file
     uint32 *starts;
     uint32 pair_count;
 } ii42_am_doc_pair_file;
+
+typedef struct ii42_am_semantic_auxiliary_files
+{
+    ii42_am_doc_pair_file lexical_atoms;
+    ii42_am_doc_pair_file semantic_atoms;
+    ii42_am_doc_pair_file semantic_ranks;
+    uint32 semantic_rank_level_count;
+} ii42_am_semantic_auxiliary_files;
 
 typedef struct ii42_am_semantic_builder
 {
@@ -10958,6 +10972,21 @@ ii42_am_semantic_u32_read(void *context, uint32 *value_out)
     return true;
 }
 
+static bool
+ii42_am_semantic_ordinal_pair_read(
+    void *context,
+    uint32 *first_out,
+    uint32 *second_out
+)
+{
+    ii42_am_ordinal_pair pair;
+
+    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
+    *first_out = pair.first;
+    *second_out = pair.second;
+    return true;
+}
+
 static void
 ii42_am_semantic_payload_write(
     void *context,
@@ -11484,9 +11513,12 @@ ii42_am_semantic_merge_unified_rows(
     uint32 *semantic_keep;
     uint32 max_semantic_row = 0;
     ii42_am_semantic_pair *semantic_pairs = NULL;
-    BufFile *semantic_frontier_file = builder->doc_pairs;
-    uint32 *semantic_frontier_starts = builder->doc_starts;
+    BufFile *semantic_source_file = builder->doc_pairs;
+    uint32 *semantic_source_starts = builder->doc_starts;
+    BufFile *semantic_frontier_file;
+    uint32 *semantic_frontier_starts;
     uint32 semantic_frontier_count;
+    uint32 semantic_frontier_cursor = 0;
     BufFile *unified_file;
     uint32 *unified_starts;
     uint32 unified_count = 0;
@@ -11519,10 +11551,14 @@ ii42_am_semantic_merge_unified_rows(
         doc_count,
         semantic_target
     );
+    semantic_frontier_file = BufFileCreateTemp(false);
+    semantic_frontier_starts = palloc0(
+        sizeof(*semantic_frontier_starts) * ((Size) doc_count + 1)
+    );
     for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
     {
-        uint32 row_length = builder->doc_starts[doc_ord + 1] -
-            builder->doc_starts[doc_ord];
+        uint32 row_length = semantic_source_starts[doc_ord + 1] -
+            semantic_source_starts[doc_ord];
 
         max_semantic_row = Max(max_semantic_row, row_length);
     }
@@ -11537,7 +11573,10 @@ ii42_am_semantic_merge_unified_rows(
         sizeof(*unified_starts) * ((Size) doc_count + 1)
     );
     ii42_am_semantic_file_rewind(lexical.file, "lexical document pairs");
-    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
+    ii42_am_semantic_file_rewind(
+        semantic_source_file,
+        "semantic document pairs"
+    );
     builder->has_atoms = false;
     builder->max_atom_id = 0;
 
@@ -11545,8 +11584,8 @@ ii42_am_semantic_merge_unified_rows(
     {
         uint32 lexical_length = lexical.starts[doc_ord + 1] -
             lexical.starts[doc_ord];
-        uint32 semantic_length = builder->doc_starts[doc_ord + 1] -
-            builder->doc_starts[doc_ord];
+        uint32 semantic_length = semantic_source_starts[doc_ord + 1] -
+            semantic_source_starts[doc_ord];
         uint32 keep = semantic_keep[doc_ord];
 
         for (uint32 offset = 0; offset < lexical_length; offset++)
@@ -11574,7 +11613,7 @@ ii42_am_semantic_merge_unified_rows(
         for (uint32 offset = 0; offset < semantic_length; offset++)
         {
             BufFileReadExact(
-                builder->doc_pairs,
+                semantic_source_file,
                 &semantic_pairs[offset],
                 sizeof(*semantic_pairs)
             );
@@ -11588,6 +11627,17 @@ ii42_am_semantic_merge_unified_rows(
                 ii42_am_semantic_pair_weight_cmp
             );
         }
+        for (uint32 offset = 0; offset < semantic_length; offset++)
+        {
+            BufFileWrite(
+                semantic_frontier_file,
+                &semantic_pairs[offset],
+                sizeof(*semantic_pairs)
+            );
+            semantic_frontier_cursor++;
+        }
+        semantic_frontier_starts[doc_ord + 1] =
+            semantic_frontier_cursor;
         if (keep > 1)
         {
             qsort(
@@ -11613,6 +11663,10 @@ ii42_am_semantic_merge_unified_rows(
         }
         unified_starts[doc_ord + 1] = unified_count;
     }
+    if (semantic_frontier_cursor != semantic_frontier_count)
+    {
+        ereport(ERROR, (errmsg("P2 semantic frontier count diverged")));
+    }
     if (unified_count != lexical.pair_count + semantic_target)
     {
         ereport(ERROR, (errmsg("P2 unified posting budget diverged")));
@@ -11632,13 +11686,533 @@ ii42_am_semantic_merge_unified_rows(
     builder->doc_starts_cap = builder->doc_starts_len;
     builder->pair_len = unified_count;
     ii42_am_semantic_file_rewind(builder->doc_pairs, "unified document pairs");
+    ii42_am_semantic_file_rewind(
+        builder->semantic_frontier_pairs,
+        "semantic frontier document pairs"
+    );
 
+    BufFileClose(semantic_source_file);
+    pfree(semantic_source_starts);
     ii42_am_semantic_doc_pair_file_close(&lexical);
     pfree(semantic_keep);
     if (semantic_pairs != NULL)
     {
         pfree(semantic_pairs);
     }
+}
+
+static ii42_am_doc_pair_file
+ii42_am_semantic_build_lexical_atom_rows(
+    ii42_am_semantic_builder *builder,
+    uint32 doc_count
+)
+{
+    ii42_am_doc_pair_file result = {0};
+    AttrNumber sort_attnums[2] = {1, 2};
+    Oid sort_operators[2];
+    Oid sort_collations[2] = {InvalidOid, InvalidOid};
+    bool nulls_first[2] = {false, false};
+    TupleDesc sort_desc;
+    TupleTableSlot *input_slot;
+    TupleTableSlot *output_slot;
+    Tuplesortstate *sort;
+    uint32 next_atom = 0;
+
+    sort_desc = CreateTemplateTupleDesc(3);
+    TupleDescInitEntry(sort_desc, 1, "atom_id", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 2, "doc_ord", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 3, "term_frequency", INT8OID, -1, 0);
+    BlessTupleDesc(sort_desc);
+    input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
+    output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
+    get_sort_group_operators(
+        INT4OID,
+        true,
+        false,
+        false,
+        &sort_operators[0],
+        NULL,
+        NULL,
+        NULL
+    );
+    sort_operators[1] = sort_operators[0];
+    sort = tuplesort_begin_heap(
+        sort_desc,
+        2,
+        sort_attnums,
+        sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
+
+    ii42_am_semantic_file_rewind(
+        builder->lexical_pairs,
+        "raw lexical document pairs"
+    );
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 row_length = builder->lexical_starts[doc_ord + 1] -
+            builder->lexical_starts[doc_ord];
+
+        for (uint32 offset = 0; offset < row_length; offset++)
+        {
+            ii42_am_lexical_pair pair;
+
+            BufFileReadExact(
+                builder->lexical_pairs,
+                &pair,
+                sizeof(pair)
+            );
+            ExecClearTuple(input_slot);
+            input_slot->tts_values[0] =
+                Int32GetDatum((int32) pair.atom_id);
+            input_slot->tts_values[1] =
+                Int32GetDatum((int32) doc_ord);
+            input_slot->tts_values[2] =
+                Int64GetDatum((int64) pair.term_frequency);
+            input_slot->tts_isnull[0] = false;
+            input_slot->tts_isnull[1] = false;
+            input_slot->tts_isnull[2] = false;
+            ExecStoreVirtualTuple(input_slot);
+            tuplesort_puttupleslot(sort, input_slot);
+        }
+    }
+    ii42_am_semantic_file_rewind(
+        builder->lexical_pairs,
+        "raw lexical document pairs"
+    );
+
+    result.file = BufFileCreateTemp(false);
+    result.starts = palloc0(
+        sizeof(*result.starts) * ((Size) builder->lexical_dims + 1)
+    );
+    tuplesort_performsort(sort);
+    while (tuplesort_gettupleslot(
+        sort,
+        true,
+        false,
+        output_slot,
+        NULL
+    ))
+    {
+        bool atom_isnull;
+        bool doc_isnull;
+        bool term_frequency_isnull;
+        Datum datum;
+        int32 atom_id;
+        int32 doc_ord;
+        int64 term_frequency;
+        ii42_am_ordinal_pair posting;
+
+        datum = slot_getattr(output_slot, 1, &atom_isnull);
+        atom_id = atom_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(output_slot, 2, &doc_isnull);
+        doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(
+            output_slot,
+            3,
+            &term_frequency_isnull
+        );
+        term_frequency = term_frequency_isnull
+            ? 0
+            : DatumGetInt64(datum);
+        if (atom_id < 0 || atom_id >= builder->lexical_dims ||
+            doc_ord < 0 || (uint32) doc_ord >= doc_count ||
+            term_frequency <= 0 ||
+            (uint64) term_frequency > UINT32_MAX)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 lexical atom posting is invalid"))
+            );
+        }
+        while (next_atom < (uint32) atom_id)
+        {
+            result.starts[next_atom + 1] = result.pair_count;
+            next_atom++;
+        }
+        if (result.pair_count == UINT32_MAX)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 lexical atom posting count overflow"))
+            );
+        }
+        posting.first = (uint32) doc_ord;
+        posting.second = (uint32) term_frequency;
+        BufFileWrite(result.file, &posting, sizeof(posting));
+        result.pair_count++;
+        ExecClearTuple(output_slot);
+    }
+    while (next_atom < (uint32) builder->lexical_dims)
+    {
+        result.starts[next_atom + 1] = result.pair_count;
+        next_atom++;
+    }
+    tuplesort_end(sort);
+    ExecDropSingleTupleTableSlot(input_slot);
+    ExecDropSingleTupleTableSlot(output_slot);
+    FreeTupleDesc(sort_desc);
+    ii42_am_semantic_file_rewind(
+        result.file,
+        "lexical atom postings"
+    );
+    if (result.pair_count != builder->lexical_pair_count)
+    {
+        ii42_am_semantic_doc_pair_file_close(&result);
+        ereport(ERROR, (errmsg("P2 lexical atom postings diverged")));
+    }
+    return result;
+}
+
+static void
+ii42_am_semantic_build_frontier_indexes(
+    ii42_am_semantic_builder *builder,
+    uint32 doc_count,
+    ii42_am_semantic_auxiliary_files *result
+)
+{
+    AttrNumber sort_attnums[4] = {1, 2, 3, 4};
+    Oid atom_sort_operators[4];
+    Oid rank_sort_operators[4];
+    Oid sort_collations[4] = {
+        InvalidOid,
+        InvalidOid,
+        InvalidOid,
+        InvalidOid
+    };
+    bool nulls_first[4] = {false, false, false, false};
+    TupleDesc atom_desc;
+    TupleDesc rank_desc;
+    TupleTableSlot *atom_input;
+    TupleTableSlot *atom_output;
+    TupleTableSlot *rank_input;
+    TupleTableSlot *rank_output;
+    Tuplesortstate *atom_sort;
+    Tuplesortstate *rank_sort;
+    uint32 semantic_dims =
+        (uint32) (builder->total_dims - builder->lexical_dims);
+    uint32 next_atom = 0;
+    uint32 next_rank = 0;
+
+    atom_desc = CreateTemplateTupleDesc(4);
+    TupleDescInitEntry(atom_desc, 1, "atom_id", INT4OID, -1, 0);
+    TupleDescInitEntry(atom_desc, 2, "impact", FLOAT4OID, -1, 0);
+    TupleDescInitEntry(atom_desc, 3, "doc_ord", INT4OID, -1, 0);
+    TupleDescInitEntry(atom_desc, 4, "local_rank", INT4OID, -1, 0);
+    BlessTupleDesc(atom_desc);
+    rank_desc = CreateTemplateTupleDesc(4);
+    TupleDescInitEntry(rank_desc, 1, "local_rank", INT4OID, -1, 0);
+    TupleDescInitEntry(rank_desc, 2, "impact", FLOAT4OID, -1, 0);
+    TupleDescInitEntry(rank_desc, 3, "doc_ord", INT4OID, -1, 0);
+    TupleDescInitEntry(rank_desc, 4, "atom_id", INT4OID, -1, 0);
+    BlessTupleDesc(rank_desc);
+    atom_input = MakeSingleTupleTableSlot(atom_desc, &TTSOpsVirtual);
+    atom_output = MakeSingleTupleTableSlot(
+        atom_desc,
+        &TTSOpsMinimalTuple
+    );
+    rank_input = MakeSingleTupleTableSlot(rank_desc, &TTSOpsVirtual);
+    rank_output = MakeSingleTupleTableSlot(
+        rank_desc,
+        &TTSOpsMinimalTuple
+    );
+    get_sort_group_operators(
+        INT4OID,
+        true,
+        false,
+        false,
+        &atom_sort_operators[0],
+        NULL,
+        NULL,
+        NULL
+    );
+    get_sort_group_operators(
+        FLOAT4OID,
+        false,
+        false,
+        true,
+        NULL,
+        NULL,
+        &atom_sort_operators[1],
+        NULL
+    );
+    atom_sort_operators[2] = atom_sort_operators[0];
+    atom_sort_operators[3] = atom_sort_operators[0];
+    rank_sort_operators[0] = atom_sort_operators[0];
+    rank_sort_operators[1] = atom_sort_operators[1];
+    rank_sort_operators[2] = atom_sort_operators[0];
+    rank_sort_operators[3] = atom_sort_operators[0];
+    atom_sort = tuplesort_begin_heap(
+        atom_desc,
+        4,
+        sort_attnums,
+        atom_sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
+    rank_sort = tuplesort_begin_heap(
+        rank_desc,
+        4,
+        sort_attnums,
+        rank_sort_operators,
+        sort_collations,
+        nulls_first,
+        work_mem,
+        NULL,
+        TUPLESORT_NONE
+    );
+
+    ii42_am_semantic_file_rewind(
+        builder->semantic_frontier_pairs,
+        "semantic frontier document pairs"
+    );
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 row_length =
+            builder->semantic_frontier_starts[doc_ord + 1] -
+            builder->semantic_frontier_starts[doc_ord];
+
+        result->semantic_rank_level_count = Max(
+            result->semantic_rank_level_count,
+            row_length
+        );
+        for (uint32 local_rank = 0;
+             local_rank < row_length;
+             local_rank++)
+        {
+            ii42_am_semantic_pair pair;
+
+            BufFileReadExact(
+                builder->semantic_frontier_pairs,
+                &pair,
+                sizeof(pair)
+            );
+            ExecClearTuple(atom_input);
+            atom_input->tts_values[0] =
+                Int32GetDatum((int32) pair.atom_id);
+            atom_input->tts_values[1] =
+                Float4GetDatum(pair.impact);
+            atom_input->tts_values[2] =
+                Int32GetDatum((int32) doc_ord);
+            atom_input->tts_values[3] =
+                Int32GetDatum((int32) local_rank);
+            atom_input->tts_isnull[0] = false;
+            atom_input->tts_isnull[1] = false;
+            atom_input->tts_isnull[2] = false;
+            atom_input->tts_isnull[3] = false;
+            ExecStoreVirtualTuple(atom_input);
+            tuplesort_puttupleslot(atom_sort, atom_input);
+
+            ExecClearTuple(rank_input);
+            rank_input->tts_values[0] =
+                Int32GetDatum((int32) local_rank);
+            rank_input->tts_values[1] =
+                Float4GetDatum(pair.impact);
+            rank_input->tts_values[2] =
+                Int32GetDatum((int32) doc_ord);
+            rank_input->tts_values[3] =
+                Int32GetDatum((int32) pair.atom_id);
+            rank_input->tts_isnull[0] = false;
+            rank_input->tts_isnull[1] = false;
+            rank_input->tts_isnull[2] = false;
+            rank_input->tts_isnull[3] = false;
+            ExecStoreVirtualTuple(rank_input);
+            tuplesort_puttupleslot(rank_sort, rank_input);
+        }
+    }
+    ii42_am_semantic_file_rewind(
+        builder->semantic_frontier_pairs,
+        "semantic frontier document pairs"
+    );
+
+    result->semantic_atoms.file = BufFileCreateTemp(false);
+    result->semantic_atoms.starts = palloc0(
+        sizeof(*result->semantic_atoms.starts) *
+            ((Size) semantic_dims + 1)
+    );
+    tuplesort_performsort(atom_sort);
+    while (tuplesort_gettupleslot(
+        atom_sort,
+        true,
+        false,
+        atom_output,
+        NULL
+    ))
+    {
+        bool atom_isnull;
+        bool doc_isnull;
+        bool rank_isnull;
+        Datum datum;
+        int32 atom_id;
+        int32 doc_ord;
+        int32 local_rank;
+        uint32 semantic_atom;
+        ii42_am_ordinal_pair posting;
+
+        datum = slot_getattr(atom_output, 1, &atom_isnull);
+        atom_id = atom_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(atom_output, 3, &doc_isnull);
+        doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(atom_output, 4, &rank_isnull);
+        local_rank = rank_isnull ? -1 : DatumGetInt32(datum);
+        if (atom_id < builder->lexical_dims ||
+            atom_id >= builder->total_dims ||
+            doc_ord < 0 || (uint32) doc_ord >= doc_count ||
+            local_rank < 0 ||
+            (uint32) local_rank >=
+                result->semantic_rank_level_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 semantic atom posting is invalid"))
+            );
+        }
+        semantic_atom = (uint32) (atom_id - builder->lexical_dims);
+        while (next_atom < semantic_atom)
+        {
+            result->semantic_atoms.starts[next_atom + 1] =
+                result->semantic_atoms.pair_count;
+            next_atom++;
+        }
+        if (result->semantic_atoms.pair_count == UINT32_MAX)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 semantic atom posting count overflow"))
+            );
+        }
+        posting.first = (uint32) doc_ord;
+        posting.second = (uint32) local_rank;
+        BufFileWrite(
+            result->semantic_atoms.file,
+            &posting,
+            sizeof(posting)
+        );
+        result->semantic_atoms.pair_count++;
+        ExecClearTuple(atom_output);
+    }
+    while (next_atom < semantic_dims)
+    {
+        result->semantic_atoms.starts[next_atom + 1] =
+            result->semantic_atoms.pair_count;
+        next_atom++;
+    }
+
+    result->semantic_ranks.file = BufFileCreateTemp(false);
+    result->semantic_ranks.starts = palloc0(
+        sizeof(*result->semantic_ranks.starts) *
+            ((Size) result->semantic_rank_level_count + 1)
+    );
+    tuplesort_performsort(rank_sort);
+    while (tuplesort_gettupleslot(
+        rank_sort,
+        true,
+        false,
+        rank_output,
+        NULL
+    ))
+    {
+        bool rank_isnull;
+        bool doc_isnull;
+        Datum datum;
+        int32 local_rank;
+        int32 doc_ord;
+        uint32 ordinal;
+
+        datum = slot_getattr(rank_output, 1, &rank_isnull);
+        local_rank = rank_isnull ? -1 : DatumGetInt32(datum);
+        datum = slot_getattr(rank_output, 3, &doc_isnull);
+        doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
+        if (local_rank < 0 ||
+            (uint32) local_rank >=
+                result->semantic_rank_level_count ||
+            doc_ord < 0 || (uint32) doc_ord >= doc_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 semantic rank candidate is invalid"))
+            );
+        }
+        while (next_rank < (uint32) local_rank)
+        {
+            result->semantic_ranks.starts[next_rank + 1] =
+                result->semantic_ranks.pair_count;
+            next_rank++;
+        }
+        if (result->semantic_ranks.pair_count == UINT32_MAX)
+        {
+            ereport(
+                ERROR,
+                (errmsg("P2 semantic rank candidate count overflow"))
+            );
+        }
+        ordinal = (uint32) doc_ord;
+        BufFileWrite(
+            result->semantic_ranks.file,
+            &ordinal,
+            sizeof(ordinal)
+        );
+        result->semantic_ranks.pair_count++;
+        ExecClearTuple(rank_output);
+    }
+    while (next_rank < result->semantic_rank_level_count)
+    {
+        result->semantic_ranks.starts[next_rank + 1] =
+            result->semantic_ranks.pair_count;
+        next_rank++;
+    }
+
+    tuplesort_end(atom_sort);
+    tuplesort_end(rank_sort);
+    ExecDropSingleTupleTableSlot(atom_input);
+    ExecDropSingleTupleTableSlot(atom_output);
+    ExecDropSingleTupleTableSlot(rank_input);
+    ExecDropSingleTupleTableSlot(rank_output);
+    FreeTupleDesc(atom_desc);
+    FreeTupleDesc(rank_desc);
+    ii42_am_semantic_file_rewind(
+        result->semantic_atoms.file,
+        "semantic atom postings"
+    );
+    ii42_am_semantic_file_rewind(
+        result->semantic_ranks.file,
+        "semantic rank candidates"
+    );
+    if (result->semantic_atoms.pair_count !=
+            builder->semantic_frontier_pair_count ||
+        result->semantic_ranks.pair_count !=
+            builder->semantic_frontier_pair_count)
+    {
+        ii42_am_semantic_doc_pair_file_close(
+            &result->semantic_atoms
+        );
+        ii42_am_semantic_doc_pair_file_close(
+            &result->semantic_ranks
+        );
+        ereport(ERROR, (errmsg("P2 semantic auxiliary postings diverged")));
+    }
+}
+
+static void
+ii42_am_semantic_auxiliary_files_close(
+    ii42_am_semantic_auxiliary_files *files
+)
+{
+    if (files == NULL)
+    {
+        return;
+    }
+    ii42_am_semantic_doc_pair_file_close(&files->lexical_atoms);
+    ii42_am_semantic_doc_pair_file_close(&files->semantic_atoms);
+    ii42_am_semantic_doc_pair_file_close(&files->semantic_ranks);
+    files->semantic_rank_level_count = 0;
 }
 
 static void
@@ -11657,9 +12231,11 @@ ii42_am_semantic_builder_finish(
     uint32 next_head_start_atom = 0;
     uint32 current_atom = UINT32_MAX;
     uint32 current_atom_count = 0;
+    uint64 total_doc_length = 0;
     BufFile *payload_file;
     BufFile *head_starts_file;
     ii42_am_semantic_payload_writer payload_writer;
+    ii42_am_semantic_auxiliary_files auxiliary = {0};
     Ii42SemanticUnifiedPayloadInput unified_input;
     MemoryContext old_context;
 
@@ -11692,6 +12268,26 @@ ii42_am_semantic_builder_finish(
         doc_count
     );
     atom_count = (uint32) builder->total_dims;
+    auxiliary.lexical_atoms =
+        ii42_am_semantic_build_lexical_atom_rows(
+            builder,
+            doc_count
+        );
+    ii42_am_semantic_build_frontier_indexes(
+        builder,
+        doc_count,
+        &auxiliary
+    );
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        if (UINT64_MAX - total_doc_length <
+            lexical_index->doc_lengths[doc_ord])
+        {
+            ii42_am_semantic_auxiliary_files_close(&auxiliary);
+            ereport(ERROR, (errmsg("P2 total document length overflow")));
+        }
+        total_doc_length += lexical_index->doc_lengths[doc_ord];
+    }
 
     head_starts_file = BufFileCreateTemp(false);
     builder->head_pairs = BufFileCreateTemp(false);
@@ -11845,6 +12441,33 @@ ii42_am_semantic_builder_finish(
     unified_input.head_pair_read = ii42_am_semantic_head_pair_read;
     unified_input.head_pair_context = builder->head_pairs;
     unified_input.head_pair_count = head_pair_count;
+    unified_input.total_doc_length = total_doc_length;
+    unified_input.lexical_atom_starts =
+        auxiliary.lexical_atoms.starts;
+    unified_input.lexical_atom_posting_read =
+        ii42_am_semantic_ordinal_pair_read;
+    unified_input.lexical_atom_posting_context =
+        auxiliary.lexical_atoms.file;
+    unified_input.lexical_atom_posting_count =
+        auxiliary.lexical_atoms.pair_count;
+    unified_input.semantic_atom_starts =
+        auxiliary.semantic_atoms.starts;
+    unified_input.semantic_atom_posting_read =
+        ii42_am_semantic_ordinal_pair_read;
+    unified_input.semantic_atom_posting_context =
+        auxiliary.semantic_atoms.file;
+    unified_input.semantic_atom_posting_count =
+        auxiliary.semantic_atoms.pair_count;
+    unified_input.semantic_rank_starts =
+        auxiliary.semantic_ranks.starts;
+    unified_input.semantic_rank_candidate_read =
+        ii42_am_semantic_u32_read;
+    unified_input.semantic_rank_candidate_context =
+        auxiliary.semantic_ranks.file;
+    unified_input.semantic_rank_level_count =
+        auxiliary.semantic_rank_level_count;
+    unified_input.semantic_rank_candidate_count =
+        auxiliary.semantic_ranks.pair_count;
     ii42_semantic_write_unified_payload(
         &unified_input,
         ii42_am_semantic_payload_write,
@@ -11868,6 +12491,7 @@ ii42_am_semantic_builder_finish(
     BufFileClose(head_starts_file);
     BufFileClose(builder->head_pairs);
     builder->head_pairs = NULL;
+    ii42_am_semantic_auxiliary_files_close(&auxiliary);
 }
 
 static void
@@ -18000,7 +18624,7 @@ ii42_am_semantic_generation_contract_version(
     memcpy(magic, page_data, sizeof(magic));
     UnlockReleaseBuffer(buffer);
 
-    if (memcmp(magic, "EATMH003", sizeof(magic)) != 0)
+    if (memcmp(magic, "EATMH004", sizeof(magic)) != 0)
     {
         ereport(
             ERROR,
@@ -18080,7 +18704,7 @@ ii42_am_semantic_pages_valid(
             *reason_out = "invalid_semantic_page";
             return false;
         }
-        if (ordinal == 0 && memcmp(page_data, "EATMH003", 8) != 0)
+        if (ordinal == 0 && memcmp(page_data, "EATMH004", 8) != 0)
         {
             UnlockReleaseBuffer(buffer);
             *reason_out = "unsupported_semantic_payload";
@@ -18254,7 +18878,7 @@ ii42_semantic_reader_open_expected(
         reader->num_docs = meta.num_docs;
         reader->max_payload = ii42_am_generation_page_max_payload();
         ii42_semantic_reader_copy(reader, 0, magic, sizeof(magic));
-        if (memcmp(magic, "EATMH003", sizeof(magic)) != 0)
+        if (memcmp(magic, "EATMH004", sizeof(magic)) != 0)
         {
             ereport(
                 ERROR,

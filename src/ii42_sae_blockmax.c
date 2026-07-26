@@ -56,9 +56,9 @@
 #endif
 
 #define SBMX_MAGIC_LEN 8
-#define EATM_EVIDENCE_UNIFIED_MAGIC "EATMH003"
+#define EATM_EVIDENCE_UNIFIED_MAGIC "EATMH004"
 #define EATM_EVIDENCE_VERSION 1u
-#define EATM_UNIFIED_HEADER_U32_COUNT 15u
+#define EATM_UNIFIED_HEADER_U32_COUNT 21u
 #define SBMX_CANDIDATE_RESULT_COLS 22
 #define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
@@ -133,6 +133,11 @@ typedef struct SaeEvidenceResidentPayload
     uint32 lexical_dims;
     uint32 lexical_pair_count;
     uint32 semantic_frontier_pair_count;
+    uint32 lexical_atom_posting_count;
+    uint32 semantic_atom_posting_count;
+    uint32 semantic_rank_level_count;
+    uint32 semantic_rank_candidate_count;
+    uint64 total_doc_length;
     uint32 method;
     uint32 idf_method;
     float4 k1;
@@ -144,6 +149,12 @@ typedef struct SaeEvidenceResidentPayload
     Size lexical_pairs_offset;
     Size semantic_frontier_starts_offset;
     Size semantic_frontier_pairs_offset;
+    Size lexical_atom_starts_offset;
+    Size lexical_atom_postings_offset;
+    Size semantic_atom_starts_offset;
+    Size semantic_atom_postings_offset;
+    Size semantic_rank_starts_offset;
+    Size semantic_rank_candidates_offset;
 } SaeEvidenceResidentPayload;
 
 typedef struct SaeScoreRow
@@ -316,6 +327,19 @@ sae_resident_read_u32(
 
     sae_resident_copy_bytes(resident, offset, bytes, sizeof(bytes));
     return sae_decode_u32(bytes);
+}
+
+static uint64
+sae_resident_read_u64(
+    const SaeEvidenceResidentPayload *resident,
+    Size offset)
+{
+    uint64 low = sae_resident_read_u32(resident, offset);
+    uint64 high = sae_resident_read_u32(
+        resident,
+        offset + sizeof(uint32));
+
+    return low | (high << 32);
 }
 
 static float4
@@ -596,6 +620,12 @@ sae_evidence_resident_view_init_source(
     Size lexical_pair_bytes;
     Size semantic_frontier_start_bytes;
     Size semantic_frontier_pair_bytes;
+    Size lexical_atom_start_bytes;
+    Size lexical_atom_posting_bytes;
+    Size semantic_atom_start_bytes;
+    Size semantic_atom_posting_bytes;
+    Size semantic_rank_start_bytes;
+    Size semantic_rank_candidate_bytes;
     Size expected_len;
 
     memset(resident, 0, sizeof(*resident));
@@ -664,6 +694,21 @@ sae_evidence_resident_view_init_source(
     resident->semantic_budget_ratio = sae_resident_read_f32(
         resident,
         SBMX_MAGIC_LEN + 14u * sizeof(uint32));
+    resident->lexical_atom_posting_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 15u * sizeof(uint32));
+    resident->semantic_atom_posting_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 16u * sizeof(uint32));
+    resident->semantic_rank_level_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 17u * sizeof(uint32));
+    resident->semantic_rank_candidate_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 18u * sizeof(uint32));
+    resident->total_doc_length = sae_resident_read_u64(
+        resident,
+        SBMX_MAGIC_LEN + 19u * sizeof(uint32));
     if (resident->lexical_dims == 0u ||
         resident->lexical_dims >= resident->atom_count ||
         resident->method > 4u || resident->idf_method > 4u ||
@@ -689,9 +734,22 @@ sae_evidence_resident_view_init_source(
         (resident->doc_pair_count != 0u ||
          resident->head_pair_count != 0u ||
          resident->lexical_pair_count != 0u ||
-         resident->semantic_frontier_pair_count != 0u))
+         resident->semantic_frontier_pair_count != 0u ||
+         resident->lexical_atom_posting_count != 0u ||
+         resident->semantic_atom_posting_count != 0u ||
+         resident->semantic_rank_candidate_count != 0u ||
+         resident->total_doc_length != 0u))
     {
         sae_payload_error("empty unified semantic payload contains pairs");
+    }
+    if (resident->lexical_atom_posting_count !=
+            resident->lexical_pair_count ||
+        resident->semantic_atom_posting_count !=
+            resident->semantic_frontier_pair_count ||
+        resident->semantic_rank_candidate_count !=
+            resident->semantic_frontier_pair_count)
+    {
+        sae_payload_error("unified semantic auxiliary postings diverged");
     }
 
     offset = SBMX_MAGIC_LEN +
@@ -745,6 +803,38 @@ sae_evidence_resident_view_init_source(
     offset = sae_resident_add_size(
         offset,
         semantic_frontier_pair_bytes);
+    resident->lexical_atom_starts_offset = offset;
+    lexical_atom_start_bytes = sae_resident_mul_size(
+        (Size) resident->lexical_dims + 1u,
+        sizeof(uint32));
+    offset = sae_resident_add_size(offset, lexical_atom_start_bytes);
+    resident->lexical_atom_postings_offset = offset;
+    lexical_atom_posting_bytes = sae_resident_mul_size(
+        resident->lexical_atom_posting_count,
+        2u * sizeof(uint32));
+    offset = sae_resident_add_size(offset, lexical_atom_posting_bytes);
+    resident->semantic_atom_starts_offset = offset;
+    semantic_atom_start_bytes = sae_resident_mul_size(
+        (Size) resident->atom_count - resident->lexical_dims + 1u,
+        sizeof(uint32));
+    offset = sae_resident_add_size(offset, semantic_atom_start_bytes);
+    resident->semantic_atom_postings_offset = offset;
+    semantic_atom_posting_bytes = sae_resident_mul_size(
+        resident->semantic_atom_posting_count,
+        2u * sizeof(uint32));
+    offset = sae_resident_add_size(offset, semantic_atom_posting_bytes);
+    resident->semantic_rank_starts_offset = offset;
+    semantic_rank_start_bytes = sae_resident_mul_size(
+        (Size) resident->semantic_rank_level_count + 1u,
+        sizeof(uint32));
+    offset = sae_resident_add_size(offset, semantic_rank_start_bytes);
+    resident->semantic_rank_candidates_offset = offset;
+    semantic_rank_candidate_bytes = sae_resident_mul_size(
+        resident->semantic_rank_candidate_count,
+        sizeof(uint32));
+    offset = sae_resident_add_size(
+        offset,
+        semantic_rank_candidate_bytes);
     expected_len = offset;
     if (expected_len != len)
     {
@@ -778,7 +868,33 @@ sae_evidence_resident_view_init_source(
              resident,
              resident->semantic_frontier_starts_offset +
                  (Size) resident->doc_count * sizeof(uint32)) !=
-             resident->semantic_frontier_pair_count)
+             resident->semantic_frontier_pair_count ||
+         sae_resident_read_u32(
+             resident,
+             resident->lexical_atom_starts_offset) != 0u ||
+         sae_resident_read_u32(
+             resident,
+             resident->lexical_atom_starts_offset +
+                 (Size) resident->lexical_dims * sizeof(uint32)) !=
+             resident->lexical_atom_posting_count ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_atom_starts_offset) != 0u ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_atom_starts_offset +
+                 ((Size) resident->atom_count - resident->lexical_dims) *
+                     sizeof(uint32)) !=
+             resident->semantic_atom_posting_count ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_rank_starts_offset) != 0u ||
+         sae_resident_read_u32(
+             resident,
+             resident->semantic_rank_starts_offset +
+                 (Size) resident->semantic_rank_level_count *
+                     sizeof(uint32)) !=
+             resident->semantic_rank_candidate_count)
     {
         sae_payload_error("unified evidence supplemental starts are invalid");
     }
@@ -2860,9 +2976,23 @@ ii42_semantic_build_empty_unified_payload(
     StringInfoData buf;
     bytea *result;
     const uint32 empty_starts[1] = {0};
+    uint32 *empty_lexical_atom_starts;
+    uint32 *empty_semantic_atom_starts;
     Ii42SemanticUnifiedPayloadInput input;
 
+    if (lexical_dims == 0 || lexical_dims >= atom_count)
+    {
+        ereport(ERROR, (errmsg("empty unified atom dimensions are invalid")));
+    }
     initStringInfo(&buf);
+    empty_lexical_atom_starts = palloc0(
+        sizeof(*empty_lexical_atom_starts) *
+            ((Size) lexical_dims + 1)
+    );
+    empty_semantic_atom_starts = palloc0(
+        sizeof(*empty_semantic_atom_starts) *
+            ((Size) atom_count - lexical_dims + 1)
+    );
     memset(&input, 0, sizeof(input));
     input.impact_head_size = impact_head_size;
     input.atom_count = atom_count;
@@ -2876,6 +3006,9 @@ ii42_semantic_build_empty_unified_payload(
     input.doc_starts = empty_starts;
     input.lexical_starts = empty_starts;
     input.semantic_frontier_starts = empty_starts;
+    input.lexical_atom_starts = empty_lexical_atom_starts;
+    input.semantic_atom_starts = empty_semantic_atom_starts;
+    input.semantic_rank_starts = empty_starts;
     input.head_start_read = sae_semantic_zero_u32_read;
     ii42_semantic_write_unified_payload(
         &input,
@@ -2884,6 +3017,8 @@ ii42_semantic_build_empty_unified_payload(
     );
 
     result = sae_stringinfo_to_bytea(&buf);
+    pfree(empty_lexical_atom_starts);
+    pfree(empty_semantic_atom_starts);
     pfree(buf.data);
     return result;
 }
@@ -2917,6 +3052,22 @@ sae_semantic_payload_write_f32(
     sae_semantic_payload_write_u32(write_payload, write_context, bits);
 }
 
+static void
+sae_semantic_payload_write_u64(
+    Ii42SemanticPayloadWriteFn write_payload,
+    void *write_context,
+    uint64 value)
+{
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        (uint32) value);
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        (uint32) (value >> 32));
+}
+
 void
 ii42_semantic_write_unified_payload(
     const Ii42SemanticUnifiedPayloadInput *input,
@@ -2925,11 +3076,18 @@ ii42_semantic_write_unified_payload(
 )
 {
     uint32 previous_head_start = 0;
+    uint32 previous_lexical_atom_start = 0;
+    uint32 previous_semantic_atom_start = 0;
+    uint32 previous_semantic_rank_start = 0;
+    uint32 semantic_dims;
 
     if (input == NULL || write_payload == NULL ||
         input->impact_head_size == 0 || input->doc_starts == NULL ||
         input->lexical_starts == NULL ||
         input->semantic_frontier_starts == NULL ||
+        input->lexical_atom_starts == NULL ||
+        input->semantic_atom_starts == NULL ||
+        input->semantic_rank_starts == NULL ||
         input->head_start_read == NULL ||
         (input->doc_count > 0 && input->doc_lengths == NULL) ||
         input->lexical_dims == 0 ||
@@ -2950,6 +3108,17 @@ ii42_semantic_write_unified_payload(
         (input->semantic_frontier_pair_count > 0 &&
          input->semantic_frontier_pair_read == NULL) ||
         (input->head_pair_count > 0 && input->head_pair_read == NULL) ||
+        (input->lexical_atom_posting_count > 0 &&
+         input->lexical_atom_posting_read == NULL) ||
+        (input->semantic_atom_posting_count > 0 &&
+         input->semantic_atom_posting_read == NULL) ||
+        (input->semantic_rank_candidate_count > 0 &&
+         input->semantic_rank_candidate_read == NULL) ||
+        input->lexical_atom_posting_count != input->lexical_pair_count ||
+        input->semantic_atom_posting_count !=
+            input->semantic_frontier_pair_count ||
+        input->semantic_rank_candidate_count !=
+            input->semantic_frontier_pair_count ||
         input->doc_starts[0] != 0 ||
         input->doc_starts[input->doc_count] != input->doc_pair_count ||
         input->lexical_starts[0] != 0 ||
@@ -2957,7 +3126,17 @@ ii42_semantic_write_unified_payload(
             input->lexical_pair_count ||
         input->semantic_frontier_starts[0] != 0 ||
         input->semantic_frontier_starts[input->doc_count] !=
-            input->semantic_frontier_pair_count)
+            input->semantic_frontier_pair_count ||
+        input->lexical_atom_starts[0] != 0 ||
+        input->lexical_atom_starts[input->lexical_dims] !=
+            input->lexical_atom_posting_count ||
+        input->semantic_atom_starts[0] != 0 ||
+        input->semantic_atom_starts[
+            input->atom_count - input->lexical_dims] !=
+            input->semantic_atom_posting_count ||
+        input->semantic_rank_starts[0] != 0 ||
+        input->semantic_rank_starts[input->semantic_rank_level_count] !=
+            input->semantic_rank_candidate_count)
     {
         ereport(ERROR, (errmsg("unified semantic posting streams are invalid")));
     }
@@ -3029,6 +3208,31 @@ ii42_semantic_write_unified_payload(
         write_payload,
         write_context,
         input->semantic_budget_ratio
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->lexical_atom_posting_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->semantic_atom_posting_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->semantic_rank_level_count
+    );
+    sae_semantic_payload_write_u32(
+        write_payload,
+        write_context,
+        input->semantic_rank_candidate_count
+    );
+    sae_semantic_payload_write_u64(
+        write_payload,
+        write_context,
+        input->total_doc_length
     );
 
     for (uint32 i = 0; i <= input->doc_count; i++)
@@ -3176,6 +3380,148 @@ ii42_semantic_write_unified_payload(
         }
         sae_semantic_payload_write_u32(write_payload, write_context, atom_id);
         sae_semantic_payload_write_f32(write_payload, write_context, impact);
+    }
+
+    for (uint32 i = 0; i <= input->lexical_dims; i++)
+    {
+        uint32 start = input->lexical_atom_starts[i];
+
+        if ((i == 0 && start != 0) ||
+            (i > 0 && start < previous_lexical_atom_start) ||
+            (i == input->lexical_dims &&
+             start != input->lexical_atom_posting_count))
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified lexical atom starts are invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            start
+        );
+        previous_lexical_atom_start = start;
+    }
+    for (uint32 i = 0; i < input->lexical_atom_posting_count; i++)
+    {
+        uint32 doc_ord;
+        uint32 term_frequency;
+
+        if (!input->lexical_atom_posting_read(
+                input->lexical_atom_posting_context,
+                &doc_ord,
+                &term_frequency) ||
+            doc_ord >= input->doc_count || term_frequency == 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified lexical atom posting is invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            doc_ord
+        );
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            term_frequency
+        );
+    }
+
+    semantic_dims = input->atom_count - input->lexical_dims;
+    for (uint32 i = 0; i <= semantic_dims; i++)
+    {
+        uint32 start = input->semantic_atom_starts[i];
+
+        if ((i == 0 && start != 0) ||
+            (i > 0 && start < previous_semantic_atom_start) ||
+            (i == semantic_dims &&
+             start != input->semantic_atom_posting_count))
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic atom starts are invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            start
+        );
+        previous_semantic_atom_start = start;
+    }
+    for (uint32 i = 0; i < input->semantic_atom_posting_count; i++)
+    {
+        uint32 doc_ord;
+        uint32 local_rank;
+
+        if (!input->semantic_atom_posting_read(
+                input->semantic_atom_posting_context,
+                &doc_ord,
+                &local_rank) ||
+            doc_ord >= input->doc_count ||
+            local_rank >= input->semantic_rank_level_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic atom posting is invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            doc_ord
+        );
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            local_rank
+        );
+    }
+
+    for (uint32 i = 0; i <= input->semantic_rank_level_count; i++)
+    {
+        uint32 start = input->semantic_rank_starts[i];
+
+        if ((i == 0 && start != 0) ||
+            (i > 0 && start < previous_semantic_rank_start) ||
+            (i == input->semantic_rank_level_count &&
+             start != input->semantic_rank_candidate_count))
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic rank starts are invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            start
+        );
+        previous_semantic_rank_start = start;
+    }
+    for (uint32 i = 0; i < input->semantic_rank_candidate_count; i++)
+    {
+        uint32 doc_ord;
+
+        if (!input->semantic_rank_candidate_read(
+                input->semantic_rank_candidate_context,
+                &doc_ord) ||
+            doc_ord >= input->doc_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unified semantic rank candidate is invalid"))
+            );
+        }
+        sae_semantic_payload_write_u32(
+            write_payload,
+            write_context,
+            doc_ord
+        );
     }
 }
 
