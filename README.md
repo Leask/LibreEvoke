@@ -189,6 +189,11 @@ extension in the target database:
 CREATE EXTENSION ii42;
 ```
 
+Existing `0.1.2` installations use the versioned catalog upgrade rather than
+running `CREATE EXTENSION` again. Install the `0.2.0` package on every
+PostgreSQL node, restart nodes that preload `ii42`, then follow the
+[upgrade guide](docs/upgrading.md).
+
 If you want a non-`public` extension schema, choose it at creation time with
 `CREATE EXTENSION ii42 WITH SCHEMA ext;`. The extension is not
 relocatable after creation because SQL helper functions capture the extension
@@ -459,7 +464,8 @@ Logical replication follows normal PostgreSQL behavior:
 
 Check these links for detailed documentation:
 
-- [Documentation Root](docs/)
+- [Documentation Root](docs/README.md)
+- [Upgrade Guide](docs/upgrading.md)
 - [Contribution](docs/contribution.md)
 - [Architecture and Design](docs/architecture-and-design.md)
 - [Engineering blog draft](docs/blog.md)

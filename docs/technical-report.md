@@ -2,6 +2,14 @@
 
 Date: 2026-05-07
 
+Scope note (2026-07-26): this report is the lexical BM25 foundation and
+mutable-index design record. The current product additionally supports
+`sae = true` as one relation-owned unified posting index. For the current
+single API and lifecycle contract, read
+[Architecture and Design](architecture-and-design.md),
+[API Reference](api-reference.md), and the
+[model-backed quickstart](examples/model-backed-index-quickstart.md).
+
 ## Abstract
 
 `ii42` is a PostgreSQL extension for exact BM25-family lexical

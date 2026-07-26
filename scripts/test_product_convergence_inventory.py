@@ -61,12 +61,14 @@ RESEARCH_FIXTURE_PATH = (
 
 PRODUCT_DOCS = (
     'README.md',
+    'docs/README.md',
     'docs/api-reference.md',
     'docs/architecture-and-design.md',
     'docs/functions.md',
     'docs/index-parameters.md',
     'docs/query-semantics.md',
     'docs/testing-and-validation.md',
+    'docs/upgrading.md',
     'docs/examples/model-backed-index-quickstart.md',
     'docs/examples/model-backed-operations-guide.md',
     'docs/examples/model-backed-query-api-reference.md',

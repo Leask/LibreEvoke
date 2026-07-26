@@ -4,6 +4,15 @@ This page is the default performance entry point for `ii42`.
 
 Date: 2026-04-02
 
+Scope note (2026-07-26): the matrix below is the frozen exact-BM25
+cross-engine reference. It does not benchmark the later `sae = true` unified
+posting route. Current model-backed lifecycle, package, batch-encoding, and
+native-product qualification is recorded in the
+[P2 production qualification report](reports/enlightenment-p2-production-qualification-2026-07-22.md)
+and [Testing and Validation](../testing-and-validation.md). Do not combine
+numbers from those different hardware and workload surfaces into one
+like-for-like performance claim.
+
 The current project reference is the latest PG18 `15 x 5` BEIR matrix:
 
 - upstream Python `bm25s`

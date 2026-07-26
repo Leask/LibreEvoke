@@ -136,3 +136,7 @@ their contents here.
 
 The complete public-release gates and stop conditions are maintained in the
 [Release Readiness Plan](release-readiness-plan.md).
+
+Release and deployment changes must also preserve the
+[versioned upgrade contract](upgrading.md). A fresh-install pass is not a
+substitute for the `0.1.2 -> 0.2.0` catalog and index-preservation smoke.
