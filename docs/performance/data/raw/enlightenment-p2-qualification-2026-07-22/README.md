@@ -3,6 +3,10 @@
 This directory contains the raw evidence cited by the 2026-07-22
 Enlightenment P2 production qualification report.
 
+This is an immutable historical evidence archive. Several files exercise
+catalog, ABI, and binary transitions that the current package intentionally
+does not install or support. They must not be used as current release gates.
+
 | File | Surface |
 | --- | --- |
 | `lifecycle.json` | Final package, actual P2 model, 42-gate lifecycle suite |

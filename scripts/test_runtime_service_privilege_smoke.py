@@ -556,6 +556,46 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
+        PERFORM ii42_index_refresh('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'non-owner application role unexpectedly refreshed index';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_maintain('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'non-owner application role unexpectedly maintained index';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_try_maintain('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'non-owner application role unexpectedly try-maintained index';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        PERFORM ii42_index_drop('docs_body_idx'::regclass);
+        RAISE EXCEPTION
+            'non-owner application role unexpectedly dropped index';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
         PERFORM *
         FROM ii42_search(
             'rls_bm25_docs_idx'::regclass,
@@ -705,6 +745,48 @@ def privilege_sql(model_path: Path) -> str:
     INSERT INTO app_owned.docs (id, body) VALUES
         (1, 'alpha cuda'),
         (2, 'semantic gpu');
+
+    CREATE INDEX docs_bm25_idx
+    ON app_owned.docs USING ii42 (body);
+
+    DO $$
+    DECLARE
+        drop_status jsonb;
+        hit_count int;
+    BEGIN
+        PERFORM ii42_index_refresh(
+            'app_owned.docs_bm25_idx'::regclass
+        );
+        PERFORM ii42_index_maintain(
+            'app_owned.docs_bm25_idx'::regclass
+        );
+        PERFORM ii42_index_try_maintain(
+            'app_owned.docs_bm25_idx'::regclass
+        );
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_search(
+            'app_owned.docs_bm25_idx'::regclass,
+            'alpha',
+            2
+        );
+        IF hit_count = 0 THEN
+            RAISE EXCEPTION
+                'ordinary index owner could not search owned BM25 index';
+        END IF;
+        SELECT ii42_index_drop(
+            'app_owned.docs_bm25_idx'::regclass
+        )
+        INTO drop_status;
+        IF drop_status->>'index_dropped' <> 'true'
+            OR to_regclass('app_owned.docs_bm25_idx') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'ordinary index owner could not drop owned BM25 index: %',
+                drop_status;
+        END IF;
+    END;
+    $$;
+
     DO $$
     BEGIN
         EXECUTE format(

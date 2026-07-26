@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -80,6 +81,7 @@ RESEARCH_SOURCE_README_PATH = (
 RESEARCH_SOURCE_MANIFEST_PATH = (
     REPO_ROOT / 'docs/research-source/manifest.jsonl'
 )
+RESEARCH_REPORT_ROOT = REPO_ROOT / 'docs/research-reports'
 
 PRODUCT_DOCS = (
     'README.md',
@@ -112,7 +114,7 @@ RETIRED_PUBLIC_DOC_PHRASES = (
     'let an application retrieve',
 )
 
-PUBLIC_PRODUCT_FUNCTIONS = (
+REQUIRED_PRODUCT_FUNCTIONS = (
     'ii42_search',
     'ii42_index_options',
     'ii42_index_status',
@@ -296,6 +298,50 @@ RETIRED_SOURCE_PATHS = {
 RETIRED_LOCAL_SOURCE_ROOTS = (
     '/Users/' 'leask/Documents/II/ii42',
 )
+RETIRED_RUNTIME_NAME = 'u' + 'bmx'
+ACTIVE_TEXT_SUFFIXES = {
+    '.c',
+    '.control',
+    '.h',
+    '.md',
+    '.py',
+    '.sh',
+    '.sql',
+    '.toml',
+    '.yaml',
+    '.yml',
+}
+CURRENT_CONTRACT_DOCS = PRODUCT_DOCS + (
+    'SECURITY.md',
+    'docs/performance/README.md',
+    'docs/release-readiness-plan.md',
+)
+HISTORICAL_QUALIFICATION_PATH = (
+    REPO_ROOT
+    / 'docs/performance/reports/'
+    'enlightenment-p2-production-qualification-2026-07-22.md'
+)
+HISTORICAL_QUALIFICATION_EVIDENCE_README = (
+    REPO_ROOT
+    / 'docs/performance/data/raw/'
+    'enlightenment-p2-qualification-2026-07-22/README.md'
+)
+MARKDOWN_INLINE_LINK_RE = re.compile(r'!?\[[^\]]*\]\(([^)]+)\)')
+MARKDOWN_REFERENCE_LINK_RE = re.compile(
+    r'^\s*\[[^\]]+\]:\s*(\S+)'
+)
+MARKDOWN_HTML_LINK_RE = re.compile(
+    r'\b(?:href|src)=["\']([^"\']+)["\']'
+)
+RESEARCH_STAGE_RE = re.compile(r'm(\d{4})-m(\d{4})')
+RESEARCH_REPORT_NUMBER_RE = re.compile(
+    r'(?:^|-)m(\d{3,4})(?:[a-z]?(?:-|_)|\b)',
+    re.IGNORECASE,
+)
+ROOT_NUMBERED_RESEARCH_RE = re.compile(
+    r'^(?:ii42|sae)-m(\d{3,4})(?:-|_)',
+    re.IGNORECASE,
+)
 
 
 def function_definition_count(sql: str, name: str) -> int:
@@ -324,7 +370,7 @@ def check_sql_contract(errors: list[str]) -> None:
             f'{CURRENT_SQL_PATH.name}: fresh install contains upgrade cleanup'
         )
 
-    for name in PUBLIC_PRODUCT_FUNCTIONS:
+    for name in REQUIRED_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
         if count != 1:
             errors.append(
@@ -901,6 +947,12 @@ def check_privilege_smoke(errors: list[str]) -> None:
         'model product search should reject row-level security',
         'application role should not use the internal semantic scorer',
         'application role should not use the build-only batch encoder',
+        'non-owner application role unexpectedly refreshed index',
+        'non-owner application role unexpectedly maintained index',
+        'non-owner application role unexpectedly try-maintained index',
+        'non-owner application role unexpectedly dropped index',
+        'ordinary index owner could not search owned BM25 index',
+        'ordinary index owner could not drop owned BM25 index',
     )
     for needle in required:
         if needle not in smoke:
@@ -947,6 +999,42 @@ def check_product_docs(errors: list[str]) -> None:
                     f'{relative}: documents retired sidecar option {option}'
                 )
 
+    retired_catalog_version = '0.' + '1.2'
+    for relative in CURRENT_CONTRACT_DOCS:
+        path = REPO_ROOT / relative
+        if (
+            path.is_file()
+            and retired_catalog_version in path.read_text(encoding='utf-8')
+        ):
+            errors.append(
+                f'{relative}: current product documentation promises a '
+                'retired catalog version'
+            )
+
+    historical_contracts = (
+        (
+            HISTORICAL_QUALIFICATION_PATH,
+            'Historical status (superseded)',
+        ),
+        (
+            HISTORICAL_QUALIFICATION_PATH,
+            'support matrix for the current source package.',
+        ),
+        (
+            HISTORICAL_QUALIFICATION_EVIDENCE_README,
+            'immutable historical evidence archive',
+        ),
+    )
+    for path, contract in historical_contracts:
+        if (
+            not path.is_file()
+            or contract not in path.read_text(encoding='utf-8')
+        ):
+            errors.append(
+                f'{path.relative_to(REPO_ROOT)}: historical evidence lacks '
+                f'the current-only boundary {contract!r}'
+            )
+
     for path in sorted((REPO_ROOT / 'docs').rglob('*.md')):
         text = path.read_text(encoding='utf-8')
         for phrase in RETIRED_PUBLIC_DOC_PHRASES:
@@ -974,6 +1062,140 @@ def check_product_docs(errors: list[str]) -> None:
                 errors.append(
                     f'{relative}: missing diagnostic ACL boundary {needle!r}'
                 )
+
+
+def normalized_local_link_target(raw_target: str) -> str | None:
+    target = raw_target.strip()
+    if target.startswith('<') and '>' in target:
+        target = target[1:target.index('>')]
+    else:
+        target = re.split(r'\s+["\']', target, maxsplit=1)[0]
+    target = unquote(target.split('#', 1)[0].split('?', 1)[0])
+    if not target or target.startswith('//'):
+        return None
+    if re.match(r'^[a-z][a-z0-9+.-]*:', target, re.IGNORECASE):
+        return None
+    return target
+
+
+def check_markdown_links(errors: list[str]) -> None:
+    repository_root = REPO_ROOT.resolve()
+    markdown_paths = sorted(
+        relative
+        for relative in repository_inventory_paths()
+        if relative.suffix.lower() == '.md'
+    )
+    for relative in markdown_paths:
+        path = REPO_ROOT / relative
+        in_fence = False
+        fence_character = ''
+        for line_number, line in enumerate(
+            path.read_text(encoding='utf-8').splitlines(),
+            1,
+        ):
+            fence_match = re.match(r'^\s*(`{3,}|~{3,})', line)
+            if fence_match is not None:
+                marker = fence_match.group(1)[0]
+                if not in_fence:
+                    in_fence = True
+                    fence_character = marker
+                elif marker == fence_character:
+                    in_fence = False
+                    fence_character = ''
+                continue
+            if in_fence:
+                continue
+
+            raw_targets = [
+                match.group(1)
+                for match in MARKDOWN_INLINE_LINK_RE.finditer(line)
+            ]
+            reference_match = MARKDOWN_REFERENCE_LINK_RE.match(line)
+            if reference_match is not None:
+                raw_targets.append(reference_match.group(1))
+            raw_targets.extend(
+                match.group(1)
+                for match in MARKDOWN_HTML_LINK_RE.finditer(line)
+            )
+            for raw_target in raw_targets:
+                target = normalized_local_link_target(raw_target)
+                if target is None:
+                    continue
+                if Path(target).is_absolute():
+                    errors.append(
+                        f'{relative}:{line_number}: absolute local Markdown '
+                        f'link is not release-portable: {raw_target!r}'
+                    )
+                    continue
+                resolved = (path.parent / target).resolve()
+                if not resolved.is_relative_to(repository_root):
+                    errors.append(
+                        f'{relative}:{line_number}: Markdown link escapes '
+                        f'the repository: {raw_target!r}'
+                    )
+                elif not resolved.exists():
+                    errors.append(
+                        f'{relative}:{line_number}: Markdown link target '
+                        f'does not exist: {raw_target!r}'
+                    )
+
+
+def check_research_report_layout(errors: list[str]) -> None:
+    readme_path = RESEARCH_REPORT_ROOT / 'README.md'
+    readme = readme_path.read_text(encoding='utf-8')
+    allowed_collections = {'designs', 'milestones'}
+
+    for stage_path in sorted(RESEARCH_REPORT_ROOT.iterdir()):
+        if not stage_path.is_dir():
+            continue
+        stage_match = RESEARCH_STAGE_RE.fullmatch(stage_path.name)
+        if stage_match is None:
+            if stage_path.name not in allowed_collections:
+                errors.append(
+                    f'{stage_path.relative_to(REPO_ROOT)}: unknown research '
+                    'report collection'
+                )
+            continue
+        start, end = map(int, stage_match.groups())
+        reports = sorted(stage_path.glob('*.md'))
+        table_row = (
+            f'| [M{start:04d}-M{end:04d}]({stage_path.name}/) '
+            f'| {len(reports)} |'
+        )
+        if table_row not in readme:
+            errors.append(
+                f'{readme_path.relative_to(REPO_ROOT)}: missing exact stage '
+                f'inventory row {table_row!r}'
+            )
+        for report in reports:
+            number_match = RESEARCH_REPORT_NUMBER_RE.search(report.name)
+            if number_match is None:
+                continue
+            number = int(number_match.group(1))
+            if not start <= number <= end:
+                errors.append(
+                    f'{report.relative_to(REPO_ROOT)}: M{number} is outside '
+                    f'{stage_path.name}'
+                )
+
+    for report in sorted(RESEARCH_REPORT_ROOT.glob('*.md')):
+        if report.name == 'README.md':
+            continue
+        number_match = ROOT_NUMBERED_RESEARCH_RE.match(report.name)
+        if (
+            number_match is not None
+            and int(number_match.group(1)) >= 100
+        ):
+            errors.append(
+                f'{report.relative_to(REPO_ROOT)}: numbered report must be '
+                'stored in its stage directory'
+            )
+
+    for report in sorted(RESEARCH_REPORT_ROOT.rglob('*.md')):
+        if report.stat().st_size == 0:
+            errors.append(
+                f'{report.relative_to(REPO_ROOT)}: empty research report'
+            )
 
 
 def repository_inventory_paths() -> tuple[Path, ...]:
@@ -1076,6 +1298,28 @@ def check_repository_layout(errors: list[str]) -> None:
             errors.append(
                 f'{relative}: one-off research patch is tracked'
             )
+        if relative.suffix.lower() not in ACTIVE_TEXT_SUFFIXES:
+            continue
+        if relative.parts[:2] in {
+            ('docs', 'research-artifacts'),
+            ('docs', 'research-reports'),
+            ('docs', 'research-source'),
+        }:
+            continue
+        text = (REPO_ROOT / relative).read_text(
+            encoding='utf-8',
+            errors='replace',
+        )
+        if re.search(
+            rf'\b{RETIRED_RUNTIME_NAME}(?:_|\d)',
+            text,
+            re.IGNORECASE,
+        ):
+            errors.append(
+                f'{relative}: retired runtime family '
+                f'{RETIRED_RUNTIME_NAME}* remains outside the research '
+                'archive'
+            )
 
 
 def main() -> int:
@@ -1089,6 +1333,8 @@ def main() -> int:
     check_replication_smoke(errors)
     check_privilege_smoke(errors)
     check_product_docs(errors)
+    check_markdown_links(errors)
+    check_research_report_layout(errors)
     check_repository_layout(errors)
     if errors:
         for error in errors:

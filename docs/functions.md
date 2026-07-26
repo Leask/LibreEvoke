@@ -12,9 +12,9 @@ The same functions apply to BM25-only and `sae = true` indexes.
 | `ii42_search(index_name, query_text, k, ...)` | Application top-k search. The index selects exact BM25 or unified semantic postings. |
 | `ii42_index_options(index_name)` | Effective index type, model source, consistency, and ownership. |
 | `ii42_index_status(index_name)` | Common readiness gate and payload health. |
-| `ii42_index_maintain(index_name)` | Converge pending index state. |
-| `ii42_index_maintain_due(max_indexes)` | Maintain due eventual indexes for a scheduler. |
-| `ii42_index_drop(index_name)` | Drop the index and every relation-owned payload. |
+| `ii42_index_maintain(index_name)` | As index owner, converge pending index state. |
+| `ii42_index_maintain_due(max_indexes)` | As a trusted maintenance role, maintain due eventual indexes. |
+| `ii42_index_drop(index_name)` | As index owner, drop the index and every relation-owned payload. |
 
 ### Search
 
@@ -105,8 +105,9 @@ scheduler-safe.
 
 `ii42_index_touch_maintenance()` and `ii42_index_maintain_due(...)` are global
 scheduler controls and are not granted to `PUBLIC`. Grant them explicitly only
-to the database maintenance role. Per-index refresh/maintain functions still
-enforce index ownership.
+to a database maintenance role that owns, or is a member of the roles that own,
+the target indexes. Per-index refresh/maintain functions still enforce index
+ownership.
 
 ### Drop
 

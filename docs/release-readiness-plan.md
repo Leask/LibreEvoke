@@ -45,8 +45,9 @@ Release readiness is complete only when:
 - no tracked research artifact remains at repository root;
 - documentation contains no retired product API or split-lifecycle guidance;
 - current C exports and installed SQL bindings close in both directions;
-- the full Python, shell, PostgreSQL, migration, lifecycle, replication, and
-  package-bound maturity gates pass from a clean commit;
+- the full Python, shell, PostgreSQL, source-table migration, current-index
+  conversion, lifecycle, replication, and package-bound maturity gates pass
+  from a clean commit;
 - the final worktree is clean and every evidence artifact identifies the same
   commit and package fingerprint.
 

@@ -10,12 +10,16 @@ corpus generation. PostgreSQL owns its complete lifecycle.
 | Build | `CREATE INDEX ... USING ii42 ... WITH (sae = true)` |
 | Query | `ii42_search(...)` |
 | Inspect | `ii42_index_options(...)`, `ii42_index_status(...)` |
-| Maintain | `ii42_index_maintain(...)`, `ii42_index_maintain_due(...)` |
+| Maintain (index owner) | `ii42_index_maintain(...)` |
+| Schedule (maintenance role) | `ii42_index_maintain_due(...)` |
 | Rebuild | PostgreSQL `REINDEX` |
-| Remove | `ii42_index_drop(...)` or PostgreSQL `DROP INDEX` |
+| Remove (index owner) | `ii42_index_drop(...)` or PostgreSQL `DROP INDEX` |
 
 The extension keeps lower-level encoder and payload helpers private. An
 application must not create or maintain semantic state outside the index.
+Per-index maintenance and removal enforce PostgreSQL index ownership. The
+global scheduler function is revoked from `PUBLIC` and should be granted only
+to a trusted maintenance role that can satisfy those ownership checks.
 
 ## Build Policy
 

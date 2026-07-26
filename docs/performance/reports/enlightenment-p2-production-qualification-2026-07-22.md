@@ -441,9 +441,14 @@ Logical schema dump preserves both BM25 and P2 `CREATE INDEX` definitions,
 including the model path. Restore correctly rebuilds the indexes, but the
 model checkout must be provisioned separately with a verified signature.
 
-## Current Product Verdict
+## Historical Candidate Verdict
 
-| Capability | Verdict |
+The following table records the candidate evaluated in July 2026. It is not a
+support matrix for the current source package. In particular, the current
+package deliberately removed the catalog-upgrade and old-binary rollback
+routes listed below.
+
+| Capability | Historical verdict |
 | --- | --- |
 | Unified public API | ready |
 | Atomic index publication and rollback | ready |
@@ -461,14 +466,14 @@ model checkout must be provisioned separately with a verified signature.
 | RLS-aware global ranking | unsupported, fails closed |
 | Globally ranked partition-parent index | unsupported, fails closed |
 
-The current product is qualified as one native unified posting index with an
-atomic mutable lifecycle. Large-corpus sustained write throughput has not yet
-been measured, so high-churn deployments still require capacity testing. The
-existing arXiv index retains one historical P2.1 pending write because it has
-not been migrated to an ABI-v2 model generation; this is legacy evidence, not
-the P2.2 mutation design. P2 does not replace BM25/VectorChord defaults for
-latency-sensitive workloads: the exact optimization gate is closed, but
-absolute build, storage, and query costs remain substantially higher.
+That candidate qualified one native unified posting index with an atomic
+mutable lifecycle. Large-corpus sustained write throughput was not measured,
+so high-churn deployments still required capacity testing. The existing arXiv
+index retained one historical P2.1 pending write because it had not been
+rebuilt as an ABI-v2 model generation; this is dated evidence, not a current
+compatibility promise. P2 did not replace BM25/VectorChord defaults for
+latency-sensitive workloads: the exact optimization gate closed, but absolute
+build, storage, and query costs remained substantially higher.
 
 ## P2.2 Acceptance Audit
 
@@ -483,12 +488,12 @@ absolute build, storage, and query costs remain substantially higher.
 | Native relevance qualification | Four complete held-out qrels rows through `ii42_search`, all with positive five-metric deltas over BM25 | passed |
 | Lossy work isolated behind strict Pareto gates | Budget-0.75 changed one semantic variable, failed quality/storage/latency gates, and was rejected | closed by stop rule |
 | RLS and partition behavior is globally correct or fail-closed | Unsupported unsafe shapes reject indexing/search rather than approximate policy-visible ranking | passed |
-| Public API and staged deployment | Unified SQL API, 0.1.2 to 0.2.0 upgrade, 18/18 package maturity, rollback, restore, and live postflight | passed |
+| Historical public API and staged deployment | Unified SQL API, the then-tested 0.1.2 to 0.2.0 transition, 18/18 package maturity, rollback, restore, and live postflight | passed for that candidate only |
 | No second index, delta, external fusion, or benchmark-only product path | Static convergence inventory and package-bound product suite | passed |
 
-The requested P2.2 scope is therefore closed. The remaining items below are
-capacity and cost work beyond this acceptance boundary; they do not weaken the
-verified mutable lifecycle, full-text, exactness, or native relevance claims.
+The requested historical P2.2 scope was therefore closed. This evidence does
+not qualify the current package; use the current-only maturity suite and
+release checklist for a new release claim.
 
 ## P2.2 Final Package Evidence
 

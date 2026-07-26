@@ -21,9 +21,9 @@ belongs under the ignored `runs/` directory.
 
 | Stage | Documents |
 | --- | ---: |
-| [M0100-M0199](m0100-m0199/) | 29 |
+| [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
-| [M0300-M0399](m0300-m0399/) | 75 |
+| [M0300-M0399](m0300-m0399/) | 76 |
 | [M0400-M0499](m0400-m0499/) | 30 |
 | [M0500-M0599](m0500-m0599/) | 77 |
 | [M0600-M0699](m0600-m0699/) | 236 |
@@ -53,10 +53,11 @@ stage directory rather than added to the repository root.
 
 ## Legacy Archive
 
-Approximately 200 early SAE reports remain directly in this directory. They
-cover the original SAE, SPLADE, block-max, candidate-budget, PostgreSQL, and
-unified-payload work. Keeping those stable avoids rewriting a large historical
-link graph while the numbered II-42 series is independently organized.
+The early SAE archive remains directly in this directory. It uses pre-M100,
+phase, milestone, or descriptive naming and covers the original SAE, SPLADE,
+block-max, candidate-budget, PostgreSQL, and unified-payload work. Keeping
+those stable avoids rewriting a large historical link graph while numbered
+M100-and-later reports stay in their matching stage directories.
 
 Historical bare Markdown filenames should be interpreted relative to this
 archive. Bare JSON, JSONL, checksum, checkpoint, or log filenames should be

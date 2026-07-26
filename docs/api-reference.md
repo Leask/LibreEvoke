@@ -28,13 +28,18 @@ The product API matrix is deliberately identical for both index types:
 | Create | `CREATE INDEX ... USING ii42 ... WITH (sae = false/true, ...)` |
 | Search | `ii42_search(...)` |
 | Inspect | `ii42_index_options(...)`, `ii42_index_status(...)` |
-| Maintain | `ii42_index_refresh/maintain/try_maintain/maintain_due` |
-| Drop | `ii42_index_drop(...)` |
+| Maintain (index owner) | `ii42_index_refresh/maintain/try_maintain` |
+| Schedule (maintenance role) | `ii42_index_maintain_due(...)` |
+| Drop (index owner) | `ii42_index_drop(...)` |
 
 Retrieval, status/options inspection, and read-only index/cache diagnostics
 all require `SELECT` on the indexed source relation. Internal implementation
 helpers preserve this same ACL boundary and are not a separate application
 surface.
+
+Per-index mutation and maintenance also require ownership of the target index.
+Global scheduler controls are revoked from `PUBLIC`; grant them only to a role
+that owns, or is a member of the roles that own, the indexes it maintains.
 
 II-42 currently fails closed when PostgreSQL row-level security is enabled on
 the source relation. Applying an RLS filter after retrieving top-k candidates
@@ -400,10 +405,12 @@ tail-handoff fence while both physical base sections are staged as one
 replacement generation.
 
 `ii42_index_maintain_due(...)` scans due `eventual` indexes owned by
-the current role, then calls the same try-maintenance primitive. It is suitable
-for pg_cron, systemd timers, or application schedulers. Stale/full-fold
-pressure, pending record/byte debt, preload priority, relation size, and OID
-feed its ordering. The built-in C worker uses the same decision surface.
+the current role, then calls the same try-maintenance primitive. It is revoked
+from `PUBLIC` and suitable for a trusted pg_cron or systemd maintenance role,
+not an application query role. That role must also satisfy each target index's
+ownership check. Stale/full-fold pressure, pending record/byte debt, preload
+priority, relation size, and OID feed its ordering. The built-in C worker uses
+the same decision surface.
 `auto_preload` controls proactive warmup; it does not suppress convergence for
 a manually warmed or query-warmed index.
 On a standby or during crash recovery, maintenance helpers are explicit no-ops:

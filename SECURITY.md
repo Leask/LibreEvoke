@@ -3,8 +3,11 @@
 ## Supported Versions
 
 Security fixes are developed against the current extension version declared in
-`ii42.control`. Older versions may require an upgrade before a fix can be
-applied.
+`ii42.control`. The package does not ship historical II-42 catalogs, payload
+readers, or version-to-version upgrade SQL. Deploy the current package and
+rebuild the index from its source relation; for `psql_bm25s`, follow the
+side-by-side source-table migration in
+[Migrating BM25 Indexes](docs/upgrading.md).
 
 ## Reporting A Vulnerability
 
