@@ -189,10 +189,11 @@ extension in the target database:
 CREATE EXTENSION ii42;
 ```
 
-Existing `0.1.2` installations use the versioned catalog upgrade rather than
-running `CREATE EXTENSION` again. Install the `0.2.0` package on every
-PostgreSQL node, restart nodes that preload `ii42`, then follow the
-[upgrade guide](docs/upgrading.md).
+Historical catalogs are not installed by the current package. To move an
+existing BM25 deployment forward, keep its source table online, build and
+validate the current II-42 index beside it, then cut over and remove the old
+index. A current `sae = false` II-42 index can switch to `sae = true` with
+reloptions plus `REINDEX`; see the [migration guide](docs/upgrading.md).
 
 If you want a non-`public` extension schema, choose it at creation time with
 `CREATE EXTENSION ii42 WITH SCHEMA ext;`. The extension is not

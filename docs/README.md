@@ -31,8 +31,8 @@ semantic sidecar, or model generation.
   concurrent build, progress, CRUD, health, replication, and teardown.
 - [Shared generation cache](shared-generation-cache.md): process and
   shared-preload residency.
-- [Upgrade guide](upgrading.md): versioned `0.1.2 -> 0.2.0` deployment,
-  verification, rebuild rules, and rollback boundary.
+- [Migration guide](upgrading.md): BM25-to-model index conversion,
+  side-by-side `psql_bm25s` migration, verification, and rollback boundary.
 - [Testing and validation](testing-and-validation.md): local, lifecycle,
   replication, package, and quality gates.
 

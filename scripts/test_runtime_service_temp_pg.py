@@ -13,7 +13,8 @@ from pathlib import Path
 
 import psycopg
 
-from test_onnxruntime_smoke import REPO_ROOT
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
@@ -83,8 +84,14 @@ def runtime_identity(model_path: Path) -> tuple[str, str, str]:
     manifest = json.loads(
         (model_path / 'manifest.json').read_text(encoding='utf-8')
     )
-    if manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2':
-        raise ValueError('runtime service smoke requires a P2 runtime ABI v2')
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2'
+    ):
+        raise ValueError(
+            'runtime service smoke requires the current II-42 model contract'
+        )
     artifacts = manifest.get('artifacts')
     if not isinstance(artifacts, dict):
         raise ValueError('P2 manifest artifacts are missing')
@@ -150,14 +157,10 @@ def runtime_service_sql(model_path: Path) -> str:
         options jsonb;
         status jsonb;
         generation jsonb;
-        cache_state jsonb;
-        direct_encoding jsonb;
         shared_encoding jsonb;
         batch_encoding jsonb;
         hit_count int;
         hit_ids text[];
-        legacy_executable int;
-        legacy_total int;
     BEGIN
         service_status := ii42_runtime_service_status();
         IF (service_status->>'shared_memory_available')::boolean
@@ -238,16 +241,6 @@ def runtime_service_sql(model_path: Path) -> str:
                 hit_ids;
         END IF;
 
-        cache_state := ii42_onnxruntime_cache_state();
-        IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION
-                'product query populated direct-debug cache: %', cache_state;
-        END IF;
-
-        direct_encoding := ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'runtime parity sentinel'
-        );
         batch_encoding := ii42_runtime_service_query_atoms_batch(
             '{escaped_path}',
             ARRAY[
@@ -259,15 +252,6 @@ def runtime_service_sql(model_path: Path) -> str:
             '{escaped_path}',
             'runtime parity sentinel'
         );
-        IF direct_encoding->'atoms' IS DISTINCT FROM
-                shared_encoding->'atoms'
-            OR direct_encoding->'weights' IS DISTINCT FROM
-                shared_encoding->'weights' THEN
-            RAISE EXCEPTION
-                'direct/shared runtime parity mismatch: direct=%, shared=%',
-                direct_encoding,
-                shared_encoding;
-        END IF;
         IF batch_encoding#>'{{results,0,atoms}}' IS DISTINCT FROM
                 shared_encoding->'atoms'
             OR batch_encoding#>'{{results,0,weights}}' IS DISTINCT FROM
@@ -285,32 +269,6 @@ def runtime_service_sql(model_path: Path) -> str:
             OR (service_status->>'batch_successes')::int8 < 2 THEN
             RAISE EXCEPTION 'runtime service provider mismatch: %',
                 service_status;
-        END IF;
-
-        SELECT
-            count(*) FILTER (
-                WHERE has_function_privilege(
-                    'ii42_app_user', proc.oid, 'EXECUTE'
-                )
-            ),
-            count(*)
-        INTO legacy_executable, legacy_total
-        FROM pg_catalog.pg_proc AS proc
-        JOIN pg_catalog.pg_namespace AS namespace
-          ON namespace.oid = proc.pronamespace
-        JOIN pg_catalog.pg_extension AS extension
-          ON extension.extnamespace = namespace.oid
-        WHERE extension.extname = 'ii42'
-          AND (
-              left(proc.proname, 11) = 'ii42_model_'
-              OR left(proc.proname, 9) = 'ii42_sae_'
-              OR left(proc.proname, 17) = 'ii42_index_model_'
-          );
-        IF legacy_total <> 0 OR legacy_executable <> 0 THEN
-            RAISE EXCEPTION
-                'retired split API remains in catalog: total=%, public=%',
-                legacy_total,
-                legacy_executable;
         END IF;
     END;
     $$;
@@ -396,7 +354,7 @@ def run_batch_request_validation_probe(
         (
             'packed text limit',
             ['a' * 40_000, 'b' * 40_000],
-            'text batch is too large',
+            'transport limit',
         ),
     ]
     with psycopg.connect(dsn, autocommit=True) as conn:
@@ -1392,7 +1350,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_model_service_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_runtime_service_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'

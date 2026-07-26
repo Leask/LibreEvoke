@@ -62,7 +62,7 @@ indexes:
 Supported behavior:
 
 - exact token matching
-- legacy `term`, `+required`, `-excluded`, `prefix*`
+- classic BM25 `term`, `+required`, `-excluded`, `prefix*`
 - precedence-aware `AND`, `OR`, `NOT`
 - parenthesized grouping
 - optional query-time normalization through helper arguments

@@ -37,6 +37,7 @@ def make_checkout(root: Path) -> None:
     write_json(
         root / 'manifest.json',
         {
+            'api_version': 'ii42_model_v1',
             'artifacts': {
                 'p2_contract': {
                     'path': 'provenance/p2_contract.json',
@@ -49,6 +50,7 @@ def make_checkout(root: Path) -> None:
             },
             'model_id': 'source',
             'runtime_abi': 'ii42_p2_unified_text_atoms_v2',
+            'schema_version': 1,
             'runtime_output': {
                 'document_semantic_budget_ratio': 1.125,
                 'document_semantic_max_atoms': 192,
@@ -143,7 +145,7 @@ def test_variant_rejects_no_op_and_invalid_source(tmp_path: Path) -> None:
 
     manifest_path = source / 'manifest.json'
     manifest = json.loads(manifest_path.read_text())
-    manifest['runtime_abi'] = 'legacy'
+    manifest['schema_version'] = 0
     write_json(manifest_path, manifest)
     with pytest.raises(ValueError, match='source checkout'):
         create_variant(

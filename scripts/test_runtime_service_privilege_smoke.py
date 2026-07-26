@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from test_onnxruntime_smoke import REPO_ROOT
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
@@ -73,7 +75,7 @@ def privilege_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE ROLE ii42_model_app LOGIN;
+    CREATE ROLE ii42_product_app LOGIN;
     CREATE ROLE ii42_no_table_access LOGIN;
 
     CREATE TABLE docs (
@@ -146,20 +148,20 @@ def privilege_sql(model_path: Path) -> str:
     ALTER TABLE rls_model_docs ENABLE ROW LEVEL SECURITY;
     ALTER TABLE rls_partitioned_docs ENABLE ROW LEVEL SECURITY;
     CREATE POLICY rls_bm25_visible ON rls_bm25_docs
-        FOR SELECT TO ii42_model_app USING (id = 1);
+        FOR SELECT TO ii42_product_app USING (id = 1);
     CREATE POLICY rls_model_visible ON rls_model_docs
-        FOR SELECT TO ii42_model_app USING (id = 1);
+        FOR SELECT TO ii42_product_app USING (id = 1);
     CREATE POLICY rls_partitioned_visible ON rls_partitioned_docs
-        FOR SELECT TO ii42_model_app USING (id = 1);
+        FOR SELECT TO ii42_product_app USING (id = 1);
 
-    GRANT SELECT ON docs TO ii42_model_app;
+    GRANT SELECT ON docs TO ii42_product_app;
     GRANT SELECT ON
         rls_bm25_docs,
         rls_model_docs,
         partitioned_docs,
         rls_partitioned_docs
-    TO ii42_model_app;
-    CREATE SCHEMA app_owned AUTHORIZATION ii42_model_app;
+    TO ii42_product_app;
+    CREATE SCHEMA app_owned AUTHORIZATION ii42_product_app;
 
     DO $$
     DECLARE
@@ -351,7 +353,7 @@ def privilege_sql(model_path: Path) -> str:
 
     RESET ROLE;
 
-    SET ROLE ii42_model_app;
+    SET ROLE ii42_product_app;
 
     DO $$
     DECLARE
@@ -363,7 +365,6 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_try_maintenance_lock(regclass)',
             'ii42_index_maintenance_unlock(regclass)',
             'ii42_index_maintenance_lock_held(regclass)',
-            'ii42_onnxruntime_query_atoms(text,text)',
             'ii42_runtime_service_query_atoms(text,text)',
             'ii42_runtime_service_query_atoms_batch(text,text[])',
             'ii42_runtime_service_status()',
@@ -746,7 +747,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_model_priv_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_product_priv_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -757,6 +758,18 @@ def main() -> None:
         if not (model_path / 'manifest.json').is_file():
             raise FileNotFoundError(
                 f'model manifest was not found: {model_path}'
+            )
+        manifest = json.loads(
+            (model_path / 'manifest.json').read_text(encoding='utf-8')
+        )
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
+            raise ValueError(
+                '--model-path must use the current II-42 model contract'
             )
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])

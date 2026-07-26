@@ -155,23 +155,36 @@ def test_compare_package_artifact_detects_content_and_symlink_changes(
     )['matched'] is False
 
 
-def test_extension_sql_artifacts_include_all_upgrade_paths(
+def test_extension_sql_artifacts_include_only_current_install(
     tmp_path: Path,
 ) -> None:
     install = tmp_path / 'ii42--0.2.0.sql'
-    incoming = tmp_path / 'ii42--0.1.2--0.2.0.sql'
-    outgoing = tmp_path / 'ii42--0.2.0--0.2.1.sql'
-    unrelated = tmp_path / 'other--0.1.2--0.2.0.sql'
-    for path in (install, incoming, outgoing, unrelated):
-        path.touch()
+    install.touch()
 
     assert run_product_maturity_suite.extension_sql_artifacts(
         tmp_path,
         '0.2.0',
-    ) == [install, incoming, outgoing]
+    ) == [install]
 
 
-def test_maturity_suite_includes_versioned_upgrade_smoke(
+def test_extension_sql_artifacts_reject_extra_paths(
+    tmp_path: Path,
+) -> None:
+    install = tmp_path / 'ii42--0.2.0.sql'
+    extra_a = tmp_path / 'ii42--unsupported-a.sql'
+    extra_b = tmp_path / 'ii42--unsupported-b.sql'
+    unrelated = tmp_path / 'other--unsupported.sql'
+    for path in (install, extra_a, extra_b, unrelated):
+        path.touch()
+
+    with pytest.raises(ValueError, match='exactly the current install SQL'):
+        run_product_maturity_suite.extension_sql_artifacts(
+            tmp_path,
+            '0.2.0',
+        )
+
+
+def test_maturity_suite_uses_only_current_catalog_stages(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -225,9 +238,4 @@ def test_maturity_suite_includes_versioned_upgrade_smoke(
     )
 
     assert run_product_maturity_suite.main() == 0
-    name = 'isolated extension 0.1.2 to 0.2.0 upgrade smoke'
-    assert commands[name][-3:] == [
-        'scripts/test_extension_upgrade_temp_pg.py',
-        '--pg-bin',
-        str(args.pg_bin),
-    ]
+    assert all('upgrade' not in name.lower() for name in commands)

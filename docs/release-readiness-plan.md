@@ -20,13 +20,13 @@ BM25-only and model-backed indexes.
      `ii42_index_status(...)`, common maintenance, and drop as the documented
      product surface;
    - keep owner-only diagnostics explicit and absent from ordinary examples;
-   - update quickstart, API, operations, upgrade, and current-status documents.
+   - update quickstart, API, operations, migration, and current-status documents.
 3. **Release metadata**
    - ship the project and third-party licenses;
    - maintain changelog, security, contribution, version, checksum, and clean
      source provenance contracts.
 4. **Lifecycle qualification**
-   - test fresh install and `0.1.2 -> 0.2.0` upgrade;
+   - test fresh install and atomic BM25-to-model `REINDEX` conversion;
    - test realtime, eventual, and manual CRUD convergence;
    - test rollback, savepoints, HOT update, VACUUM, REINDEX, concurrent DDL,
      restart, immediate crash, corruption, and drop;
@@ -45,11 +45,11 @@ Release readiness is complete only when:
 - no tracked research artifact remains at repository root;
 - documentation contains no retired product API or split-lifecycle guidance;
 - current C exports and installed SQL bindings close in both directions;
-- the full Python, shell, PostgreSQL, upgrade, lifecycle, replication, and
+- the full Python, shell, PostgreSQL, migration, lifecycle, replication, and
   package-bound maturity gates pass from a clean commit;
 - the final worktree is clean and every evidence artifact identifies the same
   commit and package fingerprint.
 
-Any partial generation, stale upgrade catalog, split lexical/semantic
+Any partial generation, historical catalog residue, split lexical/semantic
 publication, package drift, replication mismatch, or undocumented public API
 is a release blocker rather than an accepted warning.

@@ -102,10 +102,13 @@ def load_manifest(model_path: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f'model manifest does not exist: {manifest_path}')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2':
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2'
+    ):
         raise ValueError(
-            'model is not a current P2 unified posting runtime ABI v2: '
-            f'{manifest.get("runtime_abi")!r}'
+            'model is not a current II-42 model contract'
         )
     return manifest
 
@@ -149,7 +152,7 @@ def p2_runtime_result(
 ) -> dict[str, Any]:
     return fetch_json(
         connection,
-        'SELECT ii42_onnxruntime_query_atoms(%s, %s)::jsonb',
+        'SELECT ii42_runtime_service_query_atoms(%s, %s)::jsonb',
         (str(model_path), text),
     )
 
@@ -163,7 +166,10 @@ def p2_runtime_result_with_fingerprint(
         cursor.execute(
             """
             WITH encoded AS (
-                SELECT ii42_onnxruntime_query_atoms(%s, %s)::jsonb AS value
+                SELECT ii42_runtime_service_query_atoms(
+                    %s,
+                    %s
+                )::jsonb AS value
             )
             SELECT value,
                    md5(jsonb_build_object(
@@ -420,7 +426,7 @@ def p2_full_text_window_audit(
         ),
         'oversized_input_fails_explicitly': (
             limit_error.get('sqlstate') == '54000'
-            and 'window limit' in limit_error.get('message', '')
+            and 'transport limit' in limit_error.get('message', '')
         ),
     }
     if baseline_cases:
@@ -1422,32 +1428,6 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     'GRANT SELECT ON p2_mutable.docs '
                     'TO ii42_product_reader'
                 )
-                cursor.execute(
-                    """
-                    SELECT
-                        count(*) FILTER (
-                            WHERE pg_catalog.has_function_privilege(
-                                'ii42_product_reader',
-                                proc.oid,
-                                'EXECUTE'
-                            )
-                        ),
-                        count(*)
-                    FROM pg_catalog.pg_proc AS proc
-                    JOIN pg_catalog.pg_namespace AS namespace
-                      ON namespace.oid = proc.pronamespace
-                    JOIN pg_catalog.pg_extension AS extension
-                      ON extension.extnamespace = namespace.oid
-                    WHERE extension.extname = 'ii42'
-                      AND (
-                          left(proc.proname, 11) = 'ii42_model_'
-                          OR left(proc.proname, 9) = 'ii42_sae_'
-                          OR left(proc.proname, 17)
-                              = 'ii42_index_model_'
-                      )
-                    """
-                )
-                legacy_executable, legacy_total = cursor.fetchone()
                 cursor.execute('SET ROLE ii42_product_reader')
                 cursor.execute(
                     "SELECT ii42_index_options("
@@ -1466,17 +1446,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 reader_hits = int(cursor.fetchone()[0])
                 cursor.execute('RESET ROLE')
-            evidence['legacy_function_count'] = int(legacy_total)
-            evidence['legacy_executable_by_product_role'] = int(
-                legacy_executable
-            )
             evidence['product_reader_hits'] = reader_hits
             evidence['product_reader_options'] = reader_options
             evidence['product_reader_status'] = reader_status
-            gates['legacy_split_api_is_not_public'] = (
-                int(legacy_total) == 0
-                and int(legacy_executable) == 0
-            )
             gates['unified_search_is_available_to_product_role'] = (
                 reader_hits > 0
             )

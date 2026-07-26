@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
@@ -32,10 +33,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--model-path',
         type=Path,
-        help=(
-            'Optional production model checkout. When omitted, use the '
-            'tiny deterministic lifecycle fixture.'
-        ),
+        required=True,
+        help='Current P2 runtime ABI v2 production model checkout.',
     )
     parser.add_argument(
         '--output',
@@ -237,7 +236,6 @@ def assert_health_sql(docs: int) -> str:
         options jsonb;
         status jsonb;
         generation jsonb;
-        cache_state jsonb;
         row_count int8;
         sidecar_count int8;
     BEGIN
@@ -266,12 +264,6 @@ def assert_health_sql(docs: int) -> str:
             OR (status#>>'{{details,pending_writes}}')::int <> 0
             OR (status#>>'{{details,pending_deletes}}')::int <> 0 THEN
             RAISE EXCEPTION 'native lifecycle is not converged: %', status;
-        END IF;
-
-        cache_state := ii42_onnxruntime_cache_state();
-        IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'backend-local model cache should be empty: %',
-                cache_state;
         END IF;
 
         SELECT count(*)
@@ -329,19 +321,23 @@ def main() -> None:
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
-        if args.model_path is None:
-            model_path = create_tiny_fixture(
-                root,
-                'ii42_model_medium_onnx',
+        model_path = args.model_path.resolve()
+        manifest_path = model_path / 'manifest.json'
+        if not manifest_path.is_file():
+            raise FileNotFoundError(
+                f'model manifest was not found: {model_path}'
             )
-            metrics['model_source'] = 'tiny_fixture'
-        else:
-            model_path = args.model_path.resolve()
-            if not (model_path / 'manifest.json').is_file():
-                raise FileNotFoundError(
-                    f'model manifest was not found: {model_path}'
-                )
-            metrics['model_source'] = 'production_checkout'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
+            raise ValueError(
+                '--model-path must use the current II-42 model contract'
+            )
+        metrics['model_source'] = 'production_checkout'
         metrics['model_path'] = str(model_path)
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])

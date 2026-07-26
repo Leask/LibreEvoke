@@ -5,27 +5,23 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description=(
-            'Copy the current install SQL and add a versioned extension '
-            'upgrade when the SQL surface is unchanged.'
-        ),
+        description='Rename the sole install SQL for a new extension version.',
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--version')
     group.add_argument('--series')
     parser.add_argument(
-        '--sql-unchanged',
+        '--rename-current-sql',
         action='store_true',
         help=(
-            'Confirm that copying the install SQL and emitting an empty '
-            'upgrade is correct for this release.'
+            'Confirm that the current install SQL remains the reviewed '
+            'catalog for the new version.'
         ),
     )
     return parser.parse_args()
@@ -76,11 +72,11 @@ def replace_default_version(control_path: pathlib.Path, version: str) -> None:
 
 def main() -> int:
     args = parse_args()
-    if not args.sql_unchanged:
+    if not args.rename_current_sql:
         raise RuntimeError(
-            'refusing to move the current extension SQL without '
-            '--sql-unchanged; update and review the install SQL first when '
-            'the SQL surface changes'
+            'refusing to rename the current extension SQL without '
+            '--rename-current-sql; update and review the install SQL first '
+            'when the SQL surface changes'
         )
 
     root = repo_root()
@@ -99,22 +95,12 @@ def main() -> int:
 
     current_sql = sql_dir / f'ii42--{current_version}.sql'
     next_sql = sql_dir / f'ii42--{next_version}.sql'
-    upgrade_sql = sql_dir / (
-        f'ii42--{current_version}--{next_version}.sql'
-    )
     if not current_sql.exists():
         raise RuntimeError(f'missing install script: {current_sql.name}')
     if next_sql.exists():
         raise RuntimeError('target version file already exists')
-    if upgrade_sql.exists():
-        raise RuntimeError('target upgrade file already exists')
 
-    shutil.copy2(current_sql, next_sql)
-    upgrade_sql.write_text(
-        f'-- ii42 {current_version} -> {next_version}\n'
-        '-- No SQL catalog changes in this release.\n',
-        encoding='utf-8',
-    )
+    current_sql.rename(next_sql)
     replace_default_version(control_path, next_version)
 
     print(next_version)

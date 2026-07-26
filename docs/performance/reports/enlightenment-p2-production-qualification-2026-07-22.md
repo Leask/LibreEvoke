@@ -4,10 +4,12 @@ Qualification started: 2026-07-22
 
 Final-v3 closure: 2026-07-23
 
-Status: P2.2 final-v3 is deployed on Enlightenment with a versioned 0.1.2 to
-0.2.0 extension upgrade, package binding, rollback/reinstall, mutable
-lifecycle, full-text handling, exact query correctness, and four-dataset
-native held-out relevance.
+Historical status (superseded): P2.2 final-v3 was deployed on Enlightenment
+with a versioned 0.1.2 to 0.2.0 extension upgrade, package binding,
+rollback/reinstall, mutable lifecycle, full-text handling, exact query
+correctness, and four-dataset native held-out relevance. The current product
+does not ship or support that intermediate catalog, ABI, payload, or binary
+rollback route. This report remains only as dated qualification evidence.
 
 The original P2.1 package installed on Enlightenment is qualified for static or
 read-mostly corpora on the ordinary PostgreSQL product path. That deployed
@@ -18,11 +20,13 @@ model input to one 512-token window.
 P2.2 closes those two product gaps in the installed candidate package:
 semantic writes use one relation-owned unified delta, and the ABI-v2 compiler
 processes full text through deterministic windows. The existing arXiv 75k
-index intentionally remains a legacy ABI-v1/EATMH002 generation, while an
-isolated ABI-v2/EATMH003 generation on the same host passed the complete
-mutable lifecycle and full-text suite. The final-v3 exact scorer also closes
-the 50 ms-class target without changing candidates, ranked identities, or
-scores; shared-host p95 remains workload-sensitive.
+index remained on a pre-unified intermediate semantic generation during this
+historical qualification, while an isolated current unified generation on the
+same host passed the complete mutable lifecycle and full-text suite. Current
+source no longer reads that intermediate semantic format; such an index must
+be rebuilt before installing the current runtime. The final-v3 exact scorer
+also closes the 50 ms-class target without changing candidates, ranked
+identities, or scores; shared-host p95 remains workload-sensitive.
 
 This report separates three claims that must not be conflated:
 

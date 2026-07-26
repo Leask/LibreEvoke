@@ -129,7 +129,7 @@ ii42_query_init(ii42_query *query)
     }
 
     memset(query, 0, sizeof(*query));
-    query->mode = II42_QUERY_MODE_LEGACY;
+    query->mode = II42_QUERY_MODE_CLASSIC;
 }
 
 void
@@ -733,7 +733,7 @@ ii42_append_term(
 }
 
 static ii42_query_node *
-ii42_query_build_legacy_root(const ii42_query *query)
+ii42_query_build_classic_root(const ii42_query *query)
 {
     ii42_query_node *must_root = NULL;
     ii42_query_node *should_root = NULL;
@@ -797,7 +797,7 @@ ii42_query_build_legacy_root(const ii42_query *query)
     }
 
     /*
-     * Legacy SHOULD terms contribute scores but do not constrain a query that
+     * Classic SHOULD terms contribute scores but do not constrain a query that
      * already has MUST terms. Their temporary AST is therefore not attached
      * to the match predicate and must be released here.
      */
@@ -1082,7 +1082,7 @@ ii42_parse_boolean_tokens(
 }
 
 static ii42_status
-ii42_parse_legacy_tokens(
+ii42_parse_classic_tokens(
     const ii42_query_token *tokens,
     size_t len,
     ii42_query *query_out
@@ -1094,7 +1094,7 @@ ii42_parse_legacy_tokens(
     size_t i;
 
     ii42_query_init(&query);
-    query.mode = II42_QUERY_MODE_LEGACY;
+    query.mode = II42_QUERY_MODE_CLASSIC;
 
     for (i = 0; i < len; i++)
     {
@@ -1139,7 +1139,7 @@ ii42_parse_legacy_tokens(
         return II42_ERR_INVALID;
     }
 
-    query.root = ii42_query_build_legacy_root(&query);
+    query.root = ii42_query_build_classic_root(&query);
     if (query.len > 0 && query.root == NULL)
     {
         ii42_query_free(&query);
@@ -1271,7 +1271,7 @@ ii42_parse_query_string(
     }
     else
     {
-        status = ii42_parse_legacy_tokens(tokens, len, query_out);
+        status = ii42_parse_classic_tokens(tokens, len, query_out);
     }
 
     ii42_query_tokens_free(tokens, len);

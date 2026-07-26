@@ -56,7 +56,6 @@
 #endif
 
 #define SBMX_MAGIC_LEN 8
-#define EATM_EVIDENCE_COMPACT_MAGIC "EATMH002"
 #define EATM_EVIDENCE_UNIFIED_MAGIC "EATMH003"
 #define EATM_EVIDENCE_VERSION 1u
 #define EATM_UNIFIED_HEADER_U32_COUNT 15u
@@ -131,7 +130,6 @@ typedef struct SaeEvidenceResidentPayload
     Size doc_vectors_offset;
     Size head_starts_offset;
     Size head_pairs_offset;
-    bool unified_generation;
     uint32 lexical_dims;
     uint32 lexical_pair_count;
     uint32 semantic_frontier_pair_count;
@@ -261,7 +259,7 @@ sae_resident_read_bytes(
 {
     if (size > resident->len || offset > resident->len - size)
     {
-        sae_payload_error("compact evidence resident offset out of range");
+        sae_payload_error("unified semantic payload offset out of range");
     }
     if (resident->data == NULL)
     {
@@ -279,7 +277,7 @@ sae_resident_copy_bytes(
 {
     if (size > resident->len || offset > resident->len - size)
     {
-        sae_payload_error("compact evidence resident offset out of range");
+        sae_payload_error("unified semantic payload offset out of range");
     }
     if (resident->read_fn != NULL)
     {
@@ -330,7 +328,7 @@ sae_resident_add_size(Size left, Size right)
 {
     if (right > SIZE_MAX - left)
     {
-        sae_payload_error("compact evidence resident size overflow");
+        sae_payload_error("unified semantic payload size overflow");
     }
     return left + right;
 }
@@ -340,7 +338,7 @@ sae_resident_mul_size(Size left, Size right)
 {
     if (left != 0 && right > SIZE_MAX / left)
     {
-        sae_payload_error("compact evidence resident size overflow");
+        sae_payload_error("unified semantic payload size overflow");
     }
     return left * right;
 }
@@ -364,7 +362,7 @@ sae_load_resident_doc_starts(const SaeEvidenceResidentPayload *resident)
 
     if (count > MaxAllocSize / sizeof(*starts))
     {
-        sae_payload_error("compact evidence doc starts are too large");
+        sae_payload_error("unified semantic doc starts are too large");
     }
     bytes = count * sizeof(*starts);
     starts = palloc(bytes);
@@ -383,7 +381,7 @@ sae_load_resident_doc_starts(const SaeEvidenceResidentPayload *resident)
             (i > 0 && start < starts[i - 1u]))
         {
             pfree(starts);
-            sae_payload_error("compact evidence doc starts are invalid");
+            sae_payload_error("unified semantic doc starts are invalid");
         }
         starts[i] = start;
     }
@@ -391,7 +389,7 @@ sae_load_resident_doc_starts(const SaeEvidenceResidentPayload *resident)
         resident->doc_pair_count)
     {
         pfree(starts);
-        sae_payload_error("compact evidence doc starts do not cover pairs");
+        sae_payload_error("unified semantic doc starts do not cover pairs");
     }
     return starts;
 }
@@ -402,7 +400,7 @@ sae_resident_doc_length(
     uint32 doc_ord
 )
 {
-    if (!resident->unified_generation || doc_ord >= resident->doc_count)
+    if (doc_ord >= resident->doc_count)
     {
         sae_payload_error("unified evidence document length is unavailable");
     }
@@ -418,7 +416,7 @@ sae_resident_lexical_start(
     uint32 doc_ord
 )
 {
-    if (!resident->unified_generation || doc_ord > resident->doc_count)
+    if (doc_ord > resident->doc_count)
     {
         sae_payload_error("unified lexical start is unavailable");
     }
@@ -437,8 +435,7 @@ sae_resident_lexical_atom_id(
 {
     uint32 atom_id;
 
-    if (!resident->unified_generation ||
-        pair_index >= resident->lexical_pair_count)
+    if (pair_index >= resident->lexical_pair_count)
     {
         sae_payload_error("unified lexical pair is out of range");
     }
@@ -461,8 +458,7 @@ sae_resident_lexical_term_frequency(
 {
     uint32 term_frequency;
 
-    if (!resident->unified_generation ||
-        pair_index >= resident->lexical_pair_count)
+    if (pair_index >= resident->lexical_pair_count)
     {
         sae_payload_error("unified lexical pair is out of range");
     }
@@ -483,7 +479,7 @@ sae_resident_semantic_frontier_start(
     uint32 doc_ord
 )
 {
-    if (!resident->unified_generation || doc_ord > resident->doc_count)
+    if (doc_ord > resident->doc_count)
     {
         sae_payload_error("unified semantic frontier is unavailable");
     }
@@ -502,8 +498,7 @@ sae_resident_semantic_frontier_atom_id(
 {
     uint32 atom_id;
 
-    if (!resident->unified_generation ||
-        pair_index >= resident->semantic_frontier_pair_count)
+    if (pair_index >= resident->semantic_frontier_pair_count)
     {
         sae_payload_error("unified semantic frontier pair is out of range");
     }
@@ -528,8 +523,7 @@ sae_resident_semantic_frontier_impact(
 {
     float4 impact;
 
-    if (!resident->unified_generation ||
-        pair_index >= resident->semantic_frontier_pair_count)
+    if (pair_index >= resident->semantic_frontier_pair_count)
     {
         sae_payload_error("unified semantic frontier pair is out of range");
     }
@@ -564,14 +558,14 @@ sae_resident_head_doc_ord(
 
     if (pair_index >= resident->head_pair_count)
     {
-        sae_payload_error("compact evidence head pair out of range");
+        sae_payload_error("unified semantic head pair out of range");
     }
     doc_ord = sae_resident_read_u32(
         resident,
         resident->head_pairs_offset + (Size) pair_index * 8u);
     if (doc_ord >= resident->doc_count)
     {
-        sae_payload_error("compact evidence head doc out of range");
+        sae_payload_error("unified semantic head doc out of range");
     }
     return doc_ord;
 }
@@ -596,7 +590,6 @@ sae_evidence_resident_view_init_source(
     Size semantic_frontier_start_bytes;
     Size semantic_frontier_pair_bytes;
     Size expected_len;
-    bool unified_generation;
 
     memset(resident, 0, sizeof(*resident));
     if ((data == NULL && read_fn == NULL) || len < SBMX_MAGIC_LEN)
@@ -608,22 +601,19 @@ sae_evidence_resident_view_init_source(
     resident->read_context = read_context;
     resident->len = len;
     sae_resident_copy_bytes(resident, 0, magic, sizeof(magic));
-    unified_generation =
-        memcmp(magic, EATM_EVIDENCE_UNIFIED_MAGIC, SBMX_MAGIC_LEN) == 0;
-    if (!unified_generation &&
-        memcmp(magic, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) != 0)
+    if (memcmp(magic, EATM_EVIDENCE_UNIFIED_MAGIC, SBMX_MAGIC_LEN) != 0)
     {
         return false;
     }
-    resident->unified_generation = unified_generation;
-    if (len < SBMX_MAGIC_LEN + 6u * sizeof(uint32))
+    if (len < SBMX_MAGIC_LEN +
+            EATM_UNIFIED_HEADER_U32_COUNT * sizeof(uint32))
     {
-        sae_payload_error("compact evidence resident header is truncated");
+        sae_payload_error("unified semantic payload header is truncated");
     }
     if (sae_resident_read_u32(resident, SBMX_MAGIC_LEN)
         != EATM_EVIDENCE_VERSION)
     {
-        sae_payload_error("unsupported compact evidence resident version");
+        sae_payload_error("unsupported unified semantic payload version");
     }
     resident->impact_head_size = sae_resident_read_u32(
         resident,
@@ -640,73 +630,65 @@ sae_evidence_resident_view_init_source(
     resident->head_pair_count = sae_resident_read_u32(
         resident,
         SBMX_MAGIC_LEN + 5u * sizeof(uint32));
-    if (unified_generation)
+    resident->lexical_dims = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 6u * sizeof(uint32));
+    resident->lexical_pair_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 7u * sizeof(uint32));
+    resident->semantic_frontier_pair_count = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 8u * sizeof(uint32));
+    resident->method = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 9u * sizeof(uint32));
+    resident->idf_method = sae_resident_read_u32(
+        resident,
+        SBMX_MAGIC_LEN + 10u * sizeof(uint32));
+    resident->k1 = sae_resident_read_f32(
+        resident,
+        SBMX_MAGIC_LEN + 11u * sizeof(uint32));
+    resident->b = sae_resident_read_f32(
+        resident,
+        SBMX_MAGIC_LEN + 12u * sizeof(uint32));
+    resident->delta = sae_resident_read_f32(
+        resident,
+        SBMX_MAGIC_LEN + 13u * sizeof(uint32));
+    resident->semantic_budget_ratio = sae_resident_read_f32(
+        resident,
+        SBMX_MAGIC_LEN + 14u * sizeof(uint32));
+    if (resident->lexical_dims == 0u ||
+        resident->lexical_dims >= resident->atom_count ||
+        resident->method > 4u || resident->idf_method > 4u ||
+        !isfinite((double) resident->k1) || resident->k1 < 0.0f ||
+        !isfinite((double) resident->b) || resident->b < 0.0f ||
+        resident->b > 1.0f ||
+        !isfinite((double) resident->delta) ||
+        resident->delta < 0.0f ||
+        !isfinite((double) resident->semantic_budget_ratio) ||
+        resident->semantic_budget_ratio <= 0.0f)
     {
-        if (len < SBMX_MAGIC_LEN +
-                EATM_UNIFIED_HEADER_U32_COUNT * sizeof(uint32))
-        {
-            sae_payload_error("unified evidence resident header is truncated");
-        }
-        resident->lexical_dims = sae_resident_read_u32(
-            resident,
-            SBMX_MAGIC_LEN + 6u * sizeof(uint32));
-        resident->lexical_pair_count = sae_resident_read_u32(
-            resident,
-            SBMX_MAGIC_LEN + 7u * sizeof(uint32));
-        resident->semantic_frontier_pair_count = sae_resident_read_u32(
-            resident,
-            SBMX_MAGIC_LEN + 8u * sizeof(uint32));
-        resident->method = sae_resident_read_u32(
-            resident,
-            SBMX_MAGIC_LEN + 9u * sizeof(uint32));
-        resident->idf_method = sae_resident_read_u32(
-            resident,
-            SBMX_MAGIC_LEN + 10u * sizeof(uint32));
-        resident->k1 = sae_resident_read_f32(
-            resident,
-            SBMX_MAGIC_LEN + 11u * sizeof(uint32));
-        resident->b = sae_resident_read_f32(
-            resident,
-            SBMX_MAGIC_LEN + 12u * sizeof(uint32));
-        resident->delta = sae_resident_read_f32(
-            resident,
-            SBMX_MAGIC_LEN + 13u * sizeof(uint32));
-        resident->semantic_budget_ratio = sae_resident_read_f32(
-            resident,
-            SBMX_MAGIC_LEN + 14u * sizeof(uint32));
-        if (resident->lexical_dims == 0u ||
-            resident->lexical_dims >= resident->atom_count ||
-            resident->method > 4u || resident->idf_method > 4u ||
-            !isfinite((double) resident->k1) || resident->k1 < 0.0f ||
-            !isfinite((double) resident->b) || resident->b < 0.0f ||
-            resident->b > 1.0f ||
-            !isfinite((double) resident->delta) ||
-            resident->delta < 0.0f ||
-            !isfinite((double) resident->semantic_budget_ratio) ||
-            resident->semantic_budget_ratio <= 0.0f)
-        {
-            sae_payload_error("unified evidence resident contract is invalid");
-        }
+        sae_payload_error("unified semantic payload contract is invalid");
     }
     if (resident->impact_head_size == 0u)
     {
-        sae_payload_error("compact evidence resident has empty dimensions");
+        sae_payload_error("unified semantic impact head is empty");
     }
-    if (resident->doc_count == 0u || resident->atom_count == 0u)
+    if (resident->atom_count == 0u)
     {
-        if (resident->doc_count != 0u ||
-            resident->atom_count != 0u ||
-            resident->doc_pair_count != 0u ||
-            resident->head_pair_count != 0u)
-        {
-            sae_payload_error(
-                "compact evidence resident has partial empty dimensions");
-        }
+        sae_payload_error("unified semantic atom dimensions are empty");
+    }
+    if (resident->doc_count == 0u &&
+        (resident->doc_pair_count != 0u ||
+         resident->head_pair_count != 0u ||
+         resident->lexical_pair_count != 0u ||
+         resident->semantic_frontier_pair_count != 0u))
+    {
+        sae_payload_error("empty unified semantic payload contains pairs");
     }
 
     offset = SBMX_MAGIC_LEN +
-        (unified_generation ? EATM_UNIFIED_HEADER_U32_COUNT : 6u) *
-            sizeof(uint32);
+        EATM_UNIFIED_HEADER_U32_COUNT * sizeof(uint32);
     resident->doc_starts_offset = offset;
     doc_start_bytes = sae_resident_mul_size(
         (Size) resident->doc_count + 1u,
@@ -727,58 +709,54 @@ sae_evidence_resident_view_init_source(
         resident->head_pair_count,
         8u);
     offset = sae_resident_add_size(offset, head_pair_bytes);
-    if (unified_generation)
-    {
-        resident->doc_lengths_offset = offset;
-        doc_length_bytes = sae_resident_mul_size(
-            resident->doc_count,
-            sizeof(uint32));
-        offset = sae_resident_add_size(offset, doc_length_bytes);
-        resident->lexical_starts_offset = offset;
-        lexical_start_bytes = sae_resident_mul_size(
-            (Size) resident->doc_count + 1u,
-            sizeof(uint32));
-        offset = sae_resident_add_size(offset, lexical_start_bytes);
-        resident->lexical_pairs_offset = offset;
-        lexical_pair_bytes = sae_resident_mul_size(
-            resident->lexical_pair_count,
-            2u * sizeof(uint32));
-        offset = sae_resident_add_size(offset, lexical_pair_bytes);
-        resident->semantic_frontier_starts_offset = offset;
-        semantic_frontier_start_bytes = sae_resident_mul_size(
-            (Size) resident->doc_count + 1u,
-            sizeof(uint32));
-        offset = sae_resident_add_size(
-            offset,
-            semantic_frontier_start_bytes);
-        resident->semantic_frontier_pairs_offset = offset;
-        semantic_frontier_pair_bytes = sae_resident_mul_size(
-            resident->semantic_frontier_pair_count,
-            8u);
-        offset = sae_resident_add_size(
-            offset,
-            semantic_frontier_pair_bytes);
-    }
+    resident->doc_lengths_offset = offset;
+    doc_length_bytes = sae_resident_mul_size(
+        resident->doc_count,
+        sizeof(uint32));
+    offset = sae_resident_add_size(offset, doc_length_bytes);
+    resident->lexical_starts_offset = offset;
+    lexical_start_bytes = sae_resident_mul_size(
+        (Size) resident->doc_count + 1u,
+        sizeof(uint32));
+    offset = sae_resident_add_size(offset, lexical_start_bytes);
+    resident->lexical_pairs_offset = offset;
+    lexical_pair_bytes = sae_resident_mul_size(
+        resident->lexical_pair_count,
+        2u * sizeof(uint32));
+    offset = sae_resident_add_size(offset, lexical_pair_bytes);
+    resident->semantic_frontier_starts_offset = offset;
+    semantic_frontier_start_bytes = sae_resident_mul_size(
+        (Size) resident->doc_count + 1u,
+        sizeof(uint32));
+    offset = sae_resident_add_size(
+        offset,
+        semantic_frontier_start_bytes);
+    resident->semantic_frontier_pairs_offset = offset;
+    semantic_frontier_pair_bytes = sae_resident_mul_size(
+        resident->semantic_frontier_pair_count,
+        8u);
+    offset = sae_resident_add_size(
+        offset,
+        semantic_frontier_pair_bytes);
     expected_len = offset;
     if (expected_len != len)
     {
-        sae_payload_error("compact evidence resident length mismatch");
+        sae_payload_error("unified semantic payload length mismatch");
     }
 
     if (sae_resident_doc_start(resident, 0) != 0u ||
         sae_resident_doc_start(resident, resident->doc_count) !=
             resident->doc_pair_count)
     {
-        sae_payload_error("compact evidence doc starts do not cover pairs");
+        sae_payload_error("unified semantic doc starts do not cover pairs");
     }
     if (sae_resident_head_start(resident, 0) != 0u ||
         sae_resident_head_start(resident, resident->atom_count) !=
             resident->head_pair_count)
     {
-        sae_payload_error("compact evidence head starts do not cover pairs");
+        sae_payload_error("unified semantic head starts do not cover pairs");
     }
-    if (unified_generation &&
-        (sae_resident_read_u32(
+    if (sae_resident_read_u32(
              resident,
              resident->lexical_starts_offset) != 0u ||
          sae_resident_read_u32(
@@ -793,7 +771,7 @@ sae_evidence_resident_view_init_source(
              resident,
              resident->semantic_frontier_starts_offset +
                  (Size) resident->doc_count * sizeof(uint32)) !=
-             resident->semantic_frontier_pair_count))
+             resident->semantic_frontier_pair_count)
     {
         sae_payload_error("unified evidence supplemental starts are invalid");
     }
@@ -878,7 +856,7 @@ sae_collect_resident_evidence_candidates_for_dim(
     end = sae_resident_head_start(resident, dim + 1u);
     if (start > end || end > resident->head_pair_count)
     {
-        sae_payload_error("compact evidence head starts out of bounds");
+        sae_payload_error("unified semantic head starts out of bounds");
     }
     count = end - start;
     if (count > resident->impact_head_size)
@@ -893,7 +871,7 @@ sae_collect_resident_evidence_candidates_for_dim(
 
         if (*candidate_count >= candidate_capacity)
         {
-            sae_payload_error("compact evidence candidate buffer overflow");
+            sae_payload_error("unified semantic candidate buffer overflow");
         }
         trace->generator_decoded_postings++;
         trace->candidate_postings++;
@@ -921,7 +899,7 @@ sae_score_resident_doc_vector_scan(
 
     if (doc_ord >= resident->doc_count)
     {
-        sae_payload_error("compact evidence scoring doc_ord out of range");
+        sae_payload_error("unified semantic scoring doc_ord out of range");
     }
     if (doc_starts != NULL)
     {
@@ -935,7 +913,7 @@ sae_score_resident_doc_vector_scan(
     }
     if (start > end || end > resident->doc_pair_count)
     {
-        sae_payload_error("compact evidence doc starts out of bounds");
+        sae_payload_error("unified semantic doc starts out of bounds");
     }
     pair_count = end - start;
     vector_bytes = sae_resident_mul_size((Size) pair_count, 8u);
@@ -944,7 +922,9 @@ sae_score_resident_doc_vector_scan(
         if (vector_bytes > doc_vector_buffer_bytes ||
             (vector_bytes > 0 && doc_vector_buffer == NULL))
         {
-            sae_payload_error("compact evidence doc-vector buffer is too small");
+            sae_payload_error(
+                "unified semantic doc-vector buffer is too small"
+            );
         }
         /*
          * The semantic reader is page-backed. Copy one contiguous document
@@ -974,7 +954,7 @@ sae_score_resident_doc_vector_scan(
 
         if (atom_id >= resident->atom_count)
         {
-            sae_payload_error("compact evidence doc atom out of range");
+            sae_payload_error("unified semantic doc atom out of range");
         }
         impact_bits = sae_decode_u32(pair + 4u);
         memcpy(&impact, &impact_bits, sizeof(impact));
@@ -1127,7 +1107,7 @@ sae_run_evidence_atom_query_resident(
     if (candidate_capacity_size > (Size) UINT32_MAX ||
         candidate_capacity_size > MaxAllocSize / sizeof(*candidate_docs))
     {
-        sae_payload_error("compact evidence candidate set is too large");
+        sae_payload_error("unified semantic candidate set is too large");
     }
     candidate_docs = palloc0(
         candidate_capacity_size * sizeof(*candidate_docs));
@@ -1189,7 +1169,9 @@ sae_run_evidence_atom_query_resident(
             8u);
         if (doc_vector_buffer_bytes > MaxAllocSize)
         {
-            sae_payload_error("compact evidence doc-vector buffer is too large");
+            sae_payload_error(
+                "unified semantic doc-vector buffer is too large"
+            );
         }
         if (doc_vector_buffer_bytes > 0)
         {
@@ -2209,18 +2191,6 @@ ii42_model_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
 }
 
 #ifdef II42_ENABLE_ONNXRUNTIME
-typedef struct Ii42OnnxTokenizedInput
-{
-    int64 *input_ids;
-    int64 shape[2];
-    int32 max_length;
-    int32 token_count;
-    int32 pad_token_id;
-    int32 hash_modulo;
-    char *tokenizer_type;
-    char *normalization;
-} Ii42OnnxTokenizedInput;
-
 static char *
 ii42_model_manifest_text_path(
     Datum manifest,
@@ -2548,136 +2518,6 @@ ii42_model_artifact_jsonb(
     return ii42_model_manifest_jsonb_from_text(artifact_text);
 }
 
-static uint64
-ii42_hash_token_bytes(const char *token, Size len)
-{
-    uint64 hash = UINT64CONST(1469598103934665603);
-
-    for (Size i = 0; i < len; i++)
-    {
-        hash ^= (unsigned char) token[i];
-        hash *= UINT64CONST(1099511628211);
-    }
-    return hash;
-}
-
-static bool
-ii42_tokenizer_lowercase(const char *normalization)
-{
-    return normalization != NULL
-        && strstr(normalization, "lowercase") != NULL;
-}
-
-static Ii42OnnxTokenizedInput
-ii42_tokenize_query_text(
-    Datum manifest,
-    const char *model_path,
-    const char *query
-)
-{
-    Datum tokenizer_json;
-    Ii42OnnxTokenizedInput result;
-    char *normalized;
-    char *cursor;
-    int32 emitted = 0;
-
-    tokenizer_json = ii42_model_artifact_jsonb(
-        manifest,
-        model_path,
-        "tokenizer");
-    result.tokenizer_type = ii42_model_jsonb_text_key(
-        tokenizer_json,
-        "type",
-        "ii42_token_hash_v1");
-    result.normalization = ii42_model_jsonb_text_key(
-        tokenizer_json,
-        "normalization",
-        "utf8-lowercase-whitespace");
-    result.max_length = ii42_model_jsonb_int_key(
-        tokenizer_json,
-        "max_length",
-        1,
-        1,
-        4096);
-    result.pad_token_id = ii42_model_jsonb_int_key(
-        tokenizer_json,
-        "pad_token_id",
-        0,
-        0,
-        PG_INT32_MAX);
-    result.hash_modulo = ii42_model_jsonb_int_key(
-        tokenizer_json,
-        "hash_modulo",
-        65536,
-        2,
-        PG_INT32_MAX);
-
-    if (strcmp(result.tokenizer_type, "ii42_token_hash_v1") != 0
-        && strcmp(result.tokenizer_type, "ii42_fixture_tokenizer") != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("unsupported II-42 runtime tokenizer"),
-                errdetail(
-                    "tokenizer type \"%s\" is not supported by this build.",
-                    result.tokenizer_type)
-            )
-        );
-    }
-
-    result.input_ids = palloc0(sizeof(int64) * result.max_length);
-    for (int32 i = 0; i < result.max_length; i++)
-    {
-        result.input_ids[i] = (int64) result.pad_token_id;
-    }
-    result.shape[0] = 1;
-    result.shape[1] = result.max_length;
-
-    normalized = pstrdup(query);
-    if (ii42_tokenizer_lowercase(result.normalization))
-    {
-        for (char *ptr = normalized; *ptr != '\0'; ptr++)
-        {
-            *ptr = (char) tolower((unsigned char) *ptr);
-        }
-    }
-
-    cursor = normalized;
-    while (*cursor != '\0' && emitted < result.max_length)
-    {
-        char *start;
-        Size len;
-        uint64 hash;
-
-        while (*cursor != '\0' && isspace((unsigned char) *cursor))
-        {
-            cursor++;
-        }
-        if (*cursor == '\0')
-        {
-            break;
-        }
-
-        start = cursor;
-        while (*cursor != '\0' && !isspace((unsigned char) *cursor))
-        {
-            cursor++;
-        }
-        len = (Size) (cursor - start);
-        hash = ii42_hash_token_bytes(start, len);
-        result.input_ids[emitted] =
-            1 + (int64) (hash % (uint64) (result.hash_modulo - 1));
-        emitted++;
-    }
-
-    if (emitted == 0)
-    {
-        ereport(ERROR, (errmsg("query text produced no tokenizer input")));
-    }
-    result.token_count = emitted;
-    return result;
-}
 #endif
 
 static void
@@ -2697,12 +2537,14 @@ ii42_model_validate_manifest_shape(
     const char *query =
         "SELECT COALESCE("
         "jsonb_typeof($1) = 'object' "
-        "AND jsonb_typeof($1->'schema_version') = 'number' "
+        "AND $1->'schema_version' = '1'::jsonb "
         "AND NULLIF($1->>'model_id', '') IS NOT NULL "
         "AND ($2 IS NULL OR $1->>'model_id' = $2) "
-        "AND NULLIF($1->>'api_version', '') IS NOT NULL "
+        "AND $1->>'api_version' = 'ii42_model_v1' "
         "AND NULLIF($1->>'encoder_type', '') IS NOT NULL "
-        "AND NULLIF($1->>'runtime', '') IS NOT NULL "
+        "AND $1->>'runtime' = 'onnxruntime' "
+        "AND $1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v2' "
+        "AND $1->>'model_format' = 'onnx' "
         "AND jsonb_typeof($1->'latent_dims') = 'number' "
         "AND jsonb_typeof($1->'index_compatibility') = 'object' "
         "AND (NOT ($1 ? 'artifacts') "
@@ -2712,47 +2554,15 @@ ii42_model_validate_manifest_shape(
         "WHERE jsonb_typeof(value) <> 'object' "
         "OR NULLIF(value->>'path', '') IS NULL "
         "OR NULLIF(value->>'sha256', '') IS NULL))) "
-        "AND ($1->>'runtime' <> 'onnxruntime' "
-        "OR (NULLIF($1->>'runtime_abi', '') IS NOT NULL "
-        "AND NULLIF($1->>'model_format', '') IS NOT NULL "
-        "AND $1->>'runtime' = 'onnxruntime' "
-        "AND $1->>'model_format' = 'onnx' "
         "AND jsonb_typeof($1->'runtime_io') = 'object' "
         "AND NULLIF($1#>>'{runtime_io,input_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'runtime_output') = 'object' "
         "AND $1#>>'{runtime_output,atom_id_dtype}' = 'int64' "
         "AND $1#>>'{runtime_output,atom_weight_dtype}' = 'float32' "
         "AND NULLIF($1#>>'{runtime_output,max_atoms}', '') IS NOT NULL "
-        "AND jsonb_typeof($1->'artifacts') = 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object' "
-        "AND (("
-        "$1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
-        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
-        "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
-        "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object') "
-        "OR ("
-        "$1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v1' "
-        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
-        "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
-        "AND jsonb_typeof($1#>'{artifacts,tokenizer_vocabulary}') "
-        "= 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,tokenizer_merges}') "
-        "= 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,lexical_vocabulary}') "
-        "= 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,query_calibration_runtime}') "
-        "= 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,atom_space}') = 'object') "
-        "OR ("
-        "$1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v2' "
-        "AND jsonb_typeof($1#>'{artifacts,query_encoder}') = 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,document_encoder}') = 'object' "
-        "AND NULLIF($1#>>'{runtime_io,attention_mask}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,semantic_ids}', '') IS NOT NULL "
-        "AND NULLIF($1#>>'{runtime_io,semantic_weights}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_output,query_semantic_max_atoms}', '') "
         "IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_output,document_semantic_max_atoms}', '') "
@@ -2762,6 +2572,10 @@ ii42_model_validate_manifest_shape(
         "AND NULLIF("
         "$1#>>'{runtime_output,document_semantic_budget_ratio}', '') "
         "IS NOT NULL "
+        "AND jsonb_typeof($1->'artifacts') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,query_encoder}') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,document_encoder}') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer_vocabulary}') "
         "= 'object' "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer_merges}') "
@@ -2770,7 +2584,7 @@ ii42_model_validate_manifest_shape(
         "= 'object' "
         "AND jsonb_typeof($1#>'{artifacts,query_calibration_runtime}') "
         "= 'object' "
-        "AND jsonb_typeof($1#>'{artifacts,atom_space}') = 'object')))) "
+        "AND jsonb_typeof($1#>'{artifacts,atom_space}') = 'object' "
         "AND NULLIF("
         "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
         "AND NULLIF("
@@ -2816,16 +2630,15 @@ ii42_model_validate_manifest_shape(
             (
                 errmsg("invalid ii42 model manifest"),
                 errdetail(
-                    "manifest.json must contain schema_version, model_id, "
-                    "api_version, encoder_type, runtime, latent_dims, and "
-                    "index_compatibility.atom_space/scoring. ONNX-backed "
-                    "manifests must use runtime=onnxruntime, "
-                    "runtime_abi=ii42_onnx_text_atoms_v1, "
-                    "ii42_p2_unified_text_atoms_v1, or "
-                    "ii42_p2_unified_text_atoms_v2, model_format=onnx, "
-                    "provide the ABI-specific runtime IO and tokenizer/"
-                    "compiler artifacts, and provide the ABI-specific "
-                    "encoder artifacts plus "
+                    "manifest.json must use schema_version=1, "
+                    "api_version=ii42_model_v1, and contain model_id, "
+                    "encoder_type, runtime, latent_dims, and "
+                    "index_compatibility.atom_space/scoring. Manifests must "
+                    "use runtime=onnxruntime, "
+                    "runtime_abi=ii42_p2_unified_text_atoms_v2, "
+                    "model_format=onnx, provide the current runtime IO, "
+                    "tokenizer/compiler artifacts, query and document "
+                    "encoder artifacts, and "
                     "scoring_profile artifacts. Registered model_id "
                     "must match manifest model_id.")
             )
@@ -2922,6 +2735,71 @@ ii42_model_checkout_signature(
     pfree(manifest_text);
 }
 
+void
+ii42_model_checkout_unified_contract(
+    const char *model_path,
+    uint32 *lexical_dims_out,
+    uint32 *total_dims_out,
+    float4 *semantic_budget_ratio_out
+)
+{
+    char *manifest_text;
+    Datum manifest;
+    int32 lexical_dims;
+    int32 semantic_dims;
+    double semantic_budget_ratio;
+
+    if (model_path == NULL || model_path[0] == '\0' ||
+        lexical_dims_out == NULL || total_dims_out == NULL ||
+        semantic_budget_ratio_out == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified model contract output is required"))
+        );
+    }
+
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
+    lexical_dims = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "lexical_dims",
+        1,
+        1,
+        PG_INT32_MAX
+    );
+    semantic_dims = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "semantic_dims",
+        1,
+        1,
+        PG_INT32_MAX
+    );
+    if (lexical_dims > PG_INT32_MAX - semantic_dims)
+    {
+        pfree(manifest_text);
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified model dimensions overflow"))
+        );
+    }
+    semantic_budget_ratio = ii42_model_jsonb_double_path(
+        manifest,
+        "runtime_output",
+        "document_semantic_budget_ratio",
+        (double) FLT_MIN,
+        (double) FLT_MAX
+    );
+
+    *lexical_dims_out = (uint32) lexical_dims;
+    *total_dims_out = (uint32) (lexical_dims + semantic_dims);
+    *semantic_budget_ratio_out = (float4) semantic_budget_ratio;
+    pfree(manifest_text);
+}
+
 static bytea *
 sae_stringinfo_to_bytea(StringInfo buf)
 {
@@ -2937,50 +2815,11 @@ sae_stringinfo_to_bytea(StringInfo buf)
     return result;
 }
 
-typedef struct Ii42SemanticArrayPairReader
-{
-    const uint32 *ids;
-    const float4 *impacts;
-    uint32 count;
-    uint32 position;
-} Ii42SemanticArrayPairReader;
-
-typedef struct Ii42SemanticArrayU32Reader
-{
-    const uint32 *values;
-    uint32 length;
-    uint32 position;
-} Ii42SemanticArrayU32Reader;
-
 static bool
-sae_semantic_array_pair_read(
-    void *context,
-    uint32 *id_out,
-    float4 *impact_out
-)
+sae_semantic_zero_u32_read(void *context, uint32 *value_out)
 {
-    Ii42SemanticArrayPairReader *reader = context;
-
-    if (reader->position >= reader->count)
-    {
-        return false;
-    }
-    *id_out = reader->ids[reader->position];
-    *impact_out = reader->impacts[reader->position];
-    reader->position++;
-    return true;
-}
-
-static bool
-sae_semantic_array_u32_read(void *context, uint32 *value_out)
-{
-    Ii42SemanticArrayU32Reader *reader = context;
-
-    if (reader->position >= reader->length)
-    {
-        return false;
-    }
-    *value_out = reader->values[reader->position++];
+    (void) context;
+    *value_out = 0;
     return true;
 }
 
@@ -2999,54 +2838,40 @@ sae_semantic_stringinfo_write(
 }
 
 bytea *
-ii42_semantic_build_compact_payload(
+ii42_semantic_build_empty_unified_payload(
     uint32 impact_head_size,
-    uint32 doc_count,
     uint32 atom_count,
-    const uint32 *doc_starts,
-    const uint32 *doc_atom_ids,
-    const float4 *doc_impacts,
-    uint32 doc_pair_count,
-    const uint32 *head_starts,
-    const uint32 *head_doc_ords,
-    const float4 *head_impacts,
-    uint32 head_pair_count
+    uint32 lexical_dims,
+    uint32 method,
+    uint32 idf_method,
+    float4 k1,
+    float4 b,
+    float4 delta,
+    float4 semantic_budget_ratio
 )
 {
     StringInfoData buf;
     bytea *result;
-    Ii42SemanticArrayPairReader doc_reader = {
-        doc_atom_ids,
-        doc_impacts,
-        doc_pair_count,
-        0
-    };
-    Ii42SemanticArrayPairReader head_reader = {
-        head_doc_ords,
-        head_impacts,
-        head_pair_count,
-        0
-    };
-    Ii42SemanticArrayU32Reader head_start_reader = {
-        head_starts,
-        atom_count + 1,
-        0
-    };
+    const uint32 empty_starts[1] = {0};
+    Ii42SemanticUnifiedPayloadInput input;
 
     initStringInfo(&buf);
-    ii42_semantic_write_compact_payload(
-        impact_head_size,
-        doc_count,
-        atom_count,
-        doc_starts,
-        sae_semantic_array_pair_read,
-        &doc_reader,
-        doc_pair_count,
-        sae_semantic_array_u32_read,
-        &head_start_reader,
-        sae_semantic_array_pair_read,
-        &head_reader,
-        head_pair_count,
+    memset(&input, 0, sizeof(input));
+    input.impact_head_size = impact_head_size;
+    input.atom_count = atom_count;
+    input.lexical_dims = lexical_dims;
+    input.method = method;
+    input.idf_method = idf_method;
+    input.k1 = k1;
+    input.b = b;
+    input.delta = delta;
+    input.semantic_budget_ratio = semantic_budget_ratio;
+    input.doc_starts = empty_starts;
+    input.lexical_starts = empty_starts;
+    input.semantic_frontier_starts = empty_starts;
+    input.head_start_read = sae_semantic_zero_u32_read;
+    ii42_semantic_write_unified_payload(
+        &input,
         sae_semantic_stringinfo_write,
         &buf
     );
@@ -3083,154 +2908,6 @@ sae_semantic_payload_write_f32(
 
     memcpy(&bits, &value, sizeof(bits));
     sae_semantic_payload_write_u32(write_payload, write_context, bits);
-}
-
-void
-ii42_semantic_write_compact_payload(
-    uint32 impact_head_size,
-    uint32 doc_count,
-    uint32 atom_count,
-    const uint32 *doc_starts,
-    Ii42SemanticPairReadFn doc_pair_read,
-    void *doc_pair_context,
-    uint32 doc_pair_count,
-    Ii42SemanticU32ReadFn head_start_read,
-    void *head_start_context,
-    Ii42SemanticPairReadFn head_pair_read,
-    void *head_pair_context,
-    uint32 head_pair_count,
-    Ii42SemanticPayloadWriteFn write_payload,
-    void *write_context
-)
-{
-    uint32 i;
-    uint32 previous_head_start = 0;
-
-    if (impact_head_size == 0)
-    {
-        ereport(ERROR, (errmsg("semantic impact head size must be positive")));
-    }
-    if (doc_starts == NULL || head_start_read == NULL ||
-        write_payload == NULL)
-    {
-        ereport(ERROR, (errmsg("semantic posting streams are required")));
-    }
-    if ((doc_pair_count > 0 && doc_pair_read == NULL) ||
-        (head_pair_count > 0 && head_pair_read == NULL))
-    {
-        ereport(ERROR, (errmsg("semantic posting pair readers are required")));
-    }
-    if (doc_starts[0] != 0 || doc_starts[doc_count] != doc_pair_count)
-    {
-        ereport(ERROR, (errmsg("semantic posting starts do not cover pairs")));
-    }
-
-    write_payload(
-        write_context,
-        (const uint8 *) EATM_EVIDENCE_COMPACT_MAGIC,
-        SBMX_MAGIC_LEN
-    );
-    sae_semantic_payload_write_u32(
-        write_payload,
-        write_context,
-        EATM_EVIDENCE_VERSION
-    );
-    sae_semantic_payload_write_u32(
-        write_payload,
-        write_context,
-        impact_head_size
-    );
-    sae_semantic_payload_write_u32(write_payload, write_context, doc_count);
-    sae_semantic_payload_write_u32(write_payload, write_context, atom_count);
-    sae_semantic_payload_write_u32(
-        write_payload,
-        write_context,
-        doc_pair_count
-    );
-    sae_semantic_payload_write_u32(
-        write_payload,
-        write_context,
-        head_pair_count
-    );
-
-    for (i = 0; i <= doc_count; i++)
-    {
-        if (i > 0 && doc_starts[i] < doc_starts[i - 1])
-        {
-            ereport(ERROR, (errmsg("semantic doc starts are not monotonic")));
-        }
-        sae_semantic_payload_write_u32(
-            write_payload,
-            write_context,
-            doc_starts[i]
-        );
-    }
-    for (i = 0; i < doc_pair_count; i++)
-    {
-        uint32 atom_id;
-        float4 impact;
-
-        if (!doc_pair_read(doc_pair_context, &atom_id, &impact) ||
-            atom_id >= atom_count || !isfinite(impact))
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("semantic document pair is invalid"),
-                    errdetail("Pair %u could not be read or validated.", i)
-                )
-            );
-        }
-        sae_semantic_payload_write_u32(
-            write_payload,
-            write_context,
-            atom_id
-        );
-        sae_semantic_payload_write_f32(
-            write_payload,
-            write_context,
-            impact
-        );
-    }
-    for (i = 0; i <= atom_count; i++)
-    {
-        uint32 head_start;
-
-        if (!head_start_read(head_start_context, &head_start) ||
-            (i == 0 && head_start != 0) ||
-            (i > 0 && head_start < previous_head_start) ||
-            (i == atom_count && head_start != head_pair_count))
-        {
-            ereport(ERROR, (errmsg("semantic head starts are invalid")));
-        }
-        sae_semantic_payload_write_u32(
-            write_payload,
-            write_context,
-            head_start
-        );
-        previous_head_start = head_start;
-    }
-    for (i = 0; i < head_pair_count; i++)
-    {
-        uint32 doc_ord;
-        float4 impact;
-
-        if (!head_pair_read(head_pair_context, &doc_ord, &impact) ||
-            doc_ord >= doc_count || !isfinite(impact))
-        {
-            ereport(ERROR, (errmsg("semantic impact-head pair is invalid")));
-        }
-        sae_semantic_payload_write_u32(
-            write_payload,
-            write_context,
-            doc_ord
-        );
-        sae_semantic_payload_write_f32(
-            write_payload,
-            write_context,
-            impact
-        );
-    }
 }
 
 void
@@ -3891,20 +3568,6 @@ ii42_ort_cache_remove_entry(const OrtApi *ort, int entry_index)
         &ii42_ort_session_cache.entries[ii42_ort_session_cache.entry_count],
         0,
         sizeof(Ii42OrtSessionCacheEntry));
-}
-
-static void
-ii42_ort_cache_release_all(const OrtApi *ort)
-{
-    while (ii42_ort_session_cache.entry_count > 0)
-    {
-        ii42_ort_cache_remove_entry(ort, ii42_ort_session_cache.entry_count - 1);
-    }
-    ii42_ort_session_cache.last_load_ms = 0.0;
-    ii42_ort_session_cache.last_run_ms = 0.0;
-    ii42_ort_session_cache.last_atom_count = 0;
-    ii42_ort_session_cache.loaded_at = 0;
-    ii42_ort_session_cache.last_used_at = 0;
 }
 
 static int
@@ -5157,28 +4820,14 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         65536
     );
-    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0)
-    {
-        semantic_max_atoms = ii42_model_jsonb_int_path(
-            manifest,
-            "runtime_output",
-            "query_semantic_max_atoms",
-            50,
-            1,
-            65536
-        );
-    }
-    else
-    {
-        semantic_max_atoms = ii42_model_jsonb_int_path(
-            manifest,
-            "runtime_output",
-            "semantic_max_atoms",
-            50,
-            1,
-            65536
-        );
-    }
+    semantic_max_atoms = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "query_semantic_max_atoms",
+        50,
+        1,
+        65536
+    );
     lexical_dims = ii42_model_jsonb_int_path(
         atom_space,
         "lexical",
@@ -5238,25 +4887,25 @@ ii42_p2_onnxruntime_query_atoms_json(
         manifest,
         "runtime_io",
         "input_ids",
-        "input_ids"
+        NULL
     );
     attention_mask_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "attention_mask",
-        "attention_mask"
+        NULL
     );
     semantic_ids_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_ids",
-        "semantic_ids"
+        NULL
     );
     semantic_weights_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_weights",
-        "semantic_weights"
+        NULL
     );
     input_names[0] = input_ids_name;
     input_names[1] = attention_mask_name;
@@ -5673,37 +5322,16 @@ ii42_p2_onnxruntime_atoms_batch_json(
         1,
         65536
     );
-    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0)
-    {
-        semantic_max_atoms = ii42_model_jsonb_int_path(
-            manifest,
-            "runtime_output",
-            document_mode
-                ? "document_semantic_max_atoms"
-                : "query_semantic_max_atoms",
-            document_mode ? 192 : 50,
-            1,
-            65536
-        );
-    }
-    else
-    {
-        if (document_mode)
-        {
-            ereport(
-                ERROR,
-                (errmsg("P2 document compiler requires runtime ABI v2"))
-            );
-        }
-        semantic_max_atoms = ii42_model_jsonb_int_path(
-            manifest,
-            "runtime_output",
-            "semantic_max_atoms",
-            50,
-            1,
-            65536
-        );
-    }
+    semantic_max_atoms = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        document_mode
+            ? "document_semantic_max_atoms"
+            : "query_semantic_max_atoms",
+        document_mode ? 192 : 50,
+        1,
+        65536
+    );
     lexical_dims = ii42_model_jsonb_int_path(
         atom_space,
         "lexical",
@@ -5766,25 +5394,25 @@ ii42_p2_onnxruntime_atoms_batch_json(
         manifest,
         "runtime_io",
         "input_ids",
-        "input_ids"
+        NULL
     );
     attention_mask_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "attention_mask",
-        "attention_mask"
+        NULL
     );
     semantic_ids_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_ids",
-        "semantic_ids"
+        NULL
     );
     semantic_weights_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_weights",
-        "semantic_weights"
+        NULL
     );
     input_names[0] = input_ids_name;
     input_names[1] = attention_mask_name;
@@ -5991,7 +5619,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
 }
 
 static char *
-ii42_onnxruntime_query_atoms_json(
+ii42_p2_query_atoms_json(
     const char *model_path,
     const char *query_text
 )
@@ -6001,29 +5629,6 @@ ii42_onnxruntime_query_atoms_json(
     char *runtime_abi;
     char *encoder_relpath;
     char *encoder_path;
-    const OrtApi *ort;
-    Ii42OrtRunResources *resources;
-    OrtSession *session = NULL;
-    Ii42OnnxTokenizedInput tokenized;
-    char *input_name;
-    char *atom_ids_name;
-    char *atom_weights_name;
-    char *requested_provider;
-    char *active_provider;
-    const char *input_names[1];
-    const char *output_names[2];
-    enum ONNXTensorElementDataType atom_element_type;
-    enum ONNXTensorElementDataType weight_element_type;
-    size_t atom_count = 0;
-    size_t weight_count = 0;
-    int32 max_output_atoms;
-    int64 *atom_data = NULL;
-    float *weight_data = NULL;
-    StringInfoData json;
-    double started_ms;
-    double elapsed_ms;
-    double load_ms;
-    bool cache_hit;
 
     if (model_path == NULL || model_path[0] == '\0')
     {
@@ -6042,300 +5647,36 @@ ii42_onnxruntime_query_atoms_json(
         "runtime_abi",
         ""
     );
-    if (
-        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0 ||
-        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
-    )
-    {
-        const char *artifact_name =
-            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
-                ? "query_encoder"
-                : "encoder";
-
-        encoder_relpath = ii42_model_manifest_artifact_relpath(
-            manifest,
-            artifact_name
-        );
-        encoder_path = ii42_model_artifact_path(
-            model_path,
-            artifact_name,
-            encoder_relpath
-        );
-        return ii42_p2_onnxruntime_query_atoms_json(
-            model_path,
-            query_text,
-            manifest,
-            encoder_path,
-            runtime_abi
-        );
-    }
-    if (strcmp(runtime_abi, "ii42_onnx_text_atoms_v1") != 0)
+    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
     {
         ereport(
             ERROR,
             (
                 errmsg("unsupported II-42 ONNX runtime ABI"),
-                errdetail("runtime_abi=%s", runtime_abi)
+                errdetail(
+                    "runtime_abi=%s; expected "
+                    "ii42_p2_unified_text_atoms_v2",
+                    runtime_abi
+                )
             )
         );
     }
-    encoder_relpath = ii42_model_manifest_artifact_relpath(manifest, "encoder");
+    encoder_relpath = ii42_model_manifest_artifact_relpath(
+        manifest,
+        "query_encoder"
+    );
     encoder_path = ii42_model_artifact_path(
         model_path,
-        "encoder",
+        "query_encoder",
         encoder_relpath
     );
-    input_name = ii42_model_manifest_text_path(
-        manifest,
-        "runtime_io",
-        "input_ids",
-        "input_ids");
-    atom_ids_name = ii42_model_manifest_text_path(
-        manifest,
-        "runtime_io",
-        "atom_ids",
-        "atom_ids");
-    atom_weights_name = ii42_model_manifest_text_path(
-        manifest,
-        "runtime_io",
-        "atom_weights",
-        "atom_weights");
-    input_names[0] = input_name;
-    output_names[0] = atom_ids_name;
-    output_names[1] = atom_weights_name;
-    max_output_atoms = ii42_model_jsonb_int_path(
-        manifest,
-        "runtime_output",
-        "max_atoms",
-        4096,
-        1,
-        65536);
-
-    ort = ii42_ort_api();
-    requested_provider = ii42_ort_requested_provider(manifest);
-    active_provider = ii42_ort_active_provider(ort, requested_provider);
-    ii42_ort_record_provider(requested_provider, active_provider);
-    resources = palloc0(sizeof(*resources));
-    resources->ort = ort;
-    session = ii42_ort_cache_session(
-        ort,
-        manifest,
+    return ii42_p2_onnxruntime_query_atoms_json(
         model_path,
+        query_text,
+        manifest,
         encoder_path,
-        requested_provider,
-        active_provider,
-        &resources->owned_env,
-        &resources->owned_session_options,
-        &cache_hit,
-        &load_ms);
-    if (resources->owned_env != NULL)
-    {
-        resources->owned_session = session;
-    }
-
-    PG_TRY();
-    {
-        started_ms = ii42_monotonic_ms();
-        tokenized = ii42_tokenize_query_text(manifest, model_path, query_text);
-    ii42_ort_check(
-        ort,
-        ort->CreateCpuMemoryInfo(
-            OrtArenaAllocator,
-            OrtMemTypeDefault,
-            &resources->memory_info),
-        "CreateCpuMemoryInfo");
-    ii42_ort_check(
-        ort,
-        ort->CreateTensorWithDataAsOrtValue(
-            resources->memory_info,
-            tokenized.input_ids,
-            sizeof(int64) * (size_t) tokenized.max_length,
-            tokenized.shape,
-            2,
-            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-            &resources->inputs[0]),
-        "CreateTensorWithDataAsOrtValue");
-    ii42_ort_check(
-        ort,
-        ort->Run(
-            session,
-            NULL,
-            input_names,
-            (const OrtValue *const *) resources->inputs,
-            1,
-            output_names,
-            2,
-            resources->outputs),
-        "Run");
-
-    ii42_ort_check(
-        ort,
-        ort->GetTensorTypeAndShape(
-            resources->outputs[0],
-            &resources->atom_shape),
-        "GetTensorTypeAndShape(atom_ids)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorShapeElementCount(resources->atom_shape, &atom_count),
-        "GetTensorShapeElementCount(atom_ids)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorElementType(
-            resources->atom_shape,
-            &atom_element_type),
-        "GetTensorElementType(atom_ids)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorTypeAndShape(
-            resources->outputs[1],
-            &resources->weight_shape),
-        "GetTensorTypeAndShape(atom_weights)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorShapeElementCount(
-            resources->weight_shape,
-            &weight_count),
-        "GetTensorShapeElementCount(atom_weights)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorElementType(
-            resources->weight_shape,
-            &weight_element_type),
-        "GetTensorElementType(atom_weights)");
-    if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
-        || weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("invalid ONNX text-to-atoms output"),
-                errdetail(
-                    "atom ids must be int64 and atom weights must be float32.")
-            )
-        );
-    }
-    if (atom_count == 0
-        || atom_count != weight_count
-        || atom_count > (size_t) max_output_atoms)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("invalid ONNX text-to-atoms output"),
-                errdetail(
-                    "atom_count=%zu weight_count=%zu; expected matching "
-                    "non-empty arrays no longer than %d.",
-                    atom_count,
-                    weight_count,
-                    max_output_atoms)
-            )
-        );
-    }
-
-    ii42_ort_check(
-        ort,
-        ort->GetTensorMutableData(
-            resources->outputs[0],
-            (void **) &atom_data),
-        "GetTensorMutableData(atom_ids)");
-    ii42_ort_check(
-        ort,
-        ort->GetTensorMutableData(
-            resources->outputs[1],
-            (void **) &weight_data),
-        "GetTensorMutableData(atom_weights)");
-    elapsed_ms = ii42_monotonic_ms() - started_ms;
-    ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
-    ii42_ort_session_cache.last_atom_count = atom_count;
-    ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
-    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
-    {
-        if (ii42_ort_session_cache.entries[i].session == session)
-        {
-            ii42_ort_session_cache.entries[i].last_run_ms =
-                ii42_ort_session_cache.last_run_ms;
-            ii42_ort_session_cache.entries[i].last_atom_count = atom_count;
-            ii42_ort_session_cache.entries[i].last_used_at =
-                ii42_ort_session_cache.last_used_at;
-            break;
-        }
-    }
-
-    initStringInfo(&json);
-    appendStringInfoString(&json, "{\"atoms\":[");
-    for (size_t i = 0; i < atom_count; i++)
-    {
-        if (atom_data[i] < 0 || atom_data[i] > PG_INT32_MAX)
-        {
-            ereport(ERROR, (errmsg("ONNX atom id is outside int4 range")));
-        }
-        if (i > 0)
-        {
-            appendStringInfoChar(&json, ',');
-        }
-        appendStringInfo(&json, "%d", (int) atom_data[i]);
-    }
-    appendStringInfoString(&json, "],\"weights\":[");
-    for (size_t i = 0; i < weight_count; i++)
-    {
-        if (!isfinite(weight_data[i]) || weight_data[i] < 0.0f)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ONNX atom weight must be finite and non-negative"))
-            );
-        }
-        if (i > 0)
-        {
-            appendStringInfoChar(&json, ',');
-        }
-        appendStringInfo(&json, "%.9g", (double) weight_data[i]);
-    }
-    appendStringInfoString(
-        &json,
-        "],\"runtime\":\"onnxruntime\",\"runtime_io\":{");
-    appendStringInfoString(&json, "\"input_ids\":");
-    ii42_append_json_string(&json, input_name);
-    appendStringInfoString(&json, ",\"atom_ids\":");
-    ii42_append_json_string(&json, atom_ids_name);
-    appendStringInfoString(&json, ",\"atom_weights\":");
-    ii42_append_json_string(&json, atom_weights_name);
-    appendStringInfoString(&json, "},\"provider\":{\"requested\":");
-    ii42_append_json_string(&json, requested_provider);
-    appendStringInfoString(&json, ",\"active\":");
-    ii42_append_json_string(&json, active_provider);
-    appendStringInfoString(&json, ",\"available\":");
-    ii42_ort_append_available_providers_json(ort, &json);
-    appendStringInfoString(&json, "},\"tokenizer\":{\"type\":");
-    ii42_append_json_string(&json, tokenized.tokenizer_type);
-    appendStringInfoString(&json, ",\"normalization\":");
-    ii42_append_json_string(&json, tokenized.normalization);
-    appendStringInfo(
-        &json,
-        ",\"max_length\":%d,\"token_count\":%d,"
-        "\"pad_token_id\":%d,\"hash_modulo\":%d},"
-        "\"output_decoder\":{\"atom_id_dtype\":\"int64\","
-        "\"atom_weight_dtype\":\"float32\",\"max_atoms\":%d},"
-        "\"atom_count\":%zu,"
-        "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
-        "\"session_load_ms\":%.3f}",
-        tokenized.max_length,
-        tokenized.token_count,
-        tokenized.pad_token_id,
-        tokenized.hash_modulo,
-        max_output_atoms,
-        atom_count,
-        elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
-        cache_hit ? "true" : "false",
-        load_ms < 0.0 ? 0.0 : load_ms);
-    }
-    PG_FINALLY();
-    {
-        ii42_ort_release_run_resources(resources);
-    }
-    PG_END_TRY();
-
-    return json.data;
+        "ii42_p2_unified_text_atoms_v2"
+    );
 }
 
 static char *
@@ -6352,9 +5693,6 @@ ii42_onnxruntime_atoms_batch_json(
     char *encoder_relpath;
     char *encoder_path;
     int32 max_batch_size;
-    StringInfoData json;
-    double started_ms;
-    double elapsed_ms;
 
     if (model_path == NULL || model_path[0] == '\0')
     {
@@ -6406,27 +5744,24 @@ ii42_onnxruntime_atoms_batch_json(
         "runtime_abi",
         ""
     );
-    if (
-        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v1") == 0 ||
-        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
-    )
+    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
     {
-        const char *artifact_name;
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported II-42 ONNX runtime ABI"),
+                errdetail(
+                    "runtime_abi=%s; expected "
+                    "ii42_p2_unified_text_atoms_v2",
+                    runtime_abi
+                )
+            )
+        );
+    }
+    {
+        const char *artifact_name =
+            document_mode ? "document_encoder" : "query_encoder";
 
-        if (
-            document_mode &&
-            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0
-        )
-        {
-            ereport(
-                ERROR,
-                (errmsg("P2 document compiler requires runtime ABI v2"))
-            );
-        }
-        artifact_name = document_mode ? "document_encoder" :
-            strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") == 0
-                ? "query_encoder"
-                : "encoder";
         encoder_relpath = ii42_model_manifest_artifact_relpath(
             manifest,
             artifact_name
@@ -6436,60 +5771,16 @@ ii42_onnxruntime_atoms_batch_json(
             artifact_name,
             encoder_relpath
         );
-        return ii42_p2_onnxruntime_atoms_batch_json(
-            model_path,
-            texts,
-            batch_count,
-            manifest,
-            encoder_path,
-            runtime_abi,
-            document_mode
-        );
     }
-    if (document_mode)
-    {
-        ereport(
-            ERROR,
-            (errmsg("document encoding requires the P2 runtime ABI v2"))
-        );
-    }
-    if (strcmp(runtime_abi, "ii42_onnx_text_atoms_v1") != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("unsupported II-42 ONNX runtime ABI"),
-                errdetail("runtime_abi=%s", runtime_abi)
-            )
-        );
-    }
-
-    /* Legacy fixtures have a fixed batch dimension; preserve them row-wise. */
-    started_ms = ii42_monotonic_ms();
-    initStringInfo(&json);
-    appendStringInfoString(&json, "{\"results\":[");
-    for (uint32 i = 0; i < batch_count; i++)
-    {
-        char *row_json;
-
-        if (i > 0)
-        {
-            appendStringInfoChar(&json, ',');
-        }
-        row_json = ii42_onnxruntime_query_atoms_json(model_path, texts[i]);
-        appendStringInfoString(&json, row_json);
-    }
-    elapsed_ms = ii42_monotonic_ms() - started_ms;
-    appendStringInfo(
-        &json,
-        "],\"runtime\":\"onnxruntime\","
-        "\"runtime_abi\":\"ii42_onnx_text_atoms_v1\","
-        "\"batch_size\":%u,\"native_batch\":false,"
-        "\"latency_ms\":%.3f}",
+    return ii42_p2_onnxruntime_atoms_batch_json(
+        model_path,
+        texts,
         batch_count,
-        elapsed_ms < 0.0 ? 0.0 : elapsed_ms
+        manifest,
+        encoder_path,
+        "ii42_p2_unified_text_atoms_v2",
+        document_mode
     );
-    return json.data;
 }
 #endif
 
@@ -6551,40 +5842,6 @@ ii42_runtime_service_attach_if_possible(void)
 
     return ii42_runtime_service->magic == II42_RUNTIME_SERVICE_MAGIC &&
         ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION;
-}
-
-PG_FUNCTION_INFO_V1(ii42_onnxruntime_query_atoms);
-Datum
-ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
-{
-#ifndef II42_ENABLE_ONNXRUNTIME
-    ereport(
-        ERROR,
-        (
-            errmsg("runtime ONNX Runtime execution is not enabled"),
-            errdetail(
-                "Rebuild ii42 with II42_ENABLE_ONNXRUNTIME=1 to execute "
-                "ONNX text-to-atoms fixtures.")
-        )
-    );
-    PG_RETURN_NULL();
-#else
-    char *model_path;
-    char *query_text;
-    char *json;
-
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
-    {
-        ereport(ERROR, (errmsg("model path and query text are required")));
-    }
-
-    ii42_model_require_superuser();
-    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    json = ii42_onnxruntime_query_atoms_json(model_path, query_text);
-
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
-#endif
 }
 
 static bool
@@ -7079,7 +6336,11 @@ ii42_runtime_service_submit(
             ereport(
                 ERROR,
                 (
-                    errmsg("text batch is too large for ii42 runtime service"),
+                    errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                    errmsg(
+                        "ii42 runtime service text batch exceeds the "
+                        "transport limit"
+                    ),
                     errdetail(
                         "batch_count=%u total_limit=%u bytes",
                         batch_count,
@@ -7649,7 +6910,7 @@ ii42_runtime_worker_main(Datum main_arg)
                                 batch_count))
                         );
                     }
-                    result_json = ii42_onnxruntime_query_atoms_json(
+                    result_json = ii42_p2_query_atoms_json(
                         model_path,
                         texts[0]
                     );
@@ -7776,150 +7037,6 @@ ii42_runtime_worker_main(Datum main_arg)
             pfree(result_json);
         }
     }
-}
-
-PG_FUNCTION_INFO_V1(ii42_onnxruntime_cache_clear);
-Datum
-ii42_onnxruntime_cache_clear(PG_FUNCTION_ARGS)
-{
-#ifndef II42_ENABLE_ONNXRUNTIME
-    PG_RETURN_BOOL(false);
-#else
-    const OrtApi *ort;
-
-    ort = ii42_ort_api();
-    ii42_ort_cache_release_all(ort);
-    ii42_model_validation_cache_clear();
-    ii42_p2_tokenizer_cache_clear();
-    ii42_p2_compiler_cache_clear();
-    PG_RETURN_BOOL(true);
-#endif
-}
-
-PG_FUNCTION_INFO_V1(ii42_onnxruntime_cache_state);
-Datum
-ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
-{
-#ifndef II42_ENABLE_ONNXRUNTIME
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
-        "{\"enabled\":false,\"has_session\":false,"
-        "\"configured_max_sessions\":%d,"
-        "\"configured_intra_op_threads\":%d}",
-        ii42_onnxruntime_session_cache_size,
-        ii42_onnxruntime_intra_op_threads))));
-#else
-    const OrtApi *ort;
-    StringInfoData json;
-    int recent_index = -1;
-
-    ort = ii42_ort_api();
-    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
-    {
-        if (recent_index < 0
-            || ii42_ort_session_cache.entries[i].access_seq
-                > ii42_ort_session_cache.entries[recent_index].access_seq)
-        {
-            recent_index = i;
-        }
-    }
-
-    initStringInfo(&json);
-    appendStringInfo(
-        &json,
-        "{\"enabled\":true,\"has_session\":%s,"
-        "\"configured_max_sessions\":%d,"
-        "\"configured_intra_op_threads\":%d,"
-        "\"cached_sessions\":%d,"
-        "\"hits\":%llu,\"misses\":%llu,\"loads\":%llu,"
-        "\"evictions\":%llu,\"errors\":%llu,"
-        "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
-        "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
-        "\"last_used_at\":%lld,\"provider\":{\"requested\":",
-        ii42_ort_session_cache.entry_count > 0 ? "true" : "false",
-        ii42_ort_effective_cache_size(),
-        ii42_onnxruntime_intra_op_threads,
-        ii42_ort_session_cache.entry_count,
-        (unsigned long long) ii42_ort_session_cache.hits,
-        (unsigned long long) ii42_ort_session_cache.misses,
-        (unsigned long long) ii42_ort_session_cache.loads,
-        (unsigned long long) ii42_ort_session_cache.evictions,
-        (unsigned long long) ii42_ort_error_count,
-        ii42_ort_session_cache.last_load_ms,
-        ii42_ort_session_cache.last_run_ms,
-        ii42_ort_session_cache.last_atom_count,
-        (long long) ii42_ort_session_cache.loaded_at,
-        (long long) ii42_ort_session_cache.last_used_at);
-    ii42_append_json_string(
-        &json,
-        ii42_ort_session_cache.last_requested_provider[0] == '\0'
-            ? "cpu"
-            : ii42_ort_session_cache.last_requested_provider);
-    appendStringInfoString(&json, ",\"active\":");
-    ii42_append_json_string(
-        &json,
-        ii42_ort_session_cache.last_active_provider[0] == '\0'
-            ? "cpu"
-            : ii42_ort_session_cache.last_active_provider);
-    appendStringInfoString(&json, ",\"available\":");
-    ii42_ort_append_available_providers_json(ort, &json);
-    appendStringInfoChar(&json, '}');
-    appendStringInfoString(&json, ",\"model_path\":");
-    if (recent_index < 0)
-    {
-        appendStringInfoString(&json, "null");
-    }
-    else
-    {
-        ii42_append_json_string(
-            &json,
-            ii42_ort_session_cache.entries[recent_index].model_path);
-    }
-    appendStringInfoString(&json, ",\"encoder_path\":");
-    if (recent_index < 0)
-    {
-        appendStringInfoString(&json, "null");
-    }
-    else
-    {
-        ii42_append_json_string(
-            &json,
-            ii42_ort_session_cache.entries[recent_index].encoder_path);
-    }
-    appendStringInfoString(&json, ",\"entries\":[");
-    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
-    {
-        Ii42OrtSessionCacheEntry *entry = &ii42_ort_session_cache.entries[i];
-
-        if (i > 0)
-        {
-            appendStringInfoChar(&json, ',');
-        }
-        appendStringInfoString(&json, "{\"model_path\":");
-        ii42_append_json_string(&json, entry->model_path);
-        appendStringInfoString(&json, ",\"encoder_path\":");
-        ii42_append_json_string(&json, entry->encoder_path);
-        appendStringInfoString(&json, ",\"provider\":{\"requested\":");
-        ii42_append_json_string(&json, entry->requested_provider);
-        appendStringInfoString(&json, ",\"active\":");
-        ii42_append_json_string(&json, entry->active_provider);
-        appendStringInfoChar(&json, '}');
-        appendStringInfo(
-            &json,
-            ",\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
-            "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
-            "\"last_used_at\":%lld,\"access_seq\":%llu}",
-            entry->last_load_ms,
-            entry->last_run_ms,
-            entry->last_atom_count,
-            (long long) entry->loaded_at,
-            (long long) entry->last_used_at,
-            (unsigned long long) entry->access_seq);
-    }
-    appendStringInfoChar(&json, ']');
-    appendStringInfoChar(&json, '}');
-
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
-#endif
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_checkout_manifest_internal_c);
@@ -8784,16 +7901,6 @@ sae_run_unified_overlay_query(
     {
         result.rows = palloc0(0);
         return result;
-    }
-    if (!resident->unified_generation)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("mutable P2 queries require a unified payload"),
-                errhint("REINDEX the ii42 index before accepting mutations.")
-            )
-        );
     }
     query_dims = sae_prepare_query_dims(
         query,

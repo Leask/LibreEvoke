@@ -25,7 +25,7 @@ This gate requires:
   lifecycle;
 - no active sidecar reloptions or scheduler bridge;
 - no product documentation that instructs applications to publish a corpus;
-- retired split API families absent from a fresh catalog.
+- one current P2 v2 shared-runtime contract for semantic encoding.
 
 ## Unified Lifecycle Smoke
 
@@ -43,8 +43,7 @@ a real P2 model checkout. It validates:
    merged lexical/model posting section under an atomic generation manifest;
 2. the SAE primary section has zero exact-BM25 payload bytes;
 3. no generation, registry, overlay, debt, or identity relation is created;
-4. an ordinary product role queries through `ii42_search(...)`, while the
-   retired split functions are absent from the catalog;
+4. an ordinary product role queries through `ii42_search(...)`;
 5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
    second payload;
 6. realtime `INSERT` and indexed-column `UPDATE` publish complete unified delta

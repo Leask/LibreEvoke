@@ -31,7 +31,8 @@ guidance, see [Index Policy](index-policy.md).
 | --- | --- | --- |
 | `sae` | `false` | `false` creates an exact BM25S index. `true` creates a BM25S+SAE unified-posting index and resolves the default model contract. |
 
-SAE options require explicit `sae=true`; no legacy inference is performed.
+SAE options require explicit `sae=true`; no implicit mode inference is
+performed.
 When `model_path` is omitted, the server uses `ii42.sae_model_path` (whose
 startup default may come from `II42_SAE_MODEL_PATH`). The checkout manifest
 supplies model id, atom space, runtime, and scoring profile. Index-level values

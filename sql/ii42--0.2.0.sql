@@ -565,13 +565,6 @@ AS $$
                         'active_index_maintenance_workers=([0-9]+)'
                     )
                 )[1]::int4,
-            'active_maintenance_workers',
-                (
-                    regexp_match(
-                        raw_state,
-                        'active_maintenance_workers=([0-9]+)'
-                    )
-                )[1]::int4,
             'pending_maintenance_worker_launches',
                 (
                     regexp_match(
@@ -947,7 +940,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
-'Return structured generation and shared-preload state for operator checks and schedulers. The legacy text state remains available for compatibility.';
+'Return structured generation, mutable lexical cache, and shared-preload state for operator checks and schedulers.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
 RETURNS boolean
@@ -2704,46 +2697,6 @@ LANGUAGE C IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_build_info() IS
 'Report whether ii42 was compiled with ONNX Runtime C API build support.';
 
-CREATE FUNCTION ii42_onnxruntime_query_atoms(
-    model_path text,
-    query_text text
-)
-RETURNS jsonb
-AS 'MODULE_PATHNAME', 'ii42_onnxruntime_query_atoms'
-LANGUAGE C VOLATILE PARALLEL UNSAFE;
-
-COMMENT ON FUNCTION ii42_onnxruntime_query_atoms(text, text) IS
-'Run a superuser-only direct-debug ONNX text-to-atoms request and return atom ids and weights. Product query uses the shared runtime service instead.';
-
-CREATE FUNCTION ii42_onnxruntime_cache_clear()
-RETURNS boolean
-AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_clear'
-LANGUAGE C VOLATILE PARALLEL UNSAFE;
-
-COMMENT ON FUNCTION ii42_onnxruntime_cache_clear() IS
-'Clear the ONNX Runtime session cache for the current direct-debug backend or runtime worker process.';
-
-CREATE FUNCTION ii42_onnxruntime_cache_state()
-RETURNS jsonb
-AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_state'
-LANGUAGE C VOLATILE PARALLEL UNSAFE;
-
-COMMENT ON FUNCTION ii42_onnxruntime_cache_state() IS
-'Inspect ONNX Runtime session cache diagnostics for the current direct-debug backend or runtime worker process.';
-
-CREATE FUNCTION ii42_p2_tokenize_debug(
-    vocabulary_path text,
-    merges_path text,
-    query_text text,
-    max_length int4 DEFAULT 512
-)
-RETURNS jsonb
-AS 'MODULE_PATHNAME', 'ii42_p2_tokenize_debug'
-LANGUAGE C VOLATILE PARALLEL UNSAFE;
-
-COMMENT ON FUNCTION ii42_p2_tokenize_debug(text, text, text, int4) IS
-'Tokenize text with the native P2 Roberta byte-level BPE implementation for runtime parity diagnostics.';
-
 CREATE FUNCTION ii42_runtime_service_status()
 RETURNS jsonb
 AS 'MODULE_PATHNAME', 'ii42_runtime_service_status'
@@ -2831,7 +2784,6 @@ AS $$
                 WHEN build.result LIKE 'enabled:%' THEN NULL
                 ELSE 'ONNX Runtime query execution is not linked in this ii42 build'
             END,
-        'onnxruntime_cache', ii42_onnxruntime_cache_state(),
         'runtime_service', ii42_runtime_service_status()
     )
     FROM probe, build
@@ -2839,233 +2791,6 @@ $$;
 
 COMMENT ON FUNCTION ii42_runtime_loader_status() IS
 'Inspect optional runtime loader availability for semantic-enabled query execution.';
-
-CREATE FUNCTION ii42_runtime_contract()
-RETURNS jsonb
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT jsonb_build_object(
-        'api_version', 'ii42_index_v1',
-        'runtime_execution_linked',
-            ii42_onnxruntime_build_info() LIKE 'enabled:%',
-        'supported_runtimes', jsonb_build_array(
-            jsonb_build_object(
-                'runtime', 'mock',
-                'runtime_abi', 'ii42_mock_text_atoms_v1',
-                'model_format', 'json_fixture',
-                'execution_linked', true,
-                'purpose', 'deterministic parity fixtures'
-            ),
-            jsonb_build_object(
-                'runtime', 'onnxruntime',
-                'runtime_abi', 'ii42_onnx_text_atoms_v1',
-                'model_format', 'onnx',
-                'execution_linked',
-                    ii42_onnxruntime_build_info() LIKE 'enabled:%',
-                'required_artifacts', jsonb_build_array(
-                    'encoder',
-                    'tokenizer',
-                    'scoring_profile'
-                ),
-                'query_output', jsonb_build_object(
-                    'atoms', 'int4[]',
-                    'weights', 'real[]',
-                    'requirements', jsonb_build_array(
-                        'non-empty',
-                        'same length',
-                        'finite non-negative weights'
-                    )
-                ),
-                'decode_contract', jsonb_build_object(
-                    'tokenizer_artifact', 'checkout-local JSON',
-                    'runtime_output', 'manifest-declared atom tensors',
-                    'output_decoder', 'atom_ids/atom_weights arrays',
-                    'batch_control', 'runtime_parameters.max_batch_size',
-                    'batch_scope', 'index build and rebuild only'
-                )
-            ),
-            jsonb_build_object(
-                'runtime', 'onnxruntime',
-                'runtime_abi', 'ii42_p2_unified_text_atoms_v1',
-                'model_format', 'onnx',
-                'execution_linked',
-                    ii42_onnxruntime_build_info() LIKE 'enabled:%',
-                'required_artifacts', jsonb_build_array(
-                    'encoder',
-                    'tokenizer_vocabulary',
-                    'tokenizer_merges',
-                    'lexical_vocabulary',
-                    'query_calibration_runtime',
-                    'atom_space',
-                    'scoring_profile'
-                ),
-                'query_output', jsonb_build_object(
-                    'atoms', 'int4[]',
-                    'weights', 'real[]',
-                    'physical_index', 'one unified posting generation'
-                ),
-                'decode_contract', jsonb_build_object(
-                    'tokenizer', 'native Roberta byte-level BPE',
-                    'semantic_runtime', 'dual-input ONNX',
-                    'host_compiler',
-                        'lexical TF plus RMS-calibrated semantic postings',
-                    'output_decoder', 'one merged atom/weight map',
-                    'batch_control', 'runtime_parameters.max_batch_size',
-                    'batch_scope', 'index build and rebuild only'
-                )
-            ),
-            jsonb_build_object(
-                'runtime', 'onnxruntime',
-                'runtime_abi', 'ii42_p2_unified_text_atoms_v2',
-                'model_format', 'onnx',
-                'execution_linked',
-                    ii42_onnxruntime_build_info() LIKE 'enabled:%',
-                'required_artifacts', jsonb_build_array(
-                    'query_encoder',
-                    'document_encoder',
-                    'tokenizer_vocabulary',
-                    'tokenizer_merges',
-                    'lexical_vocabulary',
-                    'query_calibration_runtime',
-                    'atom_space',
-                    'scoring_profile'
-                ),
-                'query_output', jsonb_build_object(
-                    'atoms', 'int4[]',
-                    'weights', 'real[]',
-                    'physical_index', 'one unified posting generation'
-                ),
-                'document_output', jsonb_build_object(
-                    'semantic_atoms', 'int4[]',
-                    'semantic_weights', 'real[]',
-                    'merge_owner', 'ii42 access method'
-                ),
-                'decode_contract', jsonb_build_object(
-                    'tokenizer', 'native Roberta byte-level BPE',
-                    'query_compiler', 'query_encoder plus host calibration',
-                    'document_compiler', 'document_encoder semantic top-k',
-                    'batch_control', 'runtime_parameters.max_batch_size',
-                    'batch_scope', 'document build and rebuild only'
-                )
-            )
-        ),
-        'supported_scoring_profiles', jsonb_build_array(
-            'bm25sae_v1',
-            'p2_unified_sparse_dot_v1'
-        )
-    )
-$$;
-
-COMMENT ON FUNCTION ii42_runtime_contract() IS
-'Describe supported II-42 model runtime ABI contracts for deployable checkouts.';
-
-CREATE FUNCTION ii42_scoring_profile_contract(
-    scoring_profile text DEFAULT 'bm25sae_v1'
-)
-RETURNS jsonb
-LANGUAGE SQL IMMUTABLE PARALLEL SAFE
-AS $$
-    SELECT CASE
-        WHEN scoring_profile = 'bm25sae_v1' THEN jsonb_build_object(
-            'profile', scoring_profile,
-            'is_supported', true,
-            'artifact_schema', jsonb_build_object(
-                'required_fields', jsonb_build_array(
-                    'profile',
-                    'version',
-                    'score_inputs',
-                    'dense_runtime_dependency',
-                    'normalization',
-                    'weights',
-                    'admission_policy',
-                    'fanout_policy'
-                ),
-                'score_inputs', jsonb_build_array('bm25', 'sae')
-            ),
-            'score_inputs', jsonb_build_array('bm25', 'sae'),
-            'bm25', jsonb_build_object(
-                'source', 'ii42 BM25 score',
-                'normalization', 'profile-defined',
-                'role', 'lexical evidence and exact-term coverage'
-            ),
-            'sae', jsonb_build_object(
-                'source', 'evidence atom sparse score',
-                'normalization', 'profile-defined',
-                'role', 'semantic expansion without query-time dense search'
-            ),
-            'tie_break', jsonb_build_array('score desc', 'doc id asc'),
-            'weights', jsonb_build_object(
-                'bm25', 'artifact-defined',
-                'sae', 'artifact-defined',
-                'query_scale', 'optional artifact-defined calibration'
-            ),
-            'admission_policy', jsonb_build_object(
-                'bm25_candidates', 'artifact-defined',
-                'sae_candidates', 'artifact-defined',
-                'candidate_union', true
-            ),
-            'fanout_policy', jsonb_build_object(
-                'max_atom_df', 'artifact-defined',
-                'high_df_action', 'artifact-defined'
-            ),
-            'dense_runtime_dependency', false,
-            'diagnostics', jsonb_build_array(
-                'candidate_docs',
-                'candidate_postings',
-                'rerank_doc_terms',
-                'rerank_score_terms',
-                'source contribution'
-            )
-        )
-        WHEN scoring_profile = 'p2_unified_sparse_dot_v1' THEN
-            jsonb_build_object(
-                'profile', scoring_profile,
-                'is_supported', true,
-                'artifact_schema', jsonb_build_object(
-                    'required_fields', jsonb_build_array(
-                        'profile',
-                        'version',
-                        'score_inputs',
-                        'dense_runtime_dependency',
-                        'score',
-                        'document_compiler',
-                        'query_compiler'
-                    ),
-                    'score_inputs', jsonb_build_array(
-                        'lexical_postings',
-                        'semantic_postings'
-                    )
-                ),
-                'score_inputs', jsonb_build_array(
-                    'lexical_postings',
-                    'semantic_postings'
-                ),
-                'score', 'sum(query_impact * document_impact)',
-                'physical_index', 'one unified posting generation',
-                'dense_runtime_dependency', false,
-                'tie_break', jsonb_build_array(
-                    'score desc',
-                    'document_id asc'
-                ),
-                'diagnostics', jsonb_build_array(
-                    'candidate_docs',
-                    'candidate_postings',
-                    'generator_entry_visits',
-                    'generator_decoded_postings',
-                    'rerank_doc_terms'
-                )
-            )
-        ELSE jsonb_build_object(
-            'profile', scoring_profile,
-            'is_supported', false,
-            'error', 'unsupported ii42 scoring profile'
-        )
-    END
-$$;
-
-COMMENT ON FUNCTION ii42_scoring_profile_contract(text) IS
-'Describe the product scoring contract for a semantic-enabled ii42 index.';
 
 CREATE FUNCTION ii42_op_match_prepared_query(
     doc_tokens text[],
@@ -3723,10 +3448,7 @@ BEGIN
     END IF;
 
     runtime := manifest->>'runtime';
-    encoder_relpath := COALESCE(
-        manifest#>>'{artifacts,query_encoder,path}',
-        manifest#>>'{artifacts,encoder,path}'
-    );
+    encoder_relpath := manifest#>>'{artifacts,query_encoder,path}';
     declared_address := COALESCE(
         manifest->>'runtime_address',
         manifest#>>'{runtime_endpoint,url}',
@@ -3751,27 +3473,19 @@ BEGIN
         manifest->'runtime_parameters',
         '{}'::jsonb
     ) || runtime_overrides;
-    runtime_service := CASE
-        WHEN runtime = 'onnxruntime' THEN ii42_runtime_service_status()
-        ELSE NULL
-    END;
+    runtime_service := ii42_runtime_service_status();
     runtime_error := CASE
-        WHEN runtime = 'mock' THEN NULL
-        WHEN runtime = 'onnxruntime'
-             AND runtime_address_type <> 'server_local_artifact' THEN
+        WHEN runtime IS DISTINCT FROM 'onnxruntime' THEN
+            format('unsupported ii42 runtime: %s', runtime)
+        WHEN runtime_address_type <> 'server_local_artifact' THEN
             'ONNX Runtime requires a server-local encoder artifact'
-        WHEN runtime = 'onnxruntime'
-             AND ii42_onnxruntime_build_info() NOT LIKE 'enabled:%' THEN
+        WHEN ii42_onnxruntime_build_info() NOT LIKE 'enabled:%' THEN
             'ONNX Runtime execution is not linked in this ii42 build'
-        WHEN runtime = 'onnxruntime' THEN
-            CASE
-                WHEN COALESCE(
-                    (runtime_service->>'ready_for_text_encoding')::boolean,
-                    false
-                ) THEN NULL
-                ELSE 'ii42 runtime service is not ready for text encoding'
-            END
-        ELSE format('unsupported ii42 runtime: %s', runtime)
+        WHEN COALESCE(
+            (runtime_service->>'ready_for_text_encoding')::boolean,
+            false
+        ) THEN NULL
+        ELSE 'ii42 runtime service is not ready for text encoding'
     END;
 
     RETURN jsonb_build_object(
@@ -3781,11 +3495,7 @@ BEGIN
         'runtime', runtime,
         'runtime_abi', manifest->>'runtime_abi',
         'model_format', manifest->>'model_format',
-        'runtime_provider', CASE
-            WHEN runtime = 'onnxruntime' THEN 'ii42_runtime_service'
-            WHEN runtime = 'mock' THEN 'manifest_fixture'
-            ELSE runtime
-        END,
+        'runtime_provider', 'ii42_runtime_service',
         'runtime_service', runtime_service,
         'runtime_address', runtime_address,
         'runtime_address_type', runtime_address_type,
@@ -3793,10 +3503,8 @@ BEGIN
         'runtime_io', manifest->'runtime_io',
         'runtime_output', manifest->'runtime_output',
         'atom_space', manifest#>>'{index_compatibility,atom_space}',
-        'scoring_profile', COALESCE(
+        'scoring_profile',
             manifest#>>'{index_compatibility,scoring}',
-            manifest#>>'{index_compatibility,scoring_profile}'
-        ),
         'can_execute_in_this_build', runtime_error IS NULL,
         'runtime_error', runtime_error
     );
@@ -4155,7 +3863,6 @@ DECLARE
     runtime text;
     runtime_signature text;
     generation_signature text;
-    query_spec jsonb;
     onnx_result jsonb;
     atom_ids int4[];
     atom_weights real[];
@@ -4192,33 +3899,7 @@ BEGIN
                 || 'default model checkout, or any model artifact.';
     END IF;
 
-    IF runtime = 'mock' THEN
-        query_spec := COALESCE(
-            manifest->'runtime_test_queries'->input_text,
-            manifest->'runtime_test_queries'->'default'
-        );
-        IF query_spec IS NULL THEN
-            RAISE EXCEPTION
-                'ii42 mock runtime has no atom fixture for input text: %',
-                input_text;
-        END IF;
-        IF jsonb_typeof(query_spec->'atoms') <> 'array' THEN
-            RAISE EXCEPTION 'ii42 mock runtime atoms must be an array';
-        END IF;
-        IF jsonb_typeof(query_spec->'weights') <> 'array' THEN
-            RAISE EXCEPTION 'ii42 mock runtime weights must be an array';
-        END IF;
-
-        SELECT array_agg(value::int4 ORDER BY ordinality)
-        INTO atom_ids
-        FROM jsonb_array_elements_text(query_spec->'atoms')
-            WITH ORDINALITY AS atom(value, ordinality);
-
-        SELECT array_agg(value::real ORDER BY ordinality)
-        INTO atom_weights
-        FROM jsonb_array_elements_text(query_spec->'weights')
-            WITH ORDINALITY AS weight(value, ordinality);
-    ELSIF runtime = 'onnxruntime' THEN
+    IF runtime = 'onnxruntime' THEN
         /*
          * The direct model-path runtime API stays superuser-only because it can
          * read server-local checkout files. The product path is narrower: a
@@ -4308,7 +3989,6 @@ DECLARE
     runtime text;
     runtime_signature text;
     generation_signature text;
-    encoded jsonb;
     onnx_result jsonb;
     result_item jsonb;
     input_count int4;
@@ -4388,24 +4068,6 @@ BEGIN
                 || 'default model checkout, or any model artifact.';
     END IF;
 
-    IF runtime = 'mock' THEN
-        FOR row_ordinal IN 1..input_count LOOP
-            encoded := ii42_encode_text_internal(
-                index_name,
-                input_texts[row_ordinal]
-            );
-            SELECT array_agg(value::int4 ORDER BY ordinality)
-            INTO atom_ids
-            FROM jsonb_array_elements_text(encoded->'atoms')
-                WITH ORDINALITY AS atom(value, ordinality);
-            SELECT array_agg(value::real ORDER BY ordinality)
-            INTO atom_weights
-            FROM jsonb_array_elements_text(encoded->'weights')
-                WITH ORDINALITY AS weight(value, ordinality);
-            RETURN NEXT;
-        END LOOP;
-        RETURN;
-    END IF;
     IF runtime <> 'onnxruntime' THEN
         RAISE EXCEPTION 'unsupported ii42 model runtime: %', runtime;
     END IF;
@@ -4959,10 +4621,9 @@ owned by the physical index relation, so PostgreSQL DROP INDEX performs the
 complete teardown without sidecar cleanup.
 $ii42_comment$;
 
--- Keep direct runtime, exact rowset, fusion, and historical payload tooling
--- outside the application top-k privilege surface. The extension owner and
--- superusers retain access for diagnostics; cross-index application retrieval
--- uses ii42_search.
+-- Keep direct runtime, exact rowset, fusion, and internal diagnostics outside
+-- the application top-k privilege surface. The extension owner and superusers
+-- retain access for diagnostics; application retrieval uses ii42_search.
 REVOKE EXECUTE ON FUNCTION ii42_query_ids(
     regclass, int4[], int4, real[]
 ) FROM PUBLIC;
@@ -5131,12 +4792,6 @@ FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_maintenance_lock_held(regclass)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_probe() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_query_atoms(text, text)
-FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_cache_clear() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_cache_state() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_p2_tokenize_debug(text, text, text, int4)
-FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_status() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(text, text)
 FROM PUBLIC;

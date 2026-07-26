@@ -171,8 +171,7 @@ rebuilds can encode text.
 
 Server-local model paths require a superuser-owned index. Grant applications
 access to the source relation and `ii42_search(...)`; do not grant lower-level
-runtime or payload primitives. The retired split API families are not
-executable by `PUBLIC` on a fresh installation.
+runtime or payload primitives.
 
 ## Teardown
 

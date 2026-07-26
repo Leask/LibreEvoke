@@ -159,6 +159,18 @@ def main() -> None:
             raise FileNotFoundError(
                 f'model manifest was not found: {model_path}'
             )
+        manifest = json.loads(
+            (model_path / 'manifest.json').read_text(encoding='utf-8')
+        )
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
+            raise ValueError(
+                '--model-path must use the current II-42 model contract'
+            )
 
         started = False
         try:

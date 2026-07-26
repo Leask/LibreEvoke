@@ -370,10 +370,9 @@ and route source. `ii42_index_status(...)` adds common physical readiness and,
 only when required by the stored contract, model deployment readiness.
 `ii42_index_status(...)` also reports the single atomic generation manifest,
 including its primary, optional posting, unified mutation delta, tombstone
-state, and build contract signature. Retired split-SAE delta fields remain
-absent or zero and do not represent another lifecycle. `query_ready` is false
-when the current scorer, tokenizer, index type, or model checkout does not
-match the physical generation.
+state, and build contract signature. `query_ready` is false when the current
+scorer, tokenizer, index type, or model checkout does not match the physical
+generation.
 For SAE indexes, status also performs a deep checkout artifact audit. It emits
 `model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a
 declared model artifact is missing or its SHA-256 digest differs; search then
@@ -509,9 +508,8 @@ SELECT ii42_index_drop('docs_body_ii42_idx'::regclass);
 ```
 
 Corpus encoding happens inside `CREATE INDEX`, maintenance, and `REINDEX`.
-All encoded payloads and the TID map are owned by the index relation. The
-retired model-, SAE-, and corpus-generation API families are not installed on
-fresh databases.
+All encoded payloads and the TID map are owned by the index relation. There is
+no separate corpus publisher or semantic lifecycle API.
 
 See [Unified Query API](examples/model-backed-query-api-reference.md) and
 [Unified Index Operations](examples/model-backed-operations-guide.md).

@@ -22,7 +22,7 @@ typedef enum ii42_query_term_kind
 
 typedef enum ii42_query_mode
 {
-    II42_QUERY_MODE_LEGACY = 0,
+    II42_QUERY_MODE_CLASSIC = 0,
     II42_QUERY_MODE_BOOLEAN_AST = 1
 } ii42_query_mode;
 

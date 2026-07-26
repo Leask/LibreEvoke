@@ -9,21 +9,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
-
-ORT_PROVIDER_NAMES = {
-    'cpu': 'CPUExecutionProvider',
-    'cuda': 'CUDAExecutionProvider',
-    'coreml': 'CoreMLExecutionProvider',
-}
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Run CPU/CUDA/CoreML ONNX Runtime provider smoke and stability '
-            'checks through direct-debug and shared-service ii42 paths.'
+            'Validate the provider configured by a current P2 v2 checkout '
+            'through the shared runtime and native unified index.'
         ),
     )
     parser.add_argument(
@@ -41,22 +35,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--model-path',
         type=Path,
-        help=(
-            'Optional P2 runtime ABI v2 checkout. When supplied, each '
-            'provider case creates and queries a native unified index.'
-        ),
+        required=True,
+        help='Current P2 runtime ABI v2 model checkout.',
     )
-    parser.add_argument('--cuda-device-id', default=0, type=int)
-    parser.add_argument('--coreml-flags', default=0, type=int)
     parser.add_argument(
         '--strict',
         action='store_true',
-        help='Fail instead of skip when a requested provider is unavailable.',
+        help=(
+            'Fail when --providers excludes the checkout provider instead '
+            'of reporting the unrelated provider rows as skipped.'
+        ),
     )
     return parser.parse_args()
 
 
 def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    check = bool(kwargs.pop('check', True))
     result = subprocess.run(
         cmd,
         text=True,
@@ -65,7 +59,7 @@ def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         check=False,
         **kwargs,
     )
-    if result.returncode != 0:
+    if check and result.returncode != 0:
         if result.stdout:
             print(result.stdout, file=sys.stderr)
         if result.stderr:
@@ -101,73 +95,49 @@ def psql(
     return result.stdout.strip()
 
 
-def expected_active_provider(
-    requested: str,
-    available: set[str],
-) -> str:
-    if requested != 'auto':
-        return requested
-    if 'CUDAExecutionProvider' in available:
-        return 'cuda'
-    if 'CoreMLExecutionProvider' in available:
-        return 'coreml'
-    return 'cpu'
-
-
-def provider_is_available(provider: str, available: set[str]) -> bool:
-    if provider == 'auto':
-        return True
-    return ORT_PROVIDER_NAMES[provider] in available
-
-
-def remove_optional_provider_parameters(model_path: Path) -> None:
+def load_provider(model_path: Path) -> str:
     manifest_path = model_path / 'manifest.json'
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f'model manifest is missing: {manifest_path}')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    parameters = manifest['runtime_parameters']
-    parameters.pop('cuda_device_id', None)
-    parameters.pop('coreml_flags', None)
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + '\n',
-        encoding='utf-8',
-    )
-
-
-def load_runtime_contract(model_path: Path) -> tuple[str, str]:
-    manifest_path = model_path / 'manifest.json'
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    runtime_abi = str(manifest.get('runtime_abi', ''))
-    runtime_parameters = manifest.get('runtime_parameters', {})
-    if not isinstance(runtime_parameters, dict):
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2'
+    ):
+        raise ValueError(
+            '--model-path must use the current II-42 model contract'
+        )
+    parameters = manifest.get('runtime_parameters')
+    if not isinstance(parameters, dict):
         raise ValueError('runtime_parameters must be an object')
-    provider = str(runtime_parameters.get('provider', ''))
+    provider = parameters.get('provider')
     if provider not in {'auto', 'cpu', 'cuda', 'coreml'}:
         raise ValueError(f'unsupported runtime provider: {provider!r}')
-    return runtime_abi, provider
+    return str(provider)
 
 
-def setup_sql(model_path: Path, schema: str, index_basename: str) -> str:
+def setup_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
-    CREATE SCHEMA {schema};
-    CREATE TABLE {schema}.docs (
+    CREATE EXTENSION ii42;
+    CREATE TABLE docs (
         id int PRIMARY KEY,
         body text NOT NULL
     );
-    INSERT INTO {schema}.docs (id, body) VALUES
+    INSERT INTO docs (id, body) VALUES
         (1, 'alpha cuda'),
         (2, 'semantic gpu'),
         (3, 'optimization graph');
 
-    SET search_path TO {schema}, public;
-    CREATE INDEX {index_basename}
-    ON {schema}.docs
+    CREATE INDEX docs_body_idx
+    ON docs
     USING ii42 (body)
     WITH (
         sae = true,
         model_path = '{escaped_path}',
         consistency = realtime
     );
-    RESET search_path;
     '''
 
 
@@ -176,85 +146,73 @@ def run_provider_case(
     socket_dir: Path,
     port: int,
     model_path: Path,
-    provider: str,
-    active_provider: str,
+    requested_provider: str,
     iterations: int,
-    native_index: bool,
 ) -> dict[str, object]:
-    schema = f'matrix_{provider}'
-    index_basename = 'docs_body_idx'
-    index_name = f'{schema}.{index_basename}'
     escaped_path = str(model_path).replace("'", "''")
+    encodings: list[dict[str, object]] = []
+    statuses: list[dict[str, object]] = []
+    available: list[str] = []
+    active_provider = ''
 
-    if native_index:
-        psql(psql_bin, socket_dir, port, setup_sql(
-            model_path,
-            schema,
-            index_basename,
-        ))
-    direct_rows: list[dict[str, object]] = []
-    service_rows: list[dict[str, object]] = []
     for iteration in range(iterations):
-        direct_sql = f'''
-        SELECT ii42_onnxruntime_query_atoms(
-            '{escaped_path}',
-            'provider matrix iteration {iteration}'
-        )::text;
-        '''
-        direct = json.loads(psql(psql_bin, socket_dir, port, direct_sql))
-        if direct['provider']['requested'] != provider:
-            raise AssertionError(f'direct requested provider mismatch: {direct}')
-        if direct['provider']['active'] != active_provider:
-            raise AssertionError(f'direct active provider mismatch: {direct}')
-        direct_rows.append(direct)
-
-        if native_index:
-            service_sql = f'''
+        output = psql(
+            psql_bin,
+            socket_dir,
+            port,
+            f'''
+            SELECT ii42_runtime_service_query_atoms(
+                '{escaped_path}',
+                'provider matrix iteration {iteration}'
+            )::text;
             SELECT count(*)
             FROM ii42_search(
-                '{index_name}'::regclass,
+                'docs_body_idx'::regclass,
                 'alpha cuda provider matrix {iteration}',
                 3
             );
             SELECT ii42_runtime_service_status()::text;
-            '''
-        else:
-            service_sql = f'''
-            SELECT ii42_runtime_service_query_atoms(
-                '{escaped_path}',
-                'provider matrix shared service {iteration}'
-            )::text;
-            SELECT ii42_runtime_service_status()::text;
-            '''
-        output = psql(psql_bin, socket_dir, port, service_sql).splitlines()
-        if len(output) != 2:
-            raise AssertionError(f'shared service query mismatch: {output}')
-        if native_index and int(output[0]) < 1:
+            ''',
+        ).splitlines()
+        if len(output) != 3:
+            raise AssertionError(f'provider matrix output mismatch: {output}')
+        encoding = json.loads(output[0])
+        if not encoding.get('atoms'):
+            raise AssertionError(
+                f'shared runtime returned no atoms: {encoding}'
+            )
+        if int(output[1]) < 1:
             raise AssertionError(f'native query returned no rows: {output}')
-        if not native_index:
-            encoding = json.loads(output[0])
-            if not encoding.get('atoms'):
-                raise AssertionError(
-                    f'shared service returned no atoms: {encoding}'
-                )
-        status = json.loads(output[1])
-        if status['provider'] != provider:
-            raise AssertionError(f'service requested provider mismatch: {status}')
-        if status['active_provider'] != active_provider:
-            raise AssertionError(f'service active provider mismatch: {status}')
-        service_rows.append(status)
+        provider = encoding.get('provider')
+        if not isinstance(provider, dict):
+            raise AssertionError(f'provider metadata is missing: {encoding}')
+        if provider.get('requested') != requested_provider:
+            raise AssertionError(
+                f'requested provider mismatch: {encoding}'
+            )
+        available = [str(item) for item in provider.get('available', [])]
+        active_provider = str(provider.get('active', ''))
+        status = json.loads(output[2])
+        if status.get('provider') != requested_provider:
+            raise AssertionError(
+                f'service requested provider mismatch: {status}'
+            )
+        if status.get('active_provider') != active_provider:
+            raise AssertionError(
+                f'service active provider mismatch: {status}'
+            )
+        encodings.append(encoding)
+        statuses.append(status)
 
-    cache = json.loads(
-        psql(psql_bin, socket_dir, port, 'SELECT ii42_onnxruntime_cache_state()::text;'),
-    )
     return {
-        'provider': provider,
+        'provider': requested_provider,
         'active_provider': active_provider,
+        'available_providers': available,
         'iterations': iterations,
-        'native_index': native_index,
-        'direct_last': direct_rows[-1],
-        'service_last': service_rows[-1],
-        'cache': cache,
+        'native_index': True,
+        'encoding_last': encodings[-1],
+        'service_last': statuses[-1],
+        'status': 'passed',
     }
 
 
@@ -262,22 +220,27 @@ def main() -> None:
     args = parse_args()
     if args.iterations <= 0:
         raise ValueError('--iterations must be positive')
+
+    model_path = args.model_path.expanduser().resolve()
+    checkout_provider = load_provider(model_path)
+    if checkout_provider not in args.providers:
+        message = (
+            f'checkout provider {checkout_provider!r} is not included in '
+            f'--providers={args.providers!r}'
+        )
+        if args.strict:
+            raise ValueError(message)
+        print(json.dumps({
+            'status': 'skipped',
+            'reason': message,
+            'results': [],
+        }, indent=2, sort_keys=True))
+        return
+
     pg_bin = Path(args.pg_bin)
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
-    supplied_model_path = None
-    supplied_runtime_abi = None
-    supplied_provider = None
-    if args.model_path is not None:
-        supplied_model_path = args.model_path.expanduser().resolve()
-        supplied_runtime_abi, supplied_provider = load_runtime_contract(
-            supplied_model_path,
-        )
-        if supplied_runtime_abi != 'ii42_p2_unified_text_atoms_v2':
-            raise ValueError(
-                '--model-path must use ii42_p2_unified_text_atoms_v2'
-            )
 
     with tempfile.TemporaryDirectory(prefix='ii42_ort_matrix_') as tmp:
         root = Path(tmp)
@@ -288,11 +251,14 @@ def main() -> None:
         socket_dir.mkdir()
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
-        with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
-            f.write("\nshared_preload_libraries = 'ii42'\n")
-            f.write("ii42.shared_generation_cache_size = '64MB'\n")
-            f.write("listen_addresses = ''\n")
-            f.write('max_worker_processes = 16\n')
+        with (data_dir / 'postgresql.conf').open(
+            'a',
+            encoding='utf-8',
+        ) as config:
+            config.write("\nshared_preload_libraries = 'ii42'\n")
+            config.write("ii42.shared_generation_cache_size = '64MB'\n")
+            config.write("listen_addresses = ''\n")
+            config.write('max_worker_processes = 16\n')
 
         started = False
         try:
@@ -308,103 +274,42 @@ def main() -> None:
                 '-w',
             ])
             started = True
-            psql(psql_bin, socket_dir, port, 'CREATE EXTENSION ii42;')
-            build_info = psql(
+            psql(
                 psql_bin,
                 socket_dir,
                 port,
-                'SELECT ii42_onnxruntime_build_info();',
+                setup_sql(model_path),
             )
-            if not build_info.startswith('enabled:'):
-                raise RuntimeError(
-                    f'ONNX Runtime build is not enabled: {build_info}',
-                )
-            available_state = json.loads(
-                psql(
-                    psql_bin,
-                    socket_dir,
-                    port,
-                    'SELECT ii42_onnxruntime_cache_state()::text;',
-                ),
+            result = run_provider_case(
+                psql_bin,
+                socket_dir,
+                port,
+                model_path,
+                checkout_provider,
+                args.iterations,
             )
-            available = set(available_state['provider']['available'])
-            results = []
-            for provider in args.providers:
-                if (
-                    supplied_model_path is not None
-                    and provider != supplied_provider
-                ):
-                    skipped = {
-                        'provider': provider,
-                        'status': 'skipped',
-                        'reason': (
-                            'checkout is not validated for the requested '
-                            'provider'
-                        ),
-                        'checkout_provider': supplied_provider,
-                    }
-                    if args.strict:
-                        raise RuntimeError(
-                            json.dumps(skipped, sort_keys=True)
-                        )
-                    results.append(skipped)
-                    continue
-                if not provider_is_available(provider, available):
-                    skipped = {
-                        'provider': provider,
-                        'status': 'skipped',
-                        'reason': 'execution provider unavailable',
-                        'available_providers': sorted(available),
-                    }
-                    if args.strict:
-                        raise RuntimeError(json.dumps(skipped, sort_keys=True))
-                    results.append(skipped)
-                    continue
-
-                if supplied_model_path is None:
-                    model_path = create_tiny_fixture(
-                        root,
-                        f'ii42_tiny_onnx_{provider}',
-                        runtime_provider=provider,
-                        cuda_device_id=args.cuda_device_id,
-                        coreml_flags=args.coreml_flags,
-                    )
-                    remove_optional_provider_parameters(model_path)
-                    native_index = False
-                else:
-                    model_path = supplied_model_path
-                    native_index = True
-                active = expected_active_provider(provider, available)
-                case = run_provider_case(
-                    psql_bin,
-                    socket_dir,
-                    port,
-                    model_path,
-                    provider,
-                    active,
-                    args.iterations,
-                    native_index,
-                )
-                case['status'] = 'passed'
-                results.append(case)
         except Exception:
             if log_path.exists():
                 print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
             raise
         finally:
             if started:
-                subprocess.run(
-                    [str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'],
-                    text=True,
-                    cwd=REPO_ROOT,
+                run(
+                    [
+                        str(pg_ctl),
+                        '-D',
+                        str(data_dir),
+                        'stop',
+                        '-m',
+                        'fast',
+                    ],
                     check=False,
-                    capture_output=True,
                 )
 
     print(json.dumps({
         'status': 'passed',
-        'available_providers': sorted(available),
-        'results': results,
+        'checkout_provider': checkout_provider,
+        'results': [result],
     }, indent=2, sort_keys=True))
 
 

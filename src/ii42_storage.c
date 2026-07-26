@@ -4,7 +4,6 @@
 #include <string.h>
 
 #define II42_MAGIC 0x424D3235U
-#define II42_STORAGE_VERSION 2U
 #define II42_FLAG_HAS_NONOCCURRENCE 0x0001U
 #define II42_FLAG_HAS_VOCAB 0x0002U
 #define II42_FLAG_HAS_EMPTY_TOKEN 0x0004U
@@ -474,7 +473,7 @@ ii42_parse_header(
     magic = ii42_read_u32_le(bytes);
     version = ii42_read_u16_le(bytes + 4);
     if (magic != II42_MAGIC ||
-        (version != 1U && version != II42_STORAGE_VERSION))
+        version != II42_STORAGE_CURRENT_VERSION)
     {
         return II42_ERR_FORMAT;
     }
@@ -593,7 +592,7 @@ ii42_serialize_index_stream(
     flags = ii42_serialized_flags(index);
     memset(scratch, 0, sizeof(scratch));
     ii42_write_u32_le(scratch, II42_MAGIC);
-    ii42_write_u16_le(scratch + 4, II42_STORAGE_VERSION);
+    ii42_write_u16_le(scratch + 4, II42_STORAGE_CURRENT_VERSION);
     ii42_write_u16_le(scratch + 6, flags);
     ii42_write_u32_le(scratch + 8, (uint32_t) index->params.method);
     ii42_write_u32_le(scratch + 12, (uint32_t) index->params.idf_method);

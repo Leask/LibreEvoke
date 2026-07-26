@@ -153,7 +153,7 @@ def test_validate_index_metadata_requires_product_owned_generation() -> None:
 
     invalid = {
         **valid,
-        'index_options': {'payload_owner': 'generation_table'},
+        'index_options': {'payload_owner': 'external_sidecar'},
     }
     try:
         MODULE.validate_index_metadata(invalid)

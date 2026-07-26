@@ -10,18 +10,23 @@ void ii42_model_checkout_signature(
     char signature_out[II42_MODEL_SIGNATURE_HEX_LEN + 1]
 );
 
-bytea *ii42_semantic_build_compact_payload(
+void ii42_model_checkout_unified_contract(
+    const char *model_path,
+    uint32 *lexical_dims_out,
+    uint32 *total_dims_out,
+    float4 *semantic_budget_ratio_out
+);
+
+bytea *ii42_semantic_build_empty_unified_payload(
     uint32 impact_head_size,
-    uint32 doc_count,
     uint32 atom_count,
-    const uint32 *doc_starts,
-    const uint32 *doc_atom_ids,
-    const float4 *doc_impacts,
-    uint32 doc_pair_count,
-    const uint32 *head_starts,
-    const uint32 *head_doc_ords,
-    const float4 *head_impacts,
-    uint32 head_pair_count
+    uint32 lexical_dims,
+    uint32 method,
+    uint32 idf_method,
+    float4 k1,
+    float4 b,
+    float4 delta,
+    float4 semantic_budget_ratio
 );
 
 typedef bool (*Ii42SemanticPairReadFn)(
@@ -45,23 +50,6 @@ typedef void (*Ii42SemanticPayloadWriteFn)(
     void *context,
     const uint8 *bytes,
     size_t length
-);
-
-void ii42_semantic_write_compact_payload(
-    uint32 impact_head_size,
-    uint32 doc_count,
-    uint32 atom_count,
-    const uint32 *doc_starts,
-    Ii42SemanticPairReadFn doc_pair_read,
-    void *doc_pair_context,
-    uint32 doc_pair_count,
-    Ii42SemanticU32ReadFn head_start_read,
-    void *head_start_context,
-    Ii42SemanticPairReadFn head_pair_read,
-    void *head_pair_context,
-    uint32 head_pair_count,
-    Ii42SemanticPayloadWriteFn write_payload,
-    void *write_context
 );
 
 typedef struct Ii42SemanticUnifiedPayloadInput

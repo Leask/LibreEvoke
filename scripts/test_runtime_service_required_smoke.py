@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import tempfile
@@ -189,7 +190,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_model_required_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_runtime_required_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -200,6 +201,18 @@ def main() -> None:
         if not (model_path / 'manifest.json').is_file():
             raise FileNotFoundError(
                 f'model manifest was not found: {model_path}'
+            )
+        manifest = json.loads(
+            (model_path / 'manifest.json').read_text(encoding='utf-8')
+        )
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
+            raise ValueError(
+                '--model-path must use the current II-42 model contract'
             )
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])

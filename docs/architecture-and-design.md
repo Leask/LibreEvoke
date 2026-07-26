@@ -139,9 +139,8 @@ inside the index relation.
 
 ## API Ownership
 
-Fresh installations do not create the retired model-, SAE-, corpus-generation,
-or index-model-prefixed API families. Low-level parser and runtime primitives
-are implementation details, not another lifecycle contract.
+Low-level parser and runtime primitives are implementation details, not
+another lifecycle contract.
 
 The supported lifecycle surface is intentionally small:
 

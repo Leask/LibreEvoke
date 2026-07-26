@@ -950,6 +950,64 @@ test_serialization_roundtrip(void)
     ii42_index_free(&restored);
 }
 
+static void
+test_storage_version_boundary(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_LUCENE,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index original;
+    ii42_index restored;
+    uint8_t *current = NULL;
+    size_t current_len = 0;
+
+    ii42_index_init(&original);
+    ii42_index_init(&restored);
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        2,
+        &params,
+        false,
+        &original
+    ));
+    ASSERT_STATUS_OK(ii42_serialize_index(
+        &original,
+        &current,
+        &current_len
+    ));
+    ASSERT_TRUE(current[4] == II42_STORAGE_CURRENT_VERSION);
+    ASSERT_TRUE(current[5] == 0);
+    ASSERT_TRUE((current[6] & 0x08U) != 0);
+
+    current[4] = 1;
+    current[5] = 0;
+    ASSERT_TRUE(ii42_deserialize_index(
+        current,
+        current_len,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    current[4] = 3;
+    ASSERT_TRUE(ii42_deserialize_index(
+        current,
+        current_len,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(current);
+    ii42_index_free(&original);
+}
+
 typedef struct test_stream_buffer
 {
     uint8_t *bytes;
@@ -1565,6 +1623,7 @@ main(void)
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_serialization_roundtrip();
+    test_storage_version_boundary();
     test_stream_serialization_matches_buffered();
     test_deserialize_rejects_corrupt_postings();
     test_topk_numpy_compatible_shape();

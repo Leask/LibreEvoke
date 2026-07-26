@@ -145,124 +145,10 @@ def drop_database(args: argparse.Namespace, dbname: str) -> None:
     )
 
 
-def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
+def wrapper_smoke_sql(version_sql: str) -> str:
     return f'''
     CREATE SCHEMA ext;
     CREATE EXTENSION ii42 WITH SCHEMA ext {version_sql};
-    {upgrade_sql}
-
-    DO $$
-    DECLARE
-        removed_function_count integer;
-        removed_type_count integer;
-    BEGIN
-        SELECT count(*)
-        INTO removed_function_count
-        FROM pg_proc p
-        JOIN pg_namespace n
-            ON n.oid = p.pronamespace
-        WHERE n.nspname = 'ext'
-          AND p.proname IN (
-            'ii42_build_ids',
-            'ii42_build_tokens',
-            'ii42_describe',
-            'ii42_from_bytea',
-            'ii42_field_queries',
-            'ii42_field_query',
-            'ii42_fuse',
-            'ii42_fuse_results',
-            'ii42_hybrid_check_direction',
-            'ii42_hybrid_check_fusion',
-            'ii42_hybrid_check_normalizer',
-            'ii42_hybrid_fuse_candidates_sql_reference',
-            'ii42_bytea_sha256',
-            'ii42_evidence_atom_build_compact_generation',
-            'ii42_evidence_atom_build_compact_generation_from_table',
-            'ii42_evidence_atom_build_generation',
-            'ii42_evidence_atom_build_generation_from_table',
-            'ii42_evidence_atom_dump_docs',
-            'ii42_evidence_atom_dump_docs_with_ids',
-            'ii42_evidence_atom_profile',
-            'ii42_evidence_atom_query',
-            'ii42_evidence_atom_query_by_id',
-            'ii42_evidence_atom_query_by_id_with_ids',
-            'ii42_evidence_atom_query_relation_delta',
-            'ii42_evidence_atom_table_status',
-            'ii42_evidence_atom_validate',
-            'ii42_index_describe',
-            'ii42_index_maintenance_policy',
-            'ii42_index_maintenance_policy_details',
-            'ii42_index_maintenance_policy_recommend',
-            'ii42_index_maintenance_state',
-            'ii42_index_value',
-            'ii42_match_query_tokens',
-            'ii42_num_docs',
-            'ii42_recommend_maintenance_policy',
-            'ii42_hits',
-            'ii42_query_hits',
-            'ii42_search_field_queries',
-            'ii42_search_ids',
-            'ii42_search_ids_result',
-            'ii42_search_indexes',
-            'ii42_search_prepared_query',
-            'ii42_search_prepared_query_result',
-            'ii42_search_query',
-            'ii42_search_query_result',
-            'ii42_search_query_result_cfg',
-            'ii42_search_result',
-            'ii42_search_tokens',
-            'ii42_search_tokens_result',
-            'ii42_search_weighted_queries',
-            'ii42_score_query_tokens',
-            'ii42_to_bytea',
-            'ii42_topk_ids',
-            'ii42_topk_tokens',
-            'ii42_unified_payload_query',
-            'ii42_unified_payload_query_by_id',
-            'ii42_vocab_size',
-            'ii42_weighted_queries',
-            'ii42_weighted_query'
-          );
-
-        IF removed_function_count <> 0 THEN
-            RAISE EXCEPTION
-                'removed API functions are still visible: %',
-                removed_function_count;
-        END IF;
-
-        SELECT count(*)
-        INTO removed_type_count
-        FROM pg_type t
-        JOIN pg_namespace n
-            ON n.oid = t.typnamespace
-        WHERE n.nspname = 'ext'
-          AND t.typname IN (
-            'ii42_field_query',
-            'ii42_result',
-            'ii42_result_field_query',
-            'ii42_result_weighted_query',
-            'ii42_weighted_query'
-          );
-
-        IF removed_type_count <> 0 THEN
-            RAISE EXCEPTION 'removed result type is still visible';
-        END IF;
-
-        SELECT count(*)
-        INTO removed_function_count
-        FROM pg_proc p
-        JOIN pg_namespace n
-            ON n.oid = p.pronamespace
-        WHERE n.nspname = 'ext'
-          AND p.proname = 'ii42_query'
-          AND pg_get_function_identity_arguments(p.oid)
-              = 'regclass, text, boolean, text[], boolean, boolean';
-
-        IF removed_function_count <> 0 THEN
-            RAISE EXCEPTION 'old prepared-query builder is still visible';
-        END IF;
-    END;
-    $$;
 
     CREATE TABLE public.docs (
         id serial PRIMARY KEY,
@@ -502,8 +388,6 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         2
     ) r;
 
-    SELECT ext.ii42_runtime_contract();
-
     SELECT count(*)
     FROM ext.ii42_hybrid_fuse_candidates(
         ARRAY[
@@ -582,11 +466,10 @@ def run_case(
     args: argparse.Namespace,
     dbname: str,
     version_sql: str,
-    upgrade_sql: str = '',
 ) -> None:
     reset_database(args, dbname)
     try:
-        run_psql(args, dbname, wrapper_smoke_sql(version_sql, upgrade_sql))
+        run_psql(args, dbname, wrapper_smoke_sql(version_sql))
     finally:
         drop_database(args, dbname)
 

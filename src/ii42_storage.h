@@ -7,6 +7,7 @@
 #include "ii42_core.h"
 
 #define II42_HEADER_SIZE 48U
+#define II42_STORAGE_CURRENT_VERSION 2U
 
 typedef ii42_status (*ii42_stream_write_cb)(
     void *ctx,

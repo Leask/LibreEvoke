@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 
+MODEL_API_VERSION = 'ii42_model_v1'
+MODEL_SCHEMA_VERSION = 1
 RUNTIME_ABI = 'ii42_p2_unified_text_atoms_v2'
 
 
@@ -95,8 +97,14 @@ def validate_source(source: Path) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(manifest_path)
     manifest = read_json(manifest_path)
-    if manifest.get('runtime_abi') != RUNTIME_ABI:
-        raise ValueError(f'source checkout must use {RUNTIME_ABI}')
+    if (
+        manifest.get('schema_version') != MODEL_SCHEMA_VERSION
+        or manifest.get('api_version') != MODEL_API_VERSION
+        or manifest.get('runtime_abi') != RUNTIME_ABI
+    ):
+        raise ValueError(
+            'source checkout must use the current II-42 model contract',
+        )
     runtime_output = manifest.get('runtime_output')
     if not isinstance(runtime_output, dict):
         raise ValueError('source manifest has no runtime_output contract')

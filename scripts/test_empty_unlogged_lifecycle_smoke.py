@@ -289,9 +289,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'missing model manifest: {manifest_path}'
             )
         manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-        if manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2':
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
             raise ValueError(
-                'empty/unlogged P2 lifecycle smoke requires runtime ABI v2: '
+                'empty/unlogged lifecycle smoke requires the current '
+                'II-42 model contract: '
                 f'{manifest_path}'
             )
         run([str(initdb), '-D', str(data_dir), '-A', 'trust', '-U', 'postgres'])
@@ -469,20 +475,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             current_signature = initial['unlogged_sae']['generation'][
                 'contract_signature'
             ]
-            legacy_signature = after_crash['unlogged_sae']['generation'][
+            crash_signature = after_crash['unlogged_sae']['generation'][
                 'contract_signature'
             ]
-            upgraded_signature = after_crash_insert['unlogged_sae'][
+            insert_signature = after_crash_insert['unlogged_sae'][
                 'generation'
             ]['contract_signature']
-            evidence['sae_contract_transition'] = {
-                'current': current_signature,
-                'legacy': legacy_signature,
-                'upgraded': upgraded_signature,
+            evidence['sae_contract_stability'] = {
+                'initial': current_signature,
+                'after_crash': crash_signature,
+                'after_insert': insert_signature,
             }
-            gates['legacy_unlogged_contract_upgrades_to_current'] = (
-                legacy_signature != current_signature
-                and upgraded_signature == current_signature
+            gates['unlogged_contract_remains_current'] = (
+                crash_signature == current_signature
+                and insert_signature == current_signature
                 and after_crash['unlogged_sae'].get(
                     'runtime_signature_matches'
                 ) is True

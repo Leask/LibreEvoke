@@ -92,8 +92,7 @@ src/ii42_am.o src/ii42_sae_blockmax.o: \
 II42_EXTENSION_VERSION := $(shell sed -n \
     "s/^default_version = '\(.*\)'$$/\1/p" ii42.control)
 DATA = \
-    sql/ii42--$(II42_EXTENSION_VERSION).sql \
-    $(wildcard sql/ii42--*--*.sql)
+    sql/ii42--$(II42_EXTENSION_VERSION).sql
 REGRESS = ii42_integration
 
 PG_CPPFLAGS += -I$(CURDIR)/src $(ICU_CPPFLAGS)

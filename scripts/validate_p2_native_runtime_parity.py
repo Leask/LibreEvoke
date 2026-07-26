@@ -66,6 +66,17 @@ def main() -> int:
     args = parse_args()
     if not args.model_path.is_dir():
         raise FileNotFoundError(args.model_path)
+    manifest = json.loads(
+        (args.model_path / 'manifest.json').read_text(encoding='utf-8')
+    )
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2'
+    ):
+        raise ValueError(
+            '--model-path must use the current II-42 model contract'
+        )
     rows = read_rows(args.expected_jsonl)
     atom_mismatches: list[dict[str, Any]] = []
     weight_mismatches: list[dict[str, Any]] = []

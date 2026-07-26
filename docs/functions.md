@@ -169,6 +169,5 @@ unified model index, and are never called by `sae = true` search.
 
 ## Internal Functions
 
-Encoder, payload, runtime, atom-level, and historical generation primitives are
-implementation details. Fresh installations do not grant their retired split
-families to `PUBLIC`. Their signatures are not a compatibility contract.
+Encoder, payload, runtime, and atom-level primitives are implementation
+details. Their signatures are not an application contract.

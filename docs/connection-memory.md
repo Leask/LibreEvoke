@@ -73,7 +73,7 @@ them for normal deployments.
 | --- | --- | --- |
 | `ii42.workspace_cache_bytes` | `32MB` | Maximum mutable query workspace retained by one backend after a query finishes. Workspaces larger than this are released at the end of the query. |
 | `ii42.workspace_idle_timeout` | `60s` | How long an idle backend may keep retained mutable workspace. Reclamation is lazy and happens the next time that backend touches a `ii42` index. |
-| `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions for the shared runtime worker or a superuser direct-debug backend. Product query backends do not hold model sessions. `0` releases a session after each request; positive values retain a bounded LRU cache, capped at `16`. |
+| `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions in the shared runtime worker. Product query backends do not hold model sessions. `0` releases a session after each request; positive values retain a bounded LRU cache, capped at `16`. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | CPU threads available inside one ONNX Runtime operation. `0` keeps the runtime default; a positive value caps model CPU fan-out so long index builds do not consume every available core. This is a postmaster setting and requires restart. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
@@ -88,10 +88,10 @@ query.
 `onnxruntime_session_cache_size = 0` is useful for cold-load tests and
 debugging model lifecycle issues. The default `1` lets the shared runtime
 worker keep one loaded model session for repeated text queries. It can also
-retain sessions in a superuser backend that calls the direct-debug
-`ii42_onnxruntime_query_atoms(...)` helper. Ordinary product query backends call
-the shared runtime worker and do not retain model sessions. Keep values above
-`1` small until the promoted model artifact defines real memory costs.
+retain additional sessions when multiple semantic indexes use different
+checkouts. Product query backends call the shared runtime worker and do not
+retain model sessions. Keep values above `1` small until the promoted model
+artifacts define real memory costs.
 
 `onnxruntime_intra_op_threads` is an operational QoS control and does not alter
 model output, posting layout, or the index contract signature. Size it from

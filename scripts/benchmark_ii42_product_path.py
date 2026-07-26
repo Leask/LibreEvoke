@@ -69,8 +69,8 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         help=(
-            'Semantic model checkout. When omitted, a tiny deterministic '
-            'fixture is created for smoke testing only.'
+            'Current P2 runtime ABI v2 semantic model checkout. Required '
+            'unless --skip-semantic is used.'
         ),
     )
     parser.add_argument('--skip-semantic', action='store_true')
@@ -275,35 +275,6 @@ def benchmark_runtime_batch_encoding(
             single_seconds / batch_seconds if batch_seconds > 0.0 else None
         ),
     }
-
-
-def create_tiny_fixture(root: Path) -> Path:
-    output = root / 'ii42_product_tiny_onnx'
-    run([
-        sys.executable,
-        REPO_ROOT / 'scripts/create_runtime_fixture.py',
-        '--output',
-        output,
-        '--model-id',
-        'ii42_product_tiny_onnx',
-        '--atom-space',
-        'product_tiny_atoms',
-        '--tiny-onnx',
-        '--runtime-input-name',
-        'tokens',
-        '--runtime-atom-ids-name',
-        'sparse_ids',
-        '--runtime-atom-weights-name',
-        'sparse_values',
-        '--runtime-max-length',
-        '4',
-        '--runtime-hash-modulo',
-        '1024',
-        '--runtime-output-max-atoms',
-        '8',
-        '--overwrite',
-    ])
-    return output
 
 
 def pick_text(record: dict[str, Any], keys: tuple[str, ...]) -> str | None:
@@ -531,13 +502,11 @@ def setup_bm25(
 
 def setup_semantic(
     cur: psycopg.Cursor[Any],
-    root: Path,
-    model_path: Path | None,
+    model_path: Path,
     repeats: int,
 ) -> dict[str, Any]:
     cur.execute('SELECT count(*) FROM bench.docs')
     results: dict[str, Any] = {'docs': int(cur.fetchone()[0])}
-    model_path = model_path or create_tiny_fixture(root)
     escaped_path = str(model_path).replace("'", "''")
     cur.execute('SELECT ii42_runtime_service_status()')
     runtime_before_index = cur.fetchone()[0]
@@ -745,6 +714,27 @@ def cleanup_product_cluster(
 
 def main() -> int:
     args = parse_args()
+    if not args.skip_semantic and args.model_path is None:
+        raise ValueError(
+            '--model-path is required unless --skip-semantic is used'
+        )
+    if args.model_path is not None:
+        args.model_path = args.model_path.expanduser().resolve()
+        manifest_path = args.model_path / 'manifest.json'
+        if not manifest_path.is_file():
+            raise FileNotFoundError(
+                f'model manifest was not found: {manifest_path}'
+            )
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if (
+            manifest.get('schema_version') != 1
+            or manifest.get('api_version') != 'ii42_model_v1'
+            or manifest.get('runtime_abi')
+            != 'ii42_p2_unified_text_atoms_v2'
+        ):
+            raise ValueError(
+                '--model-path must use the current II-42 model contract'
+            )
     if not 0 <= args.onnxruntime_intra_op_threads <= 256:
         raise ValueError(
             '--onnxruntime-intra-op-threads must be between 0 and 256'
@@ -831,7 +821,6 @@ def main() -> int:
                 if not args.skip_semantic:
                     results['semantic_enabled'] = setup_semantic(
                         cur,
-                        root=root,
                         model_path=args.model_path,
                         repeats=args.repeats,
                     )

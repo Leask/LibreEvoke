@@ -399,9 +399,9 @@ The state string includes `rebuild_builder`, `standard_estimated_bytes`,
 `compact_estimated_bytes`, `spill_estimated_bytes`, `rebuild_budget_bytes`,
 `payload_health`, `shared_preload_resident`, `active_background_workers`,
 `active_preload_workers`, and `active_index_maintenance_workers`.
-`active_maintenance_workers` is retained as a legacy alias for the shared
-background worker-slot count; it does not mean every active worker is currently
-rebuilding an index.
+`active_background_workers` is the shared worker-slot count;
+`active_index_maintenance_workers` counts only workers currently rebuilding or
+maintaining an index.
 Maintenance API results include the same builder name when a rebuild actually
 runs.
 

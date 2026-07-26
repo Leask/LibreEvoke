@@ -109,12 +109,11 @@
 #define II42_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS INT_MAX
 #define II42_AM_GENERATION_MAGIC UINT32_C(0x47323542)
 #define II42_AM_GENERATION_VERSION 1
-#define II42_AM_GENERATION_CONTRACT_LEGACY_VERSION 1U
+#define II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION 1U
 #define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
 #define II42_AM_UNIFIED_DELTA_MAGIC UINT32_C(0x44325549)
 #define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(2)
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
-#define II42_STORAGE_CURRENT_VERSION 2U
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
 #define II42_STORAGE_FLAG_HAS_VOCAB UINT16_C(0x0002)
 #define II42_STORAGE_FLAG_HAS_EMPTY_TOKEN UINT16_C(0x0004)
@@ -764,7 +763,7 @@ typedef struct ii42_am_shared_preload_control
     slock_t mutex;
     Size arena_size;
     Size used;
-    uint32 active_maintenance_workers;
+    uint32 active_background_workers;
     uint32 pending_maintenance_worker_launches;
     uint32 active_preload_workers;
     uint32 active_index_maintenance_workers;
@@ -1429,7 +1428,7 @@ static bool ii42_am_launch_background_maintenance(
 static int ii42_am_effective_maintenance_worker_limit(void);
 static int ii42_am_maintenance_timer_interval(void);
 static int ii42_am_preload_timer_interval(void);
-static uint32 ii42_am_active_maintenance_workers(void);
+static uint32 ii42_am_active_background_workers(void);
 static bool ii42_am_try_reserve_maintenance_worker_launch(void);
 static void ii42_am_release_maintenance_worker_launch(void);
 static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
@@ -2614,7 +2613,7 @@ ii42_am_generation_parse_serialized_header(
     }
 
     version = ii42_am_read_u16_le(payload->index_bytes + 4);
-    if (version != 1U && version != II42_STORAGE_CURRENT_VERSION)
+    if (version != II42_STORAGE_CURRENT_VERSION)
     {
         return false;
     }
@@ -9086,7 +9085,7 @@ ii42_am_runtime_signature_for_contract(
     {
         ereport(ERROR, (errmsg("ii42 runtime signature requires an index")));
     }
-    if (contract_version != II42_AM_GENERATION_CONTRACT_LEGACY_VERSION &&
+    if (contract_version != II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION &&
         contract_version != II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION)
     {
         ereport(
@@ -9235,7 +9234,7 @@ ii42_am_runtime_signature(
 {
     uint32 contract_version = ii42_am_sae_enabled(indexRelation)
         ? II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION
-        : II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
+        : II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION;
 
     ii42_am_runtime_signature_for_contract(
         indexRelation,
@@ -11856,7 +11855,7 @@ ii42_am_semantic_builder_finish(
         BufFileClose(payload_file);
         ereport(ERROR, (errmsg("ii42 semantic payload size is invalid")));
     }
-    ii42_am_semantic_file_rewind(payload_file, "compact payload");
+    ii42_am_semantic_file_rewind(payload_file, "unified semantic payload");
     *file_out = payload_file;
     *bytes_len_out = payload_writer.bytes_written;
 
@@ -13059,7 +13058,10 @@ ii42_am_write_semantic_file_pages_at(
         return;
     }
 
-    ii42_am_semantic_file_rewind(semantic_file, "compact payload");
+    ii42_am_semantic_file_rewind(
+        semantic_file,
+        "unified semantic payload"
+    );
     while (remaining > 0)
     {
         ii42_am_generation_data_page page_header;
@@ -17957,7 +17959,7 @@ ii42_am_semantic_generation_contract_version(
 
     if (!ii42_am_sae_enabled(indexRelation))
     {
-        return II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
+        return II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION;
     }
     if (meta == NULL || meta->semantic_data_pages == 0)
     {
@@ -17998,19 +18000,14 @@ ii42_am_semantic_generation_contract_version(
     memcpy(magic, page_data, sizeof(magic));
     UnlockReleaseBuffer(buffer);
 
-    if (memcmp(magic, "EATMH003", sizeof(magic)) == 0)
+    if (memcmp(magic, "EATMH003", sizeof(magic)) != 0)
     {
-        return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
+        ereport(
+            ERROR,
+            (errmsg("unsupported ii42 semantic generation contract"))
+        );
     }
-    if (memcmp(magic, "EATMH002", sizeof(magic)) == 0)
-    {
-        return II42_AM_GENERATION_CONTRACT_LEGACY_VERSION;
-    }
-    ereport(
-        ERROR,
-        (errmsg("unsupported ii42 semantic generation contract"))
-    );
-    pg_unreachable();
+    return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
 }
 
 static void
@@ -18083,9 +18080,7 @@ ii42_am_semantic_pages_valid(
             *reason_out = "invalid_semantic_page";
             return false;
         }
-        if (ordinal == 0 &&
-            memcmp(page_data, "EATMH002", 8) != 0 &&
-            memcmp(page_data, "EATMH003", 8) != 0)
+        if (ordinal == 0 && memcmp(page_data, "EATMH003", 8) != 0)
         {
             UnlockReleaseBuffer(buffer);
             *reason_out = "unsupported_semantic_payload";
@@ -18259,15 +18254,11 @@ ii42_semantic_reader_open_expected(
         reader->num_docs = meta.num_docs;
         reader->max_payload = ii42_am_generation_page_max_payload();
         ii42_semantic_reader_copy(reader, 0, magic, sizeof(magic));
-        if (memcmp(magic, "EATMH002", sizeof(magic)) != 0 &&
-            memcmp(magic, "EATMH003", sizeof(magic)) != 0)
+        if (memcmp(magic, "EATMH003", sizeof(magic)) != 0)
         {
             ereport(
                 ERROR,
-                (errmsg(
-                    "direct ii42 semantic section reads require "
-                    "EATMH002/EATMH003"
-                ))
+                (errmsg("ii42 semantic reads require unified payloads"))
             );
         }
     }
@@ -21325,17 +21316,20 @@ ii42_ambuildempty(Relation indexRelation)
     ii42_am_meta_page meta;
     ii42_params params;
     ii42_index index;
-    ii42_status status;
+    ii42_status status = II42_OK;
     Oid source_type;
     bool create_empty_token;
     bool sae_enabled;
+    const char *model_path = NULL;
+    uint32 lexical_dims = 0;
+    uint32 total_dims = 0;
+    float4 semantic_budget_ratio = 0.0f;
     uint8_t *index_bytes = NULL;
     size_t index_bytes_len = 0;
     bytea *semantic_payload = NULL;
     const uint8_t *semantic_bytes = NULL;
     size_t semantic_bytes_len = 0;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1] = {0};
-    uint32 empty_starts[1] = {0};
     uint32 primary_data_pages;
     uint32 semantic_data_pages;
     BlockNumber semantic_start_blkno;
@@ -21413,35 +21407,52 @@ ii42_ambuildempty(Relation indexRelation)
             }
         }
 
-        /*
-         * The unlogged-init fork still uses the empty EATMH002 payload. Keep
-         * its signature on the legacy contract until the first ordinary
-         * rebuild publishes an EATMH003 unified generation.
-         */
-        ii42_am_runtime_signature_for_contract(
-            indexRelation,
-            II42_AM_GENERATION_CONTRACT_LEGACY_VERSION,
-            semantic_signature
-        );
         if (sae_enabled)
         {
-            semantic_payload = ii42_semantic_build_compact_payload(
+            ii42_am_options *options =
+                (ii42_am_options *) indexRelation->rd_options;
+
+            if (options != NULL && options->model_path != 0)
+            {
+                model_path = GET_STRING_RELOPTION(options, model_path);
+            }
+            if (model_path == NULL || model_path[0] == '\0')
+            {
+                model_path = ii42_sae_model_path;
+            }
+            ii42_model_checkout_unified_contract(
+                model_path,
+                &lexical_dims,
+                &total_dims,
+                &semantic_budget_ratio
+            );
+            semantic_payload = ii42_semantic_build_empty_unified_payload(
                 II42_AM_SEMANTIC_IMPACT_HEAD_SIZE,
-                0,
-                0,
-                empty_starts,
-                NULL,
-                NULL,
-                0,
-                empty_starts,
-                NULL,
-                NULL,
-                0
+                total_dims,
+                lexical_dims,
+                (uint32) params.method,
+                (uint32) params.idf_method,
+                params.k1,
+                params.b,
+                params.delta,
+                semantic_budget_ratio
+            );
+            ii42_am_runtime_signature(
+                indexRelation,
+                semantic_signature
             );
             semantic_bytes = (const uint8_t *) VARDATA_ANY(
                 semantic_payload
             );
             semantic_bytes_len = VARSIZE_ANY_EXHDR(semantic_payload);
+        }
+        else
+        {
+            ii42_am_runtime_signature_for_contract(
+                indexRelation,
+                II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION,
+                semantic_signature
+            );
         }
 
         primary_data_pages = ii42_am_generation_data_pages_required(
@@ -33436,7 +33447,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint32 active_background_workers = 0;
     uint32 active_preload_workers = 0;
     uint32 active_index_maintenance_workers = 0;
-    uint32 active_maintenance_workers = 0;
     uint32 pending_maintenance_worker_launches = 0;
     uint64 foreground_delta_offload_wakeups = 0;
     uint64 foreground_delta_local_builds = 0;
@@ -33579,12 +33589,11 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_candidate_fits_empty =
             shared_preload_candidate_bytes <= shared_preload_arena_size;
         active_background_workers =
-            ii42_shared_preload->active_maintenance_workers;
+            ii42_shared_preload->active_background_workers;
         active_preload_workers =
             ii42_shared_preload->active_preload_workers;
         active_index_maintenance_workers =
             ii42_shared_preload->active_index_maintenance_workers;
-        active_maintenance_workers = active_background_workers;
         pending_maintenance_worker_launches =
             ii42_shared_preload->pending_maintenance_worker_launches;
         foreground_delta_offload_wakeups =
@@ -33771,7 +33780,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "active_background_workers=%u, "
         "active_preload_workers=%u, "
         "active_index_maintenance_workers=%u, "
-        "active_maintenance_workers=%u, "
         "pending_maintenance_worker_launches=%u, "
         "foreground_delta_offload_wakeups=%llu, "
         "foreground_delta_local_builds=%llu, "
@@ -33849,7 +33857,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         active_background_workers,
         active_preload_workers,
         active_index_maintenance_workers,
-        active_maintenance_workers,
         pending_maintenance_worker_launches,
         (unsigned long long) foreground_delta_offload_wakeups,
         (unsigned long long) foreground_delta_local_builds,
@@ -35610,9 +35617,9 @@ ii42_am_note_maintenance_worker_started(void)
     }
 
     SpinLockAcquire(&ii42_shared_preload->mutex);
-    if (ii42_shared_preload->active_maintenance_workers < UINT32_MAX)
+    if (ii42_shared_preload->active_background_workers < UINT32_MAX)
     {
-        ii42_shared_preload->active_maintenance_workers++;
+        ii42_shared_preload->active_background_workers++;
     }
     SpinLockRelease(&ii42_shared_preload->mutex);
     ii42_am_maintenance_worker_counted_active = true;
@@ -35636,9 +35643,9 @@ ii42_am_note_maintenance_worker_finished(void)
     }
 
     SpinLockAcquire(&ii42_shared_preload->mutex);
-    if (ii42_shared_preload->active_maintenance_workers > 0)
+    if (ii42_shared_preload->active_background_workers > 0)
     {
-        ii42_shared_preload->active_maintenance_workers--;
+        ii42_shared_preload->active_background_workers--;
     }
     SpinLockRelease(&ii42_shared_preload->mutex);
     ii42_am_maintenance_worker_counted_active = false;
@@ -35672,7 +35679,7 @@ ii42_am_register_maintenance_worker_exit(void)
 }
 
 static uint32
-ii42_am_active_maintenance_workers(void)
+ii42_am_active_background_workers(void)
 {
     uint32 active = 0;
 
@@ -35682,7 +35689,7 @@ ii42_am_active_maintenance_workers(void)
     }
 
     SpinLockAcquire(&ii42_shared_preload->mutex);
-    active = ii42_shared_preload->active_maintenance_workers;
+    active = ii42_shared_preload->active_background_workers;
     SpinLockRelease(&ii42_shared_preload->mutex);
     return active;
 }
@@ -35724,7 +35731,7 @@ ii42_am_try_reserve_maintenance_worker_launch(void)
     now = GetCurrentTimestamp();
     SpinLockAcquire(&ii42_shared_preload->mutex);
     ii42_am_prune_maintenance_worker_launches_locked(now);
-    active = ii42_shared_preload->active_maintenance_workers;
+    active = ii42_shared_preload->active_background_workers;
     pending = ii42_shared_preload->pending_maintenance_worker_launches;
     if ((uint64) active + (uint64) pending >= (uint64) limit)
     {
@@ -35984,7 +35991,7 @@ ii42_maintenance_supervisor_main(Datum main_arg)
 
             allow_maintenance = !RecoveryInProgress();
             limit = ii42_am_effective_maintenance_worker_limit();
-            active = ii42_am_active_maintenance_workers();
+            active = ii42_am_active_background_workers();
             available = limit - (int) Min(active, (uint32) limit);
             if (available > 0)
             {

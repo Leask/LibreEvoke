@@ -142,6 +142,17 @@ def main() -> int:
         raise FileNotFoundError(
             f'model manifest is missing: {args.model_path / "manifest.json"}'
         )
+    manifest = json.loads(
+        (args.model_path / 'manifest.json').read_text(encoding='utf-8')
+    )
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi') != 'ii42_p2_unified_text_atoms_v2'
+    ):
+        raise ValueError(
+            '--model-path must use the current II-42 model contract'
+        )
     if args.extension_libdir is not None:
         args.extension_libdir = args.extension_libdir.resolve()
         if not (args.extension_libdir / 'ii42.so').is_file():

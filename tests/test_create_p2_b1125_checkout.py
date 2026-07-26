@@ -161,6 +161,8 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     )
 
     manifest = read_json(output / 'manifest.json')
+    assert manifest['schema_version'] == 1
+    assert manifest['api_version'] == 'ii42_model_v1'
     assert manifest['model_format'] == 'onnx'
     assert manifest['runtime'] == 'onnxruntime'
     assert manifest['runtime_abi'] == 'ii42_p2_unified_text_atoms_v2'

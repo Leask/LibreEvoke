@@ -21,10 +21,6 @@ if VERSION_MATCH is None:
     raise RuntimeError('ii42.control has no default_version')
 CURRENT_VERSION = VERSION_MATCH.group(1)
 CURRENT_SQL_PATH = REPO_ROOT / f'sql/ii42--{CURRENT_VERSION}.sql'
-LEGACY_INSTALL_SQL_PATH = REPO_ROOT / 'sql/ii42--0.1.2.sql'
-LEGACY_UPGRADE_SQL_PATH = (
-    REPO_ROOT / 'sql/ii42--0.1.2--0.2.0.sql'
-)
 MAKEFILE_PATH = REPO_ROOT / 'Makefile'
 DOCKERFILE_PATH = (
     REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
@@ -38,15 +34,39 @@ ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 SAE_SOURCE_PATH = REPO_ROOT / 'src/ii42_sae_blockmax.c'
+SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
+STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
+STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
+QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
+QUERY_HEADER_PATH = REPO_ROOT / 'src/ii42_query.h'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
 )
+SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
 )
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
+BUMP_VERSION_PATH = REPO_ROOT / 'scripts/bump_extension_version.py'
 PRIVILEGE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py'
+)
+MODEL_MANIFEST_ENTRYPOINTS = (
+    REPO_ROOT / 'scripts/benchmark_ii42_product_path.py',
+    REPO_ROOT / 'scripts/compile_p2_b1125_query.py',
+    REPO_ROOT / 'scripts/create_p2_runtime_variant.py',
+    REPO_ROOT / 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_empty_unlogged_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_model_lifecycle_medium_perf.py',
+    REPO_ROOT / 'scripts/test_onnxruntime_provider_matrix.py',
+    REPO_ROOT / 'scripts/test_onnxruntime_resource_soak.py',
+    REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py',
+    REPO_ROOT / 'scripts/test_runtime_service_required_smoke.py',
+    REPO_ROOT / 'scripts/test_runtime_service_restart_smoke.py',
+    REPO_ROOT / 'scripts/test_runtime_service_temp_pg.py',
+    REPO_ROOT / 'scripts/validate_p2_native_runtime_parity.py',
 )
 RESEARCH_ARTIFACT_README_PATH = (
     REPO_ROOT / 'docs/research-artifacts/README.md'
@@ -233,97 +253,19 @@ RESTRICTED_QUERY_SIGNATURES = (
     ),
 )
 
-RETIRED_PUBLIC_PREFIXES = (
+DISALLOWED_SPLIT_API_PREFIXES = (
     'ii42_model_',
     'ii42_sae_',
     'ii42_index_model_',
 )
 
-RETIRED_SIDECAR_OPTIONS = (
+DISALLOWED_SPLIT_LIFECYCLE_OPTIONS = (
     'generation_table',
     'generation_id',
     'semantic_overlay_table',
     'semantic_debt_table',
     'document_id_column',
     'document_identity_table',
-)
-
-RETIRED_UBMX_PRODUCT_MARKERS = (
-    'UBMX_UNIFIED_MAGIC',
-    'SAE_GENERATION_PAYLOAD_UNIFIED',
-    'ii42_unified_payload_query',
-)
-
-RETIRED_RESEARCH_FUNCTIONS = (
-    'ii42_bytea_sha256',
-    'ii42_evidence_atom_query',
-    'ii42_evidence_atom_query_relation_delta',
-    'ii42_evidence_atom_validate',
-    'ii42_evidence_atom_profile',
-    'ii42_evidence_atom_dump_docs',
-    'ii42_evidence_atom_dump_docs_with_ids',
-    'ii42_evidence_atom_query_by_id',
-    'ii42_evidence_atom_query_by_id_with_ids',
-    'ii42_evidence_atom_build_generation',
-    'ii42_evidence_atom_build_compact_generation',
-    'ii42_evidence_atom_build_generation_from_table',
-    'ii42_evidence_atom_build_compact_generation_from_table',
-    'ii42_evidence_atom_table_status',
-)
-
-RETIRED_C_ENTRYPOINTS = (
-    'ii42_highlight_tokens',
-    'ii42_index_describe',
-    'ii42_index_maintenance_policy',
-    'ii42_index_maintenance_policy_details',
-    'ii42_index_maintenance_state',
-    'ii42_recommend_maintenance_policy',
-    'ii42_search_query',
-    'ii42_snippet_tokens',
-)
-
-RETIRED_UPGRADE_SIGNATURES = (
-    'ii42_unified_payload_query(bytea,text,tid[])',
-    'ii42_unified_payload_query_by_id(regclass,text,text,tid[])',
-    'ii42_bytea_sha256(bytea)',
-    'ii42_evidence_atom_query(bytea,int4[],real[],int4,tid[])',
-    (
-        'ii42_evidence_atom_query_relation_delta('
-        'regclass,text,int8,int4[],real[],int4)'
-    ),
-    'ii42_evidence_atom_validate(bytea)',
-    'ii42_evidence_atom_profile(bytea)',
-    'ii42_evidence_atom_dump_docs(bytea)',
-    'ii42_evidence_atom_dump_docs_with_ids(bytea)',
-    (
-        'ii42_evidence_atom_query_by_id('
-        'regclass,text,int4[],real[],int4,tid[])'
-    ),
-    (
-        'ii42_evidence_atom_query_by_id_with_ids('
-        'regclass,text,int4[],real[],int4,tid[])'
-    ),
-    (
-        'ii42_evidence_atom_build_generation('
-        'int4,text[],text[],int2[],int4[],int4[],real[],int4[],int4[],'
-        'real[])'
-    ),
-    (
-        'ii42_evidence_atom_build_compact_generation('
-        'int4,int4,int4,int4[],int4[],real[],int4[],int4[],real[])'
-    ),
-    (
-        'ii42_evidence_atom_build_generation_from_table('
-        'regclass,name,name,name,int4,name)'
-    ),
-    (
-        'ii42_evidence_atom_build_compact_generation_from_table('
-        'regclass,name,name,name,int4,name)'
-    ),
-    (
-        'ii42_evidence_atom_table_status('
-        'regclass,name,name,name,name)'
-    ),
 )
 
 ROOT_RESEARCH_ARTIFACT_RE = re.compile(
@@ -351,11 +293,6 @@ RETIRED_SOURCE_PATHS = {
     Path('tests/test_native_query_filters.py'),
 }
 
-RETIRED_RESEARCH_C_MARKERS = (
-    'EATMH001',
-    'generic_blob',
-    'ii42_shared_resident',
-)
 RETIRED_LOCAL_SOURCE_ROOTS = (
     '/Users/' 'leask/Documents/II/ii42',
 )
@@ -382,42 +319,16 @@ def compact_sql(sql: str) -> str:
 def check_sql_contract(errors: list[str]) -> None:
     sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
 
-    for path in (CURRENT_SQL_PATH, LEGACY_INSTALL_SQL_PATH):
-        install_sql = path.read_text(encoding='utf-8')
-        for marker in RETIRED_UBMX_PRODUCT_MARKERS:
-            if marker in install_sql:
-                errors.append(
-                    f'{path.name}: retired UBMX product surface remains: '
-                    f'{marker}'
-                )
-        for function_name in RETIRED_RESEARCH_FUNCTIONS:
-            if re.search(
-                rf'CREATE (?:OR REPLACE )?FUNCTION {function_name}\(',
-                install_sql,
-            ):
-                errors.append(
-                    f'{path.name}: retired research function remains: '
-                    f'{function_name}'
-                )
+    if 'DROP FUNCTION IF EXISTS' in sql:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: fresh install contains upgrade cleanup'
+        )
 
     for name in PUBLIC_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
         if count != 1:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: expected one {name}, found {count}'
-            )
-
-    for retired_name in (
-        'ii42_index_drop_sae_internal',
-        'ii42_index_model_delta_status',
-        'ii42_index_model_delta_store',
-        'ii42_index_model_delta_load',
-        'ii42_index_model_delta_clear',
-    ):
-        if retired_name in sql:
-            errors.append(
-                f'{CURRENT_SQL_PATH.name}: retired entrypoint remains: '
-                f'{retired_name}'
             )
 
     required = (
@@ -455,27 +366,19 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{CURRENT_SQL_PATH.name}: unified contract lacks {needle!r}'
             )
 
-    target_version = CURRENT_SQL_PATH.name.removeprefix(
-        'ii42--'
-    ).removesuffix('.sql')
-    acl_paths = [CURRENT_SQL_PATH]
-    acl_paths.extend(
-        sorted((REPO_ROOT / 'sql').glob(f'ii42--*--{target_version}.sql'))
-    )
-    for path in acl_paths:
-        compact = compact_sql(path.read_text(encoding='utf-8'))
-        for signature in RESTRICTED_QUERY_SIGNATURES:
-            required_acl = compact_sql(
-                'REVOKE EXECUTE ON FUNCTION '
-                f'{signature} FROM PUBLIC;'
+    compact = compact_sql(sql)
+    for signature in RESTRICTED_QUERY_SIGNATURES:
+        required_acl = compact_sql(
+            'REVOKE EXECUTE ON FUNCTION '
+            f'{signature} FROM PUBLIC;'
+        )
+        if required_acl not in compact:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: diagnostic query remains public: '
+                f'{signature}'
             )
-            if required_acl not in compact:
-                errors.append(
-                    f'{path.name}: diagnostic query remains public: '
-                    f'{signature}'
-                )
 
-    for prefix in RETIRED_PUBLIC_PREFIXES:
+    for prefix in DISALLOWED_SPLIT_API_PREFIXES:
         if re.search(rf'CREATE FUNCTION {prefix}', sql):
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: retired API is still installed: '
@@ -511,7 +414,7 @@ def check_sql_contract(errors: list[str]) -> None:
         if not block:
             errors.append(f'{CURRENT_SQL_PATH.name}: missing {block_name}')
             continue
-        for option in RETIRED_SIDECAR_OPTIONS:
+        for option in DISALLOWED_SPLIT_LIFECYCLE_OPTIONS:
             if option in block:
                 errors.append(
                     f'{CURRENT_SQL_PATH.name}: {block_name} still depends '
@@ -529,16 +432,15 @@ def check_install_contract(errors: list[str]) -> None:
     required_makefile_contract = (
         'II42_EXTENSION_VERSION := $(shell sed -n',
         'sql/ii42--$(II42_EXTENSION_VERSION).sql',
-        '$(wildcard sql/ii42--*--*.sql)',
     )
     if not all(item in makefile for item in required_makefile_contract):
         errors.append(
-            f'{MAKEFILE_PATH.name}: extension install and upgrade SQL '
-            'contract is incomplete'
+            f'{MAKEFILE_PATH.name}: current-only install SQL contract '
+            'is incomplete'
         )
-    if 'wildcard sql/ii42--*.sql' in makefile:
+    if 'wildcard sql/ii42--' in makefile:
         errors.append(
-            f'{MAKEFILE_PATH.name}: legacy extension versions are packaged'
+            f'{MAKEFILE_PATH.name}: historical extension SQL is packaged'
         )
     for rpath in ('-Wl,-rpath,@loader_path', r'-Wl,-rpath,\$$ORIGIN'):
         if rpath not in makefile:
@@ -554,55 +456,48 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append(
             f'sql/: missing current install SQL {CURRENT_SQL_PATH.name}'
         )
-    install_pattern = re.compile(
-        r'^ii42--([0-9]+\.[0-9]+\.[0-9]+)\.sql$'
+    expected_sql = {CURRENT_SQL_PATH.name}
+    if versioned_sql != expected_sql:
+        errors.append(
+            'sql/: expected only the current install SQL; found '
+            f'{sorted(versioned_sql)}'
+        )
+    retired_upgrade_paths = sorted(
+        (REPO_ROOT / 'scripts').glob('*upgrade*.py')
     )
-    upgrade_pattern = re.compile(
-        r'^ii42--([0-9]+\.[0-9]+\.[0-9]+)--'
-        r'([0-9]+\.[0-9]+\.[0-9]+)\.sql$'
-    )
-    install_versions: set[str] = set()
-    upgrade_edges: dict[str, set[str]] = {}
-    for filename in versioned_sql:
-        install_match = install_pattern.fullmatch(filename)
-        if install_match is not None:
-            install_versions.add(install_match.group(1))
-            continue
-        upgrade_match = upgrade_pattern.fullmatch(filename)
-        if upgrade_match is None:
-            errors.append(f'sql/: invalid extension SQL name {filename}')
-            continue
-        source_version, target_version = upgrade_match.groups()
-        upgrade_edges.setdefault(source_version, set()).add(target_version)
-    current_version = CURRENT_SQL_PATH.name.removeprefix(
-        'ii42--'
-    ).removesuffix('.sql')
-    for source_version in sorted(install_versions - {current_version}):
-        reachable = {source_version}
-        frontier = [source_version]
-        while frontier:
-            version = frontier.pop()
-            for target in upgrade_edges.get(version, set()):
-                if target not in reachable:
-                    reachable.add(target)
-                    frontier.append(target)
-        if current_version not in reachable:
+    for retired_upgrade_path in retired_upgrade_paths:
+        if retired_upgrade_path.exists():
             errors.append(
-                'sql/: no upgrade path from '
-                f'{source_version} to {current_version}'
+                f'{retired_upgrade_path.relative_to(REPO_ROOT)}: retired '
+                'catalog upgrade tooling remains'
             )
 
-    legacy_upgrade = compact_sql(
-        LEGACY_UPGRADE_SQL_PATH.read_text(encoding='utf-8')
-    )
-    for signature in RETIRED_UPGRADE_SIGNATURES:
-        required_drop = compact_sql(
-            f'DROP FUNCTION IF EXISTS {signature};'
+    schema_smoke = SCHEMA_SMOKE_PATH.read_text(encoding='utf-8')
+    if 'upgrade_sql' in schema_smoke:
+        errors.append(
+            f'{SCHEMA_SMOKE_PATH.name}: retired upgrade SQL hook remains'
         )
-        if required_drop not in legacy_upgrade:
+
+    bump_version = BUMP_VERSION_PATH.read_text(encoding='utf-8')
+    for required_bump_contract in (
+        '--rename-current-sql',
+        'current_sql.rename(next_sql)',
+    ):
+        if required_bump_contract not in bump_version:
             errors.append(
-                f'{LEGACY_UPGRADE_SQL_PATH.name}: retired research function '
-                f'is not dropped: {signature}'
+                f'{BUMP_VERSION_PATH.name}: current-only version bump '
+                f'misses {required_bump_contract!r}'
+            )
+    for retired_bump_contract in (
+        'upgrade_sql',
+        '--sql-unchanged',
+        '--copy-current-sql',
+        'shutil.copy',
+    ):
+        if retired_bump_contract in bump_version:
+            errors.append(
+                f'{BUMP_VERSION_PATH.name}: historical install path remains: '
+                f'{retired_bump_contract!r}'
             )
 
     if not ONNXRUNTIME_VERSION_PATH.read_text(
@@ -702,11 +597,29 @@ def check_active_scripts(errors: list[str]) -> None:
                     f'{path.relative_to(REPO_ROOT)}: references retired '
                     f'local source root {source_root}'
                 )
+    for path in MODEL_MANIFEST_ENTRYPOINTS:
+        text = path.read_text(encoding='utf-8')
+        for contract in (
+            "'schema_version'",
+            "'api_version'",
+            "'ii42_model_v1'",
+            "'ii42_p2_unified_text_atoms_v2'",
+        ):
+            if contract not in text:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: model entrypoint does '
+                    f'not enforce current contract {contract}'
+                )
 
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     sae_source = SAE_SOURCE_PATH.read_text(encoding='utf-8')
+    semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
+    storage_source = STORAGE_SOURCE_PATH.read_text(encoding='utf-8')
+    storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
+    query_source = QUERY_SOURCE_PATH.read_text(encoding='utf-8')
+    query_header = QUERY_HEADER_PATH.read_text(encoding='utf-8')
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
@@ -725,52 +638,134 @@ def check_c_contract(errors: list[str]) -> None:
             f'{SAE_SOURCE_PATH.name}: missing ONNX CPU thread control'
         )
 
-    for marker in RETIRED_UBMX_PRODUCT_MARKERS:
-        if marker in sae_source:
-            errors.append(
-                f'{SAE_SOURCE_PATH.name}: retired UBMX runtime remains: '
-                f'{marker}'
-            )
-    if re.search(r'\b(?:Ubmx|ubmx_)', sae_source):
+    if 'ii42_p2_unified_text_atoms_v2' not in sae_source:
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: retired UBMX implementation remains'
+            f'{SAE_SOURCE_PATH.name}: current P2 v2 runtime ABI is missing'
         )
-    for marker in RETIRED_RESEARCH_C_MARKERS:
-        for path, worker_source in (
-            (AM_SOURCE_PATH, source),
-            (SAE_SOURCE_PATH, sae_source),
-        ):
-            if marker in worker_source:
-                errors.append(
-                    f'{path.name}: retired research runtime remains: '
-                    f'{marker}'
-                )
-    for function_name in RETIRED_RESEARCH_FUNCTIONS:
-        c_export = f'PG_FUNCTION_INFO_V1({function_name})'
-        if c_export in sae_source:
+    for exact_manifest_contract in (
+        "$1->'schema_version' = '1'::jsonb",
+        "$1->>'api_version' = 'ii42_model_v1'",
+    ):
+        if exact_manifest_contract not in sae_source:
             errors.append(
-                f'{SAE_SOURCE_PATH.name}: retired C export remains: '
-                f'{function_name}'
+                f'{SAE_SOURCE_PATH.name}: model manifest does not require '
+                f'{exact_manifest_contract!r}'
+            )
+    if re.search(
+        r'ii42_(?:onnx_text_atoms|p2_unified_text_atoms)_v1',
+        sae_source,
+    ):
+        errors.append(
+            f'{SAE_SOURCE_PATH.name}: intermediate runtime ABI remains'
+        )
+    if re.search(r'\bruntime\s*=\s*[\'"]mock[\'"]', sae_source):
+        errors.append(
+            f'{SAE_SOURCE_PATH.name}: mock runtime branch remains'
+        )
+    for retired_semantic_pattern in (
+        r'\bEATMH(?!003)\d{3}\b',
+        r'\bEATM_[A-Z0-9_]*(?:COMPACT|LEGACY|COMPAT)[A-Z0-9_]*\b',
+        r'\bii42_semantic_[a-z0-9_]*'
+        r'(?:compact|legacy|compat)[a-z0-9_]*\b',
+        r'\bII42_AM_GENERATION_CONTRACT_'
+        r'(?:LEGACY|COMPAT)[A-Z0-9_]*\b',
+    ):
+        if any(
+            re.search(retired_semantic_pattern, contract_source)
+            for contract_source in (source, sae_source, semantic_header)
+        ):
+            errors.append(
+                'current C contract retains an intermediate semantic format '
+                f'matching {retired_semantic_pattern!r}'
             )
 
-    retired_active_symbols = (
-        'ii42_am_semantic_bridge_configured',
-        'ii42_am_try_publish_sql_semantic_delta_generation',
-        'ii42_am_try_maintain_sql_semantic_delta',
-        'ii42_am_sql_semantic_plan_due',
-        'ii42_am_publish_tail_generation',
-        'ii42_am_publish_tail_generation_from_index',
-        'ii42_index_model_delta_store',
-        'ii42_index_model_delta_load',
-        'ii42_index_model_delta_clear',
-        'model_delta_generation',
-        'II42_AM_SHARED_GENERATION_SEMANTIC_DELTA',
-        'shared_preload_semantic_delta_entries',
+    required_storage_contract = (
+        '#define II42_STORAGE_CURRENT_VERSION 2U',
     )
-    for symbol in retired_active_symbols:
-        if symbol in source:
+    for contract in required_storage_contract:
+        if contract not in storage_header:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: retired scheduler remains: {symbol}'
+                f'{STORAGE_HEADER_PATH.name}: missing exact storage boundary '
+                f'{contract!r}'
+            )
+    for path, storage_contract_source in (
+        (STORAGE_SOURCE_PATH, storage_source),
+        (AM_SOURCE_PATH, source),
+    ):
+        if 'version != II42_STORAGE_CURRENT_VERSION' not in (
+            storage_contract_source
+        ):
+            errors.append(
+                f'{path.name}: current-only storage boundary is missing'
+            )
+        if re.search(
+            r'\bII42_STORAGE_[A-Z0-9_]*(?:COMPAT|LEGACY)[A-Z0-9_]*\b',
+            storage_contract_source,
+        ):
+            errors.append(
+                f'{path.name}: historical storage decoder remains'
+            )
+    if re.search(
+        r'\bII42_STORAGE_[A-Z0-9_]*(?:COMPAT|LEGACY)[A-Z0-9_]*\b',
+        storage_header,
+    ):
+        errors.append(
+            f'{STORAGE_HEADER_PATH.name}: historical storage version remains'
+        )
+
+    for path, query_contract_source in (
+        (QUERY_SOURCE_PATH, query_source),
+        (QUERY_HEADER_PATH, query_header),
+    ):
+        retired_query_pattern = (
+            r'\b(?:QUERY_MODE|parse|build)_[a-z0-9_]*'
+            r'(?:legacy|compat)[a-z0-9_]*\b'
+        )
+        if re.search(
+            retired_query_pattern,
+            query_contract_source,
+            re.IGNORECASE,
+        ):
+            errors.append(
+                f'{path.name}: classic BM25 query path still uses an '
+                'ambiguous historical name'
+            )
+
+    ambuildempty = re.search(
+        r'static void\s+ii42_ambuildempty\([^)]*\)\s*\{'
+        r'(?P<body>[\s\S]*?)\n\}\n\nstatic ',
+        source,
+    )
+    if ambuildempty is None:
+        errors.append(f'{AM_SOURCE_PATH.name}: ii42_ambuildempty not found')
+    else:
+        empty_body = ambuildempty.group('body')
+        if 'ii42_model_checkout_unified_contract(' not in empty_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: empty SAE init does not use the '
+                'current unified model contract'
+            )
+        if 'ii42_am_semantic_builder_begin(' in empty_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: empty SAE init invokes the full '
+                'semantic builder'
+            )
+
+    retired_active_patterns = (
+        r'\bii42_am_[a-z0-9_]*sql_semantic[a-z0-9_]*\b',
+        r'\bii42_am_[a-z0-9_]*(?:semantic|model)_delta[a-z0-9_]*\b',
+        r'\bii42_index_(?:model|semantic)_delta[a-z0-9_]*\b',
+        r'\b(?:model|semantic)_delta_generation\b',
+        r'\bII42_AM_SHARED_GENERATION_(?:SEMANTIC|MODEL)_DELTA\b',
+        r'\bshared_preload_(?:semantic|model)_delta_entries\b',
+        r'\bii42_am_publish_tail_generation[a-z0-9_]*\b',
+        r'\bii42_am_semantic_bridge_[a-z0-9_]*\b',
+    )
+    for retired_active_pattern in retired_active_patterns:
+        if re.search(retired_active_pattern, source):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: split lifecycle remains, matching '
+                f'{retired_active_pattern!r}'
             )
 
     for path, worker_source in (
@@ -786,13 +781,6 @@ def check_c_contract(errors: list[str]) -> None:
                 errors.append(
                     f'{path.name}: retired C export remains: {prefix}'
                 )
-        for function_name in RETIRED_C_ENTRYPOINTS:
-            marker = f'PG_FUNCTION_INFO_V1({function_name})'
-            if marker in worker_source:
-                errors.append(
-                    f'{path.name}: retired C export remains: '
-                    f'{function_name}'
-                )
         if 'Template1DbOid' in worker_source:
             errors.append(
                 f'{path.name}: background worker still pins template1'
@@ -805,7 +793,7 @@ def check_c_contract(errors: list[str]) -> None:
     if relopt_table is None:
         errors.append(f'{AM_SOURCE_PATH.name}: reloption table not found')
     else:
-        for option in RETIRED_SIDECAR_OPTIONS:
+        for option in DISALLOWED_SPLIT_LIFECYCLE_OPTIONS:
             if f'"{option}"' in relopt_table.group(0):
                 errors.append(
                     f'{AM_SOURCE_PATH.name}: sidecar reloption remains: '
@@ -822,7 +810,6 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'ii42_index_maintain(',
         'ii42_index_drop(',
         'drop_reports_complete_relation_payloads',
-        'legacy_split_api_is_not_public',
         'unified_generation_ready',
         "generation.get('atomic') is True",
         "generation.get('contract_signature')",
@@ -845,7 +832,7 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
             errors.append(
                 f'{LIFECYCLE_SMOKE_PATH.name}: missing gate {needle!r}'
             )
-    for prefix in RETIRED_PUBLIC_PREFIXES:
+    for prefix in DISALLOWED_SPLIT_API_PREFIXES:
         if f'SELECT {prefix}' in smoke:
             errors.append(
                 f'{LIFECYCLE_SMOKE_PATH.name}: calls retired API {prefix}'
@@ -870,6 +857,10 @@ def check_maturity_suite(errors: list[str]) -> None:
             errors.append(
                 f'{MATURITY_SUITE_PATH.name}: missing product gate {needle!r}'
             )
+    if re.search(r'\bupgrade\b', suite, re.IGNORECASE):
+        errors.append(
+            f'{MATURITY_SUITE_PATH.name}: retired catalog upgrade gate remains'
+        )
 
 
 def check_replication_smoke(errors: list[str]) -> None:
@@ -945,12 +936,12 @@ def check_product_docs(errors: list[str]) -> None:
         for needle in required:
             if needle not in text:
                 errors.append(f'{relative}: missing {needle}')
-        for prefix in RETIRED_PUBLIC_PREFIXES:
+        for prefix in DISALLOWED_SPLIT_API_PREFIXES:
             if f'SELECT {prefix}' in text or f'FROM {prefix}' in text:
                 errors.append(
                     f'{relative}: documents retired application API {prefix}'
                 )
-        for option in RETIRED_SIDECAR_OPTIONS:
+        for option in DISALLOWED_SPLIT_LIFECYCLE_OPTIONS:
             if f'`{option}`' in text or f'{option} =' in text:
                 errors.append(
                     f'{relative}: documents retired sidecar option {option}'

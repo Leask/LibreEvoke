@@ -162,10 +162,14 @@ def extension_sql_artifacts(
     version: str,
 ) -> list[Path]:
     install_sql = extension_dir / f'ii42--{version}.sql'
-    upgrades = sorted(
-        extension_dir.glob('ii42--*--*.sql')
-    )
-    return [install_sql, *upgrades]
+    actual_sql = sorted(extension_dir.glob('ii42--*.sql'))
+    if actual_sql != [install_sql]:
+        raise ValueError(
+            'staged extension directory must contain exactly the current '
+            f'install SQL {install_sql.name}; found '
+            f'{[path.name for path in actual_sql]}'
+        )
+    return [install_sql]
 
 
 def inspect_package_binding(
@@ -367,7 +371,6 @@ def main() -> int:
                 'scripts/test_onnxruntime_smoke.py',
                 'scripts/test_onnxruntime_provider_matrix.py',
                 'scripts/test_extension_schema_smoke.py',
-                'scripts/test_extension_upgrade_temp_pg.py',
                 'scripts/test_extension_regression_temp_pg.py',
                 'scripts/test_empty_unlogged_lifecycle_smoke.py',
                 'scripts/test_v2_crash_smoke.py',
@@ -399,15 +402,6 @@ def main() -> int:
             [
                 sys.executable,
                 'scripts/test_extension_schema_smoke.py',
-                '--pg-bin',
-                args.pg_bin,
-            ],
-        ),
-        (
-            'isolated extension 0.1.2 to 0.2.0 upgrade smoke',
-            [
-                sys.executable,
-                'scripts/test_extension_upgrade_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
             ],
@@ -502,6 +496,8 @@ def main() -> int:
                 '1000',
                 '--sample-every',
                 '50',
+                '--model-path',
+                args.model_path,
                 '--output',
                 args.output.with_name(
                     f'{args.output.stem}.onnx-soak.json'

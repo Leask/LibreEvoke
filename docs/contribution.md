@@ -137,6 +137,8 @@ their contents here.
 The complete public-release gates and stop conditions are maintained in the
 [Release Readiness Plan](release-readiness-plan.md).
 
-Release and deployment changes must also preserve the
-[versioned upgrade contract](upgrading.md). A fresh-install pass is not a
-substitute for the `0.1.2 -> 0.2.0` catalog and index-preservation smoke.
+Release and deployment changes must preserve the
+[BM25 migration contract](upgrading.md). The mutable lifecycle suite must
+continue to prove that a current `sae = false` relation fails closed during
+the reloption transition and becomes a valid `sae = true` generation only
+after `REINDEX`.
