@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
 import statistics
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--warm-runs', type=int, default=7)
     parser.add_argument('--top-k', type=int, default=20)
+    parser.add_argument('--concurrency', type=int, default=32)
     parser.add_argument('--output', type=Path)
     expectation = parser.add_mutually_exclusive_group()
     expectation.add_argument('--expect-full-overlay', action='store_true')
@@ -192,6 +195,48 @@ def setup(
         )
 
 
+def setup_compacted(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+    base_docs: int,
+    delta_docs: int,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT ii42_generation_cache_clear()')
+        cursor.execute(
+            '''
+            DROP SCHEMA delta_bench CASCADE;
+            CREATE SCHEMA delta_bench;
+            CREATE TABLE delta_bench.docs (
+                id text PRIMARY KEY,
+                body text NOT NULL
+            );
+            '''
+        )
+    insert_documents(connection, 'base', 0, base_docs)
+    insert_documents(connection, 'delta', 0, delta_docs)
+    threshold = max(delta_docs + 1, 1001)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            sql.SQL(
+                '''
+            CREATE INDEX docs_idx
+            ON delta_bench.docs
+            USING ii42 (body)
+            WITH (
+                sae = true,
+                model_path = {},
+                consistency = eventual,
+                auto_rebuild_threshold = {}
+            )
+            '''
+            ).format(
+                sql.Literal(str(model_path)),
+                sql.Literal(threshold),
+            )
+        )
+
+
 def query_atoms(
     connection: psycopg.Connection[Any],
 ) -> tuple[list[int], list[float]]:
@@ -315,6 +360,79 @@ def status(connection: psycopg.Connection[Any]) -> dict[str, Any]:
         return cursor.fetchone()[0]
 
 
+def cache_state(connection: psycopg.Connection[Any]) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_generation_cache_state_json("
+            "'delta_bench.docs_idx'::regclass)"
+        )
+        return cursor.fetchone()[0]
+
+
+def concurrent_cache_probe(
+    socket_dir: Path,
+    port: int,
+    atoms: list[int],
+    weights: list[float],
+    top_k: int,
+    workers: int,
+) -> dict[str, Any]:
+    control = connect(socket_dir, port)
+    try:
+        with control.cursor() as cursor:
+            cursor.execute('SELECT ii42_generation_cache_clear()')
+        before = cache_state(control)
+        barrier = threading.Barrier(workers)
+
+        def worker() -> dict[str, Any]:
+            connection = connect(socket_dir, port)
+            try:
+                barrier.wait(timeout=30)
+                payload, elapsed_ms = query_once(
+                    connection,
+                    atoms,
+                    weights,
+                    top_k,
+                )
+                return {
+                    'elapsed_ms': round(elapsed_ms, 3),
+                    'row_digest': row_digest(payload['rows']),
+                    'trace': payload['trace'],
+                }
+            finally:
+                connection.close()
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=workers
+        ) as executor:
+            rows = list(executor.map(lambda _: worker(), range(workers)))
+        after = cache_state(control)
+    finally:
+        control.close()
+
+    return {
+        'workers': workers,
+        'before': before,
+        'after': after,
+        'row_digests': sorted({row['row_digest'] for row in rows}),
+        'builds': sum(
+            int(row['trace'].get('delta_cache_builds', 0))
+            for row in rows
+        ),
+        'hits': sum(
+            int(row['trace'].get('delta_cache_hits', 0))
+            for row in rows
+        ),
+        'p50_ms': round(statistics.median(
+            row['elapsed_ms'] for row in rows
+        ), 3),
+        'p95_ms': round(percentile(
+            [row['elapsed_ms'] for row in rows],
+            0.95,
+        ), 3),
+    }
+
+
 def row_digest(rows: list[list[Any]]) -> str:
     canonical = json.dumps(
         rows,
@@ -322,6 +440,35 @@ def row_digest(rows: list[list[Any]]) -> str:
         separators=(',', ':'),
     )
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def compare_rows(
+    actual: list[list[Any]],
+    expected: list[list[Any]],
+    score_tolerance: float = 1e-6,
+) -> dict[str, Any]:
+    same_ids = (
+        len(actual) == len(expected)
+        and all(
+            actual_row[0] == expected_row[0]
+            for actual_row, expected_row in zip(actual, expected)
+        )
+    )
+    max_score_delta = 0.0
+    if len(actual) == len(expected):
+        max_score_delta = max(
+            (
+                abs(float(actual_row[1]) - float(expected_row[1]))
+                for actual_row, expected_row in zip(actual, expected)
+            ),
+            default=0.0,
+        )
+    return {
+        'same_ids_and_order': same_ids,
+        'max_score_delta': max_score_delta,
+        'score_tolerance': score_tolerance,
+        'passed': same_ids and max_score_delta <= score_tolerance,
+    }
 
 
 def benchmark_level(
@@ -366,6 +513,7 @@ def benchmark_level(
 
 def check_expectations(
     levels: list[dict[str, Any]],
+    concurrency: dict[str, Any] | None,
     expect_full_overlay: bool,
     expect_delta_cache: bool,
 ) -> list[str]:
@@ -393,6 +541,41 @@ def check_expectations(
                 <= 0
             ):
                 failures.append(f'delta={level} did not use delta cache')
+            shared = row['cache_state']['shared_preload']
+            if shared.get('unified_delta_cache_entries') != 1:
+                failures.append(
+                    f'delta={level} does not have one shared delta cache'
+                )
+            if shared.get('unified_delta_cache_current') is not True:
+                failures.append(
+                    f'delta={level} shared delta cache is not current'
+                )
+            if shared.get('unified_delta_cache_loading') is not False:
+                failures.append(
+                    f'delta={level} shared delta cache is still loading'
+                )
+            compacted = row.get('compacted')
+            if compacted is None:
+                failures.append(
+                    f'delta={level} does not have a compacted comparison'
+                )
+                continue
+            if not compacted['exact_comparison']['passed']:
+                failures.append(
+                    f'delta={level} differs from compacted exact results'
+                )
+    if expect_delta_cache and concurrency is not None:
+        shared = concurrency['after']['shared_preload']
+        if len(concurrency['row_digests']) != 1:
+            failures.append('concurrent delta queries returned different rows')
+        if shared.get('unified_delta_cache_entries') != 1:
+            failures.append(
+                'concurrent queries did not converge to one shared cache'
+            )
+        if shared.get('unified_delta_cache_current') is not True:
+            failures.append('concurrent shared delta cache is not current')
+        if shared.get('unified_delta_cache_loading') is not False:
+            failures.append('concurrent shared delta cache is still loading')
     return failures
 
 
@@ -408,6 +591,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     initdb = args.pg_bin / 'initdb'
     pg_ctl = args.pg_bin / 'pg_ctl'
     results: list[dict[str, Any]] = []
+    concurrency_result: dict[str, Any] | None = None
     with tempfile.TemporaryDirectory(prefix='ii42_delta_benchmark_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
@@ -449,20 +633,61 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             for level in levels:
                 insert_documents(connection, 'delta', previous, level)
                 current_status = status(connection)
+                benchmark = benchmark_level(
+                    connection,
+                    atoms,
+                    weights,
+                    args.top_k,
+                    args.warm_runs,
+                )
                 results.append({
                     'delta_documents': level,
                     'delta_records': int(
                         current_status['details']['delta_records']
                     ),
-                    'benchmark': benchmark_level(
-                        connection,
-                        atoms,
-                        weights,
-                        args.top_k,
-                        args.warm_runs,
-                    ),
+                    'benchmark': benchmark,
+                    'cache_state': cache_state(connection),
                 })
                 previous = level
+            if levels[-1] > 0 and args.concurrency > 0:
+                concurrency_result = concurrent_cache_probe(
+                    socket_dir,
+                    args.port,
+                    atoms,
+                    weights,
+                    args.top_k,
+                    args.concurrency,
+                )
+            for result in results:
+                level = result['delta_documents']
+                setup_compacted(
+                    connection,
+                    args.model_path,
+                    args.base_docs,
+                    level,
+                )
+                compact_atoms, compact_weights = query_atoms(connection)
+                compacted = benchmark_level(
+                    connection,
+                    compact_atoms,
+                    compact_weights,
+                    args.top_k,
+                    args.warm_runs,
+                )
+                delta_p95 = result['benchmark']['warm_p95_ms']
+                compacted_p95 = compacted['warm_p95_ms']
+                result['compacted'] = {
+                    'documents': args.base_docs + level,
+                    'benchmark': compacted,
+                    'exact_comparison': compare_rows(
+                        result['benchmark']['rows'],
+                        compacted['rows'],
+                    ),
+                    'delta_to_compacted_p95_ratio': round(
+                        delta_p95 / compacted_p95,
+                        4,
+                    ),
+                }
         finally:
             if connection is not None:
                 connection.close()
@@ -478,6 +703,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
 
     failures = check_expectations(
         results,
+        concurrency_result,
         args.expect_full_overlay,
         args.expect_delta_cache,
     )
@@ -488,6 +714,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         'levels': list(levels),
         'warm_runs': args.warm_runs,
         'top_k': args.top_k,
+        'concurrency': concurrency_result,
         'expectation': (
             'delta_cache'
             if args.expect_delta_cache

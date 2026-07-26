@@ -5083,6 +5083,62 @@ ii42_am_shared_lexical_delta_cache_state(
 }
 
 static bool
+ii42_am_shared_unified_delta_cache_state(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    bool *resident_out,
+    bool *loading_out
+)
+{
+    uint32 i;
+    bool resident = false;
+    bool loading = false;
+
+    if (resident_out != NULL)
+    {
+        *resident_out = false;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = false;
+    }
+    if (!ii42_am_shared_preload_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&ii42_shared_preload->mutex);
+    for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
+    {
+        ii42_am_shared_preload_entry *entry =
+            &ii42_shared_preload->entries[i];
+
+        if (!ii42_am_shared_preload_entry_same_kind_generation(
+                entry,
+                indexRelation,
+                meta,
+                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE))
+        {
+            continue;
+        }
+        resident = entry->ready;
+        loading = !entry->ready;
+        break;
+    }
+    SpinLockRelease(&ii42_shared_preload->mutex);
+
+    if (resident_out != NULL)
+    {
+        *resident_out = resident;
+    }
+    if (loading_out != NULL)
+    {
+        *loading_out = loading;
+    }
+    return resident || loading;
+}
+
+static bool
 ii42_am_shared_tombstone_state(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -34370,9 +34426,12 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     int shared_preload_base_entries = 0;
     int shared_preload_unified_warm_entries = 0;
     int shared_preload_lexical_delta_cache_entries = 0;
+    int shared_preload_unified_delta_cache_entries = 0;
     int shared_preload_tombstone_entries = 0;
     bool shared_lexical_delta_cache_current = false;
     bool shared_lexical_delta_cache_loading = false;
+    bool shared_unified_delta_cache_current = false;
+    bool shared_unified_delta_cache_loading = false;
     bool shared_tombstone_current = false;
     bool shared_tombstone_loading = false;
     Size shared_preload_reusable_bytes = 0;
@@ -34488,6 +34547,12 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 &shared_preload_resident,
                 &shared_preload_loading
             );
+            ii42_am_shared_unified_delta_cache_state(
+                indexRelation,
+                &meta,
+                &shared_unified_delta_cache_current,
+                &shared_unified_delta_cache_loading
+            );
         }
         else
         {
@@ -34591,6 +34656,9 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                     case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
                         shared_preload_lexical_delta_cache_entries++;
                         break;
+                    case II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE:
+                        shared_preload_unified_delta_cache_entries++;
+                        break;
                     case II42_AM_SHARED_GENERATION_TOMBSTONE:
                         shared_preload_tombstone_entries++;
                         break;
@@ -34679,6 +34747,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     state = psprintf(
         "ii42_generation_cache_state("
         "cache_epoch=%llu, "
+        "sae_enabled=%s, "
         "share_eligible=%s, "
         "share_required=%s, "
         "descriptor_present=%s, "
@@ -34704,9 +34773,12 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_base_entries=%d, "
         "shared_preload_unified_warm_entries=%d, "
         "shared_preload_lexical_delta_cache_entries=%d, "
+        "shared_preload_unified_delta_cache_entries=%d, "
         "shared_preload_tombstone_entries=%d, "
         "shared_lexical_delta_cache_current=%s, "
         "shared_lexical_delta_cache_loading=%s, "
+        "shared_unified_delta_cache_current=%s, "
+        "shared_unified_delta_cache_loading=%s, "
         "shared_tombstone_current=%s, "
         "shared_tombstone_loading=%s, "
         "active_background_workers=%u, "
@@ -34756,6 +34828,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "auto_preload_priority=%d, "
         "locator=%u/%u/%u)",
         (unsigned long long) meta.cache_epoch,
+        sae_enabled ? "true" : "false",
         dsm_share_eligible ? "true" : "false",
         share_required ? "true" : "false",
         descriptor_present ? "true" : "false",
@@ -34781,9 +34854,12 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_base_entries,
         shared_preload_unified_warm_entries,
         shared_preload_lexical_delta_cache_entries,
+        shared_preload_unified_delta_cache_entries,
         shared_preload_tombstone_entries,
         shared_lexical_delta_cache_current ? "true" : "false",
         shared_lexical_delta_cache_loading ? "true" : "false",
+        shared_unified_delta_cache_current ? "true" : "false",
+        shared_unified_delta_cache_loading ? "true" : "false",
         shared_tombstone_current ? "true" : "false",
         shared_tombstone_loading ? "true" : "false",
         active_background_workers,
