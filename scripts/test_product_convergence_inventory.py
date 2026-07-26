@@ -922,6 +922,12 @@ def check_replication_smoke(errors: list[str]) -> None:
         'DELETE FROM docs_semantic',
         'REINDEX INDEX docs_bm25_idx',
         'REINDEX INDEX docs_semantic_idx',
+        'same_relation_type_conversion_replay',
+        'ALTER INDEX docs_convert_idx SET',
+        'ALTER INDEX docs_convert_idx RESET (model_path)',
+        'REINDEX INDEX docs_convert_idx',
+        "'physical': 'bm25s'",
+        "'physical': 'bm25s_sae'",
         "summary['checks']['drop'] = 'ok'",
     )
     for needle in required:

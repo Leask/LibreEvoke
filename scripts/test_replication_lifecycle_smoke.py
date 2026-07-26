@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import psycopg
+from psycopg import sql
 
 from test_onnxruntime_smoke import REPO_ROOT
 
@@ -188,19 +189,37 @@ def semantic_hits(
     conn: psycopg.Connection[Any],
     query: str,
 ) -> list[tuple[int, float]]:
-    rows = conn.execute(
+    return text_hits(
+        conn,
+        index_name='docs_semantic_idx',
+        table_name='docs_semantic',
+        query=query,
+    )
+
+
+def text_hits(
+    conn: psycopg.Connection[Any],
+    *,
+    index_name: str,
+    table_name: str,
+    query: str,
+) -> list[tuple[int, float]]:
+    statement = sql.SQL(
         '''
         SELECT docs.id, hit.score
         FROM ii42_search(
-            'docs_semantic_idx'::regclass,
+            {index_name}::regclass,
             %s,
             100
         ) AS hit
-        JOIN docs_semantic AS docs ON docs.ctid = hit.ctid
+        JOIN {table_name} AS docs ON docs.ctid = hit.ctid
         ORDER BY hit.score DESC, docs.id
-        ''',
-        (query,),
-    ).fetchall()
+        '''
+    ).format(
+        index_name=sql.Literal(index_name),
+        table_name=sql.Identifier(table_name),
+    )
+    rows = conn.execute(statement, (query,)).fetchall()
     return [(int(row[0]), float(row[1])) for row in rows]
 
 
@@ -346,6 +365,23 @@ def main() -> None:
                         (3, 'unified posting'),
                     ],
                 )
+            conn.execute(
+                '''
+                CREATE TABLE docs_convert (
+                    id int PRIMARY KEY,
+                    body text NOT NULL
+                )
+                ''',
+            )
+            with conn.cursor() as cur:
+                cur.executemany(
+                    'INSERT INTO docs_convert (id, body) VALUES (%s, %s)',
+                    [
+                        (1, 'conversion alpha target'),
+                        (2, 'conversion semantic target'),
+                        (3, 'unified lifecycle target'),
+                    ],
+                )
             conn.commit()
 
         run(
@@ -405,19 +441,39 @@ def main() -> None:
                 )
                 ''',
             )
+            conn.execute(
+                '''
+                CREATE INDEX docs_convert_idx
+                ON docs_convert USING ii42 (body)
+                WITH (sae = false)
+                ''',
+            )
             conn.commit()
 
         initial_semantic_query = 'alpha semantic replication'
+        conversion_query = 'conversion alpha target'
         with psycopg.connect(primary_dsn) as conn:
             primary_initial_semantic_hits = semantic_hits(
                 conn,
                 initial_semantic_query,
+            )
+            primary_initial_conversion_hits = text_hits(
+                conn,
+                index_name='docs_convert_idx',
+                table_name='docs_convert',
+                query=conversion_query,
             )
         if not any(
             doc_id == 1 for doc_id, _score in primary_initial_semantic_hits
         ):
             raise RuntimeError(
                 'primary semantic query did not retrieve its lexical anchor'
+            )
+        if not any(
+            doc_id == 1 for doc_id, _score in primary_initial_conversion_hits
+        ):
+            raise RuntimeError(
+                'primary conversion query did not retrieve its lexical anchor'
             )
 
         def initial_replay() -> dict[str, Any] | None:
@@ -434,17 +490,32 @@ def main() -> None:
                     docs=3,
                     semantic=True,
                 )
+                conversion = generation_ready(
+                    conn,
+                    'docs_convert_idx',
+                    docs=3,
+                    semantic=False,
+                )
                 if (
                     bm25 is None
                     or semantic is None
+                    or conversion is None
                     or bm25_top_hit(conn) != 1
                     or semantic_hits(conn, initial_semantic_query)
                     != primary_initial_semantic_hits
+                    or text_hits(
+                        conn,
+                        index_name='docs_convert_idx',
+                        table_name='docs_convert',
+                        query=conversion_query,
+                    ) != primary_initial_conversion_hits
                 ):
                     return None
                 return {
                     'bm25': bm25,
                     'semantic': semantic,
+                    'conversion': conversion,
+                    'conversion_hits': primary_initial_conversion_hits,
                     'semantic_hits': primary_initial_semantic_hits,
                 }
 
@@ -454,6 +525,10 @@ def main() -> None:
             'semantic_generation': (
                 initial['semantic']['generation']['generation_id']
             ),
+            'conversion_generation': (
+                initial['conversion']['generation']['generation_id']
+            ),
+            'conversion_hits': initial['conversion_hits'],
             'semantic_hits': initial['semantic_hits'],
         }
 
@@ -649,12 +724,208 @@ def main() -> None:
             'semantic_hits': primary_reindexed_semantic_hits,
         }
 
+        with psycopg.connect(standby_dsn) as conn:
+            conversion_bm25_filenode = relation_filenode(
+                conn,
+                'docs_convert_idx',
+            )
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute(
+                f'''
+                ALTER INDEX docs_convert_idx SET (
+                    sae = true,
+                    model_path = '{escaped_model_path}'
+                )
+                '''
+            )
+            conn.commit()
+
+        def conversion_mismatch(
+            expected_layout: dict[str, Any],
+        ) -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not relation_exists(conn, 'docs_convert_idx'):
+                    return None
+                status = index_status(conn, 'docs_convert_idx')
+                generation = status.get('generation')
+                if (
+                    status.get('query_ready') is not False
+                    or not isinstance(generation, dict)
+                    or generation.get('layout') != expected_layout
+                ):
+                    return None
+                try:
+                    text_hits(
+                        conn,
+                        index_name='docs_convert_idx',
+                        table_name='docs_convert',
+                        query=conversion_query,
+                    )
+                except psycopg.Error as error:
+                    conn.rollback()
+                    return {
+                        'error': str(error),
+                        'status': status,
+                    }
+                return None
+
+        bm25_to_sae_pending = wait_until(
+            'BM25-to-SAE mismatch replay',
+            lambda: conversion_mismatch(
+                {
+                    'matches': False,
+                    'physical': 'bm25s',
+                    'requested': 'bm25s_sae',
+                }
+            ),
+        )
+
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute('REINDEX INDEX docs_convert_idx')
+            conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
+            primary_converted_semantic_hits = text_hits(
+                conn,
+                index_name='docs_convert_idx',
+                table_name='docs_convert',
+                query=conversion_query,
+            )
+        if not primary_converted_semantic_hits:
+            raise RuntimeError(
+                'converted semantic index returned no primary hits'
+            )
+
+        def bm25_to_sae_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                status = generation_ready(
+                    conn,
+                    'docs_convert_idx',
+                    docs=3,
+                    semantic=True,
+                )
+                filenode = relation_filenode(conn, 'docs_convert_idx')
+                hits = text_hits(
+                    conn,
+                    index_name='docs_convert_idx',
+                    table_name='docs_convert',
+                    query=conversion_query,
+                )
+                if (
+                    status is None
+                    or filenode == conversion_bm25_filenode
+                    or hits != primary_converted_semantic_hits
+                ):
+                    return None
+                return {
+                    'filenode': filenode,
+                    'hits': hits,
+                    'status': status,
+                }
+
+        converted_semantic = wait_until(
+            'BM25-to-SAE reindex replay',
+            bm25_to_sae_replay,
+        )
+
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute(
+                'ALTER INDEX docs_convert_idx RESET (model_path)'
+            )
+            conn.execute(
+                'ALTER INDEX docs_convert_idx SET (sae = false)'
+            )
+            conn.commit()
+
+        sae_to_bm25_pending = wait_until(
+            'SAE-to-BM25 mismatch replay',
+            lambda: conversion_mismatch(
+                {
+                    'matches': False,
+                    'physical': 'bm25s_sae',
+                    'requested': 'bm25s',
+                }
+            ),
+        )
+
+        conversion_semantic_filenode = int(
+            converted_semantic['filenode']
+        )
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute('REINDEX INDEX docs_convert_idx')
+            conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
+            primary_converted_bm25_hits = text_hits(
+                conn,
+                index_name='docs_convert_idx',
+                table_name='docs_convert',
+                query=conversion_query,
+            )
+        if not primary_converted_bm25_hits:
+            raise RuntimeError(
+                'converted BM25 index returned no primary hits'
+            )
+
+        def sae_to_bm25_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                status = generation_ready(
+                    conn,
+                    'docs_convert_idx',
+                    docs=3,
+                    semantic=False,
+                )
+                filenode = relation_filenode(conn, 'docs_convert_idx')
+                hits = text_hits(
+                    conn,
+                    index_name='docs_convert_idx',
+                    table_name='docs_convert',
+                    query=conversion_query,
+                )
+                if (
+                    status is None
+                    or filenode == conversion_semantic_filenode
+                    or hits != primary_converted_bm25_hits
+                ):
+                    return None
+                return {
+                    'filenode': filenode,
+                    'hits': hits,
+                    'status': status,
+                }
+
+        converted_bm25 = wait_until(
+            'SAE-to-BM25 reindex replay',
+            sae_to_bm25_replay,
+        )
+        summary['checks']['same_relation_type_conversion_replay'] = {
+            'bm25_to_sae': {
+                'before_filenode': conversion_bm25_filenode,
+                'after_filenode': converted_semantic['filenode'],
+                'hits': converted_semantic['hits'],
+                'pending_error': bm25_to_sae_pending['error'],
+                'pending_layout': (
+                    bm25_to_sae_pending['status']['generation']['layout']
+                ),
+            },
+            'sae_to_bm25': {
+                'before_filenode': conversion_semantic_filenode,
+                'after_filenode': converted_bm25['filenode'],
+                'hits': converted_bm25['hits'],
+                'pending_error': sae_to_bm25_pending['error'],
+                'pending_layout': (
+                    sae_to_bm25_pending['status']['generation']['layout']
+                ),
+            },
+        }
+
         with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "SELECT ii42_index_drop('docs_bm25_idx'::regclass)",
             )
             conn.execute(
                 "SELECT ii42_index_drop('docs_semantic_idx'::regclass)",
+            )
+            conn.execute(
+                "SELECT ii42_index_drop('docs_convert_idx'::regclass)",
             )
             conn.commit()
 
@@ -663,7 +934,10 @@ def main() -> None:
                 return not relation_exists(
                     conn,
                     'docs_bm25_idx',
-                ) and not relation_exists(conn, 'docs_semantic_idx')
+                ) and not relation_exists(
+                    conn,
+                    'docs_semantic_idx',
+                ) and not relation_exists(conn, 'docs_convert_idx')
 
         wait_until('unified index drops', drop_replay)
         summary['checks']['drop'] = 'ok'
