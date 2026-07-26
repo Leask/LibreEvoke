@@ -500,8 +500,8 @@ ii42_normalize_token(
     UChar *current;
     int32_t utf16_len;
     int32_t normalized_len;
-    int32_t folded_len;
-    int32_t stripped_len;
+    int32_t folded_len = 0;
+    int32_t stripped_len = 0;
     bool lowercase_output;
     char *token = NULL;
     ii42_status result;
