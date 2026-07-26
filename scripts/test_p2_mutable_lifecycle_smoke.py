@@ -1862,7 +1862,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 ) > 0
                 and 'shared_delta_published=false'
                 in deferred_preload_result
-                and 'shared_text_delta_published=false'
+                and 'shared_lexical_delta_cache_published=false'
                 in deferred_preload_result
                 and 'shared_tombstone_delta_published=false'
                 in deferred_preload_result

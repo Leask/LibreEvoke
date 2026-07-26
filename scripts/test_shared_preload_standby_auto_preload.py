@@ -264,12 +264,18 @@ def wait_for_standby_shared_delta(
     while time.monotonic() < deadline:
         try:
             last_state = cache_state(args, standby_pgdata, standby_port)
-            text_current = state_value(last_state, 'shared_text_delta_current')
+            lexical_cache_current = state_value(
+                last_state,
+                'shared_lexical_delta_cache_current',
+            )
             tombstone_current = state_value(
                 last_state,
                 'shared_tombstone_current',
             )
-            if text_current == 'true' and tombstone_current == 'true':
+            if (
+                lexical_cache_current == 'true'
+                and tombstone_current == 'true'
+            ):
                 return last_state
         except subprocess.CalledProcessError:
             pass

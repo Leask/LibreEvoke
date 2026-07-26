@@ -415,7 +415,7 @@ typedef struct ii42_am_maintenance_candidate
 
 typedef struct ii42_am_shared_delta_publish_result
 {
-    bool text_delta_published;
+    bool lexical_delta_cache_published;
     bool tombstone_delta_published;
 } ii42_am_shared_delta_publish_result;
 
@@ -789,7 +789,7 @@ typedef struct ii42_am_shared_preload_control
 typedef enum ii42_am_shared_generation_kind
 {
     II42_AM_SHARED_GENERATION_BASE = 0,
-    II42_AM_SHARED_GENERATION_TEXT_DELTA = 1,
+    II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE = 1,
     II42_AM_SHARED_GENERATION_TOMBSTONE = 3,
     II42_AM_SHARED_GENERATION_UNIFIED_WARM = 4
 } ii42_am_shared_generation_kind;
@@ -4355,7 +4355,7 @@ ii42_am_shared_preload_entry_same_kind_generation(
                 meta
             );
             break;
-        case II42_AM_SHARED_GENERATION_TEXT_DELTA:
+        case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
         case II42_AM_SHARED_GENERATION_TOMBSTONE:
             identity_matches = ii42_am_delta_generation_identity_matches(
                 &shared_entry->meta,
@@ -4924,7 +4924,7 @@ ii42_am_shared_unified_warm_state(
 }
 
 static bool
-ii42_am_shared_text_delta_state(
+ii42_am_shared_lexical_delta_cache_state(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     bool *resident_out,
@@ -4958,7 +4958,7 @@ ii42_am_shared_text_delta_state(
                 shared_entry,
                 indexRelation,
                 meta,
-                II42_AM_SHARED_GENERATION_TEXT_DELTA))
+                II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE))
         {
             continue;
         }
@@ -16294,7 +16294,7 @@ ii42_am_shared_holder_covers_textlike_debt(
         return false;
     }
     if (meta->pending_write_tuples > 0 &&
-        !ii42_am_shared_text_delta_state(indexRelation, meta, NULL, NULL))
+        !ii42_am_shared_lexical_delta_cache_state(indexRelation, meta, NULL, NULL))
     {
         return false;
     }
@@ -16307,7 +16307,7 @@ ii42_am_shared_holder_covers_textlike_debt(
 }
 
 static bool
-ii42_am_should_defer_text_delta_to_shared_worker(
+ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
     const ii42_am_cache_entry *entry,
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -16415,7 +16415,7 @@ ii42_am_delta_overlay_entry_matches(
 }
 
 static ii42_am_cache_entry *
-ii42_am_attach_shared_text_delta_entry(
+ii42_am_attach_shared_lexical_delta_cache_entry(
     ii42_am_cache_entry *entry,
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -16455,7 +16455,7 @@ ii42_am_attach_shared_text_delta_entry(
             entry->delta_overlay,
             indexRelation,
             meta,
-            II42_AM_SHARED_GENERATION_TEXT_DELTA,
+            II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE,
             true))
     {
         ii42_am_cache_entry_reset(entry->delta_overlay);
@@ -16615,7 +16615,7 @@ ii42_am_get_delta_overlay_entry(
 }
 
 static bool
-ii42_am_try_publish_shared_text_delta(
+ii42_am_try_publish_shared_lexical_delta_cache(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 )
@@ -16639,7 +16639,7 @@ ii42_am_try_publish_shared_text_delta(
     {
         return false;
     }
-    if (ii42_am_shared_text_delta_state(indexRelation, meta, NULL, NULL))
+    if (ii42_am_shared_lexical_delta_cache_state(indexRelation, meta, NULL, NULL))
     {
         return true;
     }
@@ -16723,7 +16723,7 @@ ii42_am_try_publish_shared_text_delta(
     published = ii42_am_generation_build_preload_from_index(
         indexRelation,
         meta,
-        II42_AM_SHARED_GENERATION_TEXT_DELTA,
+        II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE,
         &delta_index,
         delta_tids.tids,
         delta_tids.len
@@ -16902,8 +16902,8 @@ ii42_am_try_publish_shared_delta_layers(
 
     if (meta->pending_write_tuples > 0)
     {
-        result.text_delta_published =
-            ii42_am_try_publish_shared_text_delta(indexRelation, meta);
+        result.lexical_delta_cache_published =
+            ii42_am_try_publish_shared_lexical_delta_cache(indexRelation, meta);
     }
     if (meta->pending_delete_tuples > 0)
     {
@@ -16915,7 +16915,7 @@ ii42_am_try_publish_shared_delta_layers(
     {
         *result_out = result;
     }
-    return result.text_delta_published || result.tombstone_delta_published;
+    return result.lexical_delta_cache_published || result.tombstone_delta_published;
 }
 
 static void
@@ -19798,7 +19798,7 @@ ii42_am_eventual_background_maintenance_due(
         if (shared_resident)
         {
             if (meta->pending_write_tuples > 0 &&
-                !ii42_am_shared_text_delta_state(
+                !ii42_am_shared_lexical_delta_cache_state(
                     indexRelation,
                     meta,
                     NULL,
@@ -26809,7 +26809,7 @@ ii42_am_merge_id_delta(
     }
     if (meta.delta_record_count == 0)
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -26831,7 +26831,7 @@ ii42_am_merge_id_delta(
         ii42_am_filter_search_state_tombstones(state_out, &tombstones);
     }
     else if (meta.pending_delete_tuples > 0 &&
-             ii42_am_should_defer_text_delta_to_shared_worker(
+             ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                  entry,
                  indexRelation,
                  &meta))
@@ -26846,7 +26846,7 @@ ii42_am_merge_id_delta(
     }
     if (weight_mask != NULL)
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -26858,7 +26858,7 @@ ii42_am_merge_id_delta(
         return;
     }
 
-    delta_entry = ii42_am_attach_shared_text_delta_entry(
+    delta_entry = ii42_am_attach_shared_lexical_delta_cache_entry(
         entry,
         indexRelation,
         &meta
@@ -26866,7 +26866,7 @@ ii42_am_merge_id_delta(
     if (delta_entry == NULL &&
         !ii42_am_query_overlay_within_budget(indexRelation, &meta))
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -26878,7 +26878,7 @@ ii42_am_merge_id_delta(
         return;
     }
     if (delta_entry == NULL &&
-        ii42_am_should_defer_text_delta_to_shared_worker(
+        ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
             entry,
             indexRelation,
             &meta))
@@ -27354,7 +27354,7 @@ ii42_am_merge_textlike_delta_tokens(
     }
     if (meta.delta_record_count == 0)
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27382,7 +27382,7 @@ ii42_am_merge_textlike_delta_tokens(
         ii42_am_filter_search_state_tombstones(state_out, &tombstones);
     }
     else if (meta.pending_delete_tuples > 0 &&
-             ii42_am_should_defer_text_delta_to_shared_worker(
+             ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                  entry,
                  indexRelation,
                  &meta))
@@ -27405,7 +27405,7 @@ ii42_am_merge_textlike_delta_tokens(
          * shared tombstone above and wake maintenance so writes fold/publish
          * instead of encouraging backend-local delta materialization.
          */
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27416,7 +27416,7 @@ ii42_am_merge_textlike_delta_tokens(
         ii42_am_tombstone_view_release(&tombstones);
         return;
     }
-    delta_entry = ii42_am_attach_shared_text_delta_entry(
+    delta_entry = ii42_am_attach_shared_lexical_delta_cache_entry(
         entry,
         indexRelation,
         &meta
@@ -27424,7 +27424,7 @@ ii42_am_merge_textlike_delta_tokens(
     if (delta_entry == NULL &&
         !ii42_am_query_overlay_within_budget(indexRelation, &meta))
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27436,7 +27436,7 @@ ii42_am_merge_textlike_delta_tokens(
         return;
     }
     if (delta_entry == NULL &&
-        ii42_am_should_defer_text_delta_to_shared_worker(
+        ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
             entry,
             indexRelation,
             &meta))
@@ -27552,7 +27552,7 @@ ii42_am_merge_field_delta_tokens(
     }
     if (meta.delta_record_count == 0)
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27580,7 +27580,7 @@ ii42_am_merge_field_delta_tokens(
         ii42_am_filter_search_state_tombstones(state_out, &tombstones);
     }
     else if (meta.pending_delete_tuples > 0 &&
-             ii42_am_should_defer_text_delta_to_shared_worker(
+             ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                  entry,
                  indexRelation,
                  &meta))
@@ -27600,7 +27600,7 @@ ii42_am_merge_field_delta_tokens(
          * plain token queries. Do not merge unmaskable delta doc ids; apply the
          * shared tombstone layer and wake the shared-holder maintenance path.
          */
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27611,7 +27611,7 @@ ii42_am_merge_field_delta_tokens(
         ii42_am_tombstone_view_release(&tombstones);
         return;
     }
-    delta_entry = ii42_am_attach_shared_text_delta_entry(
+    delta_entry = ii42_am_attach_shared_lexical_delta_cache_entry(
         entry,
         indexRelation,
         &meta
@@ -27619,7 +27619,7 @@ ii42_am_merge_field_delta_tokens(
     if (delta_entry == NULL &&
         !ii42_am_query_overlay_within_budget(indexRelation, &meta))
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27631,7 +27631,7 @@ ii42_am_merge_field_delta_tokens(
         return;
     }
     if (delta_entry == NULL &&
-        ii42_am_should_defer_text_delta_to_shared_worker(
+        ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
             entry,
             indexRelation,
             &meta))
@@ -27744,7 +27744,7 @@ ii42_am_merge_raw_query_delta(
     }
     if (meta.delta_record_count == 0)
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27766,7 +27766,7 @@ ii42_am_merge_raw_query_delta(
         ii42_am_filter_search_state_tombstones(state_out, &tombstones);
     }
     else if (meta.pending_delete_tuples > 0 &&
-             ii42_am_should_defer_text_delta_to_shared_worker(
+             ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                  entry,
                  indexRelation,
                  &meta))
@@ -27788,7 +27788,7 @@ ii42_am_merge_raw_query_delta(
          * convergence for writes, keeping hot holders agile without inventing
          * mask values for delta doc ids.
          */
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27800,7 +27800,7 @@ ii42_am_merge_raw_query_delta(
         return;
     }
 
-    delta_entry = ii42_am_attach_shared_text_delta_entry(
+    delta_entry = ii42_am_attach_shared_lexical_delta_cache_entry(
         entry,
         indexRelation,
         &meta
@@ -27808,7 +27808,7 @@ ii42_am_merge_raw_query_delta(
     if (delta_entry == NULL &&
         !ii42_am_query_overlay_within_budget(indexRelation, &meta))
     {
-        if (ii42_am_should_defer_text_delta_to_shared_worker(
+        if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
                 indexRelation,
                 &meta))
@@ -27820,7 +27820,7 @@ ii42_am_merge_raw_query_delta(
         return;
     }
     if (delta_entry == NULL &&
-        ii42_am_should_defer_text_delta_to_shared_worker(
+        ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
             entry,
             indexRelation,
             &meta))
@@ -33437,10 +33437,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     int shared_preload_refcounted_entries = 0;
     int shared_preload_base_entries = 0;
     int shared_preload_unified_warm_entries = 0;
-    int shared_preload_text_delta_entries = 0;
+    int shared_preload_lexical_delta_cache_entries = 0;
     int shared_preload_tombstone_entries = 0;
-    bool shared_text_delta_current = false;
-    bool shared_text_delta_loading = false;
+    bool shared_lexical_delta_cache_current = false;
+    bool shared_lexical_delta_cache_loading = false;
     bool shared_tombstone_current = false;
     bool shared_tombstone_loading = false;
     Size shared_preload_reusable_bytes = 0;
@@ -33565,11 +33565,11 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 &shared_preload_resident,
                 &shared_preload_loading
             );
-            ii42_am_shared_text_delta_state(
+            ii42_am_shared_lexical_delta_cache_state(
                 indexRelation,
                 &meta,
-                &shared_text_delta_current,
-                &shared_text_delta_loading
+                &shared_lexical_delta_cache_current,
+                &shared_lexical_delta_cache_loading
             );
             ii42_am_shared_tombstone_state(
                 indexRelation,
@@ -33656,8 +33656,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                     case II42_AM_SHARED_GENERATION_UNIFIED_WARM:
                         shared_preload_unified_warm_entries++;
                         break;
-                    case II42_AM_SHARED_GENERATION_TEXT_DELTA:
-                        shared_preload_text_delta_entries++;
+                    case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
+                        shared_preload_lexical_delta_cache_entries++;
                         break;
                     case II42_AM_SHARED_GENERATION_TOMBSTONE:
                         shared_preload_tombstone_entries++;
@@ -33771,10 +33771,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_refcounted_entries=%d, "
         "shared_preload_base_entries=%d, "
         "shared_preload_unified_warm_entries=%d, "
-        "shared_preload_text_delta_entries=%d, "
+        "shared_preload_lexical_delta_cache_entries=%d, "
         "shared_preload_tombstone_entries=%d, "
-        "shared_text_delta_current=%s, "
-        "shared_text_delta_loading=%s, "
+        "shared_lexical_delta_cache_current=%s, "
+        "shared_lexical_delta_cache_loading=%s, "
         "shared_tombstone_current=%s, "
         "shared_tombstone_loading=%s, "
         "active_background_workers=%u, "
@@ -33848,10 +33848,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_refcounted_entries,
         shared_preload_base_entries,
         shared_preload_unified_warm_entries,
-        shared_preload_text_delta_entries,
+        shared_preload_lexical_delta_cache_entries,
         shared_preload_tombstone_entries,
-        shared_text_delta_current ? "true" : "false",
-        shared_text_delta_loading ? "true" : "false",
+        shared_lexical_delta_cache_current ? "true" : "false",
+        shared_lexical_delta_cache_loading ? "true" : "false",
         shared_tombstone_current ? "true" : "false",
         shared_tombstone_loading ? "true" : "false",
         active_background_workers,
@@ -34023,7 +34023,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
             "unified_bytes=%llu, "
             "pages_warmed=%u, "
             "shared_delta_published=false, "
-            "shared_text_delta_published=false, "
+            "shared_lexical_delta_cache_published=false, "
             "shared_tombstone_delta_published=false)",
             index_oid,
             (unsigned long long) meta.cache_epoch,
@@ -34076,7 +34076,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         "docs=%u, "
         "index_bytes=%llu, "
         "shared_delta_published=%s, "
-        "shared_text_delta_published=%s, "
+        "shared_lexical_delta_cache_published=%s, "
         "shared_tombstone_delta_published=%s)",
         index_oid,
         (unsigned long long) entry->generation.meta.cache_epoch,
@@ -34084,7 +34084,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         entry->generation.meta.num_docs,
         (unsigned long long) entry->generation.meta.index_bytes_len,
         published_delta ? "true" : "false",
-        delta_publish_result.text_delta_published ? "true" : "false",
+        delta_publish_result.lexical_delta_cache_published ? "true" : "false",
         delta_publish_result.tombstone_delta_published ? "true" : "false"
     );
     result = cstring_to_text(state);
@@ -34624,9 +34624,9 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 result = cstring_to_text(psprintf(
                     "ii42_maintenance_result(maintained=true, "
                     "reason=shared_delta, mode=shared_delta, "
-                    "shared_text_delta_published=%s, "
+                    "shared_lexical_delta_cache_published=%s, "
                     "shared_tombstone_delta_published=%s)",
-                    delta_publish_result.text_delta_published
+                    delta_publish_result.lexical_delta_cache_published
                         ? "true"
                         : "false",
                     delta_publish_result.tombstone_delta_published
@@ -34845,7 +34845,7 @@ ii42_am_get_background_due_candidate(
             due = lexical_due;
             if (due)
             {
-                bool shared_text_delta_current = false;
+                bool shared_lexical_delta_cache_current = false;
                 bool shared_tombstone_current = false;
                 int threshold;
                 int delta_bytes_threshold;
@@ -34868,10 +34868,10 @@ ii42_am_get_background_due_candidate(
                     &candidate_out->hot,
                     NULL
                 );
-                ii42_am_shared_text_delta_state(
+                ii42_am_shared_lexical_delta_cache_state(
                     indexRelation,
                     &meta,
-                    &shared_text_delta_current,
+                    &shared_lexical_delta_cache_current,
                     NULL
                 );
                 ii42_am_shared_tombstone_state(
@@ -34883,7 +34883,7 @@ ii42_am_get_background_due_candidate(
                 candidate_out->lexical_delta_publish_due =
                     candidate_out->hot &&
                     meta.pending_write_tuples > 0 &&
-                    !shared_text_delta_current;
+                    !shared_lexical_delta_cache_current;
                 candidate_out->tombstone_delta_publish_due =
                     candidate_out->hot &&
                     meta.pending_delete_tuples > 0 &&
@@ -34895,7 +34895,7 @@ ii42_am_get_background_due_candidate(
                     candidate_out->hot &&
                     pending_total > 0 &&
                     (meta.pending_write_tuples == 0 ||
-                     shared_text_delta_current) &&
+                     shared_lexical_delta_cache_current) &&
                     (meta.pending_delete_tuples == 0 ||
                      shared_tombstone_current) &&
                     (

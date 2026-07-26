@@ -420,11 +420,11 @@ AS $$
                         'shared_preload_unified_warm_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'text_delta_entries',
+            'lexical_delta_cache_entries',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_preload_text_delta_entries=([0-9]+)'
+                        'shared_preload_lexical_delta_cache_entries=([0-9]+)'
                     )
                 )[1]::int4,
             'tombstone_entries',
@@ -434,18 +434,18 @@ AS $$
                         'shared_preload_tombstone_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'text_delta_current',
+            'lexical_delta_cache_current',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_text_delta_current=(true|false)'
+                        'shared_lexical_delta_cache_current=(true|false)'
                     )
                 )[1]::boolean,
-            'text_delta_loading',
+            'lexical_delta_cache_loading',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_text_delta_loading=(true|false)'
+                        'shared_lexical_delta_cache_loading=(true|false)'
                     )
                 )[1]::boolean,
             'tombstone_current',
@@ -651,7 +651,7 @@ AS $$
                     OR (
                         regexp_match(
                             raw_state,
-                            'shared_text_delta_current=(true|false)'
+                            'shared_lexical_delta_cache_current=(true|false)'
                         )
                     )[1]::boolean
                 ),
@@ -684,7 +684,7 @@ AS $$
                     AND NOT (
                         regexp_match(
                             raw_state,
-                            'shared_text_delta_current=(true|false)'
+                            'shared_lexical_delta_cache_current=(true|false)'
                         )
                     )[1]::boolean
                 ),
@@ -723,7 +723,7 @@ AS $$
                         OR (
                             regexp_match(
                                 raw_state,
-                                'shared_text_delta_current=(true|false)'
+                                'shared_lexical_delta_cache_current=(true|false)'
                             )
                         )[1]::boolean
                     )
@@ -770,7 +770,7 @@ AS $$
                         OR (
                             regexp_match(
                                 raw_state,
-                                'shared_text_delta_current=(true|false)'
+                                'shared_lexical_delta_cache_current=(true|false)'
                             )
                         )[1]::boolean
                     )
@@ -839,7 +839,7 @@ AS $$
                     (
                         regexp_match(
                             raw_state,
-                            'shared_preload_text_delta_entries=([0-9]+)'
+                            'shared_preload_lexical_delta_cache_entries=([0-9]+)'
                         )
                     )[1]::int4,
                     0
@@ -904,7 +904,7 @@ AS $$
                             AND NOT (
                                 regexp_match(
                                     raw_state,
-                                    'shared_text_delta_current=(true|false)'
+                                    'shared_lexical_delta_cache_current=(true|false)'
                                 )
                             )[1]::boolean
                         )
