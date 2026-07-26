@@ -70,6 +70,8 @@ jobs:
                     | grep -q 'libonnxruntime\.so'
                   unzip -l "${files[0]}" \
                     | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/II42-LICENSE'
                   sha256sum -c "${checksum}"
 
     docker-dry-run:

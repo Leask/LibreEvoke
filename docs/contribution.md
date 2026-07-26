@@ -4,6 +4,10 @@ This page collects contributor-facing build, testing, and release notes. The
 README stays focused on project capabilities, quick installation, and user
 entry points.
 
+Before contributing, review the repository
+[security policy](../SECURITY.md). Suspected vulnerabilities must use private
+security reporting rather than a public issue.
+
 ## Build From Source
 
 Build the extension with the PostgreSQL development files for the target
@@ -129,3 +133,6 @@ Detailed benchmark evidence and release-readiness checks should link to
 [Performance and Benchmarks](performance/README.md) and
 [Testing and Validation](testing-and-validation.md) rather than duplicating
 their contents here.
+
+The complete public-release gates and stop conditions are maintained in the
+[Release Readiness Plan](release-readiness-plan.md).

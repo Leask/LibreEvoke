@@ -479,6 +479,15 @@ Check these links for detailed documentation:
 - [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
+- [Release Readiness Plan](docs/release-readiness-plan.md)
+- [Changelog](CHANGELOG.md)
+- [Security Policy](SECURITY.md)
+
+## License
+
+II-42 is available under the
+[Apache License 2.0](LICENSE). Release packages also carry the pinned ONNX
+Runtime license under `LICENSES/`.
 
 ## Future Work
 

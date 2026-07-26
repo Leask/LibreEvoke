@@ -135,6 +135,12 @@ if [ "${#runtime_libraries[@]}" -eq 0 ]; then
     echo 'ONNX Runtime shared library was not found' >&2
     exit 1
 fi
+project_license="${repo_root}/LICENSE"
+if [ ! -f "$project_license" ]; then
+    echo "project license was not found: ${project_license}" >&2
+    exit 1
+fi
+
 mkdir -p "$runtime_stage_dir" "${stage_dir}/LICENSES"
 cp -P "${runtime_libraries[@]}" "$runtime_stage_dir/"
 runtime_prefix="$(pkg-config --variable=prefix libonnxruntime)"
@@ -144,6 +150,7 @@ if [ ! -f "$runtime_license" ]; then
     exit 1
 fi
 cp "$runtime_license" "${stage_dir}/LICENSES/ONNXRUNTIME-LICENSE"
+cp "$project_license" "${stage_dir}/LICENSES/II42-LICENSE"
 
 cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}

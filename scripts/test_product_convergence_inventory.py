@@ -29,6 +29,7 @@ DOCKERFILE_PATH = (
 )
 RELEASE_ZIP_PATH = REPO_ROOT / 'scripts/build_release_zip.sh'
 RELEASE_DOCKER_PATH = REPO_ROOT / 'scripts/build_release_docker_image.sh'
+PROJECT_LICENSE_PATH = REPO_ROOT / 'LICENSE'
 SYNC_PUBLIC_WORKFLOW_PATH = REPO_ROOT / '.github/workflows/sync-public.yml'
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
@@ -584,8 +585,11 @@ def check_install_contract(errors: list[str]) -> None:
     if 'install-onnxruntime-c' not in dockerfile:
         errors.append('Docker image duplicates or omits the runtime installer')
     release_zip = RELEASE_ZIP_PATH.read_text(encoding='utf-8')
+    if not PROJECT_LICENSE_PATH.is_file():
+        errors.append('repository lacks the project LICENSE')
     for required_release_item in (
         'runtime_stage_dir',
+        'II42-LICENSE',
         'ONNXRUNTIME-LICENSE',
         'Git tree: ${git_tree_state}',
         '--allow-dirty',

@@ -18,6 +18,16 @@ def test_release_builders_reject_dirty_trees_by_default() -> None:
         )
 
 
+def test_release_zip_carries_project_and_runtime_licenses() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+
+    assert (REPO_ROOT / 'LICENSE').is_file()
+    assert 'II42-LICENSE' in script
+    assert 'ONNXRUNTIME-LICENSE' in script
+
+
 def test_docker_release_records_git_provenance() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_docker_image.sh'
