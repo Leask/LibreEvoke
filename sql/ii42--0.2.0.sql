@@ -4162,7 +4162,14 @@ RETURNS TABLE(
     rerank_slice_hits int8,
     rerank_score_terms int8,
     rerank_doc_terms int8,
-    memory_bytes int8
+    memory_bytes int8,
+    overlay_full_scan_calls int8,
+    overlay_base_docs_scanned int8,
+    overlay_delta_docs_scanned int8,
+    delta_cache_builds int8,
+    delta_cache_hits int8,
+    delta_cache_misses int8,
+    delta_cache_decoded_postings int8
 )
 AS 'MODULE_PATHNAME', 'ii42_index_semantic_query_internal'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
@@ -4195,7 +4202,14 @@ RETURNS TABLE(
     rerank_slice_hits int8,
     rerank_score_terms int8,
     rerank_doc_terms int8,
-    memory_bytes int8
+    memory_bytes int8,
+    overlay_full_scan_calls int8,
+    overlay_base_docs_scanned int8,
+    overlay_delta_docs_scanned int8,
+    delta_cache_builds int8,
+    delta_cache_hits int8,
+    delta_cache_misses int8,
+    delta_cache_decoded_postings int8
 )
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
@@ -4238,7 +4252,11 @@ BEGIN
         || 'q.generator_entry_visits, q.generator_decoded_postings, '
         || 'q.candidate_postings, q.rerank_binary_steps, '
         || 'q.rerank_slice_hits, q.rerank_score_terms, '
-        || 'q.rerank_doc_terms, q.memory_bytes '
+        || 'q.rerank_doc_terms, q.memory_bytes, '
+        || 'q.overlay_full_scan_calls, q.overlay_base_docs_scanned, '
+        || 'q.overlay_delta_docs_scanned, q.delta_cache_builds, '
+        || 'q.delta_cache_hits, q.delta_cache_misses, '
+        || 'q.delta_cache_decoded_postings '
         || 'FROM ii42_index_semantic_query_internal($1, $2, $3, $4) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',

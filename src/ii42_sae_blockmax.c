@@ -59,7 +59,7 @@
 #define EATM_EVIDENCE_UNIFIED_MAGIC "EATMH003"
 #define EATM_EVIDENCE_VERSION 1u
 #define EATM_UNIFIED_HEADER_U32_COUNT 15u
-#define SBMX_CANDIDATE_RESULT_COLS 15
+#define SBMX_CANDIDATE_RESULT_COLS 22
 #define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 
@@ -205,6 +205,13 @@ typedef struct SaeCandidateTrace
     uint64 rerank_slice_hits;
     uint64 rerank_score_terms;
     uint64 rerank_doc_terms;
+    uint64 overlay_full_scan_calls;
+    uint64 overlay_base_docs_scanned;
+    uint64 overlay_delta_docs_scanned;
+    uint64 delta_cache_builds;
+    uint64 delta_cache_hits;
+    uint64 delta_cache_misses;
+    uint64 delta_cache_decoded_postings;
 } SaeCandidateTrace;
 
 typedef struct SaeCandidateResult
@@ -7266,6 +7273,20 @@ sae_emit_candidate_row(
     values[13] =
         Int64GetDatum((int64) result->trace.rerank_doc_terms);
     values[14] = Int64GetDatum((int64) memory_bytes);
+    values[15] = Int64GetDatum(
+        (int64) result->trace.overlay_full_scan_calls);
+    values[16] = Int64GetDatum(
+        (int64) result->trace.overlay_base_docs_scanned);
+    values[17] = Int64GetDatum(
+        (int64) result->trace.overlay_delta_docs_scanned);
+    values[18] =
+        Int64GetDatum((int64) result->trace.delta_cache_builds);
+    values[19] =
+        Int64GetDatum((int64) result->trace.delta_cache_hits);
+    values[20] =
+        Int64GetDatum((int64) result->trace.delta_cache_misses);
+    values[21] = Int64GetDatum(
+        (int64) result->trace.delta_cache_decoded_postings);
     tuplestore_putvalues(tupstore, tupdesc, values, nulls);
 }
 
@@ -7902,6 +7923,10 @@ sae_run_unified_overlay_query(
         result.rows = palloc0(0);
         return result;
     }
+    result.trace.overlay_full_scan_calls = 1;
+    result.trace.overlay_base_docs_scanned = resident->doc_count;
+    result.trace.overlay_delta_docs_scanned = delta->document_count;
+    result.trace.delta_cache_misses = 1;
     query_dims = sae_prepare_query_dims(
         query,
         resident->atom_count,
