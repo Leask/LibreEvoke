@@ -37,6 +37,13 @@ jobs:
             - name: Install PostgreSQL toolchain
               run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
 
+            - name: Check active script syntax
+              run: |
+                  python3 -m compileall -q scripts tests
+                  find scripts packaging \
+                    -type f -name '*.sh' -print0 \
+                    | xargs -0 -n1 bash -n
+
             - name: Run Python product unit tests
               run: python3 -m pytest -q
 

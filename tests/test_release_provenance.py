@@ -46,3 +46,14 @@ def test_docker_release_records_git_provenance() -> None:
         'io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"'
         in dockerfile
     )
+
+
+def test_ci_runs_complete_source_syntax_and_python_tests() -> None:
+    workflow = (
+        REPO_ROOT / '.github/workflows/ci.yml'
+    ).read_text(encoding='utf-8')
+
+    assert 'python3 -m compileall -q scripts tests' in workflow
+    assert "-type f -name '*.sh' -print0" in workflow
+    assert 'xargs -0 -n1 bash -n' in workflow
+    assert 'run: python3 -m pytest -q' in workflow

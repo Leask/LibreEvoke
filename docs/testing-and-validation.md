@@ -138,16 +138,17 @@ cannot be replaced without a restart, so it is not the preferred local gate.
 ## Python And Shell Checks
 
 ```bash
-python3 -m py_compile \
-    scripts/test_product_convergence_inventory.py \
-    scripts/test_extension_regression_temp_pg.py \
-    scripts/test_p2_mutable_lifecycle_smoke.py \
-    scripts/run_product_maturity_suite.py
+python3 -m compileall -q scripts tests
+
+find scripts packaging \
+    -type f -name '*.sh' -print0 \
+    | xargs -0 -n1 bash -n
 
 git diff --check
 ```
 
-Run `bash -n` for every modified runner.
+The release gate checks every active Python module and shell runner, not only
+files modified in the current patch.
 
 ## Extension Schema Placement
 
