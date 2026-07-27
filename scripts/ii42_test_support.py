@@ -12,6 +12,19 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 UNIX_SOCKET_PATH_MAX = 103
 
 
+def extension_control_root(path: Path) -> Path:
+    """Return the PostgreSQL share root containing an extension directory."""
+    resolved = path.expanduser().resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
+
+
 def ensure_temp_root(path: Path) -> Path:
     """Create and return a usable root for isolated test clusters."""
     root = path.expanduser().resolve()

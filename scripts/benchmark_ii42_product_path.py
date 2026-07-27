@@ -18,6 +18,8 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
@@ -338,18 +340,6 @@ def load_jsonl_docs(
         'skipped': skipped,
         'seconds': time.perf_counter() - started,
     }
-
-
-def extension_control_root(path: Path) -> Path:
-    resolved = path.resolve()
-    if (resolved / 'extension' / 'ii42.control').is_file():
-        return resolved
-    if (resolved / 'ii42.control').is_file():
-        return resolved.parent
-    raise FileNotFoundError(
-        'ii42.control is missing below extension control path: '
-        f'{resolved}'
-    )
 
 
 def configure_postgres(data_dir: Path, args: argparse.Namespace) -> None:

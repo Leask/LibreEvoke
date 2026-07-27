@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -78,18 +80,6 @@ def psql(psql_bin: Path, socket_dir: Path, port: int, sql: str) -> str:
         input=sql,
     )
     return result.stdout.strip()
-
-
-def extension_control_root(path: Path) -> Path:
-    resolved = path.resolve()
-    if (resolved / 'extension' / 'ii42.control').is_file():
-        return resolved
-    if (resolved / 'ii42.control').is_file():
-        return resolved.parent
-    raise FileNotFoundError(
-        'ii42.control is missing below extension control path: '
-        f'{resolved}'
-    )
 
 
 def privilege_sql(model_path: Path) -> str:

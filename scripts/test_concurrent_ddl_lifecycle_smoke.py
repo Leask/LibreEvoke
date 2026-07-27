@@ -15,6 +15,8 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 QUERY = 'rare zebra quantum flux capacitor semantic retrieval'
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -165,12 +167,9 @@ def main() -> int:
                 f'{args.extension_libdir}'
             )
     if args.extension_control_dir is not None:
-        args.extension_control_dir = args.extension_control_dir.resolve()
-        if not (args.extension_control_dir / 'ii42.control').is_file():
-            raise FileNotFoundError(
-                'ii42.control is missing: '
-                f'{args.extension_control_dir / "ii42.control"}'
-            )
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
 
     root = Path(tempfile.mkdtemp(prefix='ii42_concurrent_ddl_'))
     data_dir = root / 'data'

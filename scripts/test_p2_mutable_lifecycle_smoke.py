@@ -18,6 +18,8 @@ from typing import Any, Callable, TypeVar
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL_PATH = Path(
@@ -98,18 +100,6 @@ def run(
             print(result.stderr, file=sys.stderr)
         result.check_returncode()
     return result
-
-
-def extension_control_root(path: Path) -> Path:
-    resolved = path.resolve()
-    if (resolved / 'extension' / 'ii42.control').is_file():
-        return resolved
-    if (resolved / 'ii42.control').is_file():
-        return resolved.parent
-    raise FileNotFoundError(
-        'ii42.control is missing below extension control path: '
-        f'{resolved}'
-    )
 
 
 def timed(metrics: dict[str, float], name: str, action: Callable[[], T]) -> T:
