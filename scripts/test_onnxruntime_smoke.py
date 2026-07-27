@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CLUSTER_ROLE = 'postgres'
 
 
 def parse_args() -> argparse.Namespace:
@@ -113,6 +114,39 @@ def smoke_sql() -> str:
     """
 
 
+def initdb_command(initdb: Path, data_dir: Path) -> list[str]:
+    return [
+        str(initdb),
+        '-D',
+        str(data_dir),
+        '-A',
+        'trust',
+        '-U',
+        CLUSTER_ROLE,
+    ]
+
+
+def psql_command(
+    psql: Path,
+    socket_dir: Path,
+    port: int,
+) -> list[str]:
+    return [
+        str(psql),
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-U',
+        CLUSTER_ROLE,
+        '-h',
+        str(socket_dir),
+        '-p',
+        str(port),
+        '-d',
+        'postgres',
+    ]
+
+
 def run_smoke(args: argparse.Namespace) -> dict[str, object]:
     initdb = args.pg_bin / 'initdb'
     pg_ctl = args.pg_bin / 'pg_ctl'
@@ -136,7 +170,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, object]:
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
 
-        run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
+        run(initdb_command(initdb, data_dir))
         with (data_dir / 'postgresql.conf').open(
             'a',
             encoding='utf-8',
@@ -180,18 +214,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, object]:
             )
             started = True
             run(
-                [
-                    str(psql),
-                    '-X',
-                    '-v',
-                    'ON_ERROR_STOP=1',
-                    '-h',
-                    str(socket_dir),
-                    '-p',
-                    str(args.port),
-                    '-d',
-                    'postgres',
-                ],
+                psql_command(psql, socket_dir, args.port),
                 input_text=smoke_sql(),
             )
         except Exception:
