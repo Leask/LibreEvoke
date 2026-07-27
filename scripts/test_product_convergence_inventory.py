@@ -37,6 +37,7 @@ POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
+RUNTIME_SERVICE_HEADER_PATH = REPO_ROOT / 'src/ii42_runtime_service.h'
 STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
 QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
@@ -676,6 +677,9 @@ def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
+    runtime_header = RUNTIME_SERVICE_HEADER_PATH.read_text(
+        encoding='utf-8'
+    )
     storage_source = STORAGE_SOURCE_PATH.read_text(encoding='utf-8')
     storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
     query_source = QUERY_SOURCE_PATH.read_text(encoding='utf-8')
@@ -696,6 +700,24 @@ def check_c_contract(errors: list[str]) -> None:
     if 'SetIntraOpNumThreads' not in semantic_source:
         errors.append(
             f'{SEMANTIC_SOURCE_PATH.name}: missing ONNX CPU thread control'
+        )
+
+    if '#define II42_RUNTIME_SERVICE_RESTART_SECONDS 5' not in runtime_header:
+        errors.append(
+            f'{RUNTIME_SERVICE_HEADER_PATH.name}: runtime restart bound is '
+            'missing'
+        )
+    if (
+        'worker.bgw_restart_time = '
+        'II42_RUNTIME_SERVICE_RESTART_SECONDS;' not in source
+    ):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: runtime worker does not use the '
+            'bounded restart interval'
+        )
+    if 'ii42_runtime_service_worker_is_ready(' not in semantic_source:
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: stale worker PID guard is missing'
         )
 
     if 'ii42_p2_unified_text_atoms_v2' not in semantic_source:

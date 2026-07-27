@@ -62,15 +62,14 @@ def parse_args() -> argparse.Namespace:
         '--include-restart-smoke',
         action='store_true',
         help=(
-            'Also run the slower background-worker restart smoke. This can '
-            'wait for PostgreSQL bgworker restart interval.'
+            'Also run the runtime-worker crash-restart smoke.'
         ),
     )
     parser.add_argument(
         '--restart-wait-seconds',
         type=float,
-        default=75.0,
-        help='Maximum wait used by --include-restart-smoke.',
+        default=15.0,
+        help='Maximum wait for the five-second runtime-worker restart.',
     )
     return parser.parse_args()
 

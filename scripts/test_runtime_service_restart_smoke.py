@@ -41,8 +41,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--restart-wait-seconds',
         type=float,
-        default=75.0,
-        help='Maximum time to wait for PostgreSQL to restart the worker.',
+        default=15.0,
+        help=(
+            'Maximum time to wait for PostgreSQL to restart the worker '
+            'after its five-second restart interval.'
+        ),
     )
     return parser.parse_args()
 
