@@ -17,6 +17,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
 DEFAULT_OUTPUT = Path('/Volumes/Betty/Tmp/ii42_product_maturity_suite.json')
+PINNED_ONNXRUNTIME_VERSION = (
+    REPO_ROOT / 'packaging/onnxruntime.version'
+).read_text(encoding='utf-8').strip()
 
 
 def parse_args() -> argparse.Namespace:
@@ -116,6 +119,109 @@ def parse_key_value_file(path: Path) -> dict[str, str]:
     return values
 
 
+def current_source_identity() -> dict[str, str] | None:
+    inside = subprocess.run(
+        ['git', '-C', str(REPO_ROOT), 'rev-parse', '--is-inside-work-tree'],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != 'true':
+        return None
+
+    commit = subprocess.run(
+        ['git', '-C', str(REPO_ROOT), 'rev-parse', 'HEAD'],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    status = subprocess.run(
+        [
+            'git',
+            '-C',
+            str(REPO_ROOT),
+            'status',
+            '--porcelain',
+            '--untracked-files=normal',
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return {
+        'commit': commit,
+        'tree': 'clean' if not status.strip() else 'dirty',
+    }
+
+
+def validate_build_info(
+    build_info: dict[str, str],
+    source_identity: dict[str, str] | None,
+) -> list[str]:
+    errors: list[str] = []
+    if build_info.get('Git tree') != 'clean':
+        errors.append('BUILD-INFO Git tree must be clean')
+    if source_identity is not None:
+        if source_identity['tree'] != 'clean':
+            errors.append('current source tree is not clean')
+        if build_info.get('Git commit') != source_identity['commit']:
+            errors.append(
+                'BUILD-INFO Git commit does not match current source'
+            )
+    if build_info.get('ONNX Runtime') != PINNED_ONNXRUNTIME_VERSION:
+        errors.append(
+            'BUILD-INFO ONNX Runtime does not match the pinned version'
+        )
+    if (
+        build_info.get('ONNX Runtime linkage')
+        != 'bundled in PostgreSQL pkglibdir'
+    ):
+        errors.append('BUILD-INFO ONNX Runtime linkage is not bundled')
+    return errors
+
+
+def inspect_package_metadata(
+    package_root: Path,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    paths = {
+        'README.md': package_root / 'README.md',
+        'II42-LICENSE': package_root / 'LICENSES/II42-LICENSE',
+        'ONNXRUNTIME-LICENSE': (
+            package_root / 'LICENSES/ONNXRUNTIME-LICENSE'
+        ),
+    }
+    artifacts: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for name, path in paths.items():
+        artifact: dict[str, Any] = {
+            'name': name,
+            'path': str(path),
+        }
+        if not path.is_file() or path.stat().st_size == 0:
+            artifact['error'] = 'missing or empty'
+            errors.append(f'package metadata is missing or empty: {name}')
+        else:
+            artifact['identity'] = artifact_identity(path)
+        artifacts.append(artifact)
+
+    expected = {
+        'README.md': REPO_ROOT / 'README.md',
+        'II42-LICENSE': REPO_ROOT / 'LICENSE',
+    }
+    for artifact in artifacts:
+        expected_path = expected.get(str(artifact['name']))
+        if expected_path is None or 'identity' not in artifact:
+            continue
+        expected_identity = artifact_identity(expected_path)
+        artifact['expected_identity'] = expected_identity
+        if artifact['identity'] != expected_identity:
+            errors.append(
+                f"package metadata does not match source: "
+                f"{artifact['name']}"
+            )
+    return artifacts, errors
+
+
 def control_version(path: Path) -> str:
     match = re.search(
         r"^default_version\s*=\s*'([^']+)'\s*$",
@@ -205,6 +311,15 @@ def inspect_package_binding(
         build_info = parse_key_value_file(build_info_path)
         report['build_info'] = build_info
         report['build_info_sha256'] = sha256_file(build_info_path)
+        source_identity = current_source_identity()
+        report['source_identity'] = source_identity
+        errors.extend(validate_build_info(build_info, source_identity))
+
+        metadata_artifacts, metadata_errors = inspect_package_metadata(
+            package_root
+        )
+        report['metadata_artifacts'] = metadata_artifacts
+        errors.extend(metadata_errors)
 
         pkglibdir = Path(pg_config_value(pg_bin, '--pkglibdir'))
         sharedir = Path(pg_config_value(pg_bin, '--sharedir'))
@@ -290,6 +405,13 @@ def inspect_package_binding(
                     'staged': artifact.get('staged'),
                 }
                 for artifact in artifacts
+            ],
+            'metadata_artifacts': [
+                {
+                    'name': artifact['name'],
+                    'identity': artifact.get('identity'),
+                }
+                for artifact in metadata_artifacts
             ],
         }
         fingerprint_json = json.dumps(

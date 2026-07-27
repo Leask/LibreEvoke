@@ -166,6 +166,66 @@ def test_compare_package_artifact_detects_content_and_symlink_changes(
     )['matched'] is False
 
 
+def test_validate_build_info_rejects_stale_or_dirty_package() -> None:
+    current = {
+        'commit': 'current-commit',
+        'tree': 'clean',
+    }
+    build_info = {
+        'Git commit': 'stale-commit',
+        'Git tree': 'dirty',
+        'ONNX Runtime': 'unexpected',
+        'ONNX Runtime linkage': 'system',
+    }
+
+    assert run_product_maturity_suite.validate_build_info(
+        build_info,
+        current,
+    ) == [
+        'BUILD-INFO Git tree must be clean',
+        'BUILD-INFO Git commit does not match current source',
+        'BUILD-INFO ONNX Runtime does not match the pinned version',
+        'BUILD-INFO ONNX Runtime linkage is not bundled',
+    ]
+
+
+def test_inspect_package_metadata_rejects_missing_or_changed_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        run_product_maturity_suite,
+        'REPO_ROOT',
+        tmp_path / 'source',
+    )
+    source = run_product_maturity_suite.REPO_ROOT
+    source.mkdir()
+    (source / 'README.md').write_text('current readme', encoding='utf-8')
+    (source / 'LICENSE').write_text('current license', encoding='utf-8')
+
+    package = tmp_path / 'package'
+    (package / 'LICENSES').mkdir(parents=True)
+    (package / 'README.md').write_text('stale readme', encoding='utf-8')
+    (package / 'LICENSES/II42-LICENSE').write_text(
+        'current license',
+        encoding='utf-8',
+    )
+
+    artifacts, errors = (
+        run_product_maturity_suite.inspect_package_metadata(package)
+    )
+
+    assert [artifact['name'] for artifact in artifacts] == [
+        'README.md',
+        'II42-LICENSE',
+        'ONNXRUNTIME-LICENSE',
+    ]
+    assert errors == [
+        'package metadata is missing or empty: ONNXRUNTIME-LICENSE',
+        'package metadata does not match source: README.md',
+    ]
+
+
 def test_extension_sql_artifacts_include_only_current_install(
     tmp_path: Path,
 ) -> None:

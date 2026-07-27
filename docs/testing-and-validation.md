@@ -183,6 +183,12 @@ immediate-crash, and pending write/delete recovery gates. Historical II-42
 generation-publication and sidecar tests are research archaeology, not product
 acceptance.
 
+Before running any database step, the suite requires `BUILD-INFO.txt` to name
+the clean current source commit and pinned ONNX Runtime version. It also checks
+the packaged README, project license, ONNX Runtime license, extension binary,
+control file, install SQL, and bundled runtime. The same package fingerprint
+must remain installed before and after the suite.
+
 The physical-replication smoke runs BM25-only and model-backed indexes through
 all CRUD operations on the primary. It requires WAL replay to preserve one
 atomic generation, document counts, exact native ranking results, REINDEX
