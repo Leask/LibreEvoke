@@ -15,7 +15,11 @@ from typing import Any
 
 import psycopg
 
-from test_onnxruntime_smoke import REPO_ROOT
+from ii42_test_support import (
+    REPO_ROOT,
+    create_short_socket_root,
+    ensure_temp_root,
+)
 
 
 Hit = tuple[int, float]
@@ -42,7 +46,15 @@ def parse_args() -> argparse.Namespace:
             'as the migration source.'
         ),
     )
-    parser.add_argument('--temp-root', type=Path, default=Path('/tmp'))
+    parser.add_argument(
+        '--temp-root',
+        type=Path,
+        default=Path('/tmp'),
+        help=(
+            'Root for temporary cluster data and logs. PostgreSQL sockets '
+            'use a separate short-lived path so long roots remain valid.'
+        ),
+    )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -238,14 +250,16 @@ def main() -> None:
         )
     escaped_source_libdir = str(source_libdir).replace("'", "''")
     escaped_source_sharedir = str(source_sharedir).replace("'", "''")
+    temp_root = ensure_temp_root(args.temp_root)
     root = Path(
         tempfile.mkdtemp(
             prefix='ii42_source_migration_',
-            dir=args.temp_root,
+            dir=temp_root,
         )
     )
+    socket_root = create_short_socket_root('ii42_source_migration_socket_')
     data_dir = root / 'data'
-    socket_dir = root / 'socket'
+    socket_dir = socket_root / 's'
     log_path = root / 'postgres.log'
     socket_dir.mkdir()
     port = free_port()
@@ -482,6 +496,7 @@ def main() -> None:
                 check=False,
             )
         shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(socket_root, ignore_errors=True)
 
 
 if __name__ == '__main__':

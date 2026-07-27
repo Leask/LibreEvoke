@@ -185,6 +185,11 @@ filenode replacement, and final index drop on the standby. Both index modes
 must independently exercise `INSERT`, indexed-column `UPDATE`, and `DELETE`;
 testing one mutation family through each mode is not sufficient.
 
+`--temp-root` may be any writable directory, including a previously absent or
+long path. Cluster data and logs remain below that root; the smoke allocates a
+short-lived Unix-socket directory separately so PostgreSQL socket path limits
+do not make a valid workspace unusable.
+
 The only historical compatibility gate is source-table migration from an
 internally consistent `psql_bm25s` package. It installs II-42 in a separate
 schema, keeps both indexes queryable during concurrent build, verifies exact

@@ -389,6 +389,7 @@ def main() -> int:
                 sys.executable,
                 '-m',
                 'py_compile',
+                'scripts/ii42_test_support.py',
                 'scripts/test_onnxruntime_smoke.py',
                 'scripts/test_onnxruntime_provider_matrix.py',
                 'scripts/test_extension_schema_smoke.py',

@@ -16,7 +16,11 @@ from typing import Any, Callable
 import psycopg
 from psycopg import sql
 
-from test_onnxruntime_smoke import REPO_ROOT
+from ii42_test_support import (
+    REPO_ROOT,
+    create_short_socket_root,
+    ensure_temp_root,
+)
 
 
 def run(cmd: list[str], env: dict[str, str] | None = None) -> str:
@@ -87,7 +91,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
-    parser.add_argument('--temp-root', type=Path, default=Path('/tmp'))
+    parser.add_argument(
+        '--temp-root',
+        type=Path,
+        default=Path('/tmp'),
+        help=(
+            'Root for temporary cluster data and logs. PostgreSQL sockets '
+            'use a separate short-lived path so long roots remain valid.'
+        ),
+    )
     parser.add_argument(
         '--model-path',
         type=Path,
@@ -259,30 +271,6 @@ def main() -> None:
     role = os.environ.get('USER') or 'postgres'
     env = os.environ.copy()
     env.setdefault('LC_ALL', 'C')
-    root = Path(
-        tempfile.mkdtemp(
-            prefix='ii42_replication_',
-            dir=args.temp_root,
-        )
-    )
-    primary_data = root / 'primary'
-    standby_data = root / 'standby'
-    primary_socket = root / 'primary_socket'
-    standby_socket = root / 'standby_socket'
-    primary_log = root / 'primary.log'
-    standby_log = root / 'standby.log'
-    primary_socket.mkdir()
-    standby_socket.mkdir()
-    primary_port = find_free_port()
-    standby_port = find_free_port()
-    primary_dsn = (
-        f'dbname=postgres user={role} host={primary_socket} '
-        f'port={primary_port}'
-    )
-    standby_dsn = (
-        f'dbname=postgres user={role} host={standby_socket} '
-        f'port={standby_port}'
-    )
     model_path = args.model_path.expanduser().resolve()
     if not (model_path / 'manifest.json').is_file():
         raise FileNotFoundError(f'model manifest was not found: {model_path}')
@@ -297,6 +285,32 @@ def main() -> None:
         raise ValueError(
             '--model-path must use the current II-42 model contract'
         )
+    temp_root = ensure_temp_root(args.temp_root)
+    root = Path(
+        tempfile.mkdtemp(
+            prefix='ii42_replication_',
+            dir=temp_root,
+        )
+    )
+    socket_root = create_short_socket_root('ii42_replication_socket_')
+    primary_data = root / 'primary'
+    standby_data = root / 'standby'
+    primary_socket = socket_root / 'p'
+    standby_socket = socket_root / 's'
+    primary_log = root / 'primary.log'
+    standby_log = root / 'standby.log'
+    primary_socket.mkdir()
+    standby_socket.mkdir()
+    primary_port = find_free_port()
+    standby_port = find_free_port()
+    primary_dsn = (
+        f'dbname=postgres user={role} host={primary_socket} '
+        f'port={primary_port}'
+    )
+    standby_dsn = (
+        f'dbname=postgres user={role} host={standby_socket} '
+        f'port={standby_port}'
+    )
     primary_started = False
     standby_started = False
     summary: dict[str, Any] = {
@@ -1065,6 +1079,7 @@ def main() -> None:
                 check=False,
             )
         shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(socket_root, ignore_errors=True)
 
 
 if __name__ == '__main__':

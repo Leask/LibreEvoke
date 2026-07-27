@@ -9,6 +9,15 @@ import pytest
 from scripts import run_product_maturity_suite
 
 
+def test_maturity_preflight_compiles_shared_test_support() -> None:
+    source = (
+        run_product_maturity_suite.REPO_ROOT
+        / 'scripts/run_product_maturity_suite.py'
+    ).read_text(encoding='utf-8')
+
+    assert "'scripts/ii42_test_support.py'" in source
+
+
 def test_failed_step_is_persisted_before_suite_stops(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
