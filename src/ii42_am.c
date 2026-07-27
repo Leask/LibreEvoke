@@ -1496,7 +1496,7 @@ static bool ii42_am_flush_running = false;
 static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_shared_preload_gucs_initialized = false;
-static char *ii42_sae_model_path = NULL;
+static char *ii42_semantic_model_path = NULL;
 static bool ii42_am_maintenance_worker_counted_active = false;
 static bool ii42_am_maintenance_worker_launch_reserved = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
@@ -8754,9 +8754,9 @@ ii42_am_shmem_startup(void)
 static void
 ii42_am_init_gucs(void)
 {
-    const char *sae_model_path_default;
+    const char *semantic_model_path_default;
 
-    sae_model_path_default = getenv("II42_SAE_MODEL_PATH");
+    semantic_model_path_default = getenv("II42_SAE_MODEL_PATH");
     if (!ii42_am_workspace_gucs_initialized)
     {
         DefineCustomIntVariable(
@@ -8817,8 +8817,10 @@ ii42_am_init_gucs(void)
             "is not specified. The checkout manifest supplies the model id, "
             "atom space, runtime, and scoring profile. An index-level "
             "model_path always takes precedence.",
-            &ii42_sae_model_path,
-            sae_model_path_default == NULL ? "" : sae_model_path_default,
+            &ii42_semantic_model_path,
+            semantic_model_path_default == NULL
+                ? ""
+                : semantic_model_path_default,
             PGC_SIGHUP,
             0,
             NULL,
@@ -9464,7 +9466,7 @@ ii42_am_runtime_signature_for_contract(
     Oid source_type;
     int natts;
     const char *model_path = NULL;
-    char checkout_signature[II42_MODEL_SIGNATURE_HEX_LEN + 1];
+    char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     StringInfoData contract;
     pg_cryptohash_ctx *ctx;
     uint8 digest[PG_SHA256_DIGEST_LENGTH];
@@ -9504,7 +9506,7 @@ ii42_am_runtime_signature_for_contract(
     }
     if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
     {
-        model_path = ii42_sae_model_path;
+        model_path = ii42_semantic_model_path;
     }
     if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
     {
@@ -9522,7 +9524,7 @@ ii42_am_runtime_signature_for_contract(
 
     if (sae_enabled)
     {
-        ii42_model_checkout_signature(model_path, checkout_signature);
+        ii42_checkout_signature(model_path, checkout_signature);
         ii42_am_append_contract_string(
             &contract,
             "checkout",
@@ -22512,9 +22514,9 @@ ii42_ambuildempty(Relation indexRelation)
             }
             if (model_path == NULL || model_path[0] == '\0')
             {
-                model_path = ii42_sae_model_path;
+                model_path = ii42_semantic_model_path;
             }
-            ii42_model_checkout_unified_contract(
+            ii42_checkout_unified_contract(
                 model_path,
                 &lexical_dims,
                 &total_dims,

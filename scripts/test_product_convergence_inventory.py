@@ -35,7 +35,7 @@ ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
-SAE_SOURCE_PATH = REPO_ROOT / 'src/ii42_sae_blockmax.c'
+SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
@@ -674,7 +674,7 @@ def check_active_scripts(errors: list[str]) -> None:
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
-    sae_source = SAE_SOURCE_PATH.read_text(encoding='utf-8')
+    semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
     storage_source = STORAGE_SOURCE_PATH.read_text(encoding='utf-8')
     storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
@@ -693,34 +693,34 @@ def check_c_contract(errors: list[str]) -> None:
         if needle not in source:
             errors.append(f'{AM_SOURCE_PATH.name}: missing {needle!r}')
 
-    if 'SetIntraOpNumThreads' not in sae_source:
+    if 'SetIntraOpNumThreads' not in semantic_source:
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: missing ONNX CPU thread control'
+            f'{SEMANTIC_SOURCE_PATH.name}: missing ONNX CPU thread control'
         )
 
-    if 'ii42_p2_unified_text_atoms_v2' not in sae_source:
+    if 'ii42_p2_unified_text_atoms_v2' not in semantic_source:
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: current P2 v2 runtime ABI is missing'
+            f'{SEMANTIC_SOURCE_PATH.name}: current P2 v2 runtime ABI is missing'
         )
     for exact_manifest_contract in (
         "$1->'schema_version' = '1'::jsonb",
         "$1->>'api_version' = 'ii42_model_v1'",
     ):
-        if exact_manifest_contract not in sae_source:
+        if exact_manifest_contract not in semantic_source:
             errors.append(
-                f'{SAE_SOURCE_PATH.name}: model manifest does not require '
+                f'{SEMANTIC_SOURCE_PATH.name}: model manifest does not require '
                 f'{exact_manifest_contract!r}'
             )
     if re.search(
         r'ii42_(?:onnx_text_atoms|p2_unified_text_atoms)_v1',
-        sae_source,
+        semantic_source,
     ):
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: intermediate runtime ABI remains'
+            f'{SEMANTIC_SOURCE_PATH.name}: intermediate runtime ABI remains'
         )
-    if re.search(r'\bruntime\s*=\s*[\'"]mock[\'"]', sae_source):
+    if re.search(r'\bruntime\s*=\s*[\'"]mock[\'"]', semantic_source):
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: mock runtime branch remains'
+            f'{SEMANTIC_SOURCE_PATH.name}: mock runtime branch remains'
         )
     for retired_semantic_pattern in (
         r'\bEATMH(?!004)\d{3}\b',
@@ -732,15 +732,15 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if any(
             re.search(retired_semantic_pattern, contract_source)
-            for contract_source in (source, sae_source, semantic_header)
+            for contract_source in (source, semantic_source, semantic_header)
         ):
             errors.append(
                 'current C contract retains an intermediate semantic format '
                 f'matching {retired_semantic_pattern!r}'
             )
-    if 'EATM_EVIDENCE_UNIFIED_MAGIC "EATMH004"' not in sae_source:
+    if 'EATM_EVIDENCE_UNIFIED_MAGIC "EATMH004"' not in semantic_source:
         errors.append(
-            f'{SAE_SOURCE_PATH.name}: current EATMH004 semantic format '
+            f'{SEMANTIC_SOURCE_PATH.name}: current EATMH004 semantic format '
             'is missing'
         )
 
@@ -805,14 +805,14 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(f'{AM_SOURCE_PATH.name}: ii42_ambuildempty not found')
     else:
         empty_body = ambuildempty.group('body')
-        if 'ii42_model_checkout_unified_contract(' not in empty_body:
+        if 'ii42_checkout_unified_contract(' not in empty_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: empty SAE init does not use the '
-                'current unified model contract'
+                f'{AM_SOURCE_PATH.name}: empty semantic init does not use '
+                'the current unified checkout contract'
             )
         if 'ii42_am_semantic_builder_begin(' in empty_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: empty SAE init invokes the full '
+                f'{AM_SOURCE_PATH.name}: empty semantic init invokes the '
                 'semantic builder'
             )
 
@@ -835,7 +835,7 @@ def check_c_contract(errors: list[str]) -> None:
 
     for path, worker_source in (
         (AM_SOURCE_PATH, source),
-        (SAE_SOURCE_PATH, sae_source),
+        (SEMANTIC_SOURCE_PATH, semantic_source),
     ):
         for prefix in (
             'PG_FUNCTION_INFO_V1(ii42_model_',
@@ -850,6 +850,26 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{path.name}: background worker still pins template1'
             )
+
+    makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
+    if 'ii42_sae_blockmax' in makefile:
+        errors.append('Makefile: retired SAE implementation module remains')
+    for path, implementation_source in (
+        (AM_SOURCE_PATH, source),
+        (SEMANTIC_SOURCE_PATH, semantic_source),
+        (SEMANTIC_HEADER_PATH, semantic_header),
+    ):
+        for retired_internal_pattern in (
+            r'\bii42_model_(?!v1\b)',
+            r'\bii42_sae_[a-z0-9_]*\b',
+            r'\bIi42Model[A-Za-z0-9_]*\b',
+            r'\bII42_MODEL_[A-Z0-9_]*\b',
+        ):
+            if re.search(retired_internal_pattern, implementation_source):
+                errors.append(
+                    f'{path.name}: retired internal identifier remains, '
+                    f'matching {retired_internal_pattern!r}'
+                )
 
     relopt_table = re.search(
         r'static const relopt_parse_elt ii42_relopt_elems\[\][\s\S]*?\n\};',

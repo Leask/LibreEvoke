@@ -77,7 +77,7 @@ OBJS = \
     src/ii42_am.o \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
-    src/ii42_sae_blockmax.o \
+    src/ii42_semantic.o \
     src/ii42_core.o \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \
@@ -85,7 +85,7 @@ OBJS = \
     src/ii42_stem.o
 OBJS += src/ii42_text.o
 
-src/ii42_am.o src/ii42_sae_blockmax.o: \
+src/ii42_am.o src/ii42_semantic.o: \
     src/ii42_semantic.h \
     src/ii42_runtime_service.h
 

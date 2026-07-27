@@ -61,8 +61,8 @@
 #define EATM_EVIDENCE_VERSION 1u
 #define EATM_UNIFIED_HEADER_U32_COUNT 21u
 #define SBMX_CANDIDATE_RESULT_COLS 22
-#define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
-#define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
+#define II42_CHECKOUT_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
+#define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 #define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
 #define SAE_UNIFIED_DELTA_CACHE_VERSION 3u
 
@@ -71,7 +71,7 @@ int ii42_onnxruntime_session_cache_size = 1;
 extern int ii42_onnxruntime_intra_op_threads;
 int ii42_onnxruntime_intra_op_threads = 0;
 
-typedef struct Ii42ModelArtifactIdentity
+typedef struct Ii42CheckoutArtifactIdentity
 {
     char *path;
     uint64 device;
@@ -81,13 +81,13 @@ typedef struct Ii42ModelArtifactIdentity
     int64 mtime_nsec;
     int64 ctime_sec;
     int64 ctime_nsec;
-} Ii42ModelArtifactIdentity;
+} Ii42CheckoutArtifactIdentity;
 
-static MemoryContext ii42_model_validation_cache_context = NULL;
-static char *ii42_model_validated_path = NULL;
-static char *ii42_model_validated_manifest = NULL;
-static Ii42ModelArtifactIdentity *ii42_model_validated_artifacts = NULL;
-static uint64 ii42_model_validated_artifact_count = 0;
+static MemoryContext ii42_checkout_validation_cache_context = NULL;
+static char *ii42_checkout_validated_path = NULL;
+static char *ii42_checkout_validated_manifest = NULL;
+static Ii42CheckoutArtifactIdentity *ii42_checkout_validated_artifacts = NULL;
+static uint64 ii42_checkout_validated_artifact_count = 0;
 
 typedef struct SaeQueryDim
 {
@@ -1827,7 +1827,7 @@ sae_query_from_arrays(ArrayType *dims_array, ArrayType *weights_array)
 }
 
 static void
-ii42_model_require_superuser(void)
+ii42_checkout_require_superuser(void)
 {
     if (!superuser())
     {
@@ -1846,7 +1846,7 @@ ii42_model_require_superuser(void)
 }
 
 static void
-ii42_model_validate_path(const char *model_path)
+ii42_checkout_validate_path(const char *model_path)
 {
     if (model_path == NULL || model_path[0] == '\0')
     {
@@ -1864,12 +1864,12 @@ ii42_model_validate_path(const char *model_path)
 }
 
 static char *
-ii42_model_manifest_path(const char *model_path)
+ii42_checkout_manifest_path(const char *model_path)
 {
     int written;
     char path[MAXPGPATH];
 
-    ii42_model_validate_path(model_path);
+    ii42_checkout_validate_path(model_path);
     written = snprintf(path, sizeof(path), "%s/manifest.json", model_path);
     if (written <= 0 || (size_t) written >= sizeof(path))
     {
@@ -1878,15 +1878,15 @@ ii42_model_manifest_path(const char *model_path)
     return pstrdup(path);
 }
 
-static char *ii42_model_artifact_path(
+static char *ii42_checkout_artifact_path(
     const char *model_path,
     const char *artifact_key,
     const char *relpath);
 
 static char *
-ii42_model_read_manifest_text(const char *model_path, Size *len_out)
+ii42_checkout_read_manifest_text(const char *model_path, Size *len_out)
 {
-    char *path = ii42_model_manifest_path(model_path);
+    char *path = ii42_checkout_manifest_path(model_path);
     struct stat st;
     int fd;
     char *buffer;
@@ -1907,7 +1907,7 @@ ii42_model_read_manifest_text(const char *model_path, Size *len_out)
     {
         ereport(ERROR, (errmsg("ii42 model manifest must be a regular file")));
     }
-    if (st.st_size <= 0 || st.st_size > II42_MODEL_MAX_ARTIFACT_TEXT_BYTES)
+    if (st.st_size <= 0 || st.st_size > II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES)
     {
         ereport(
             ERROR,
@@ -1964,13 +1964,13 @@ ii42_model_read_manifest_text(const char *model_path, Size *len_out)
 }
 
 static char *
-ii42_model_read_artifact_text(
+ii42_checkout_read_artifact_text(
     const char *model_path,
     const char *artifact_key,
     const char *relpath,
     Size *len_out)
 {
-    char *path = ii42_model_artifact_path(model_path, artifact_key, relpath);
+    char *path = ii42_checkout_artifact_path(model_path, artifact_key, relpath);
     struct stat st;
     int fd;
     char *buffer;
@@ -1998,7 +1998,7 @@ ii42_model_read_artifact_text(
             )
         );
     }
-    if (st.st_size <= 0 || st.st_size > II42_MODEL_MAX_MANIFEST_BYTES)
+    if (st.st_size <= 0 || st.st_size > II42_CHECKOUT_MAX_MANIFEST_BYTES)
     {
         ereport(
             ERROR,
@@ -2066,13 +2066,13 @@ ii42_model_read_artifact_text(
 }
 
 static Datum
-ii42_model_manifest_jsonb_from_text(const char *manifest_text)
+ii42_checkout_manifest_jsonb_from_text(const char *manifest_text)
 {
     return DirectFunctionCall1(jsonb_in, CStringGetDatum(manifest_text));
 }
 
 static bool
-ii42_model_is_hex_sha256(const char *value)
+ii42_checkout_is_hex_sha256(const char *value)
 {
     if (value == NULL || strlen(value) != PG_SHA256_DIGEST_STRING_LENGTH - 1)
     {
@@ -2089,7 +2089,9 @@ ii42_model_is_hex_sha256(const char *value)
 }
 
 static void
-ii42_model_validate_artifact_relpath(const char *artifact_key, const char *relpath)
+ii42_checkout_validate_artifact_relpath(
+    const char *artifact_key,
+    const char *relpath)
 {
     const char *segment = relpath;
 
@@ -2157,7 +2159,7 @@ ii42_model_validate_artifact_relpath(const char *artifact_key, const char *relpa
 }
 
 static char *
-ii42_model_artifact_path(
+ii42_checkout_artifact_path(
     const char *model_path,
     const char *artifact_key,
     const char *relpath)
@@ -2165,7 +2167,7 @@ ii42_model_artifact_path(
     int written;
     char path[MAXPGPATH];
 
-    ii42_model_validate_artifact_relpath(artifact_key, relpath);
+    ii42_checkout_validate_artifact_relpath(artifact_key, relpath);
     written = snprintf(path, sizeof(path), "%s/%s", model_path, relpath);
     if (written <= 0 || (size_t) written >= sizeof(path))
     {
@@ -2181,7 +2183,7 @@ ii42_model_artifact_path(
 }
 
 static char *
-ii42_model_sha256_file(const char *path)
+ii42_checkout_sha256_file(const char *path)
 {
     pg_cryptohash_ctx *ctx;
     uint8 digest[PG_SHA256_DIGEST_LENGTH];
@@ -2281,7 +2283,7 @@ ii42_model_sha256_file(const char *path)
 }
 
 static int64
-ii42_model_stat_mtime_nsec(const struct stat *st)
+ii42_checkout_stat_mtime_nsec(const struct stat *st)
 {
 #if defined(__APPLE__)
     return (int64) st->st_mtimespec.tv_nsec;
@@ -2293,7 +2295,7 @@ ii42_model_stat_mtime_nsec(const struct stat *st)
 }
 
 static int64
-ii42_model_stat_ctime_nsec(const struct stat *st)
+ii42_checkout_stat_ctime_nsec(const struct stat *st)
 {
 #if defined(__APPLE__)
     return (int64) st->st_ctimespec.tv_nsec;
@@ -2305,8 +2307,8 @@ ii42_model_stat_ctime_nsec(const struct stat *st)
 }
 
 static void
-ii42_model_artifact_identity_set(
-    Ii42ModelArtifactIdentity *identity,
+ii42_checkout_artifact_identity_set(
+    Ii42CheckoutArtifactIdentity *identity,
     const char *path,
     const struct stat *st
 )
@@ -2317,15 +2319,15 @@ ii42_model_artifact_identity_set(
     identity->inode = (uint64) st->st_ino;
     identity->size = (int64) st->st_size;
     identity->mtime_sec = (int64) st->st_mtime;
-    identity->mtime_nsec = ii42_model_stat_mtime_nsec(st);
+    identity->mtime_nsec = ii42_checkout_stat_mtime_nsec(st);
     identity->ctime_sec = (int64) st->st_ctime;
-    identity->ctime_nsec = ii42_model_stat_ctime_nsec(st);
+    identity->ctime_nsec = ii42_checkout_stat_ctime_nsec(st);
 }
 
 static bool
-ii42_model_artifact_identity_equal(
-    const Ii42ModelArtifactIdentity *left,
-    const Ii42ModelArtifactIdentity *right
+ii42_checkout_artifact_identity_equal(
+    const Ii42CheckoutArtifactIdentity *left,
+    const Ii42CheckoutArtifactIdentity *right
 )
 {
     return left->device == right->device &&
@@ -2338,51 +2340,51 @@ ii42_model_artifact_identity_equal(
 }
 
 static bool
-ii42_model_validated_artifacts_unchanged(void)
+ii42_checkout_validated_artifacts_unchanged(void)
 {
-    for (uint64 i = 0; i < ii42_model_validated_artifact_count; i++)
+    for (uint64 i = 0; i < ii42_checkout_validated_artifact_count; i++)
     {
-        Ii42ModelArtifactIdentity current;
+        Ii42CheckoutArtifactIdentity current;
         struct stat st;
 
-        if (stat(ii42_model_validated_artifacts[i].path, &st) != 0 ||
+        if (stat(ii42_checkout_validated_artifacts[i].path, &st) != 0 ||
             !S_ISREG(st.st_mode))
         {
             return false;
         }
-        ii42_model_artifact_identity_set(
+        ii42_checkout_artifact_identity_set(
             &current,
-            ii42_model_validated_artifacts[i].path,
+            ii42_checkout_validated_artifacts[i].path,
             &st
         );
-        if (!ii42_model_artifact_identity_equal(
+        if (!ii42_checkout_artifact_identity_equal(
                 &current,
-                &ii42_model_validated_artifacts[i]
+                &ii42_checkout_validated_artifacts[i]
             ))
         {
             return false;
         }
     }
-    return ii42_model_validated_artifact_count > 0;
+    return ii42_checkout_validated_artifact_count > 0;
 }
 
 static void
-ii42_model_validate_artifact_file(
+ii42_checkout_validate_artifact_file(
     const char *model_path,
     const char *artifact_key,
     const char *relpath,
     const char *expected_sha256,
     MemoryContext identity_context,
-    Ii42ModelArtifactIdentity *identity_out)
+    Ii42CheckoutArtifactIdentity *identity_out)
 {
     char *path;
     struct stat before_stat;
     struct stat after_stat;
-    Ii42ModelArtifactIdentity before_identity;
-    Ii42ModelArtifactIdentity after_identity;
+    Ii42CheckoutArtifactIdentity before_identity;
+    Ii42CheckoutArtifactIdentity after_identity;
     char *actual_sha256;
 
-    if (!ii42_model_is_hex_sha256(expected_sha256))
+    if (!ii42_checkout_is_hex_sha256(expected_sha256))
     {
         ereport(
             ERROR,
@@ -2394,7 +2396,7 @@ ii42_model_validate_artifact_file(
         );
     }
 
-    path = ii42_model_artifact_path(model_path, artifact_key, relpath);
+    path = ii42_checkout_artifact_path(model_path, artifact_key, relpath);
     if (stat(path, &before_stat) != 0)
     {
         ereport(
@@ -2417,8 +2419,8 @@ ii42_model_validate_artifact_file(
         );
     }
 
-    ii42_model_artifact_identity_set(&before_identity, path, &before_stat);
-    actual_sha256 = ii42_model_sha256_file(path);
+    ii42_checkout_artifact_identity_set(&before_identity, path, &before_stat);
+    actual_sha256 = ii42_checkout_sha256_file(path);
     if (stat(path, &after_stat) != 0 || !S_ISREG(after_stat.st_mode))
     {
         ereport(
@@ -2431,8 +2433,8 @@ ii42_model_validate_artifact_file(
             )
         );
     }
-    ii42_model_artifact_identity_set(&after_identity, path, &after_stat);
-    if (!ii42_model_artifact_identity_equal(
+    ii42_checkout_artifact_identity_set(&after_identity, path, &after_stat);
+    if (!ii42_checkout_artifact_identity_equal(
             &before_identity,
             &after_identity
         ))
@@ -2466,7 +2468,9 @@ ii42_model_validate_artifact_file(
 }
 
 static void
-ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
+ii42_checkout_validate_manifest_artifacts(
+    Datum manifest,
+    const char *model_path)
 {
     Oid argtypes[1] = {JSONBOID};
     Datum values[1] = {manifest};
@@ -2478,7 +2482,7 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         "FROM jsonb_each(COALESCE($1->'artifacts', '{}'::jsonb)) "
         "ORDER BY key";
     char *canonical_manifest;
-    Ii42ModelArtifactIdentity *validated_artifacts;
+    Ii42CheckoutArtifactIdentity *validated_artifacts;
     uint64 validated_artifact_count;
 
     if (model_path == NULL)
@@ -2490,11 +2494,11 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
         manifest
     ));
     if (
-        ii42_model_validated_path != NULL &&
-        ii42_model_validated_manifest != NULL &&
-        strcmp(ii42_model_validated_path, model_path) == 0 &&
-        strcmp(ii42_model_validated_manifest, canonical_manifest) == 0 &&
-        ii42_model_validated_artifacts_unchanged()
+        ii42_checkout_validated_path != NULL &&
+        ii42_checkout_validated_manifest != NULL &&
+        strcmp(ii42_checkout_validated_path, model_path) == 0 &&
+        strcmp(ii42_checkout_validated_manifest, canonical_manifest) == 0 &&
+        ii42_checkout_validated_artifacts_unchanged()
     )
     {
         pfree(canonical_manifest);
@@ -2595,7 +2599,7 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
             );
         }
         expected_sha256 = TextDatumGetCString(sha_datum);
-        ii42_model_validate_artifact_file(
+        ii42_checkout_validate_artifact_file(
             model_path,
             artifact_key,
             relpath,
@@ -2605,34 +2609,34 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
     }
     SPI_finish();
 
-    if (ii42_model_validation_cache_context != NULL)
+    if (ii42_checkout_validation_cache_context != NULL)
     {
-        MemoryContextDelete(ii42_model_validation_cache_context);
+        MemoryContextDelete(ii42_checkout_validation_cache_context);
     }
-    ii42_model_validation_cache_context = AllocSetContextCreate(
+    ii42_checkout_validation_cache_context = AllocSetContextCreate(
         TopMemoryContext,
         "ii42 model validation cache",
         ALLOCSET_SMALL_SIZES
     );
-    ii42_model_validated_path = MemoryContextStrdup(
-        ii42_model_validation_cache_context,
+    ii42_checkout_validated_path = MemoryContextStrdup(
+        ii42_checkout_validation_cache_context,
         model_path
     );
-    ii42_model_validated_manifest = MemoryContextStrdup(
-        ii42_model_validation_cache_context,
+    ii42_checkout_validated_manifest = MemoryContextStrdup(
+        ii42_checkout_validation_cache_context,
         canonical_manifest
     );
-    ii42_model_validated_artifact_count = validated_artifact_count;
-    ii42_model_validated_artifacts = MemoryContextAllocZero(
-        ii42_model_validation_cache_context,
-        sizeof(*ii42_model_validated_artifacts) *
-            ii42_model_validated_artifact_count
+    ii42_checkout_validated_artifact_count = validated_artifact_count;
+    ii42_checkout_validated_artifacts = MemoryContextAllocZero(
+        ii42_checkout_validation_cache_context,
+        sizeof(*ii42_checkout_validated_artifacts) *
+            ii42_checkout_validated_artifact_count
     );
-    for (uint64 i = 0; i < ii42_model_validated_artifact_count; i++)
+    for (uint64 i = 0; i < ii42_checkout_validated_artifact_count; i++)
     {
-        ii42_model_validated_artifacts[i] = validated_artifacts[i];
-        ii42_model_validated_artifacts[i].path = MemoryContextStrdup(
-            ii42_model_validation_cache_context,
+        ii42_checkout_validated_artifacts[i] = validated_artifacts[i];
+        ii42_checkout_validated_artifacts[i].path = MemoryContextStrdup(
+            ii42_checkout_validation_cache_context,
             validated_artifacts[i].path
         );
         pfree(validated_artifacts[i].path);
@@ -2642,21 +2646,23 @@ ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
 }
 
 static void
-ii42_model_validation_cache_clear(void)
+ii42_checkout_validation_cache_clear(void)
 {
-    if (ii42_model_validation_cache_context != NULL)
+    if (ii42_checkout_validation_cache_context != NULL)
     {
-        MemoryContextDelete(ii42_model_validation_cache_context);
+        MemoryContextDelete(ii42_checkout_validation_cache_context);
     }
-    ii42_model_validation_cache_context = NULL;
-    ii42_model_validated_path = NULL;
-    ii42_model_validated_manifest = NULL;
-    ii42_model_validated_artifacts = NULL;
-    ii42_model_validated_artifact_count = 0;
+    ii42_checkout_validation_cache_context = NULL;
+    ii42_checkout_validated_path = NULL;
+    ii42_checkout_validated_manifest = NULL;
+    ii42_checkout_validated_artifacts = NULL;
+    ii42_checkout_validated_artifact_count = 0;
 }
 
 static char *
-ii42_model_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
+ii42_checkout_manifest_artifact_relpath(
+    Datum manifest,
+    const char *artifact_key)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {
@@ -2716,7 +2722,7 @@ ii42_model_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
 
 #ifdef II42_ENABLE_ONNXRUNTIME
 static char *
-ii42_model_manifest_text_path(
+ii42_checkout_manifest_text_path(
     Datum manifest,
     const char *path0,
     const char *path1,
@@ -2803,7 +2809,10 @@ ii42_model_manifest_text_path(
 }
 
 static char *
-ii42_model_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
+ii42_checkout_jsonb_text_key(
+    Datum jsonb_value,
+    const char *key,
+    const char *fallback)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {
@@ -2865,17 +2874,21 @@ ii42_model_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallba
 }
 
 static char *
-ii42_model_jsonb_text_path(
+ii42_checkout_jsonb_text_path(
     Datum jsonb_value,
     const char *path0,
     const char *path1,
     const char *fallback)
 {
-    return ii42_model_manifest_text_path(jsonb_value, path0, path1, fallback);
+    return ii42_checkout_manifest_text_path(
+        jsonb_value,
+        path0,
+        path1,
+        fallback);
 }
 
 static int32
-ii42_model_parse_int32_setting(
+ii42_checkout_parse_int32_setting(
     const char *value,
     const char *setting,
     int32 fallback,
@@ -2910,7 +2923,7 @@ ii42_model_parse_int32_setting(
 }
 
 static int32
-ii42_model_jsonb_int_key(
+ii42_checkout_jsonb_int_key(
     Datum jsonb_value,
     const char *key,
     int32 fallback,
@@ -2921,9 +2934,9 @@ ii42_model_jsonb_int_key(
     char *value;
 
     snprintf(fallback_text, sizeof(fallback_text), "%d", fallback);
-    value = ii42_model_jsonb_text_key(jsonb_value, key, fallback_text);
+    value = ii42_checkout_jsonb_text_key(jsonb_value, key, fallback_text);
 
-    return ii42_model_parse_int32_setting(
+    return ii42_checkout_parse_int32_setting(
         value,
         key,
         fallback,
@@ -2932,7 +2945,7 @@ ii42_model_jsonb_int_key(
 }
 
 static int32
-ii42_model_jsonb_int_path(
+ii42_checkout_jsonb_int_path(
     Datum jsonb_value,
     const char *path0,
     const char *path1,
@@ -2945,14 +2958,14 @@ ii42_model_jsonb_int_path(
     char setting[128];
 
     snprintf(fallback_text, sizeof(fallback_text), "%d", fallback);
-    value = ii42_model_jsonb_text_path(
+    value = ii42_checkout_jsonb_text_path(
         jsonb_value,
         path0,
         path1,
         fallback_text
     );
     snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
-    return ii42_model_parse_int32_setting(
+    return ii42_checkout_parse_int32_setting(
         value,
         setting,
         fallback,
@@ -2961,7 +2974,7 @@ ii42_model_jsonb_int_path(
 }
 
 static double
-ii42_model_parse_double_setting(
+ii42_checkout_parse_double_setting(
     const char *value,
     const char *setting,
     double min_value,
@@ -3002,14 +3015,14 @@ ii42_model_parse_double_setting(
 }
 
 static double
-ii42_model_jsonb_double_path(
+ii42_checkout_jsonb_double_path(
     Datum jsonb_value,
     const char *path0,
     const char *path1,
     double min_value,
     double max_value)
 {
-    char *value = ii42_model_jsonb_text_path(
+    char *value = ii42_checkout_jsonb_text_path(
         jsonb_value,
         path0,
         path1,
@@ -3018,7 +3031,7 @@ ii42_model_jsonb_double_path(
     char setting[128];
 
     snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
-    return ii42_model_parse_double_setting(
+    return ii42_checkout_parse_double_setting(
         value,
         setting,
         min_value,
@@ -3027,25 +3040,27 @@ ii42_model_jsonb_double_path(
 }
 
 static Datum
-ii42_model_artifact_jsonb(
+ii42_checkout_artifact_jsonb(
     Datum manifest,
     const char *model_path,
     const char *artifact_key)
 {
-    char *relpath = ii42_model_manifest_artifact_relpath(manifest, artifact_key);
-    char *artifact_text = ii42_model_read_artifact_text(
+    char *relpath = ii42_checkout_manifest_artifact_relpath(
+        manifest,
+        artifact_key);
+    char *artifact_text = ii42_checkout_read_artifact_text(
         model_path,
         artifact_key,
         relpath,
         NULL);
 
-    return ii42_model_manifest_jsonb_from_text(artifact_text);
+    return ii42_checkout_manifest_jsonb_from_text(artifact_text);
 }
 
 #endif
 
 static void
-ii42_model_validate_manifest_shape(
+ii42_checkout_validate_manifest_shape(
     Datum manifest,
     text *model_id,
     const char *model_path
@@ -3171,20 +3186,20 @@ ii42_model_validate_manifest_shape(
 }
 
 static void
-ii42_model_validate_manifest(
+ii42_checkout_validate_manifest(
     Datum manifest,
     text *model_id,
     const char *model_path
 )
 {
-    ii42_model_validate_manifest_shape(manifest, model_id, model_path);
-    ii42_model_validate_manifest_artifacts(manifest, model_path);
+    ii42_checkout_validate_manifest_shape(manifest, model_id, model_path);
+    ii42_checkout_validate_manifest_artifacts(manifest, model_path);
 }
 
 void
-ii42_model_checkout_signature(
+ii42_checkout_signature(
     const char *model_path,
-    char signature_out[II42_MODEL_SIGNATURE_HEX_LEN + 1]
+    char signature_out[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1]
 )
 {
     char *manifest_text;
@@ -3205,15 +3220,15 @@ ii42_model_checkout_signature(
         ereport(ERROR, (errmsg("ii42 model signature output is required")));
     }
 
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
     /*
      * The manifest already binds every runtime artifact by SHA-256.  Runtime
      * workers verify those files before inference; generation readers only
      * need the manifest identity and must not re-hash a large model once per
      * PostgreSQL backend.
      */
-    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
+    ii42_checkout_validate_manifest_shape(manifest, NULL, model_path);
     canonical_manifest = DatumGetCString(DirectFunctionCall1(
         jsonb_out,
         manifest
@@ -3254,13 +3269,13 @@ ii42_model_checkout_signature(
         signature_out[i * 2] = hex_chars[digest[i] >> 4];
         signature_out[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
     }
-    signature_out[II42_MODEL_SIGNATURE_HEX_LEN] = '\0';
+    signature_out[II42_CHECKOUT_SIGNATURE_HEX_LEN] = '\0';
     pfree(canonical_manifest);
     pfree(manifest_text);
 }
 
 void
-ii42_model_checkout_unified_contract(
+ii42_checkout_unified_contract(
     const char *model_path,
     uint32 *lexical_dims_out,
     uint32 *total_dims_out,
@@ -3283,10 +3298,10 @@ ii42_model_checkout_unified_contract(
         );
     }
 
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
-    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
-    lexical_dims = ii42_model_jsonb_int_path(
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
+    ii42_checkout_validate_manifest_shape(manifest, NULL, model_path);
+    lexical_dims = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         "lexical_dims",
@@ -3294,7 +3309,7 @@ ii42_model_checkout_unified_contract(
         1,
         PG_INT32_MAX
     );
-    semantic_dims = ii42_model_jsonb_int_path(
+    semantic_dims = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         "semantic_dims",
@@ -3310,7 +3325,7 @@ ii42_model_checkout_unified_contract(
             (errmsg("ii42 unified model dimensions overflow"))
         );
     }
-    semantic_budget_ratio = ii42_model_jsonb_double_path(
+    semantic_budget_ratio = ii42_checkout_jsonb_double_path(
         manifest,
         "runtime_output",
         "document_semantic_budget_ratio",
@@ -4507,7 +4522,7 @@ ii42_ort_requested_provider(Datum manifest)
     char *requested;
     char *ptr;
 
-    requested = ii42_model_jsonb_text_path(
+    requested = ii42_checkout_jsonb_text_path(
         manifest,
         "runtime_parameters",
         "provider",
@@ -4594,7 +4609,7 @@ ii42_p2_ort_active_provider(
     const char *requested_provider,
     Datum semantic_runtime)
 {
-    char *validated_provider = ii42_model_jsonb_text_path(
+    char *validated_provider = ii42_checkout_jsonb_text_path(
         semantic_runtime,
         "validation",
         "provider",
@@ -4676,7 +4691,7 @@ ii42_ort_append_cuda_provider(
 {
     OrtCUDAProviderOptionsV2 *cuda_options = NULL;
     char device_id[16];
-    int32 device = ii42_model_jsonb_int_path(
+    int32 device = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_parameters",
         "cuda_device_id",
@@ -4721,7 +4736,7 @@ ii42_ort_append_coreml_provider(
     Datum manifest)
 {
     Ii42OrtAppendCoreMLFn append_coreml;
-    int32 flags = ii42_model_jsonb_int_path(
+    int32 flags = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_parameters",
         "coreml_flags",
@@ -5485,65 +5500,65 @@ ii42_p2_onnxruntime_query_atoms_json(
     double load_ms;
     bool cache_hit;
 
-    tokenizer_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+    tokenizer_vocabulary_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "tokenizer_vocabulary"
     );
-    tokenizer_merges_relpath = ii42_model_manifest_artifact_relpath(
+    tokenizer_merges_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "tokenizer_merges"
     );
-    tokenizer_vocabulary_path = ii42_model_artifact_path(
+    tokenizer_vocabulary_path = ii42_checkout_artifact_path(
         model_path,
         "tokenizer_vocabulary",
         tokenizer_vocabulary_relpath
     );
-    tokenizer_merges_path = ii42_model_artifact_path(
+    tokenizer_merges_path = ii42_checkout_artifact_path(
         model_path,
         "tokenizer_merges",
         tokenizer_merges_relpath
     );
-    lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+    lexical_vocabulary_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "lexical_vocabulary"
     );
-    calibration_relpath = ii42_model_manifest_artifact_relpath(
+    calibration_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "query_calibration_runtime"
     );
-    lexical_vocabulary_path = ii42_model_artifact_path(
+    lexical_vocabulary_path = ii42_checkout_artifact_path(
         model_path,
         "lexical_vocabulary",
         lexical_vocabulary_relpath
     );
-    calibration_path = ii42_model_artifact_path(
+    calibration_path = ii42_checkout_artifact_path(
         model_path,
         "query_calibration_runtime",
         calibration_relpath
     );
-    scoring = ii42_model_artifact_jsonb(
+    scoring = ii42_checkout_artifact_jsonb(
         manifest,
         model_path,
         "scoring_profile"
     );
-    atom_space = ii42_model_artifact_jsonb(
+    atom_space = ii42_checkout_artifact_jsonb(
         manifest,
         model_path,
         "atom_space"
     );
-    semantic_runtime = ii42_model_artifact_jsonb(
+    semantic_runtime = ii42_checkout_artifact_jsonb(
         manifest,
         model_path,
         "semantic_runtime"
     );
-    max_length = ii42_model_jsonb_int_key(
+    max_length = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "max_length",
         512,
         3,
         4096
     );
-    window_overlap = ii42_model_jsonb_int_key(
+    window_overlap = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "window_overlap",
         Min(II42_P2_DEFAULT_WINDOW_OVERLAP, max_length - 3),
@@ -5551,14 +5566,14 @@ ii42_p2_onnxruntime_query_atoms_json(
         max_length - 3
     );
     window_stride = max_length - 2 - window_overlap;
-    max_windows = ii42_model_jsonb_int_key(
+    max_windows = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "max_windows",
         II42_P2_DEFAULT_MAX_WINDOWS,
         1,
         II42_P2_MAX_RUNTIME_WINDOWS
     );
-    max_batch_size = ii42_model_jsonb_int_path(
+    max_batch_size = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_parameters",
         "max_batch_size",
@@ -5566,7 +5581,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
     );
-    max_output_atoms = ii42_model_jsonb_int_path(
+    max_output_atoms = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         "max_atoms",
@@ -5574,7 +5589,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         65536
     );
-    semantic_max_atoms = ii42_model_jsonb_int_path(
+    semantic_max_atoms = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         "query_semantic_max_atoms",
@@ -5582,7 +5597,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         65536
     );
-    lexical_dims = ii42_model_jsonb_int_path(
+    lexical_dims = ii42_checkout_jsonb_int_path(
         atom_space,
         "lexical",
         "end_exclusive",
@@ -5590,14 +5605,14 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         PG_INT32_MAX
     );
-    total_dims = ii42_model_jsonb_int_key(
+    total_dims = ii42_checkout_jsonb_int_key(
         atom_space,
         "latent_dims",
         0,
         lexical_dims + 1,
         PG_INT32_MAX
     );
-    manifest_dims = ii42_model_jsonb_int_key(
+    manifest_dims = ii42_checkout_jsonb_int_key(
         manifest,
         "latent_dims",
         0,
@@ -5608,28 +5623,28 @@ ii42_p2_onnxruntime_query_atoms_json(
     {
         ereport(ERROR, (errmsg("P2 atom-space dimensions do not match")));
     }
-    global_scale = ii42_model_jsonb_double_path(
+    global_scale = ii42_checkout_jsonb_double_path(
         scoring,
         "query_compiler",
         "global_scale",
         0.0,
         1.0e12
     );
-    multiplier = ii42_model_jsonb_double_path(
+    multiplier = ii42_checkout_jsonb_double_path(
         scoring,
         "query_compiler",
         "multiplier",
         0.0,
         1.0e12
     );
-    clip_min = ii42_model_jsonb_double_path(
+    clip_min = ii42_checkout_jsonb_double_path(
         scoring,
         "query_compiler",
         "clip_min",
         0.0,
         1.0e12
     );
-    clip_max = ii42_model_jsonb_double_path(
+    clip_max = ii42_checkout_jsonb_double_path(
         scoring,
         "query_compiler",
         "clip_max",
@@ -5637,25 +5652,25 @@ ii42_p2_onnxruntime_query_atoms_json(
         1.0e12
     );
 
-    input_ids_name = ii42_model_manifest_text_path(
+    input_ids_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "input_ids",
         NULL
     );
-    attention_mask_name = ii42_model_manifest_text_path(
+    attention_mask_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "attention_mask",
         NULL
     );
-    semantic_ids_name = ii42_model_manifest_text_path(
+    semantic_ids_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_ids",
         NULL
     );
-    semantic_weights_name = ii42_model_manifest_text_path(
+    semantic_weights_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_weights",
@@ -5969,7 +5984,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     {
         ereport(ERROR, (errmsg("invalid P2 ONNX batch size")));
     }
-    max_batch_size = ii42_model_jsonb_int_path(
+    max_batch_size = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_parameters",
         "max_batch_size",
@@ -5992,68 +6007,68 @@ ii42_p2_onnxruntime_atoms_batch_json(
         );
     }
 
-    tokenizer_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+    tokenizer_vocabulary_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "tokenizer_vocabulary"
     );
-    tokenizer_merges_relpath = ii42_model_manifest_artifact_relpath(
+    tokenizer_merges_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "tokenizer_merges"
     );
-    tokenizer_vocabulary_path = ii42_model_artifact_path(
+    tokenizer_vocabulary_path = ii42_checkout_artifact_path(
         model_path,
         "tokenizer_vocabulary",
         tokenizer_vocabulary_relpath
     );
-    tokenizer_merges_path = ii42_model_artifact_path(
+    tokenizer_merges_path = ii42_checkout_artifact_path(
         model_path,
         "tokenizer_merges",
         tokenizer_merges_relpath
     );
     if (!document_mode)
     {
-        lexical_vocabulary_relpath = ii42_model_manifest_artifact_relpath(
+        lexical_vocabulary_relpath = ii42_checkout_manifest_artifact_relpath(
             manifest,
             "lexical_vocabulary"
         );
-        calibration_relpath = ii42_model_manifest_artifact_relpath(
+        calibration_relpath = ii42_checkout_manifest_artifact_relpath(
             manifest,
             "query_calibration_runtime"
         );
-        lexical_vocabulary_path = ii42_model_artifact_path(
+        lexical_vocabulary_path = ii42_checkout_artifact_path(
             model_path,
             "lexical_vocabulary",
             lexical_vocabulary_relpath
         );
-        calibration_path = ii42_model_artifact_path(
+        calibration_path = ii42_checkout_artifact_path(
             model_path,
             "query_calibration_runtime",
             calibration_relpath
         );
-        scoring = ii42_model_artifact_jsonb(
+        scoring = ii42_checkout_artifact_jsonb(
             manifest,
             model_path,
             "scoring_profile"
         );
     }
-    atom_space = ii42_model_artifact_jsonb(
+    atom_space = ii42_checkout_artifact_jsonb(
         manifest,
         model_path,
         "atom_space"
     );
-    semantic_runtime = ii42_model_artifact_jsonb(
+    semantic_runtime = ii42_checkout_artifact_jsonb(
         manifest,
         model_path,
         "semantic_runtime"
     );
-    max_length = ii42_model_jsonb_int_key(
+    max_length = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "max_length",
         512,
         3,
         4096
     );
-    window_overlap = ii42_model_jsonb_int_key(
+    window_overlap = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "window_overlap",
         Min(II42_P2_DEFAULT_WINDOW_OVERLAP, max_length - 3),
@@ -6061,14 +6076,14 @@ ii42_p2_onnxruntime_atoms_batch_json(
         max_length - 3
     );
     window_stride = max_length - 2 - window_overlap;
-    max_windows = ii42_model_jsonb_int_key(
+    max_windows = ii42_checkout_jsonb_int_key(
         semantic_runtime,
         "max_windows",
         II42_P2_DEFAULT_MAX_WINDOWS,
         1,
         II42_P2_MAX_RUNTIME_WINDOWS
     );
-    max_output_atoms = ii42_model_jsonb_int_path(
+    max_output_atoms = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         "max_atoms",
@@ -6076,7 +6091,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         1,
         65536
     );
-    semantic_max_atoms = ii42_model_jsonb_int_path(
+    semantic_max_atoms = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
         document_mode
@@ -6086,7 +6101,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         1,
         65536
     );
-    lexical_dims = ii42_model_jsonb_int_path(
+    lexical_dims = ii42_checkout_jsonb_int_path(
         atom_space,
         "lexical",
         "end_exclusive",
@@ -6094,14 +6109,14 @@ ii42_p2_onnxruntime_atoms_batch_json(
         1,
         PG_INT32_MAX
     );
-    total_dims = ii42_model_jsonb_int_key(
+    total_dims = ii42_checkout_jsonb_int_key(
         atom_space,
         "latent_dims",
         0,
         lexical_dims + 1,
         PG_INT32_MAX
     );
-    manifest_dims = ii42_model_jsonb_int_key(
+    manifest_dims = ii42_checkout_jsonb_int_key(
         manifest,
         "latent_dims",
         0,
@@ -6114,28 +6129,28 @@ ii42_p2_onnxruntime_atoms_batch_json(
     }
     if (!document_mode)
     {
-        global_scale = ii42_model_jsonb_double_path(
+        global_scale = ii42_checkout_jsonb_double_path(
             scoring,
             "query_compiler",
             "global_scale",
             0.0,
             1.0e12
         );
-        multiplier = ii42_model_jsonb_double_path(
+        multiplier = ii42_checkout_jsonb_double_path(
             scoring,
             "query_compiler",
             "multiplier",
             0.0,
             1.0e12
         );
-        clip_min = ii42_model_jsonb_double_path(
+        clip_min = ii42_checkout_jsonb_double_path(
             scoring,
             "query_compiler",
             "clip_min",
             0.0,
             1.0e12
         );
-        clip_max = ii42_model_jsonb_double_path(
+        clip_max = ii42_checkout_jsonb_double_path(
             scoring,
             "query_compiler",
             "clip_max",
@@ -6144,25 +6159,25 @@ ii42_p2_onnxruntime_atoms_batch_json(
         );
     }
 
-    input_ids_name = ii42_model_manifest_text_path(
+    input_ids_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "input_ids",
         NULL
     );
-    attention_mask_name = ii42_model_manifest_text_path(
+    attention_mask_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "attention_mask",
         NULL
     );
-    semantic_ids_name = ii42_model_manifest_text_path(
+    semantic_ids_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_ids",
         NULL
     );
-    semantic_weights_name = ii42_model_manifest_text_path(
+    semantic_weights_name = ii42_checkout_manifest_text_path(
         manifest,
         "runtime_io",
         "semantic_weights",
@@ -6393,10 +6408,10 @@ ii42_p2_query_atoms_json(
         ereport(ERROR, (errmsg("query text must not be empty")));
     }
 
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
-    ii42_model_validate_manifest(manifest, NULL, model_path);
-    runtime_abi = ii42_model_jsonb_text_key(
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
+    ii42_checkout_validate_manifest(manifest, NULL, model_path);
+    runtime_abi = ii42_checkout_jsonb_text_key(
         manifest,
         "runtime_abi",
         ""
@@ -6415,11 +6430,11 @@ ii42_p2_query_atoms_json(
             )
         );
     }
-    encoder_relpath = ii42_model_manifest_artifact_relpath(
+    encoder_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
         "query_encoder"
     );
-    encoder_path = ii42_model_artifact_path(
+    encoder_path = ii42_checkout_artifact_path(
         model_path,
         "query_encoder",
         encoder_relpath
@@ -6468,10 +6483,10 @@ ii42_onnxruntime_atoms_batch_json(
         }
     }
 
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
-    ii42_model_validate_manifest(manifest, NULL, model_path);
-    max_batch_size = ii42_model_jsonb_int_path(
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
+    ii42_checkout_validate_manifest(manifest, NULL, model_path);
+    max_batch_size = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_parameters",
         "max_batch_size",
@@ -6493,7 +6508,7 @@ ii42_onnxruntime_atoms_batch_json(
             )
         );
     }
-    runtime_abi = ii42_model_jsonb_text_key(
+    runtime_abi = ii42_checkout_jsonb_text_key(
         manifest,
         "runtime_abi",
         ""
@@ -6516,11 +6531,11 @@ ii42_onnxruntime_atoms_batch_json(
         const char *artifact_name =
             document_mode ? "document_encoder" : "query_encoder";
 
-        encoder_relpath = ii42_model_manifest_artifact_relpath(
+        encoder_relpath = ii42_checkout_manifest_artifact_relpath(
             manifest,
             artifact_name
         );
-        encoder_path = ii42_model_artifact_path(
+        encoder_path = ii42_checkout_artifact_path(
             model_path,
             artifact_name,
             encoder_relpath
@@ -7306,7 +7321,7 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("model path and query text are required")));
     }
 
-    ii42_model_require_superuser();
+    ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
     texts[0] = query_text;
@@ -7342,7 +7357,7 @@ ii42_runtime_service_atoms_batch(
     {
         ereport(ERROR, (errmsg("model path and text batch are required")));
     }
-    ii42_model_require_superuser();
+    ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     texts_array = PG_GETARG_ARRAYTYPE_P(1);
     if (ARR_NDIM(texts_array) != 1)
@@ -7806,12 +7821,12 @@ ii42_index_checkout_manifest_internal_c(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("ii42 model path is required")));
     }
 
-    ii42_model_require_superuser();
+    ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
     /* Artifact bytes are verified by the runtime worker before inference. */
-    ii42_model_validate_manifest_shape(manifest, NULL, model_path);
+    ii42_checkout_validate_manifest_shape(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
 }
 
@@ -7828,13 +7843,13 @@ ii42_index_checkout_validate_internal_c(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("ii42 model path is required")));
     }
 
-    ii42_model_require_superuser();
+    ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
-    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
+    manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
     /* Status is the authoritative deep audit, not a runtime cache lookup. */
-    ii42_model_validation_cache_clear();
-    ii42_model_validate_manifest(manifest, NULL, model_path);
+    ii42_checkout_validation_cache_clear();
+    ii42_checkout_validate_manifest(manifest, NULL, model_path);
     PG_RETURN_BOOL(true);
 }
 
