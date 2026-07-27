@@ -28,6 +28,19 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     assert 'ONNXRUNTIME-LICENSE' in script
 
 
+def test_release_zip_checksum_is_portable() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+
+    assert 'zip_basename="$(basename "$zip_path")"' in script
+    assert 'cd "$dist_dir"' in script
+    assert 'sha256sum "$zip_basename"' in script
+    assert 'shasum -a 256 "$zip_basename"' in script
+    assert 'sha256sum "$zip_path"' not in script
+    assert 'shasum -a 256 "$zip_path"' not in script
+
+
 def test_docker_release_records_git_provenance() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_docker_image.sh'

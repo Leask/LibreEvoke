@@ -176,7 +176,8 @@ Each release `.zip` is built with the PostgreSQL extension files staged
 under their final install paths. A simple install flow is:
 
 ```bash
-shasum -a 256 -c /path/to/<package>.zip.sha256
+cd /path/to/release
+shasum -a 256 -c <package>.zip.sha256
 unzip /path/to/<package>.zip
 sudo rsync -a <package>/ /
 ```

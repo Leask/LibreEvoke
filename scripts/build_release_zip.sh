@@ -171,13 +171,18 @@ cp "${repo_root}/README.md" "${stage_dir}/README.md"
     zip -qry "$(basename "$zip_path")" "$(basename "$stage_dir")"
 )
 
-if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$zip_path" >"$checksum_path"
-elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$zip_path" >"$checksum_path"
-else
-    echo 'no sha256 checksum tool available' >&2
-    exit 1
-fi
+zip_basename="$(basename "$zip_path")"
+checksum_basename="$(basename "$checksum_path")"
+(
+    cd "$dist_dir"
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$zip_basename" >"$checksum_basename"
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$zip_basename" >"$checksum_basename"
+    else
+        echo 'no sha256 checksum tool available' >&2
+        exit 1
+    fi
+)
 
 echo "$zip_path"
