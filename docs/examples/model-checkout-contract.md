@@ -26,6 +26,11 @@ Artifact paths must remain inside the checkout. Explicit accelerator providers
 fail when unavailable; `auto` is allowed only when deployment policy accepts a
 fallback.
 
+The checkout and its manifest are trusted server configuration. Keep them
+owned and writable only by the PostgreSQL deployment administrator; database
+application roles and untrusted operating-system users must not be able to
+modify them.
+
 ## Attach To An Index
 
 ```sql
