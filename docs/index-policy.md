@@ -82,6 +82,12 @@ rebuild. Use `auto_rebuild_threshold` and `auto_rebuild_delta_bytes` to control
 when background workers should consolidate the durable delta. Short-term stale
 BM25 results are allowed.
 
+That base-only fallback applies to `sae=false`. For `sae=true`, a committed
+complete unified delta is part of the exact query surface. Queries traverse an
+exact shared or bounded backend-local unified delta cache and never silently
+drop it or scan the complete base corpus. An exact cache identity miss either
+rebuilds from the owning relation delta or fails closed.
+
 The recommended deployment path loads `ii42` through
 `shared_preload_libraries`. That starts a timer-based generic catch-up
 supervisor which periodically wakes bounded workers. Each worker maintains at
@@ -213,6 +219,14 @@ lexical-plus-semantic posting map. Both use the same outer delta pages,
 tombstones, counters, and generation ownership. Manual policy does not store
 queryable delta payloads or materialize delete tombstones; its counters are
 only stale-state signals for explicit refresh tooling.
+
+Query acceleration does not change this ownership. BM25 may derive a
+`LEXICAL_DELTA_CACHE`; semantic-enabled indexes derive a
+`UNIFIED_DELTA_CACHE` containing lexical and semantic postings together. These
+immutable local/shared values are keyed by the exact relation generation and
+delta identity, contain mutation-proportional data, and are discarded across
+restart. They are not relations, WAL state, scheduler targets, or independent
+publication generations.
 
 For BM25-only text-like indexes, eventual consistency has an important write-path
 optimization: when PostgreSQL reports that an indexed value is unchanged,
@@ -485,7 +499,9 @@ The generation key includes:
 - relfilenode locator
 - index metapage version and flags
 - `cache_epoch`
-- payload sizes, document counts, and pending-delta counters
+- payload sizes, document counts, pending-delta counters, and exact delta page
+  extent
+- runtime contract signature for semantic-enabled payloads
 
 Backends attach to a shared generation only when the current metapage still
 matches the descriptor. Small indexes without the optional shared-preload
@@ -497,6 +513,12 @@ share-required generation. Small non-DSM generations still prefer
 shared-preload when the arena is configured, but may fall back to backend-local
 decoding only after shared attach, wait, publish, and eligible pressure
 eviction cannot admit them.
+
+Unified delta cache publication is single-flight per exact identity. In the
+accepted 32-backend cold-start gate, one backend built the payload and the
+remaining 31 attached it. With no shared arena, each backend may build a
+bounded local copy; this preserves correctness but is not the preferred
+connection-pool configuration.
 
 `REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing
@@ -526,9 +548,9 @@ Operational notes:
   needs maintenance publication.
 - Field-aware multicolumn indexes created with `field_aware = true` follow the
   same eventual shared-holder rules as ordinary token indexes. A hot resident
-  field-aware base can serve weighted queries through current shared text-delta
-  and tombstone generations; uncovered debt wakes maintenance instead of making
-  each backend rebuild its own delta overlay.
+  field-aware base can serve weighted queries through the current shared
+  lexical delta cache and tombstone entries; uncovered debt wakes maintenance
+  instead of making each backend rebuild its own delta cache.
 - `ii42_generation_cache_preload(...)` is useful in deployment hooks,
   rolling restarts, or scheduled warmup jobs for large connection pools.
 - `ii42_generation_cache_clear()` is an operational cleanup tool. It can

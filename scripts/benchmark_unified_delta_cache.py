@@ -48,8 +48,36 @@ def parse_args() -> argparse.Namespace:
         default=','.join(str(level) for level in DEFAULT_LEVELS),
     )
     parser.add_argument('--warm-runs', type=int, default=7)
+    parser.add_argument(
+        '--performance-trials',
+        type=int,
+        default=1,
+        help=(
+            'Independent warm-run groups; reported latency is the median '
+            'of their p50 and p95 values.'
+        ),
+    )
     parser.add_argument('--top-k', type=int, default=20)
     parser.add_argument('--concurrency', type=int, default=32)
+    parser.add_argument('--skip-restart-probe', action='store_true')
+    parser.add_argument(
+        '--without-shared-cache',
+        action='store_true',
+        help=(
+            'Keep the SAE runtime preloaded but disable its shared cache '
+            'arena to exercise the backend-local delta-only fallback.'
+        ),
+    )
+    parser.add_argument(
+        '--enforce-performance-gates',
+        action='store_true',
+        help='Require the production 101-run latency acceptance thresholds.',
+    )
+    parser.add_argument(
+        '--full-overlay-baseline',
+        type=Path,
+        help='Full-overlay JSON used by the 10x speedup acceptance gate.',
+    )
     parser.add_argument('--output', type=Path)
     expectation = parser.add_mutually_exclusive_group()
     expectation.add_argument('--expect-full-overlay', action='store_true')
@@ -84,16 +112,20 @@ def configure_cluster(
     data_dir: Path,
     socket_dir: Path,
     port: int,
+    shared_cache: bool,
 ) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
+        cache_size = '256MB' if shared_cache else '0'
         handle.write("\nshared_preload_libraries = 'ii42'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
         handle.write('max_worker_processes = 16\n')
         handle.write("ii42.maintenance_timer_interval_ms = '100ms'\n")
-        handle.write("ii42.shared_generation_cache_size = '256MB'\n")
+        handle.write(
+            f"ii42.shared_generation_cache_size = '{cache_size}'\n"
+        )
 
 
 def connect(
@@ -433,6 +465,79 @@ def concurrent_cache_probe(
     }
 
 
+def restart_cache_probe(
+    connection: psycopg.Connection[Any],
+    pg_ctl: Path,
+    data_dir: Path,
+    log_path: Path,
+    socket_dir: Path,
+    port: int,
+    atoms: list[int],
+    weights: list[float],
+    top_k: int,
+) -> tuple[psycopg.Connection[Any], dict[str, Any]]:
+    before_payload, _ = query_once(
+        connection,
+        atoms,
+        weights,
+        top_k,
+    )
+    before_state = cache_state(connection)
+    connection.close()
+    run([
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        'stop',
+        '-m',
+        'fast',
+        '-w',
+    ])
+    run([
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        '-l',
+        str(log_path),
+        'start',
+        '-w',
+    ])
+    restarted = connect(socket_dir, port)
+    after_restart_state = cache_state(restarted)
+    cold_payload, cold_ms = query_once(
+        restarted,
+        atoms,
+        weights,
+        top_k,
+    )
+    after_cold_state = cache_state(restarted)
+    warm_payload, warm_ms = query_once(
+        restarted,
+        atoms,
+        weights,
+        top_k,
+    )
+    after_warm_state = cache_state(restarted)
+    return restarted, {
+        'before_restart': before_state,
+        'after_restart_before_query': after_restart_state,
+        'after_cold_query': after_cold_state,
+        'after_warm_query': after_warm_state,
+        'cold_ms': round(cold_ms, 3),
+        'warm_ms': round(warm_ms, 3),
+        'cold_trace': cold_payload['trace'],
+        'warm_trace': warm_payload['trace'],
+        'cold_exact_comparison': compare_rows(
+            cold_payload['rows'],
+            before_payload['rows'],
+        ),
+        'warm_exact_comparison': compare_rows(
+            warm_payload['rows'],
+            before_payload['rows'],
+        ),
+    }
+
+
 def row_digest(rows: list[list[Any]]) -> str:
     canonical = json.dumps(
         rows,
@@ -511,11 +616,59 @@ def benchmark_level(
     }
 
 
+def benchmark_trials(
+    connection: psycopg.Connection[Any],
+    atoms: list[int],
+    weights: list[float],
+    top_k: int,
+    warm_runs: int,
+    trial_count: int,
+) -> dict[str, Any]:
+    trials = [
+        benchmark_level(
+            connection,
+            atoms,
+            weights,
+            top_k,
+            warm_runs,
+        )
+        for _ in range(trial_count)
+    ]
+    representative = sorted(
+        trials,
+        key=lambda trial: trial['warm_p95_ms'],
+    )[trial_count // 2].copy()
+    representative['warm_p50_ms'] = round(
+        statistics.median(
+            trial['warm_p50_ms']
+            for trial in trials
+        ),
+        3,
+    )
+    representative['warm_p95_ms'] = round(
+        statistics.median(
+            trial['warm_p95_ms']
+            for trial in trials
+        ),
+        3,
+    )
+    representative['latency_trials'] = [
+        {
+            'warm_p50_ms': trial['warm_p50_ms'],
+            'warm_p95_ms': trial['warm_p95_ms'],
+        }
+        for trial in trials
+    ]
+    return representative
+
+
 def check_expectations(
     levels: list[dict[str, Any]],
     concurrency: dict[str, Any] | None,
+    restart: dict[str, Any] | None,
     expect_full_overlay: bool,
     expect_delta_cache: bool,
+    shared_cache: bool,
 ) -> list[str]:
     failures: list[str] = []
     for row in levels:
@@ -542,18 +695,32 @@ def check_expectations(
             ):
                 failures.append(f'delta={level} did not use delta cache')
             shared = row['cache_state']['shared_preload']
-            if shared.get('unified_delta_cache_entries') != 1:
-                failures.append(
-                    f'delta={level} does not have one shared delta cache'
-                )
-            if shared.get('unified_delta_cache_current') is not True:
-                failures.append(
-                    f'delta={level} shared delta cache is not current'
-                )
-            if shared.get('unified_delta_cache_loading') is not False:
-                failures.append(
-                    f'delta={level} shared delta cache is still loading'
-                )
+            if shared_cache:
+                if shared.get('unified_delta_cache_entries') != 1:
+                    failures.append(
+                        f'delta={level} does not have one shared delta cache'
+                    )
+                if shared.get('unified_delta_cache_current') is not True:
+                    failures.append(
+                        f'delta={level} shared delta cache is not current'
+                    )
+                if shared.get('unified_delta_cache_loading') is not False:
+                    failures.append(
+                        f'delta={level} shared delta cache is still loading'
+                    )
+            else:
+                if shared.get('configured_mb') != 0:
+                    failures.append(
+                        f'delta={level} shared cache arena is configured'
+                    )
+                if shared.get('unified_delta_cache_entries') != 0:
+                    failures.append(
+                        f'delta={level} unexpectedly published shared cache'
+                    )
+                if shared.get('unified_delta_cache_current') is not False:
+                    failures.append(
+                        f'delta={level} reports a current shared cache'
+                    )
             compacted = row.get('compacted')
             if compacted is None:
                 failures.append(
@@ -568,30 +735,217 @@ def check_expectations(
         shared = concurrency['after']['shared_preload']
         if len(concurrency['row_digests']) != 1:
             failures.append('concurrent delta queries returned different rows')
-        if shared.get('unified_delta_cache_entries') != 1:
-            failures.append(
-                'concurrent queries did not converge to one shared cache'
-            )
-        if shared.get('unified_delta_cache_current') is not True:
-            failures.append('concurrent shared delta cache is not current')
-        if shared.get('unified_delta_cache_loading') is not False:
-            failures.append('concurrent shared delta cache is still loading')
+        if shared_cache:
+            if concurrency['builds'] != 1:
+                failures.append(
+                    'concurrent queries did not elect exactly one builder'
+                )
+            if concurrency['hits'] != concurrency['workers'] - 1:
+                failures.append(
+                    'concurrent waiters did not all attach shared cache'
+                )
+            if shared.get('unified_delta_cache_entries') != 1:
+                failures.append(
+                    'concurrent queries did not converge to one shared cache'
+                )
+            if shared.get('unified_delta_cache_current') is not True:
+                failures.append('concurrent shared delta cache is not current')
+            if shared.get('unified_delta_cache_loading') is not False:
+                failures.append(
+                    'concurrent shared delta cache is still loading'
+                )
+        else:
+            if concurrency['builds'] != concurrency['workers']:
+                failures.append(
+                    'local fallback did not build once per backend'
+                )
+            if concurrency['hits'] != 0:
+                failures.append(
+                    'local fallback unexpectedly reported shared hits'
+                )
+            if shared.get('unified_delta_cache_entries') != 0:
+                failures.append(
+                    'local fallback unexpectedly published shared cache'
+                )
+    if expect_delta_cache and shared_cache and restart is not None:
+        before = restart['before_restart']['shared_preload']
+        cold_start = restart[
+            'after_restart_before_query'
+        ]['shared_preload']
+        after_cold = restart['after_cold_query']['shared_preload']
+        after_warm = restart['after_warm_query']['shared_preload']
+        if before.get('unified_delta_cache_entries') != 1:
+            failures.append('restart probe did not begin with one cache')
+        if cold_start.get('unified_delta_cache_entries') != 0:
+            failures.append('restart retained volatile unified delta cache')
+        if cold_start.get('unified_delta_cache_current') is not False:
+            failures.append('restart reported a current unified delta cache')
+        if restart['cold_trace'].get('delta_cache_builds') != 1:
+            failures.append('first post-restart query did not rebuild cache')
+        if restart['warm_trace'].get('delta_cache_hits') != 1:
+            failures.append('second post-restart query did not hit cache')
+        if after_cold.get('unified_delta_cache_entries') != 1:
+            failures.append('post-restart rebuild did not publish one cache')
+        if after_warm.get('unified_delta_cache_entries') != 1:
+            failures.append('post-restart warm query changed cache count')
+        if after_warm.get('unified_delta_cache_current') is not True:
+            failures.append('post-restart unified delta cache is not current')
+        if after_warm.get('unified_delta_cache_loading') is not False:
+            failures.append('post-restart unified delta cache is loading')
+        if not restart['cold_exact_comparison']['passed']:
+            failures.append('first post-restart query changed exact results')
+        if not restart['warm_exact_comparison']['passed']:
+            failures.append('warm post-restart query changed exact results')
     return failures
+
+
+def performance_gate_summary(
+    levels: list[dict[str, Any]],
+    baseline: dict[str, Any] | None,
+) -> dict[str, Any]:
+    by_level = {
+        int(row['delta_documents']): row
+        for row in levels
+    }
+    maximum = max(by_level)
+    small_levels = [
+        level
+        for level in by_level
+        if 1 <= level <= 32
+    ]
+    base_ratio = by_level[0]['compacted'][
+        'delta_to_compacted_p95_ratio'
+    ]
+    small_ratio = max(
+        by_level[level]['compacted']['delta_to_compacted_p95_ratio']
+        for level in small_levels
+    )
+    threshold_ratio = by_level[maximum]['compacted'][
+        'delta_to_compacted_p95_ratio'
+    ]
+    current_p95 = by_level[maximum]['benchmark']['warm_p95_ms']
+    baseline_p95: float | None = None
+    speedup: float | None = None
+    failures: list[str] = []
+
+    if baseline is None:
+        failures.append('full-overlay baseline is required')
+    else:
+        baseline_rows = {
+            int(row['delta_documents']): row
+            for row in baseline.get('results', [])
+        }
+        if int(baseline.get('base_documents', -1)) != int(
+            levels[0]['compacted']['documents']
+        ):
+            failures.append('full-overlay baseline base size differs')
+        if maximum not in baseline_rows:
+            failures.append(
+                f'full-overlay baseline has no delta={maximum} row'
+            )
+        else:
+            baseline_p95 = baseline_rows[maximum][
+                'benchmark'
+            ]['warm_p95_ms']
+            speedup = baseline_p95 / current_p95
+
+    if base_ratio > 1.03:
+        failures.append(
+            f'base-only p95 ratio {base_ratio:.4f} exceeds 1.03'
+        )
+    if small_ratio > 1.15:
+        failures.append(
+            f'delta 1-32 p95 ratio {small_ratio:.4f} exceeds 1.15'
+        )
+    if threshold_ratio > 1.30:
+        failures.append(
+            f'threshold p95 ratio {threshold_ratio:.4f} exceeds 1.30'
+        )
+    if speedup is not None and speedup < 10.0:
+        failures.append(
+            f'threshold p95 speedup {speedup:.4f}x is below 10x'
+        )
+
+    return {
+        'thresholds': {
+            'base_only_max_ratio': 1.03,
+            'delta_1_32_max_ratio': 1.15,
+            'threshold_max_ratio': 1.30,
+            'full_overlay_min_speedup': 10.0,
+        },
+        'observed': {
+            'base_only_ratio': base_ratio,
+            'delta_1_32_max_ratio': small_ratio,
+            'threshold_ratio': threshold_ratio,
+            'threshold_p95_ms': current_p95,
+            'full_overlay_threshold_p95_ms': baseline_p95,
+            'full_overlay_speedup': (
+                round(speedup, 4)
+                if speedup is not None
+                else None
+            ),
+        },
+        'failures': failures,
+        'passed': not failures,
+    }
 
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     levels = parse_levels(args.levels)
-    if args.base_docs <= 0 or args.warm_runs <= 0 or args.top_k <= 0:
-        raise ValueError('base-docs, warm-runs, and top-k must be positive')
+    if (
+        args.base_docs <= 0
+        or args.warm_runs <= 0
+        or args.performance_trials <= 0
+        or args.top_k <= 0
+    ):
+        raise ValueError(
+            'base-docs, warm-runs, performance-trials, and top-k '
+            'must be positive'
+        )
     if not (args.model_path / 'manifest.json').is_file():
         raise FileNotFoundError(
             f'model checkout is missing: {args.model_path}'
+        )
+    shared_cache = not args.without_shared_cache
+    if args.enforce_performance_gates:
+        required_levels = {0, 1, 32}
+        if not args.expect_delta_cache:
+            raise ValueError(
+                'performance gates require --expect-delta-cache'
+            )
+        if not shared_cache:
+            raise ValueError(
+                'performance gates require the shared cache arena'
+            )
+        if (
+            args.base_docs < 4096
+            or args.warm_runs < 101
+            or args.performance_trials < 3
+        ):
+            raise ValueError(
+                'performance gates require base-docs >= 4096 and '
+                'at least 3 trials of 101 warm runs'
+            )
+        if not required_levels.issubset(levels) or levels[-1] <= 32:
+            raise ValueError(
+                'performance gates require levels 0, 1, 32, and a '
+                'threshold level above 32'
+            )
+        if args.full_overlay_baseline is None:
+            raise ValueError(
+                'performance gates require --full-overlay-baseline'
+            )
+    baseline: dict[str, Any] | None = None
+    if args.full_overlay_baseline is not None:
+        baseline = json.loads(
+            args.full_overlay_baseline.read_text(encoding='utf-8')
         )
 
     initdb = args.pg_bin / 'initdb'
     pg_ctl = args.pg_bin / 'pg_ctl'
     results: list[dict[str, Any]] = []
     concurrency_result: dict[str, Any] | None = None
+    restart_result: dict[str, Any] | None = None
     with tempfile.TemporaryDirectory(prefix='ii42_delta_benchmark_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
@@ -607,7 +961,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             '-U',
             'postgres',
         ])
-        configure_cluster(data_dir, socket_dir, args.port)
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            args.port,
+            shared_cache,
+        )
         started = False
         connection: psycopg.Connection[Any] | None = None
         try:
@@ -628,17 +987,23 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 args.base_docs,
                 levels[-1],
             )
+            if args.expect_full_overlay:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SET ii42.test_unified_overlay_oracle = 'on'"
+                    )
             atoms, weights = query_atoms(connection)
             previous = 0
             for level in levels:
                 insert_documents(connection, 'delta', previous, level)
                 current_status = status(connection)
-                benchmark = benchmark_level(
+                benchmark = benchmark_trials(
                     connection,
                     atoms,
                     weights,
                     args.top_k,
                     args.warm_runs,
+                    args.performance_trials,
                 )
                 results.append({
                     'delta_documents': level,
@@ -658,6 +1023,23 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     args.top_k,
                     args.concurrency,
                 )
+            if (
+                levels[-1] > 0
+                and args.expect_delta_cache
+                and shared_cache
+                and not args.skip_restart_probe
+            ):
+                connection, restart_result = restart_cache_probe(
+                    connection,
+                    pg_ctl,
+                    data_dir,
+                    log_path,
+                    socket_dir,
+                    args.port,
+                    atoms,
+                    weights,
+                    args.top_k,
+                )
             for result in results:
                 level = result['delta_documents']
                 setup_compacted(
@@ -667,12 +1049,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     level,
                 )
                 compact_atoms, compact_weights = query_atoms(connection)
-                compacted = benchmark_level(
+                compacted = benchmark_trials(
                     connection,
                     compact_atoms,
                     compact_weights,
                     args.top_k,
                     args.warm_runs,
+                    args.performance_trials,
                 )
                 delta_p95 = result['benchmark']['warm_p95_ms']
                 compacted_p95 = compacted['warm_p95_ms']
@@ -704,17 +1087,28 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     failures = check_expectations(
         results,
         concurrency_result,
+        restart_result,
         args.expect_full_overlay,
         args.expect_delta_cache,
+        shared_cache,
     )
+    performance_gates: dict[str, Any] | None = None
+    if args.enforce_performance_gates:
+        performance_gates = performance_gate_summary(results, baseline)
+        failures.extend(performance_gates['failures'])
     report = {
         'route': 'unified SAE delta query benchmark',
         'model_path': str(args.model_path),
         'base_documents': args.base_docs,
         'levels': list(levels),
         'warm_runs': args.warm_runs,
+        'performance_trials': args.performance_trials,
         'top_k': args.top_k,
+        'shared_preload': True,
+        'shared_cache': shared_cache,
         'concurrency': concurrency_result,
+        'restart': restart_result,
+        'performance_gates': performance_gates,
         'expectation': (
             'delta_cache'
             if args.expect_delta_cache

@@ -48,7 +48,7 @@ Use cases:
 
 - small indexes;
 - development environments;
-- materialized delta overlays that are query/transaction-sensitive.
+- bounded lexical or unified delta caches when no shared arena is configured.
 
 Properties:
 
@@ -160,13 +160,16 @@ when direct shared-preload publish is not possible.
 
 For eventual-consistency indexes, the auto-preload worker also warms bounded
 segmented delta pages from the PostgreSQL index relation when those delta
-records remain eligible for query-time overlay. The immutable base generation
-lives in the shared arena, but the delta tail remains in the index relation;
-warming it in the background keeps first foreground queries from paying cold
-`DataFileRead` latency after restart or active ingest. Indexes whose metapage
-does not identify a segmented active generation are no longer query-compatible;
-diagnostics report `unsupported_storage_layout`, and background or manual
-maintenance must rebuild them from the heap.
+records remain eligible for query-time traversal. The immutable base generation
+may live in the shared arena, but the durable delta tail remains in the index
+relation. For `sae=false`, the acceleration payload is a lexical delta cache.
+For `sae=true`, one unified delta cache contains both lexical and semantic
+postings. Warming relation pages and publishing the exact reconstructible cache
+keeps foreground queries from paying cold `DataFileRead` and decode latency
+after restart or active ingest. Indexes whose metapage does not identify a
+segmented active generation are no longer query-compatible; diagnostics report
+`unsupported_storage_layout`, and background or manual maintenance must rebuild
+them from the heap.
 
 The shared-preload descriptor key includes the on-disk storage version. That is
 intentional: after online maintenance publishes a segmented replacement, a
@@ -291,7 +294,8 @@ The key includes:
 - source type;
 - payload sizes;
 - document count;
-- pending delta counters.
+- pending delta counters and exact delta page extent;
+- semantic runtime contract signature when applicable.
 
 `REINDEX`, `ii42_index_refresh(...)`,
 `ii42_index_maintain(...)`, and staged eventual maintenance all produce
@@ -326,10 +330,17 @@ Current diagnostics:
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application
   traffic reaches the connection pool. Model-backed indexes warm only their
-  active unified generation. They never publish a semantic-only delta. Pending
-  mutations remain relation-owned unified lexical-plus-semantic records until
-  normal maintenance folds them into the next generation; shared descriptors
-  are disposable acceleration state, not another mutation lifecycle.
+  active unified generation and exact unified delta cache. They never publish a
+  semantic-only delta. Pending mutations remain relation-owned unified
+  lexical-plus-semantic records until normal maintenance folds them into the
+  next generation; shared descriptors are disposable acceleration state, not
+  another mutation lifecycle.
+
+Unified delta caches are immutable and single-flight per exact identity. A
+generation or delta change makes an old entry ineligible, while active leases
+keep its memory valid until readers release it. PostgreSQL restart and physical
+replication preserve only relation pages; a primary or standby reconstructs the
+cache on first use.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps
@@ -353,6 +364,15 @@ Future non-blocking diagnostics that may be useful in production include:
 The normal query/build benchmark matrix must remain non-regressing.
 
 Additional cache-specific benchmarks should cover:
+
+- exact top-k, TID order, and score parity against the test-only full-overlay
+  oracle;
+- zero base full scans whenever unified delta records are present;
+- delta levels 0, 1, 32, threshold, and above-threshold;
+- 32-backend cold single-flight publication;
+- restart and hot-standby reconstruction;
+- retained backend memory across increasing base document counts;
+- zero-arena backend-local correctness.
 
 - many fresh PostgreSQL backends querying the same large index;
 - first-query latency distribution for backend-local, DSM, and shared-preload

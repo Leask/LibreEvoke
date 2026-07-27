@@ -58,6 +58,28 @@ attach pages from another generation. Index pages follow
 PostgreSQL WAL, crash recovery, physical replication, backup, restore,
 `REINDEX`, and `DROP INDEX`.
 
+## Derived Delta Caches
+
+The index relation is the only durable mutation authority. Query acceleration
+may derive one immutable cache from its current delta:
+
+```text
+sae=false -> LEXICAL_DELTA_CACHE
+sae=true  -> UNIFIED_DELTA_CACHE
+```
+
+The unified cache contains lexical and semantic postings together, plus
+tombstones, rank metadata, and effective corpus statistics. It is keyed by the
+exact relation locator, generation, cache epoch, delta extent and counters, and
+runtime contract signature. A cache can be shared-preload resident or bounded
+backend-local; it has no WAL, relation, scheduler, or publication generation.
+Restart and standby readers rebuild it from replicated relation pages.
+
+Base and delta postings feed one score accumulator and one exact top-k
+selection. The product runtime does not reconstruct or scan every base document
+when a delta exists. The former full-corpus overlay is a test-only differential
+oracle.
+
 ## Build Lifecycle
 
 `CREATE INDEX` and every full rebuild scan the source heap once. Exactly one

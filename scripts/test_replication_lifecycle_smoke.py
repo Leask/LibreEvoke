@@ -123,6 +123,19 @@ def index_status(conn: psycopg.Connection[Any], name: str) -> dict[str, Any]:
     return row[0]
 
 
+def generation_cache_state(
+    conn: psycopg.Connection[Any],
+    name: str,
+) -> dict[str, Any]:
+    row = conn.execute(
+        'SELECT ii42_generation_cache_state_json(%s::regclass)',
+        (name,),
+    ).fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise RuntimeError(f'generation cache state unavailable: {name}')
+    return row[0]
+
+
 def generation_ready(
     conn: psycopg.Connection[Any],
     name: str,
@@ -232,6 +245,7 @@ def write_cluster_config(data_dir: Path) -> None:
             "wal_level = 'replica'",
             'max_wal_senders = 5',
             'hot_standby = on',
+            "ii42.shared_generation_cache_size = '64MB'",
         ],
     )
 
@@ -437,7 +451,8 @@ def main() -> None:
                 WITH (
                     sae = true,
                     model_path = '{escaped_model_path}',
-                    consistency = realtime
+                    consistency = eventual,
+                    auto_rebuild_threshold = 1000000
                 )
                 ''',
             )
@@ -534,13 +549,102 @@ def main() -> None:
 
         with psycopg.connect(primary_dsn) as conn:
             conn.execute(
-                'UPDATE docs_bm25 SET token_ids = %s WHERE id = 3',
-                ([0, 4, 4, 4],),
-            )
-            conn.execute(
                 "INSERT INTO docs_semantic VALUES "
                 "(4, 'new semantic replication row')",
             )
+            conn.commit()
+        updated_semantic_query = 'new semantic replication'
+        with psycopg.connect(primary_dsn) as conn:
+            primary_delta_cache_before = generation_cache_state(
+                conn,
+                'docs_semantic_idx',
+            )
+            primary_updated_semantic_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
+            )
+            primary_delta_cache_after = generation_cache_state(
+                conn,
+                'docs_semantic_idx',
+            )
+        if not any(
+            doc_id == 4 for doc_id, _score in primary_updated_semantic_hits
+        ):
+            raise RuntimeError(
+                'primary semantic delta was not visible before maintenance'
+            )
+
+        def standby_delta_replayed() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not relation_exists(conn, 'docs_semantic_idx'):
+                    return None
+                status = index_status(conn, 'docs_semantic_idx')
+                details = status.get('details')
+                if (
+                    not isinstance(details, dict)
+                    or int(details.get('delta_records', 0)) <= 0
+                ):
+                    return None
+                return generation_cache_state(conn, 'docs_semantic_idx')
+
+        standby_delta_cache_before = wait_until(
+            'standby unified semantic delta replay',
+            standby_delta_replayed,
+        )
+        with psycopg.connect(standby_dsn) as conn:
+            standby_delta_cold_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
+            )
+            standby_delta_cache_after_cold = generation_cache_state(
+                conn,
+                'docs_semantic_idx',
+            )
+            standby_delta_warm_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
+            )
+            standby_delta_cache_after_warm = generation_cache_state(
+                conn,
+                'docs_semantic_idx',
+            )
+        standby_before_shared = standby_delta_cache_before['shared_preload']
+        standby_cold_shared = (
+            standby_delta_cache_after_cold['shared_preload']
+        )
+        standby_warm_shared = (
+            standby_delta_cache_after_warm['shared_preload']
+        )
+        if (
+            standby_before_shared['unified_delta_cache_entries'] != 0
+            or standby_before_shared['unified_delta_cache_current'] is not False
+            or standby_delta_cold_hits != primary_updated_semantic_hits
+            or standby_delta_warm_hits != primary_updated_semantic_hits
+            or standby_cold_shared['unified_delta_cache_entries'] != 1
+            or standby_cold_shared['unified_delta_cache_current'] is not True
+            or standby_warm_shared['unified_delta_cache_entries'] != 1
+            or standby_warm_shared['unified_delta_cache_current'] is not True
+            or standby_warm_shared['unified_delta_cache_loading'] is not False
+        ):
+            raise RuntimeError(
+                'standby did not rebuild one exact local unified delta cache'
+            )
+        summary['checks']['eventual_unified_delta_cache_rebuild'] = {
+            'primary_before': primary_delta_cache_before,
+            'primary_after': primary_delta_cache_after,
+            'standby_before': standby_delta_cache_before,
+            'standby_after_cold': standby_delta_cache_after_cold,
+            'standby_after_warm': standby_delta_cache_after_warm,
+            'semantic_hits': standby_delta_warm_hits,
+        }
+
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute(
+                'UPDATE docs_bm25 SET token_ids = %s WHERE id = 3',
+                ([0, 4, 4, 4],),
+            )
+            conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
             )
@@ -548,19 +652,6 @@ def main() -> None:
                 "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
             )
             conn.commit()
-
-        updated_semantic_query = 'new semantic replication'
-        with psycopg.connect(primary_dsn) as conn:
-            primary_updated_semantic_hits = semantic_hits(
-                conn,
-                updated_semantic_query,
-            )
-        if not any(
-            doc_id == 4 for doc_id, _score in primary_updated_semantic_hits
-        ):
-            raise RuntimeError(
-                'primary semantic update was not visible to native search'
-            )
 
         def update_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
@@ -609,6 +700,8 @@ def main() -> None:
                 ''',
             )
             conn.execute('DELETE FROM docs_semantic WHERE id = 4')
+            conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
             )

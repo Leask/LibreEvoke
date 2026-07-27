@@ -1261,18 +1261,26 @@ def run_semantic_generation_reuse_probe(
             pending_delete_generation = pending_delete_status['generation']
             pending_delete_delta = pending_delete_generation.get('delta')
             deleted_result_ids = search_ids('semantic reuse base 1')
+            pending_delete_records = int(
+                pending_delete_status['details']['delta_records']
+            )
+            pending_delete_bytes = int(
+                pending_delete_status['details']['delta_bytes']
+            )
             if (
                 int(pending_delete_status['details']['pending_deletes']) < 1
-                or int(pending_delete_status['details']['delta_records']) != 0
-                or int(pending_delete_status['details']['delta_bytes']) != 0
+                or pending_delete_records < 1
+                or pending_delete_bytes < 1
                 or not isinstance(pending_delete_delta, dict)
-                or int(pending_delete_delta.get('records', -1)) != 0
-                or int(pending_delete_delta.get('bytes', -1)) != 0
+                or int(pending_delete_delta.get('records', -1))
+                != pending_delete_records
+                or int(pending_delete_delta.get('bytes', -1))
+                != pending_delete_bytes
                 or 1 in deleted_result_ids
             ):
                 raise AssertionError(
-                    'SAE delete/vacuum did not expose the unified tombstone '
-                    f'overlay: status={pending_delete_status}, '
+                    'SAE delete/vacuum did not expose the relation-owned '
+                    f'tombstone delta: status={pending_delete_status}, '
                     f'results={deleted_result_ids}'
                 )
         finally:

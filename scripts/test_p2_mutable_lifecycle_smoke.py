@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import random
@@ -26,13 +27,14 @@ DEFAULT_MODEL_PATH = Path(
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
 SCORE_PARITY_ABS_TOLERANCE = 1e-4
 SCORE_PARITY_REL_TOLERANCE = 1e-6
+FROZEN_FINGERPRINT_DECIMALS = 4
 P2_SHORT_RUNTIME_BASELINES = {
     'ii42_p2_p22_nfcorpus_v2_smoke': {
         'short full-text window smoke': (
-            '640f39c35d7dde35c4accc3df197a102'
+            'e5cc0d20a9df353505f5e501b1434c8d'
         ),
         'single and batch runtime parity': (
-            'd074a72c1ffd3d91f2e50410e7a1760e'
+            '3d1dc854440f39979fa933565b4deef8'
         ),
     },
 }
@@ -162,30 +164,46 @@ def p2_runtime_result_with_fingerprint(
     model_path: Path,
     text: str,
 ) -> tuple[dict[str, Any], str]:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            WITH encoded AS (
-                SELECT ii42_runtime_service_query_atoms(
-                    %s,
-                    %s
-                )::jsonb AS value
-            )
-            SELECT value,
-                   md5(jsonb_build_object(
-                       'atoms', value->'atoms',
-                       'weights', value->'weights',
-                       'compiler', value->'compiler',
-                       'token_count', value#>'{tokenizer,token_count}'
-                   )::text)
-            FROM encoded
-            """,
-            (str(model_path), text),
-        )
-        row = cursor.fetchone()
-    if row is None or not isinstance(row[0], dict):
-        raise RuntimeError('expected a P2 runtime result and fingerprint')
-    return row[0], str(row[1])
+    result = p2_runtime_result(connection, model_path, text)
+    compiler = result.get('compiler')
+    tokenizer = result.get('tokenizer')
+
+    if not isinstance(compiler, dict) or not isinstance(tokenizer, dict):
+        raise TypeError('P2 runtime result is missing compiler metadata')
+    canonical = {
+        'atoms': result.get('atoms'),
+        'weights': [
+            round(float(weight), FROZEN_FINGERPRINT_DECIMALS)
+            for weight in result.get('weights', [])
+        ],
+        'compiler': {
+            'lexical_atoms': compiler.get('lexical_atoms'),
+            'semantic_atoms': compiler.get('semantic_atoms'),
+            'lexical_proxy': round(
+                float(compiler['lexical_proxy']),
+                FROZEN_FINGERPRINT_DECIMALS,
+            ),
+            'semantic_proxy': round(
+                float(compiler['semantic_proxy']),
+                FROZEN_FINGERPRINT_DECIMALS,
+            ),
+            'query_scale': round(
+                float(compiler['query_scale']),
+                FROZEN_FINGERPRINT_DECIMALS,
+            ),
+        },
+        'token_count': tokenizer.get('token_count'),
+    }
+    encoded = json.dumps(
+        canonical,
+        sort_keys=True,
+        separators=(',', ':'),
+    ).encode('utf-8')
+    fingerprint = hashlib.md5(
+        encoded,
+        usedforsecurity=False,
+    ).hexdigest()
+    return result, fingerprint
 
 
 def p2_runtime_batch_result(

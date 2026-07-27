@@ -348,10 +348,14 @@ COPY (
 ) TO STDOUT;
 t
 COPY (
-    SELECT
-        public.ii42_generation_cache_state(
+    WITH state AS (
+        SELECT public.ii42_generation_cache_state(
             'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) ~ 'cache_epoch=1, share_eligible=false'
+        ) AS value
+    )
+    SELECT value ~ 'cache_epoch=1'
+       AND value ~ 'share_eligible=false'
+    FROM state
 ) TO STDOUT;
 t
 COPY (

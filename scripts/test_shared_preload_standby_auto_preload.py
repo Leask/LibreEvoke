@@ -325,7 +325,7 @@ def verify_standby_shared_delta_query(
 
     if '2001' not in result[0].strip('{}').split(','):
         raise AssertionError(
-            'standby shared text delta did not return fresh row: '
+            'standby shared lexical delta cache did not return fresh row: '
             f'{result}'
         )
     if '2002' in result[1].strip('{}').split(','):

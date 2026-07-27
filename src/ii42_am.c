@@ -493,9 +493,12 @@ typedef struct ii42_am_generation_data_page
     uint32 ordinal;
 } ii42_am_generation_data_page;
 
+#define II42_SEMANTIC_TID_CACHE_SLOTS 8
+
 struct Ii42SemanticReader
 {
     Relation index_relation;
+    ii42_am_meta_page meta;
     BlockNumber start_blkno;
     uint32 data_pages;
     uint32 generation;
@@ -509,6 +512,9 @@ struct Ii42SemanticReader
     Buffer buffer;
     uint32 buffer_ordinal;
     uint32 buffer_used_bytes;
+    Buffer tid_buffers[II42_SEMANTIC_TID_CACHE_SLOTS];
+    uint32 tid_buffer_ordinals[II42_SEMANTIC_TID_CACHE_SLOTS];
+    uint32 tid_buffer_used_bytes[II42_SEMANTIC_TID_CACHE_SLOTS];
 };
 
 typedef struct ii42_am_payload_health_state
@@ -5653,80 +5659,125 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
 }
 
 bool
-ii42_unified_delta_shared_attach(
+ii42_unified_delta_shared_available(void)
+{
+    return ii42_am_shared_preload_cache_available();
+}
+
+static void
+ii42_unified_delta_shared_build_locktag(
     Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
+    LOCKTAG *locktag
+)
+{
+    SET_LOCKTAG_ADVISORY(
+        *locktag,
+        MyDatabaseId,
+        index_oid,
+        UINT32_C(0x49313432),
+        1u
+    );
+}
+
+void
+ii42_unified_delta_shared_build_lock(Oid index_oid)
+{
+    LOCKTAG locktag;
+
+    ii42_unified_delta_shared_build_locktag(index_oid, &locktag);
+    (void) LockAcquire(&locktag, ExclusiveLock, false, false);
+}
+
+void
+ii42_unified_delta_shared_build_unlock(Oid index_oid)
+{
+    LOCKTAG locktag;
+
+    ii42_unified_delta_shared_build_locktag(index_oid, &locktag);
+    if (!LockRelease(&locktag, ExclusiveLock, false))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 unified delta build lock is not held"))
+        );
+    }
+}
+
+bool
+ii42_unified_delta_shared_resolve(
+    const Ii42SemanticReader *reader,
+    Ii42UnifiedDeltaIdentity *identity_out,
+    uint64 *payload_bytes_out,
     const void **payload_out,
     Size *payload_size_out,
     int *lease_out
 )
 {
     Relation index_relation;
-    ii42_am_meta_page meta;
+    const ii42_am_meta_page *meta;
     Size offset = 0;
     Size mapped_size = 0;
     char *arena_base;
     uint32 i;
     int slot = -1;
-    bool identity_matches = false;
 
-    if (payload_out == NULL || payload_size_out == NULL ||
-        lease_out == NULL)
+    if (reader == NULL || reader->index_relation == NULL ||
+        identity_out == NULL || payload_out == NULL ||
+        payload_size_out == NULL || lease_out == NULL)
     {
         ereport(ERROR, (errmsg("ii42 shared delta outputs are required")));
+    }
+    memset(identity_out, 0, sizeof(*identity_out));
+    if (payload_bytes_out != NULL)
+    {
+        *payload_bytes_out = 0;
     }
     *payload_out = NULL;
     *payload_size_out = 0;
     *lease_out = -1;
-    if (!ii42_am_shared_preload_available())
-    {
-        return false;
-    }
 
-    index_relation = index_open(index_oid, AccessShareLock);
-    PG_TRY();
+    index_relation = reader->index_relation;
+    meta = &reader->meta;
+    if (!ii42_am_sae_enabled(index_relation) ||
+        !ii42_am_meta_uses_segmented_storage(meta))
     {
-        ii42_am_read_meta(index_relation, &meta);
-        identity_matches =
-            ii42_am_sae_enabled(index_relation) &&
-            ii42_am_unified_delta_identity_matches(
-                index_relation,
-                &meta,
-                identity);
-        if (identity_matches)
+        ereport(ERROR, (errmsg("ii42 index is not SAE-enabled")));
+    }
+    ii42_am_unified_delta_identity_init(
+        index_relation,
+        meta,
+        identity_out
+    );
+    if (payload_bytes_out != NULL)
+    {
+        *payload_bytes_out = meta->delta_bytes_len;
+    }
+    if (ii42_am_shared_preload_available())
+    {
+        SpinLockAcquire(&ii42_shared_preload->mutex);
+        for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
         {
-            SpinLockAcquire(&ii42_shared_preload->mutex);
-            for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
-            {
-                ii42_am_shared_preload_entry *entry =
-                    &ii42_shared_preload->entries[i];
+            ii42_am_shared_preload_entry *entry =
+                &ii42_shared_preload->entries[i];
 
-                if (!ii42_am_shared_preload_entry_matches_kind(
-                        entry,
-                        index_relation,
-                        &meta,
-                        II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE) ||
-                    entry->refcount == UINT32_MAX)
-                {
-                    continue;
-                }
-                offset = entry->offset;
-                mapped_size = entry->mapped_size;
-                entry->refcount++;
-                ii42_am_shared_preload_touch_entry_locked(entry);
-                slot = (int) i;
-                break;
+            if (!ii42_am_shared_preload_entry_matches_kind(
+                    entry,
+                    index_relation,
+                    meta,
+                    II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE) ||
+                entry->refcount == UINT32_MAX)
+            {
+                continue;
             }
-            SpinLockRelease(&ii42_shared_preload->mutex);
+            offset = entry->offset;
+            mapped_size = entry->mapped_size;
+            entry->refcount++;
+            ii42_am_shared_preload_touch_entry_locked(entry);
+            slot = (int) i;
+            break;
         }
+        SpinLockRelease(&ii42_shared_preload->mutex);
     }
-    PG_CATCH();
-    {
-        index_close(index_relation, AccessShareLock);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    index_close(index_relation, AccessShareLock);
 
     if (slot < 0 || mapped_size == 0)
     {
@@ -19171,6 +19222,13 @@ ii42_semantic_reader_open_expected(
     reader = palloc0(sizeof(*reader));
     reader->buffer = InvalidBuffer;
     reader->buffer_ordinal = UINT32_MAX;
+    for (uint32 slot = 0;
+         slot < II42_SEMANTIC_TID_CACHE_SLOTS;
+         slot++)
+    {
+        reader->tid_buffers[slot] = InvalidBuffer;
+        reader->tid_buffer_ordinals[slot] = UINT32_MAX;
+    }
     ii42_init_reloptions();
     /* Page generations reject mixed publishes without blocking maintenance. */
     reader->index_relation = index_open(index_oid, AccessShareLock);
@@ -19231,6 +19289,7 @@ ii42_semantic_reader_open_expected(
             ereport(ERROR, (errmsg("ii42 semantic section payload is too large")));
         }
 
+        reader->meta = meta;
         reader->start_blkno = meta.semantic_start_blkno;
         reader->data_pages = meta.semantic_data_pages;
         reader->generation = meta.active_generation;
@@ -19293,6 +19352,64 @@ ii42_semantic_reader_doc_count(const Ii42SemanticReader *reader)
     return reader == NULL ? 0 : reader->num_docs;
 }
 
+static const char *
+ii42_semantic_reader_load_tid_page(
+    Ii42SemanticReader *reader,
+    uint32 ordinal,
+    uint32 *used_bytes_out
+)
+{
+    uint32 slot = ordinal % II42_SEMANTIC_TID_CACHE_SLOTS;
+    Buffer buffer = reader->tid_buffers[slot];
+    Page page;
+    ii42_am_generation_data_page *page_header;
+
+    if (ordinal >= reader->active_data_pages)
+    {
+        ereport(ERROR, (errmsg("truncated ii42 semantic TID map")));
+    }
+    if (BufferIsValid(buffer) &&
+        reader->tid_buffer_ordinals[slot] == ordinal)
+    {
+        *used_bytes_out = reader->tid_buffer_used_bytes[slot];
+        page = BufferGetPage(buffer);
+        return (const char *) PageGetContents(page) +
+            ii42_am_generation_page_header_size();
+    }
+    if (BufferIsValid(buffer))
+    {
+        UnlockReleaseBuffer(buffer);
+        reader->tid_buffers[slot] = InvalidBuffer;
+    }
+
+    buffer = ReadBufferExtended(
+        reader->index_relation,
+        MAIN_FORKNUM,
+        reader->active_start_blkno + (BlockNumber) ordinal,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    page_header = (ii42_am_generation_data_page *) PageGetContents(page);
+    if (page_header->magic != II42_AM_MAGIC ||
+        page_header->version != II42_AM_VERSION ||
+        page_header->page_kind != II42_AM_PAGE_GENERATION_DATA ||
+        page_header->generation != reader->active_generation ||
+        page_header->ordinal != ordinal ||
+        page_header->used_bytes > reader->max_payload)
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("invalid ii42 semantic TID map page")));
+    }
+    reader->tid_buffers[slot] = buffer;
+    reader->tid_buffer_ordinals[slot] = ordinal;
+    reader->tid_buffer_used_bytes[slot] = page_header->used_bytes;
+    *used_bytes_out = page_header->used_bytes;
+    return (const char *) PageGetContents(page) +
+        ii42_am_generation_page_header_size();
+}
+
 bool
 ii42_semantic_reader_read_tid(
     Ii42SemanticReader *reader,
@@ -19321,44 +19438,23 @@ ii42_semantic_reader_read_tid(
             offset % (uint64) reader->max_payload
         );
         Size copy_length;
-        Buffer buffer;
-        Page page;
-        ii42_am_generation_data_page *page_header;
+        uint32 used_bytes;
         const char *page_data;
 
-        if (ordinal >= reader->active_data_pages)
-        {
-            ereport(ERROR, (errmsg("truncated ii42 semantic TID map")));
-        }
-        buffer = ReadBufferExtended(
-            reader->index_relation,
-            MAIN_FORKNUM,
-            reader->active_start_blkno + (BlockNumber) ordinal,
-            RBM_NORMAL,
-            NULL
+        page_data = ii42_semantic_reader_load_tid_page(
+            reader,
+            ordinal,
+            &used_bytes
         );
-        LockBuffer(buffer, BUFFER_LOCK_SHARE);
-        page = BufferGetPage(buffer);
-        page_header = (ii42_am_generation_data_page *) PageGetContents(page);
-        if (page_header->magic != II42_AM_MAGIC ||
-            page_header->version != II42_AM_VERSION ||
-            page_header->page_kind != II42_AM_PAGE_GENERATION_DATA ||
-            page_header->generation != reader->active_generation ||
-            page_header->ordinal != ordinal ||
-            page_header->used_bytes > reader->max_payload ||
-            page_offset >= (Size) page_header->used_bytes)
+        if (page_offset >= (Size) used_bytes)
         {
-            UnlockReleaseBuffer(buffer);
             ereport(ERROR, (errmsg("invalid ii42 semantic TID map page")));
         }
         copy_length = Min(
             remaining,
-            (Size) page_header->used_bytes - page_offset
+            (Size) used_bytes - page_offset
         );
-        page_data = (const char *) PageGetContents(page) +
-            ii42_am_generation_page_header_size();
         memcpy(destination_bytes, page_data + page_offset, copy_length);
-        UnlockReleaseBuffer(buffer);
 
         destination_bytes += copy_length;
         offset += (uint64) copy_length;
@@ -19496,6 +19592,16 @@ ii42_semantic_reader_close(Ii42SemanticReader *reader)
     {
         UnlockReleaseBuffer(reader->buffer);
         reader->buffer = InvalidBuffer;
+    }
+    for (uint32 slot = 0;
+         slot < II42_SEMANTIC_TID_CACHE_SLOTS;
+         slot++)
+    {
+        if (BufferIsValid(reader->tid_buffers[slot]))
+        {
+            UnlockReleaseBuffer(reader->tid_buffers[slot]);
+            reader->tid_buffers[slot] = InvalidBuffer;
+        }
     }
     if (reader->index_relation != NULL)
     {
@@ -20768,8 +20874,8 @@ ii42_am_eventual_background_maintenance_due(
      * threshold before background convergence starts. This is the issue #18
      * failure mode: the shared base generation is healthy and resident, but
      * fresh rows live only as pending/delta debt, and connection-pool backends
-     * must not each build a private text delta. The worker first checks whether
-     * the matching shared text/tombstone delta generation already covers that
+     * must not each build a private lexical delta cache. The worker first
+     * checks whether the matching lexical/tombstone cache already covers that
      * debt; only uncovered resident debt is due so maintenance can publish the
      * shared layer instead of pushing the work into foreground queries.
      */
@@ -28430,10 +28536,11 @@ ii42_am_merge_textlike_delta_tokens(
             &meta))
     {
         /*
-         * In shared-preload deployments, backend-local text delta builds
+         * In shared-preload deployments, backend-local lexical cache builds
          * recreate the memory amplification that the shared resident
          * generation is meant to avoid. We already tried to attach a matching
-         * shared text delta above; if it is not resident, keep this eventual
+         * shared lexical delta cache above; if it is not resident, keep this
+         * eventual
          * read on the resident base plus any tombstone layer and wake
          * maintenance to publish the reusable shared tail.
          */
@@ -28625,12 +28732,13 @@ ii42_am_merge_field_delta_tokens(
             &meta))
     {
         /*
-         * Field-aware text deltas used to build a backend-local mini-index even
+         * Field-aware lexical deltas used to build a backend-local cache even
          * when the base generation was shared-preload resident. That made hot
          * connection-pool workloads pay per-backend delta materialization. We
-         * already tried to attach a matching shared text delta above; if it is
-         * not resident, shared mode prefers a bounded eventual read plus worker
-         * wakeup over rebuilding a private field-aware delta per backend.
+         * already tried to attach a matching shared lexical delta cache above;
+         * if it is not resident, shared mode prefers a bounded eventual read
+         * plus worker wakeup over rebuilding a private field-aware cache per
+         * backend.
          */
         ii42_am_shared_preload_note_delta_offload();
         ii42_am_schedule_background_maintenance(indexRelation);
@@ -28818,7 +28926,7 @@ ii42_am_merge_raw_query_delta(
          * exists, but building that mini-index independently in every pooled
          * backend defeats the shared-holder goal. Keep the current statement on
          * the resident base+tombstone view and wake maintenance to publish the
-         * reusable text delta.
+         * reusable lexical delta cache.
          */
         ii42_am_shared_preload_note_delta_offload();
         ii42_am_schedule_background_maintenance(indexRelation);
@@ -28851,7 +28959,7 @@ ii42_am_merge_raw_query_delta(
     }
 
     /*
-     * A shared text-delta generation is already the tail. Mark it as a
+     * A shared lexical delta cache already represents the tail. Mark it as a
      * materialized overlay for the nested raw verifier so it does not recurse
      * into delta handling again.
      */

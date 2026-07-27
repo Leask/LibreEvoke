@@ -115,10 +115,10 @@ surrounding SQL does not use a real index scan.
 
 For hot shared-holder eventual indexes, raw phrase/boolean retrieval also
 participates in the same foreground delta contract as token retrieval. When
-current shared text-delta or tombstone generations are resident, raw queries
-attach them and merge/filter results before returning top-k hits. If uncovered
-debt is not yet published into the shared holder, the foreground query wakes
-maintenance rather than building a large backend-local delta overlay.
+current shared lexical delta cache or tombstone entries are resident, raw
+queries attach them and merge/filter results before returning top-k hits. If
+uncovered BM25 debt is not yet published into the shared holder, the foreground
+query wakes maintenance rather than building a large backend-local delta cache.
 
 When a query supplies `weight_mask`, the mask is defined over the leased base
 generation's document ids. Fresh delta documents do not have safe mask entries
@@ -429,9 +429,12 @@ leaves the entire previous base and valid delta surface visible.
 generation-cache diagnostics. Its `shared_holder_effective` object separates
 covered debt from publishable debt with `lexical_delta_covered`,
 `tombstone_delta_covered`, `lexical_delta_publish_due`, and
-`tombstone_delta_publish_due`. It also exposes
+`tombstone_delta_publish_due`. Semantic-enabled indexes additionally expose
+`unified_delta_covered` and `unified_delta_publish_due`. Shared-preload state
+reports `lexical_delta_cache_*` and `unified_delta_cache_*` entry,
+current, and loading fields. It also exposes
 `covered_delta_query_complete` and `covered_delta_fold_due`: the former means
-the shared holder can serve the base plus current text/tombstone delta layers
+the shared holder can serve the base plus current delta and tombstone surface
 without foreground repair, while the latter means that same query-complete state
 has crossed a fold/rebuild threshold and should be converged by background
 maintenance. Use these fields instead of inferring work from raw pending
@@ -440,14 +443,18 @@ by a current shared delta/tombstone generation.
 The `maintenance.foreground_delta_offload_wakeups` and
 `maintenance.foreground_delta_local_builds` counters distinguish shared-holder
 queries that defer BM25-only delta work from bounded backend-local lexical
-overlays. Semantic-enabled indexes never build or publish a caller-backend
-semantic generation.
+delta caches. Semantic-enabled indexes may build one bounded backend-local
+unified delta cache when no shared arena is configured. That value is derived
+from the same relation delta, is never durable or independently published, and
+does not create another semantic generation.
 The same contract applies to field-aware multicolumn text indexes: weighted
-field-aware queries attach current shared text-delta and tombstone layers, and
+field-aware queries attach current shared lexical delta cache and tombstone
+entries, and
 only wake maintenance when the debt is not yet published into the shared holder.
 Raw phrase/boolean helpers use the same covered-delta decision for scalar
-text/varchar indexes, so phrase matches from shared text delta and deletions
-from shared tombstone delta stay visible without per-backend overlay rebuilds.
+text/varchar indexes, so phrase matches from the shared lexical delta cache and
+deletions from the shared tombstone entry stay visible without per-backend
+cache rebuilds.
 The `int4[]` id/atom retrieval helper follows the same shared lexical-delta
 contract for `ii42_query_ids(...)`: hot shared-holder eventual indexes attach a
 resident shared id-delta mini-index when available and otherwise wake
@@ -478,6 +485,11 @@ The shared-preload counters intentionally separate background worker slots from
 current phase: `active_background_workers` is the total worker-slot usage,
 while `active_preload_workers` and `active_index_maintenance_workers` show
 whether active workers are warming resident generations or rebuilding indexes.
+For mutable indexes, diagnostics also report lexical and unified delta cache
+entry counts and loading/current state. A current unified cache identity covers
+the exact relfilenode locator, generation, cache epoch, delta page extent and
+counters, and runtime contract signature. These fields are observations of
+volatile acceleration state, not a second index lifecycle.
 
 `ii42_generation_cache_clear()` clears backend-local cache state and
 best-effort volatile shared-generation descriptors, failure markers,
@@ -552,11 +564,12 @@ actually used:
 physical generation. BM25-only indexes can publish their immutable decoded
 payload in the shared-memory arena, DSM, or backend-local cache. SAE indexes
 warm their identity and unified posting pages in PostgreSQL shared buffers and
-record only a one-byte generation marker in the preload arena; they never
-materialize an unused exact-BM25 cache. Posting freshness uses the
-relation-owned unified delta and tombstones until compaction; a warm marker is
-bound to the active base page ranges and posting signature and does not create
-another mutation lifecycle.
+record a generation marker in the preload arena; they never materialize an
+unused exact-BM25 base cache. When relation-owned unified delta records are
+present, a query or preload path may also publish their reconstructible unified
+delta cache in the same arena. Posting freshness still comes only from the
+relation-owned unified delta and tombstones. The marker and cache are bound to
+the exact base and delta identity and do not create another mutation lifecycle.
 Manual preload requires ownership of the target index.
 
 Indexes can also set `auto_preload = <priority>` as a reloption. The default

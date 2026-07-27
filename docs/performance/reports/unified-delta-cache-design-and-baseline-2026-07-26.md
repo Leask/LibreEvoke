@@ -1,138 +1,176 @@
-# Unified Delta Cache Design and Full-Overlay Baseline
+# Unified Delta Cache Design And Acceptance
 
 Date: 2026-07-26
 
-## Decision
+## Product Decision
 
-The product keeps one `ii42` relation, one durable mutation delta, and one
-generation lifecycle. Derived query acceleration is a reconstructible cache
-family:
+The product owns one `ii42` index relation, one durable mutation delta, and one
+generation, transaction, maintenance, and publication lifecycle.
 
-- `LEXICAL_DELTA_CACHE` for `sae=false`.
-- `UNIFIED_DELTA_CACHE` for `sae=true`.
+The query acceleration layer is reconstructible:
 
-The unified cache is not a sidecar index. It has no relation, WAL stream,
-scheduler, generation number, or publication lifecycle of its own. Its
-identity is the exact relation generation and delta identity already owned by
-the index.
+- `LEXICAL_DELTA_CACHE` serves `sae=false`.
+- `UNIFIED_DELTA_CACHE` serves `sae=true`.
 
-## Measured baseline
+Neither cache is a sidecar index. A cache has no relation, WAL stream,
+scheduler, generation number, or publication lifecycle of its own. Its exact
+identity is derived from the owning index locator, generation, cache epoch,
+delta extent and counters, and runtime contract signature.
 
-The baseline uses 256 compacted base documents, a fixed eventual-consistency
-generation, one pre-encoded query, `top_k=20`, and seven warm runs per level.
-The full raw result is in
-`docs/performance/data/raw/unified-delta-full-overlay-baseline-2026-07-26.json`.
+The cache may be published in the optional shared-preload arena or built as a
+bounded backend-local value. The relation remains the only durable source of
+truth in both cases.
 
-| Delta docs | Warm p50 ms | Warm p95 ms | p95/base | Base docs scanned |
-|---:|---:|---:|---:|---:|
-| 0 | 0.547 | 0.740 | 1.00x | 0 |
-| 1 | 1.546 | 1.723 | 2.33x | 256 |
-| 32 | 1.735 | 2.358 | 3.19x | 256 |
-| 256 | 2.423 | 2.493 | 3.37x | 256 |
-| 1000 | 4.422 | 4.757 | 6.43x | 256 |
+## Durable And Volatile Data
 
-The current implementation therefore has a discontinuity: any unified delta,
-including one document, changes query execution from native posting traversal
-to full base-document enumeration. The cost is not primarily cache creation;
-the scorer reconstructs the live corpus, recomputes lexical statistics and
-semantic pruning, and checks every live document for every query atom.
+The compacted unified base stores the atom-oriented metadata needed to evaluate
+new mutations without enumerating every base document:
 
-The mutable lifecycle suite passed 46 of 47 gates after adding diagnostics.
-All CRUD, eventual overlay/compaction parity, restart, crash, REINDEX, and BM25
-gates passed. The unrelated frozen short-text runtime fingerprint remains
-different from its stored historical digest; single/batch numerical parity
-still passed.
+- total document length and live-document metadata;
+- lexical posting rows containing document ordinal and term frequency;
+- semantic frontier postings and rank-level candidates;
+- exact impact heads, document vectors, TIDs, and document lengths.
 
-## Exactness constraint
+The existing relation-owned mutation delta stores complete versioned records:
 
-A delta-only mini-index cannot exactly reproduce the current oracle with the
-existing base payload. The full overlay currently recomputes:
+- document TID, length, lexical term frequencies, and semantic frontier;
+- tombstones and replacement-version information;
+- the owning generation and delta extent.
 
-1. Live document count and average document length.
-2. Lexical document frequency and BM25 impact.
-3. The global semantic posting budget.
-4. The rank-boundary extra semantic atom selected across all live documents.
-5. Per-atom top impact heads after those changes.
+The reconstructible unified cache contains mutation-proportional decoded data:
 
-Caching only delta documents while continuing to use base-only precomputed
-heads would be approximate. That is rejected by the `1e-6` score-parity
-requirement.
+- live delta ordinals, TIDs, lengths, and document-local values;
+- lexical and semantic atom posting lists;
+- semantic rank-level candidates;
+- tombstoned base ordinals;
+- rank counts, effective document metadata, and bounded head patches.
 
-## Target data shape
+The cache does not copy the base document set. Tombstone adjustments inspect
+only referenced base documents.
 
-The durable base generation must carry enough immutable atom-oriented metadata
-to evaluate a changed delta without enumerating base documents:
+## Exact Query Path
 
-- Base total document length.
-- Lexical atom starts and postings `(doc_ord, term_frequency)`.
-- Semantic frontier atom starts and postings `(doc_ord, local_rank)`, sorted
-  by impact.
-- Semantic rank-level starts and document ordinals, sorted by the exact global
-  pruning tie-break.
-- Existing doc-oriented lexical TF, semantic frontier, selected document
-  vectors, impact heads, TIDs, and document lengths.
+For an exact visible delta identity, a query:
 
-The reconstructible unified delta cache contains only mutation-proportional
-data:
+1. attaches the current shared cache or builds a bounded local cache;
+2. computes effective live counts, document lengths, lexical document
+   frequencies, and semantic rank budgets;
+3. traverses compacted base and delta postings into one score accumulator;
+4. filters tombstones and stale tuple versions;
+5. selects the exact top-k with the native score, TID, and document-ordinal
+   tie-break.
 
-- Delta document TID, ordinal, length, lexical TF rows, and semantic frontier.
-- Delta lexical and semantic atom-oriented posting lists.
-- Delta semantic rank-level candidates.
-- Tombstoned base document ordinals.
-- Block metadata for bounded traversal.
-- Exact relation/delta identity.
+The base path reuses monotonic semantic heads where the exact cutoff permits it.
+Lexical head patches and semantic additions are stored in the same unified
+cache payload. The final top-k uses a bounded best-first heap rather than
+sorting every scored document.
 
-Tombstone adjustments inspect only referenced base documents. The cache builder
-must never enumerate or copy all base documents.
+The former full-corpus overlay is not a product fallback. It is available only
+behind the explicit differential-test oracle used by the acceptance suite.
 
-## Query algorithm
+## Consistency And Failure Semantics
 
-For each snapshot:
+- `realtime`: committed changes are immediately searchable; transaction
+  completion may converge the generation in the foreground.
+- `eventual`: committed complete mutation records remain exactly searchable
+  through the unified cache while maintenance compacts them later.
+- `manual`: changes mark the index stale and become visible after explicit
+  maintenance, matching the existing product contract.
 
-1. Attach the exact shared unified cache, or build a bounded local delta-only
-   cache for a small unpublished delta.
-2. Determine visible delta documents and effective tombstones through heap
-   visibility.
-3. Compute:
+Cache publication is immutable and single-flight. An identity change makes an
+old entry ineligible; leases protect it until readers release it. A PostgreSQL
+restart or physical standby never replays cache bytes. The first query rebuilds
+the cache from the relation-owned delta.
 
-   ```text
-   N_effective  = N_base - visible_tombstones + visible_delta
-   DL_effective = DL_base - tombstoned_DL + delta_DL
-   DF_effective = DF_base - tombstoned_DF + delta_DF
-   ```
+With no shared arena, correctness is preserved through a backend-local
+delta-only cache. This is the zero-configuration fallback, not the recommended
+high-concurrency deployment: each backend may build its own copy.
 
-4. Reconstruct the semantic budget from base rank counts plus delta/tombstone
-   adjustments. Represent the selected extra boundary by its exact ordered
-   cutoff, not a corpus-sized bitmap.
-5. Merge base and delta posting iterators for each query atom, filter
-   tombstones, and retain the exact impact head.
-6. Score the union in one accumulator and perform one top-k merge.
+If a shared payload cannot be admitted, diagnostics expose the admission miss.
+The product does not silently omit mutations or switch to a base full scan.
 
-The full-overlay implementation remains available only as a differential test
-oracle.
+## Performance Acceptance
 
-## Delivery gates
+The final benchmark used 4,096 compacted base documents, one fixed query,
+`top_k=20`, three independent latency trials, and 101 warm queries per trial.
+Each row was compared with a freshly compacted exact reference.
 
-Implementation advances only in this order:
+| Delta docs | Warm p50 ms | Warm p95 ms | p95/compacted | Base full scans | Exact |
+|---:|---:|---:|---:|---:|:---:|
+| 0 | 0.886 | 1.085 | 1.015x | 0 | yes |
+| 1 | 0.966 | 1.204 | 1.1005x | 0 | yes |
+| 32 | 0.882 | 1.141 | 0.9845x | 0 | yes |
+| 256 | 0.887 | 1.227 | 1.1074x | 0 | yes |
+| 1000 | 0.988 | 1.372 | 1.0880x | 0 | yes |
 
-1. Add diagnostics and freeze the current oracle baseline.
-2. Extend the base payload with exact atom/rank metadata; prove delta-zero
-   result and latency parity.
-3. Build a backend-local unified delta cache and prove randomized CRUD parity.
-4. Publish the same immutable payload through the existing shared arena and
-   exact delta identity.
-5. Remove normal-runtime full overlay and retain an explicit test-only oracle.
-6. Run lifecycle, concurrency, restart/crash, replication, and performance
-   qualification.
+The old full-overlay oracle scanned all 4,096 base documents at
+`delta=1000` and measured 15.171 ms warm p95. The accepted query path measured
+1.372 ms, a 11.0576x speedup. Maximum observed score error was
+`1.7881393432617188e-7`, below the `1e-6` gate, with identical IDs and order.
 
-Promotion requires:
+All hard performance gates passed:
 
-- Random CRUD top-k, TID, and score parity within `1e-6`.
-- Zero base-document full-scan count whenever delta records exist.
-- Delta 1-32 warm p95 at most `1.15x` compacted base.
-- Threshold-size delta warm p95 at most `1.30x` compacted base and at least
-  `10x` faster than the old full overlay on a representative larger corpus.
-- No per-query memory growth proportional to base document count.
-- One shared cache publication per exact delta identity under 32 backends.
-- No second durable delta, relation, scheduler, or lifecycle.
+- base-only p95 regression: `1.015x`, limit `1.03x`;
+- delta 1-32 maximum p95 ratio: `1.1005x`, limit `1.15x`;
+- threshold p95 ratio: `1.088x`, limit `1.30x`;
+- full-overlay speedup: `11.0576x`, minimum `10x`;
+- base full-scan counter: zero at every delta level.
 
+The memory scaling probe used 256, 1,024, and 4,096 base documents with
+32 delta documents. Retained backend memory growth was zero for every size,
+exactness passed, and no base full scan occurred.
+
+## Concurrency And Lifecycle Acceptance
+
+- 32 cold backends produced one shared cache build, 31 shared hits, and one
+  exact ranking digest.
+- A PostgreSQL restart cleared volatile cache state; one cold query rebuilt the
+  exact cache and the following query attached it.
+- The mutable lifecycle suite passed 47/47 gates, including INSERT, indexed
+  UPDATE, HOT update, DELETE, VACUUM, maintenance, REINDEX, restart, immediate
+  crash recovery, rollback, savepoints, failed rebuild rollback, and DROP.
+- Physical replication passed for BM25 and SAE. A hot standby rebuilt the
+  unified cache from replicated relation pages and returned the same results.
+- Shared-preload oversized admission and pressure eviction lifecycle tests
+  passed.
+- With a zero-byte shared arena, exact local fallback passed; four concurrent
+  backends correctly built four local copies and no shared entry.
+
+## Build And Product Validation
+
+- The PostgreSQL 18 production build and install completed successfully.
+- Normal CTest and the ASAN/UBSAN CTest build both passed.
+- The staged-package product maturity suite passed all 17 steps, including the
+  50,000-document lifecycle, physical replication, corruption fail-closed,
+  concurrent DDL/rewrite, resource soak, and production model lifecycle.
+- Python compilation, extension schema smoke, temporary-cluster regression,
+  convergence inventory, and `git diff --check` passed.
+
+Valgrind is not installed on the validation host. Apple's AddressSanitizer does
+not implement LeakSanitizer, so the sanitizer run used
+`detect_leaks=0:halt_on_error=1`; address and undefined-behavior checks passed.
+The lifecycle and resource-soak suites remain the retained-memory evidence on
+this host.
+
+## Operational Diagnostics
+
+`ii42_generation_cache_state_json(...)` exposes:
+
+- `shared_unified_delta_cache_current` and loading state;
+- unified cache entry count and arena bytes;
+- exact relation debt and generation identity;
+- cache admission state, misses, and eviction counters;
+- query trace counters for cache build/hit/miss, decoded postings, candidate
+  postings, scored documents, and prohibited base/full scans.
+
+These are read-only diagnostics. No additional public search or lifecycle API
+was added.
+
+## Raw Evidence
+
+The immutable acceptance artifacts and manifest are stored under:
+
+`docs/performance/data/raw/unified-delta-cache-2026-07-26/`
+
+The directory includes the old oracle, final product gate, memory, local
+fallback, lifecycle, replication, and shared-preload lifecycle evidence.

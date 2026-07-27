@@ -721,7 +721,7 @@ def check_c_contract(errors: list[str]) -> None:
             f'{SAE_SOURCE_PATH.name}: mock runtime branch remains'
         )
     for retired_semantic_pattern in (
-        r'\bEATMH(?!003)\d{3}\b',
+        r'\bEATMH(?!004)\d{3}\b',
         r'\bEATM_[A-Z0-9_]*(?:COMPACT|LEGACY|COMPAT)[A-Z0-9_]*\b',
         r'\bii42_semantic_[a-z0-9_]*'
         r'(?:compact|legacy|compat)[a-z0-9_]*\b',
@@ -736,6 +736,11 @@ def check_c_contract(errors: list[str]) -> None:
                 'current C contract retains an intermediate semantic format '
                 f'matching {retired_semantic_pattern!r}'
             )
+    if 'EATM_EVIDENCE_UNIFIED_MAGIC "EATMH004"' not in sae_source:
+        errors.append(
+            f'{SAE_SOURCE_PATH.name}: current EATMH004 semantic format '
+            'is missing'
+        )
 
     required_storage_contract = (
         '#define II42_STORAGE_CURRENT_VERSION 2U',

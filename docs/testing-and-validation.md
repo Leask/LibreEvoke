@@ -80,6 +80,45 @@ python3 scripts/test_unified_query_concurrency_smoke.py \
     --dbname contrib_regression
 ```
 
+## Unified Delta Cache Acceptance
+
+The production delta gate compares every result with the explicit test-only
+full-overlay oracle, then measures the exact shared-cache path:
+
+```bash
+python3 scripts/benchmark_unified_delta_cache.py \
+    --base-docs 4096 \
+    --levels 0,1,32,256,1000 \
+    --warm-runs 101 \
+    --performance-trials 3 \
+    --concurrency 32 \
+    --expect-delta-cache \
+    --enforce-performance-gates \
+    --full-overlay-baseline /path/to/full-overlay.json \
+    --output /tmp/ii42-unified-delta-acceptance.json
+```
+
+This gate requires exact top-k/TID order and `1e-6` score parity, zero base
+full scans with a delta, at most `1.03x` base-only p95, at most `1.15x` p95 for
+delta 1-32, at most `1.30x` at the threshold, and at least `10x` speedup over
+the former full overlay. It also requires one shared build for 32 cold
+backends and exact cold/warm reconstruction after restart.
+
+Retained query memory is checked independently:
+
+```bash
+python3 scripts/check_unified_delta_memory_scaling.py \
+    --base-docs 256,1024,4096 \
+    --delta-docs 32 \
+    --warm-runs 25 \
+    --output /tmp/ii42-unified-delta-memory.json
+```
+
+The benchmark's `--without-shared-cache` mode validates the bounded
+backend-local correctness fallback. It is not a connection-pool performance
+claim: without a shared arena, concurrent backends may each build one local
+cache.
+
 ## Core And Resident Regressions
 
 Run the repository's PostgreSQL regressions against isolated temporary

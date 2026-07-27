@@ -863,6 +863,13 @@ cost and should be stated explicitly. This is exactly why the design
 bounds deferred maintenance by policy. Exact overlays are correct, but
 they must remain bounded to stay operationally useful.
 
+The current semantic-enabled product path no longer executes this
+full-corpus overlay. The compacted base carries atom-oriented metadata and the
+relation-owned mutation tail is decoded into an exact unified delta cache.
+Queries traverse base and delta postings without enumerating all base
+documents. The full-overlay implementation is retained only as a differential
+test oracle. BM25-only overlay behavior remains policy-specific.
+
 #### 6.8.3 Consolidation policy as a bound
 
 The reloptions

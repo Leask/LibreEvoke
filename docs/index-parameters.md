@@ -241,6 +241,14 @@ later compacts that surface into a new generation. Candidate traversal also
 checks current heap visibility, so a committed delete cannot consume a top-k
 slot before VACUUM materializes its tombstone.
 
+The query path derives one exact unified delta cache from those records. The
+cache may be shared or bounded backend-local, but it is not a reloption,
+relation, WAL object, or second maintenance policy. Its identity includes the
+active relation locator, generation, cache epoch, delta extent and counters,
+and semantic runtime contract signature. An identity mismatch rebuilds from
+the relation; it never reuses stale cache bytes or falls back to a base
+full scan.
+
 ## Shared-Preload Parameters
 
 These parameters only affect optional shared-preload residency. They do not
