@@ -40,6 +40,24 @@ BM25-only and model-backed indexes.
    - require identical preflight/postflight fingerprints;
    - run PostgreSQL 17/18 ZIP dry runs and the PostgreSQL 18 container smoke.
 
+## Qualification Matrix
+
+| Contract | Required current evidence |
+| --- | --- |
+| Source and documentation closure | Full `pytest`, Python compile, shell syntax, product convergence inventory, and `git diff --check` |
+| Fresh package and schema | PostgreSQL 17/18 build plus regression; fresh and pinned install in a non-`public` schema |
+| Supported historical migration | Package-bound `psql_bm25s` source-table migration with concurrent build, CRUD parity, rollback, and cutover |
+| Current index conversion | Same relation converts BM25 to model-backed and back only after an atomic `REINDEX` |
+| Mutable lifecycle | Realtime, eventual, and manual CRUD; savepoints, abort, HOT update, VACUUM, compaction, and drop |
+| Failure lifecycle | Fast restart, immediate crash, corrupt payload/model, failed rebuild, and bounded runtime-resource soak |
+| Concurrent operations | `CREATE INDEX CONCURRENTLY`, `REINDEX CONCURRENTLY`, active writer, relation rewrite, truncate, and concurrent drop |
+| Physical replication | Primary and standby agree after build, all CRUD families, maintenance, type conversion, `REINDEX`, and drop |
+| Release artifacts | Clean source identity, pinned runtime checksum/license, staged-package pre/post fingerprint, PG17/18 ZIP, and PG18 container |
+
+Evidence is valid only when it names the tested commit and staged package.
+Historical reports may establish design history, but they cannot substitute for
+a current package-bound result.
+
 ## Stop Conditions
 
 Release readiness is complete only when:

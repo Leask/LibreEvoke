@@ -456,6 +456,14 @@ That means:
 - the index survives restart and crash recovery
 - the index participates in physical replication like other PostgreSQL
   indexes
+- physical standbys replay the same identity map, unified posting payload,
+  mutation delta, tombstones, rebuild, and drop lifecycle
+
+Each node must run the same extension package, pinned ONNX Runtime, and model
+checkout. Derived generation and delta caches are reconstructed from relation
+pages rather than replicated as a second lifecycle. See
+[Unified Semantic Index Operations](docs/examples/model-backed-operations-guide.md#backup-restart-and-replication)
+for deployment and failover checks.
 
 Logical replication follows normal PostgreSQL behavior:
 

@@ -171,6 +171,40 @@ physical replication, crash recovery, `REINDEX`, and `DROP INDEX`. The model
 checkout must also be installed at the configured server path before queries or
 rebuilds can encode text.
 
+Every primary and physical standby must use the same II-42 package, pinned ONNX
+Runtime, server GUCs, and immutable model checkout. Restart a node after
+replacing a preloaded binary. A mismatch fails readiness or query encoding
+closed; it never changes the scoring route or falls back to BM25.
+
+The primary is the only writer and generation publisher. Physical WAL replays
+the metapage, identity map, unified posting pages, relation-owned mutation
+delta, tombstones, `REINDEX` replacement, and index drop on each standby.
+Maintenance workers do not build a competing generation while a server is in
+recovery. Backend-local and shared-preload caches are derived acceleration
+state, not WAL state; a standby reconstructs them from replayed relation pages.
+
+After initial sync, CRUD, maintenance, or `REINDEX`, wait for replay and compare
+both status and representative results:
+
+```sql
+SELECT
+    pg_is_in_recovery(),
+    pg_last_wal_replay_lsn(),
+    ii42_index_status('docs_search_idx'::regclass);
+```
+
+Require the same generation contract, document count, physical layout,
+`query_ready = true`, and ordered `ii42_search(...)` results before admitting
+standby traffic. After promotion, ordinary worker maintenance may resume using
+the same relation-owned debt. Logical replication copies source rows, not index
+relations; create or rebuild II-42 indexes independently on a logical
+subscriber.
+
+The release regression for this contract is
+`scripts/test_replication_lifecycle_smoke.py`. It exercises BM25-only,
+model-backed, and same-relation type conversion through CRUD, maintenance,
+`REINDEX`, and drop.
+
 ## Security
 
 Server-local model paths require a superuser-owned index. Grant applications

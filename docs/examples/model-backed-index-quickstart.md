@@ -85,3 +85,7 @@ SELECT ii42_index_drop('docs_search_idx'::regclass);
 
 Dropping the relation removes the identity map and unified posting payload.
 The source table is unchanged.
+
+For consistency choices, concurrent builds, model drift, crash recovery, and
+physical standby deployment, continue with the
+[Unified Semantic Index Operations](model-backed-operations-guide.md).
