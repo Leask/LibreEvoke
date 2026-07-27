@@ -467,10 +467,11 @@ sae_unified_lexical_head_patches_build(
     uint32 *candidate_count_out
 );
 
-static void
+pg_noreturn static void
 sae_payload_error(const char *message)
 {
     ereport(ERROR, (errmsg("invalid SAE block-max payload: %s", message)));
+    pg_unreachable();
 }
 
 static const uint8 *
@@ -509,6 +510,10 @@ sae_resident_copy_bytes(
             destination,
             size);
         return;
+    }
+    if (resident->data == NULL)
+    {
+        sae_payload_error("resident payload is not contiguous");
     }
     memcpy(destination, resident->data + offset, size);
 }
@@ -6467,7 +6472,8 @@ ii42_onnxruntime_atoms_batch_json(
     {
         ereport(ERROR, (errmsg("model path is required")));
     }
-    if (batch_count == 0 ||
+    if (texts == NULL ||
+        batch_count == 0 ||
         batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
     {
         ereport(ERROR, (errmsg("invalid ONNX text-to-atoms batch size")));
@@ -7018,6 +7024,11 @@ ii42_runtime_service_store_response(
     const char *error_message
 )
 {
+    if (error_message == NULL && result_json == NULL)
+    {
+        error_message = "runtime returned no result";
+    }
+
     SpinLockAcquire(&ii42_runtime_service->mutex);
     if (ii42_runtime_service->processing_request_id == request_id)
     {
@@ -7570,7 +7581,7 @@ ii42_runtime_worker_main(Datum main_arg)
         bool batch_response = false;
         char model_path[MAXPGPATH];
         char text_data[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
-        const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+        const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE] = {0};
         uint32 text_offsets[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE + 1];
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
@@ -7754,6 +7765,10 @@ ii42_runtime_worker_main(Datum main_arg)
                         model_path,
                         texts[0]
                     );
+                }
+                if (result_json == NULL)
+                {
+                    ereport(ERROR, (errmsg("runtime returned no result")));
                 }
                 if (strlen(result_json) >=
                     II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)

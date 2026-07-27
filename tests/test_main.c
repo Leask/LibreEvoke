@@ -402,11 +402,25 @@ limited_term_entry_rewind(void *ctx)
 }
 
 static void
-test_compact_builders_reject_invalid_inputs(void)
+test_builders_reject_invalid_inputs(void)
 {
     const char *empty_tokens[] = {NULL};
+    const char *nonempty_tokens[] = {"term"};
+    uint32_t max_token_id[] = {UINT32_MAX};
     ii42_doc_tokens empty_docs[] = {
         {empty_tokens, 0}
+    };
+    ii42_doc_tokens missing_token_array[] = {
+        {NULL, 1}
+    };
+    ii42_doc_tokens valid_token_docs[] = {
+        {nonempty_tokens, 1}
+    };
+    ii42_doc_ids missing_id_array[] = {
+        {NULL, 1}
+    };
+    ii42_doc_ids unrepresentable_vocab[] = {
+        {max_token_id, 1}
     };
     uint32_t doc_lengths[] = {1};
     ii42_term_entry entry = {
@@ -441,12 +455,78 @@ test_compact_builders_reject_invalid_inputs(void)
         &params,
         &index
     ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_tokens(
+        empty_docs,
+        1,
+        &params,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_tokens(
+        missing_token_array,
+        1,
+        &params,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_tokens_compact(
+        missing_token_array,
+        1,
+        &params,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_ids(
+        missing_id_array,
+        1,
+        &params,
+        false,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_ids_compact(
+        missing_id_array,
+        1,
+        &params,
+        false,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_ids(
+        unrepresentable_vocab,
+        1,
+        &params,
+        false,
+        &index
+    ) == II42_ERR_RANGE);
+    ASSERT_TRUE(ii42_build_index_from_ids_compact(
+        unrepresentable_vocab,
+        1,
+        &params,
+        false,
+        &index
+    ) == II42_ERR_RANGE);
+    ASSERT_STATUS_OK(ii42_build_index_from_tokens(
+        valid_token_docs,
+        1,
+        &params,
+        &index
+    ));
+    ii42_index_free(&index);
     ASSERT_TRUE(ii42_build_index_from_term_entries(
         NULL,
         1,
         doc_lengths,
         1,
         1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_term_entries(
+        NULL,
+        0,
+        NULL,
+        0,
+        UINT32_MAX,
         &params,
         false,
         false,
@@ -1616,7 +1696,7 @@ main(void)
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();
-    test_compact_builders_reject_invalid_inputs();
+    test_builders_reject_invalid_inputs();
     test_empty_index_builders_and_roundtrip();
     test_bm25plus_scores_and_weight_mask();
     test_token_index_and_query_mapping();

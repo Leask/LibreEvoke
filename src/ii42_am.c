@@ -1848,7 +1848,7 @@ ii42_am_read_f32_le(const uint8_t *src)
     return conv.f;
 }
 
-static void
+pg_noreturn static void
 ii42_am_oom(void)
 {
     ereport(
@@ -1858,6 +1858,7 @@ ii42_am_oom(void)
             errmsg("out of memory")
         )
     );
+    pg_unreachable();
 }
 
 static void
@@ -10003,6 +10004,11 @@ ii42_am_append_compact_doc_from_ids(
     size_t i;
     size_t bytes;
 
+    if (token_len > 0 && token_ids == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 compact document token ids are missing")));
+        pg_unreachable();
+    }
     if (build_state->doc_lengths.len > UINT32_MAX ||
         token_len > UINT32_MAX)
     {
@@ -10619,6 +10625,11 @@ ii42_am_semantic_head_add(
     const ii42_am_semantic_pair *pair
 )
 {
+    if (builder == NULL || pair == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 unified posting pair is missing")));
+        pg_unreachable();
+    }
     if (doc_ord > INT_MAX || pair->atom_id > INT_MAX ||
         !isfinite(pair->impact) || pair->impact <= 0.0f)
     {
@@ -17189,6 +17200,15 @@ ii42_am_reconstruct_ids_from_index(
     size_t token_id;
     size_t i;
 
+    if (index == NULL || docs_out == NULL ||
+        index->indptr == NULL ||
+        (index->num_docs > 0 && index->doc_lengths == NULL) ||
+        (index->data_len > 0 &&
+         (index->indices == NULL || index->term_frequencies == NULL)))
+    {
+        ereport(ERROR, (errmsg("ii42 stored integer index is incomplete")));
+    }
+
     docs_out->len = index->num_docs;
     docs_out->capacity = index->num_docs;
     if (index->num_docs > 0)
@@ -17220,11 +17240,29 @@ ii42_am_reconstruct_ids_from_index(
             uint32_t tf = index->term_frequencies[j];
             uint32_t repeat;
 
+            if (doc_id >= index->num_docs)
+            {
+                ereport(ERROR, (errmsg("ii42 stored document id is out of range")));
+            }
             for (repeat = 0; repeat < tf; repeat++)
             {
+                if (offsets[doc_id] >= docs_out->docs[doc_id].len)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 stored document length is inconsistent"))
+                    );
+                }
                 docs_out->docs[doc_id].token_ids[offsets[doc_id]++] =
                     (uint32_t) token_id;
             }
+        }
+    }
+    for (i = 0; i < index->num_docs; i++)
+    {
+        if (offsets[i] != docs_out->docs[i].len)
+        {
+            ereport(ERROR, (errmsg("ii42 stored document length is inconsistent")));
         }
     }
 
@@ -17240,6 +17278,16 @@ ii42_am_reconstruct_tokens_from_index(
     size_t *offsets;
     size_t token_id;
     size_t i;
+
+    if (index == NULL || docs_out == NULL ||
+        index->indptr == NULL ||
+        (index->num_docs > 0 && index->doc_lengths == NULL) ||
+        (index->vocab_size > 0 && index->vocab == NULL) ||
+        (index->data_len > 0 &&
+         (index->indices == NULL || index->term_frequencies == NULL)))
+    {
+        ereport(ERROR, (errmsg("ii42 stored token index is incomplete")));
+    }
 
     docs_out->len = index->num_docs;
     docs_out->capacity = index->num_docs;
@@ -17267,18 +17315,40 @@ ii42_am_reconstruct_tokens_from_index(
         uint64_t end = index->indptr[token_id + 1];
         uint64_t j;
 
+        if (index->vocab[token_id] == NULL)
+        {
+            ereport(ERROR, (errmsg("ii42 stored vocabulary entry is missing")));
+        }
         for (j = start; j < end; j++)
         {
             uint32_t doc_id = index->indices[j];
             uint32_t tf = index->term_frequencies[j];
             uint32_t repeat;
 
+            if (doc_id >= index->num_docs)
+            {
+                ereport(ERROR, (errmsg("ii42 stored document id is out of range")));
+            }
             for (repeat = 0; repeat < tf; repeat++)
             {
+                if (offsets[doc_id] >= docs_out->docs[doc_id].len)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 stored document length is inconsistent"))
+                    );
+                }
                 docs_out->docs[doc_id].tokens[offsets[doc_id]++] = pstrdup(
                     index->vocab[token_id]
                 );
             }
+        }
+    }
+    for (i = 0; i < index->num_docs; i++)
+    {
+        if (offsets[i] != docs_out->docs[i].len)
+        {
+            ereport(ERROR, (errmsg("ii42 stored document length is inconsistent")));
         }
     }
 
@@ -24572,11 +24642,17 @@ ii42_am_filter_query_ids_for_sparse(
 
     if (filtered_len == 0 && index->has_empty_token)
     {
-        filtered_ids = realloc(filtered_ids, sizeof(*filtered_ids));
-        if (filtered_ids == NULL)
+        uint32_t *resized = realloc(
+            filtered_ids,
+            sizeof(*filtered_ids)
+        );
+
+        if (resized == NULL)
         {
+            free(filtered_ids);
             ereport(ERROR, (errmsg("out of memory while filtering query ids")));
         }
+        filtered_ids = resized;
         filtered_ids[0] = index->empty_token_id;
         filtered_len = 1;
     }
@@ -32303,10 +32379,16 @@ ii42_am_collect_query_candidate_ids(
     size_t candidate_len = 0;
     size_t bytes = 0;
     size_t i;
+    uint32_t num_docs;
 
     *candidate_ids_out = NULL;
     *candidate_len_out = 0;
     if (entry == NULL || plan == NULL)
+    {
+        return;
+    }
+    num_docs = entry->generation.index.num_docs;
+    if (num_docs == 0)
     {
         return;
     }
@@ -32767,13 +32849,13 @@ ii42_am_collect_query_candidate_ids(
     if (plan->must_clause_count > 0)
     {
         if (!ii42_am_checked_mul_size(
-                entry->generation.index.num_docs,
+                num_docs,
                 sizeof(*must_counts),
                 &bytes))
         {
             ii42_am_oom();
         }
-        must_counts = calloc(entry->generation.index.num_docs, sizeof(*must_counts));
+        must_counts = calloc(num_docs, sizeof(*must_counts));
         last_must_clause = malloc(bytes);
         if (must_counts == NULL || last_must_clause == NULL)
         {
@@ -32786,7 +32868,7 @@ ii42_am_collect_query_candidate_ids(
 
     if (plan->has_must_not)
     {
-        excluded = calloc(entry->generation.index.num_docs, sizeof(*excluded));
+        excluded = calloc(num_docs, sizeof(*excluded));
         if (excluded == NULL)
         {
             free(must_counts);

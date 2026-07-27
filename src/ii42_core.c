@@ -681,6 +681,11 @@ ii42_count_doc_terms(
     size_t unique_count = 0;
     size_t bytes;
 
+    if (term_freqs_out == NULL || (len > 0 && token_ids == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+
     term_freqs_out->terms = NULL;
     term_freqs_out->len = 0;
 
@@ -1279,11 +1284,9 @@ ii42_build_index_internal(
     index_out->doc_lengths = doc_lengths;
     index_out->doc_frequencies = doc_frequencies;
     index_out->nonoccurrence = nonoccurrence;
-    index_out->vocab = vocab;
     doc_lengths = NULL;
     doc_frequencies = NULL;
     nonoccurrence = NULL;
-    vocab = NULL;
 
     status = ii42_build_csc(
         scores,
@@ -1302,6 +1305,8 @@ ii42_build_index_internal(
         ii42_index_free(index_out);
         goto cleanup;
     }
+    /* The caller owns vocab until every other index allocation succeeds. */
+    index_out->vocab = vocab;
 
 cleanup:
     if (doc_terms != NULL)
@@ -1320,15 +1325,6 @@ cleanup:
     free(voc_indices);
     free(term_frequencies);
     free(doc_lengths);
-    if (vocab != NULL)
-    {
-        uint32_t j;
-        for (j = 0; j < vocab_size; j++)
-        {
-            free(vocab[j]);
-        }
-        free(vocab);
-    }
     return status;
 }
 
@@ -1487,6 +1483,7 @@ ii42_build_index_from_term_entry_reader(
     ii42_status status = II42_OK;
 
     if (params == NULL || index_out == NULL ||
+        vocab_size == UINT32_MAX ||
         (num_docs > 0 && doc_lengths_in == NULL) ||
         (num_entries > 0 && (read_cb == NULL || rewind_cb == NULL)))
     {
@@ -1521,7 +1518,7 @@ ii42_build_index_from_term_entry_reader(
             vocab_copy,
             index_out
         );
-        if (status != II42_OK)
+        if (status != II42_OK && vocab_copy != NULL)
         {
             for (i = 0; i < vocab_size; i++)
             {
@@ -1925,8 +1922,16 @@ ii42_build_index_from_ids(
     {
         return II42_ERR_INVALID;
     }
+    if (num_docs > UINT32_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
     for (i = 0; i < num_docs; i++)
     {
+        if (docs[i].len > 0 && docs[i].token_ids == NULL)
+        {
+            return II42_ERR_INVALID;
+        }
         for (j = 0; j < docs[i].len; j++)
         {
             uint32_t token_id = docs[i].token_ids[j];
@@ -1944,6 +1949,10 @@ ii42_build_index_from_ids(
 
     if (has_terms)
     {
+        if (max_token_id == UINT32_MAX)
+        {
+            return II42_ERR_RANGE;
+        }
         vocab_size = max_token_id + 1;
     }
 
@@ -2049,6 +2058,11 @@ ii42_build_index_from_ids_compact(
 
     for (i = 0; i < num_docs; i++)
     {
+        if (docs[i].len > 0 && docs[i].token_ids == NULL)
+        {
+            status = II42_ERR_INVALID;
+            goto cleanup;
+        }
         if (docs[i].len > UINT32_MAX)
         {
             status = II42_ERR_RANGE;
@@ -2073,6 +2087,11 @@ ii42_build_index_from_ids_compact(
 
     if (has_terms)
     {
+        if (max_token_id == UINT32_MAX)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
         vocab_size = max_token_id + 1;
     }
     if (create_empty_token)
@@ -2175,6 +2194,10 @@ ii42_build_index_from_tokens(
     {
         return II42_ERR_INVALID;
     }
+    if (num_docs > UINT32_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
     if (num_docs == 0)
     {
         return ii42_build_empty_index(
@@ -2206,6 +2229,11 @@ ii42_build_index_from_tokens(
         size_t j;
         size_t bytes;
 
+        if (docs[i].len > 0 && docs[i].tokens == NULL)
+        {
+            status = II42_ERR_INVALID;
+            goto cleanup;
+        }
         docs_as_ids[i].len = docs[i].len;
         if (!ii42_checked_mul_size(
                 docs[i].len,
@@ -2250,7 +2278,7 @@ ii42_build_index_from_tokens(
 
             if (!found)
             {
-                if (vocab_map.size > UINT32_MAX)
+                if (vocab_map.size >= UINT32_MAX)
                 {
                     status = II42_ERR_RANGE;
                     goto cleanup;
@@ -2269,6 +2297,12 @@ ii42_build_index_from_tokens(
 
             docs_as_ids[i].token_ids[j] = token_id;
         }
+    }
+
+    if (vocab_map.size == 0)
+    {
+        status = II42_ERR_INVALID;
+        goto cleanup;
     }
 
     vocab = calloc(vocab_map.size, sizeof(*vocab));
@@ -2343,6 +2377,10 @@ ii42_build_index_from_tokens_compact(
     {
         return II42_ERR_INVALID;
     }
+    if (num_docs > UINT32_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
     if (num_docs == 0)
     {
         return ii42_build_empty_index(
@@ -2375,6 +2413,11 @@ ii42_build_index_from_tokens_compact(
         size_t j;
         size_t bytes;
 
+        if (docs[i].len > 0 && docs[i].tokens == NULL)
+        {
+            status = II42_ERR_INVALID;
+            goto cleanup;
+        }
         docs_as_ids[i].len = docs[i].len;
         if (!ii42_checked_mul_size(
                 docs[i].len,
@@ -2418,7 +2461,7 @@ ii42_build_index_from_tokens_compact(
 
             if (!found)
             {
-                if (vocab_map.size > UINT32_MAX)
+                if (vocab_map.size >= UINT32_MAX)
                 {
                     status = II42_ERR_RANGE;
                     goto cleanup;
@@ -2656,12 +2699,18 @@ ii42_scores_from_ids(
 
     if (filtered_len == 0 && index->has_empty_token)
     {
-        filtered_ids = realloc(filtered_ids, sizeof(*filtered_ids));
-        if (filtered_ids == NULL)
+        uint32_t *resized = realloc(
+            filtered_ids,
+            sizeof(*filtered_ids)
+        );
+
+        if (resized == NULL)
         {
+            free(filtered_ids);
             free(scores);
             return II42_ERR_NOMEM;
         }
+        filtered_ids = resized;
         filtered_ids[0] = index->empty_token_id;
         filtered_len = 1;
     }
@@ -2770,12 +2819,18 @@ ii42_scores_from_ids_exact_stats(
 
     if (filtered_len == 0 && index->has_empty_token)
     {
-        filtered_ids = realloc(filtered_ids, sizeof(*filtered_ids));
-        if (filtered_ids == NULL)
+        uint32_t *resized = realloc(
+            filtered_ids,
+            sizeof(*filtered_ids)
+        );
+
+        if (resized == NULL)
         {
+            free(filtered_ids);
             free(scores);
             return II42_ERR_NOMEM;
         }
+        filtered_ids = resized;
         filtered_ids[0] = index->empty_token_id;
         filtered_len = 1;
     }
@@ -3101,6 +3156,12 @@ ii42_topk_buffered(
     size_t bytes;
     size_t i;
 
+    if (scores == NULL || result_out == NULL ||
+        k == 0 || k >= num_scores)
+    {
+        return II42_ERR_INVALID;
+    }
+
     if (!ii42_checked_mul_size(k, 2, &buffer_cap))
     {
         return II42_ERR_RANGE;
@@ -3108,6 +3169,10 @@ ii42_topk_buffered(
     if (buffer_cap > num_scores)
     {
         buffer_cap = num_scores;
+    }
+    if (buffer_cap == 0)
+    {
+        return II42_ERR_INVALID;
     }
     if (!ii42_checked_mul_size(
             buffer_cap,
@@ -3204,6 +3269,10 @@ ii42_topk_subset_buffered(
     if (buffer_cap > num_candidate_doc_ids)
     {
         buffer_cap = num_candidate_doc_ids;
+    }
+    if (buffer_cap < heap_cap)
+    {
+        return II42_ERR_RANGE;
     }
     if (!ii42_checked_mul_size(
             buffer_cap,
