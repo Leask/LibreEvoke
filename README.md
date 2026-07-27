@@ -185,8 +185,10 @@ sudo rsync -a <package>/ /
 Replace `<package>` with the actual archive directory name from the
 release, for example `ii42-v0.2.0-linux-x86_64-pg18`.
 On Linux, use `sha256sum -c` instead of `shasum -a 256 -c`. Install only a
-package whose operating system, architecture, and PostgreSQL major match the
-target server.
+package whose operating system, architecture, PostgreSQL major, installation
+layout, and dependency ABI match the target server. Check `BUILD-INFO.txt`;
+its PostgreSQL `pkglibdir` and `sharedir` must match the target
+`pg_config --pkglibdir` and `pg_config --sharedir`.
 
 After copying the files, restart PostgreSQL if needed, then enable the
 extension in the target database:

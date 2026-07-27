@@ -41,6 +41,21 @@ def test_release_zip_checksum_is_portable() -> None:
     assert 'shasum -a 256 "$zip_path"' not in script
 
 
+def test_release_zip_records_postgres_installation_identity() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+
+    for field in (
+        'Operating system: ${os_name}',
+        'Architecture: ${arch}',
+        'PostgreSQL version: ${pg_version_text}',
+        'PostgreSQL pkglibdir: ${pkglibdir}',
+        'PostgreSQL sharedir: ${pg_sharedir}',
+    ):
+        assert field in script
+
+
 def test_docker_release_records_git_provenance() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_docker_image.sh'

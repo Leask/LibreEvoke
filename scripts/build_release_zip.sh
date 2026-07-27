@@ -87,6 +87,8 @@ arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
 pg_version="$("$pg_config" --version | awk '{print $2}')"
 pg_major="${pg_version%%.*}"
+pg_version_text="$("$pg_config" --version)"
+pg_sharedir="$("$pg_config" --sharedir)"
 package_name="ii42-v${version}-${os_name}-${arch}-pg${pg_major}"
 dist_dir="${repo_root}/dist"
 stage_dir="${dist_dir}/${package_name}"
@@ -155,7 +157,12 @@ cp "$project_license" "${stage_dir}/LICENSES/II42-LICENSE"
 cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}
 Version: ${version}
+Operating system: ${os_name}
+Architecture: ${arch}
 PostgreSQL major: ${pg_major}
+PostgreSQL version: ${pg_version_text}
+PostgreSQL pkglibdir: ${pkglibdir}
+PostgreSQL sharedir: ${pg_sharedir}
 pg_config: ${pg_config}
 Git commit: ${git_commit}
 Git tree: ${git_tree_state}
