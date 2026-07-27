@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from scripts import benchmark_ii42_product_path
 
 
@@ -53,6 +55,131 @@ def test_concurrency_summary_preserves_all_failure_evidence() -> None:
         'barrier_wait_ms': None,
         'total_ms': None,
     }
+
+
+def test_source_lookup_plan_distinguishes_tid_and_sequential_scans() -> None:
+    summary = benchmark_ii42_product_path.summarize_source_lookup_plan(
+        'Nested Loop\n  Tid Scan on bench.docs source'
+    )
+
+    assert summary == {
+        'tid_scan': True,
+        'sequential_scan': False,
+    }
+
+
+def test_benchmark_validation_accepts_healthy_semantic_run() -> None:
+    results = {
+        'bm25': {
+            'docs': 75_000,
+            'body_source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+            'field_source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+        'semantic_enabled': {
+            'docs': 75_000,
+            'status': {
+                'query_ready': True,
+                'model_artifacts_valid': True,
+                'runtime_signature_matches': True,
+            },
+            'index_runtime_phase': {
+                'failures': 0,
+                'encoded_texts': 75_000,
+                'single_request_execution': False,
+            },
+            'batch_encoding_diagnostic': {'parity_mismatches': 0},
+            'source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+        'semantic_concurrency_summary': {
+            'workers': 96,
+            'successes': 96,
+            'failures': 0,
+        },
+        'runtime_after_concurrency': {
+            'worker_ready': True,
+            'queue_depth': 0,
+            'failures': 0,
+            'busy_rejections': 0,
+            'orphan_responses': 0,
+            'canceled_requests': 0,
+        },
+    }
+
+    assert benchmark_ii42_product_path.validate_benchmark_results(
+        results
+    ) == {'passed': True, 'errors': []}
+
+
+def test_benchmark_validation_rejects_false_green_results() -> None:
+    results = {
+        'bm25': {
+            'docs': 75_000,
+            'body_source_lookup': {
+                'tid_scan': False,
+                'sequential_scan': True,
+            },
+            'field_source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+        'semantic_enabled': {
+            'docs': 75_000,
+            'status': {
+                'query_ready': False,
+                'model_artifacts_valid': True,
+                'runtime_signature_matches': True,
+            },
+            'index_runtime_phase': {
+                'failures': 0,
+                'encoded_texts': 75_000,
+                'single_request_execution': False,
+            },
+            'batch_encoding_diagnostic': {'parity_mismatches': 1},
+            'source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+        'semantic_concurrency_summary': {
+            'workers': 96,
+            'successes': 95,
+            'failures': 1,
+        },
+        'runtime_after_concurrency': {
+            'worker_ready': True,
+            'queue_depth': 1,
+            'failures': 0,
+        },
+    }
+
+    validation = benchmark_ii42_product_path.validate_benchmark_results(
+        results
+    )
+
+    assert validation['passed'] is False
+    assert 'body_source_lookup did not use TID source lookup' in (
+        validation['errors']
+    )
+    assert 'semantic index is not query ready' in validation['errors']
+    assert 'batch encoding does not match single-text output' in (
+        validation['errors']
+    )
+    assert 'semantic concurrent queries reported failures' in (
+        validation['errors']
+    )
+    assert 'runtime queue did not drain after concurrency' in (
+        validation['errors']
+    )
 
 
 def test_runtime_phase_summary_reports_batch_and_overhead() -> None:
@@ -151,6 +278,28 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
     assert str(tmp_path / 'lib') in text
     assert "extension_control_path = '" in text
     assert str(tmp_path / 'extension') in text
+
+
+def test_extension_control_root_accepts_share_or_extension_dir(
+    tmp_path,
+) -> None:
+    extension_dir = tmp_path / 'extension'
+    extension_dir.mkdir()
+    (extension_dir / 'ii42.control').write_text('', encoding='utf-8')
+
+    assert (
+        benchmark_ii42_product_path.extension_control_root(tmp_path)
+        == tmp_path.resolve()
+    )
+    assert (
+        benchmark_ii42_product_path.extension_control_root(extension_dir)
+        == tmp_path.resolve()
+    )
+
+
+def test_extension_control_root_rejects_missing_control(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError, match='ii42.control is missing'):
+        benchmark_ii42_product_path.extension_control_root(tmp_path)
 
 
 def test_cleanup_product_cluster_removes_ephemeral_workdir(tmp_path) -> None:

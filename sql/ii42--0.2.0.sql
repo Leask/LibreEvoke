@@ -1825,7 +1825,8 @@ CREATE FUNCTION ii42_query_ids(
 )
 RETURNS SETOF ii42_result_hit
 AS 'MODULE_PATHNAME', 'ii42_search_ids'
-LANGUAGE C STABLE PARALLEL SAFE;
+LANGUAGE C STABLE PARALLEL SAFE
+ROWS 100;
 
 CREATE FUNCTION ii42_query_tokens(
     index_name regclass,
@@ -1835,7 +1836,8 @@ CREATE FUNCTION ii42_query_tokens(
 )
 RETURNS SETOF ii42_result_hit
 AS 'MODULE_PATHNAME', 'ii42_search_tokens'
-LANGUAGE C STABLE PARALLEL SAFE;
+LANGUAGE C STABLE PARALLEL SAFE
+ROWS 100;
 
 CREATE FUNCTION ii42_field_aware_query_tokens(
     index_name regclass,
@@ -1846,7 +1848,8 @@ CREATE FUNCTION ii42_field_aware_query_tokens(
 )
 RETURNS SETOF ii42_result_hit
 AS 'MODULE_PATHNAME', 'ii42_field_aware_query_tokens'
-LANGUAGE C STABLE PARALLEL SAFE;
+LANGUAGE C STABLE PARALLEL SAFE
+ROWS 100;
 
 CREATE FUNCTION ii42_field_aware_query(
     index_name regclass,
@@ -1857,6 +1860,7 @@ CREATE FUNCTION ii42_field_aware_query(
 )
 RETURNS SETOF ii42_result_hit
 LANGUAGE SQL STABLE PARALLEL SAFE
+ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
@@ -1881,7 +1885,8 @@ CREATE FUNCTION ii42_query(
 )
 RETURNS SETOF ii42_result_hit
 AS 'MODULE_PATHNAME', 'ii42_search_query_cfg'
-LANGUAGE C STABLE PARALLEL SAFE;
+LANGUAGE C STABLE PARALLEL SAFE
+ROWS 100;
 
 CREATE FUNCTION ii42_search(
     index_name regclass,
@@ -1895,6 +1900,7 @@ CREATE FUNCTION ii42_search(
 )
 RETURNS SETOF ii42_result_hit
 LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
 SET search_path FROM CURRENT
 AS $$
 DECLARE

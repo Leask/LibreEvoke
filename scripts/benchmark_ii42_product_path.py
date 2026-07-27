@@ -340,6 +340,18 @@ def load_jsonl_docs(
     }
 
 
+def extension_control_root(path: Path) -> Path:
+    resolved = path.resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
+
+
 def configure_postgres(data_dir: Path, args: argparse.Namespace) -> None:
     with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
@@ -497,6 +509,12 @@ def setup_bm25(
         }
     results['body_explain'] = explain(cur, body_sql, (DEFAULT_QUERIES[0],))
     results['field_explain'] = explain(cur, field_sql, (DEFAULT_QUERIES[0],))
+    results['body_source_lookup'] = summarize_source_lookup_plan(
+        results['body_explain']
+    )
+    results['field_source_lookup'] = summarize_source_lookup_plan(
+        results['field_explain']
+    )
     return results
 
 
@@ -574,6 +592,9 @@ def setup_semantic(
         cur,
         unified_query_sql,
         (DEFAULT_QUERIES[0],),
+    )
+    results['source_lookup'] = summarize_source_lookup_plan(
+        results['explain']
     )
     query_phase_seconds = time.perf_counter() - query_phase_started
     cur.execute('SELECT ii42_runtime_service_status()')
@@ -687,6 +708,103 @@ def summarize_concurrent_queries(
     }
 
 
+def summarize_source_lookup_plan(plan: str) -> dict[str, bool]:
+    return {
+        'tid_scan': 'Tid Scan on bench.docs' in plan,
+        'sequential_scan': 'Seq Scan on bench.docs' in plan,
+    }
+
+
+def validate_benchmark_results(
+    results: dict[str, Any],
+) -> dict[str, Any]:
+    errors: list[str] = []
+    bm25 = results.get('bm25')
+    if not isinstance(bm25, dict):
+        errors.append('BM25 benchmark results are missing')
+    else:
+        require_tid_lookup = int(bm25.get('docs', 0)) >= 10_000
+        for name in ('body_source_lookup', 'field_source_lookup'):
+            lookup = bm25.get(name)
+            if not isinstance(lookup, dict):
+                errors.append(f'{name} evidence is missing')
+                continue
+            if require_tid_lookup and not lookup.get('tid_scan'):
+                errors.append(f'{name} did not use TID source lookup')
+            if require_tid_lookup and lookup.get('sequential_scan'):
+                errors.append(f'{name} scanned the complete source relation')
+
+    semantic = results.get('semantic_enabled')
+    if semantic is not None:
+        status = semantic.get('status', {})
+        if not status.get('query_ready'):
+            errors.append('semantic index is not query ready')
+        if not status.get('model_artifacts_valid'):
+            errors.append('semantic model artifacts are invalid')
+        if not status.get('runtime_signature_matches'):
+            errors.append('semantic runtime signature does not match')
+
+        runtime_phase = semantic.get('index_runtime_phase', {})
+        if int(runtime_phase.get('failures', 0)) != 0:
+            errors.append('semantic index build reported runtime failures')
+        if int(runtime_phase.get('encoded_texts', 0)) != int(
+            semantic.get('docs', 0)
+        ):
+            errors.append('semantic index build did not encode every document')
+        if (
+            int(semantic.get('docs', 0)) > 1
+            and runtime_phase.get('single_request_execution')
+        ):
+            errors.append('semantic index build did not use batch encoding')
+
+        batch = semantic.get('batch_encoding_diagnostic', {})
+        if int(batch.get('parity_mismatches', -1)) != 0:
+            errors.append('batch encoding does not match single-text output')
+
+        require_tid_lookup = int(semantic.get('docs', 0)) >= 10_000
+        lookup = semantic.get('source_lookup')
+        if not isinstance(lookup, dict):
+            errors.append('semantic source lookup evidence is missing')
+        elif require_tid_lookup:
+            if not lookup.get('tid_scan'):
+                errors.append('semantic source join did not use TID lookup')
+            if lookup.get('sequential_scan'):
+                errors.append(
+                    'semantic source join scanned the complete relation'
+                )
+
+        concurrency = results.get('semantic_concurrency_summary', {})
+        if int(concurrency.get('workers', 0)) <= 0:
+            errors.append('semantic concurrency evidence is missing')
+        if int(concurrency.get('failures', -1)) != 0:
+            errors.append('semantic concurrent queries reported failures')
+        if int(concurrency.get('successes', 0)) != int(
+            concurrency.get('workers', -1)
+        ):
+            errors.append('not every semantic concurrent query succeeded')
+
+        runtime_after = results.get('runtime_after_concurrency', {})
+        if not runtime_after.get('worker_ready'):
+            errors.append('runtime worker is not ready after concurrency')
+        if int(runtime_after.get('queue_depth', -1)) != 0:
+            errors.append('runtime queue did not drain after concurrency')
+        for counter in (
+            'failures',
+            'busy_rejections',
+            'orphan_responses',
+            'canceled_requests',
+        ):
+            if int(runtime_after.get(counter, 0)) != 0:
+                errors.append(
+                    f'runtime reported nonzero {counter} after concurrency'
+                )
+
+    return {
+        'passed': not errors,
+        'errors': errors,
+    }
+
+
 def cleanup_product_cluster(
     root: Path,
     pg_bin: Path,
@@ -751,12 +869,9 @@ def main() -> int:
                 f'{args.extension_libdir}'
             )
     if args.extension_control_dir is not None:
-        args.extension_control_dir = args.extension_control_dir.resolve()
-        if not (args.extension_control_dir / 'ii42.control').is_file():
-            raise FileNotFoundError(
-                'ii42.control is missing: '
-                f'{args.extension_control_dir / "ii42.control"}'
-            )
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     args.work_dir.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='ii42_product_pg_', dir=args.work_dir))
     data_dir = root / 'data'
@@ -842,12 +957,17 @@ def main() -> int:
                 with conn.cursor() as cur:
                     cur.execute('SELECT ii42_runtime_service_status()')
                     results['runtime_after_concurrency'] = cur.fetchone()[0]
+        results['validation'] = validate_benchmark_results(results)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(
             json.dumps(results, indent=2, default=str) + '\n',
             encoding='utf-8',
         )
         print(f'results={args.output}', flush=True)
+        if not results['validation']['passed']:
+            for error in results['validation']['errors']:
+                print(f'benchmark validation failed: {error}', file=sys.stderr)
+            return 1
         return 0
     except Exception:
         if log_path.exists():
