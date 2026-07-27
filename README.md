@@ -33,6 +33,7 @@ Current mainline capabilities:
   weights
 - one product retrieval API:
   - `ii42_search(...)`
+- one model-backed unified posting mode selected by `sae = true`
 - owner-only exact BM25 engine and diagnostic APIs, not alternate product
   routes:
   - `ii42_query(...)`
@@ -440,8 +441,9 @@ For details:
   `CREATE INDEX ... WITH (...)` reloptions.
 - [Architecture and Design](docs/architecture-and-design.md) summarizes the
   storage and access-method design behind mutable indexes.
-- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
-  records the larger future direction for generationed publish semantics.
+- [Reliable Maintenance and Generation Lifecycle](docs/reliable-maintenance-preload-generations.md)
+  records the implemented segmented publish, crash, preload, and rebuild
+  contract.
 
 ## Durability and Replication
 
@@ -483,7 +485,7 @@ Check these links for detailed documentation:
 - [Field-Aware Indexes](docs/field-aware-indexes.md)
 - [Index Policy](docs/index-policy.md)
 - [Shared Generation Cache](docs/shared-generation-cache.md)
-- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
+- [Reliable Maintenance and Generation Lifecycle](docs/reliable-maintenance-preload-generations.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
 - [Release Readiness Plan](docs/release-readiness-plan.md)
@@ -500,10 +502,6 @@ Runtime license under `LICENSES/`.
 
 The remaining roadmap is broader project work rather than another round of
 local collector tweaks:
-
-See also:
-
-- [Online Maintenance Future Plan](docs/online-maintenance-future-plan.md)
 
 1. deeper storage and representation work for lower read-path overhead
 2. stronger heap and `text[]` fetch redesign, especially for phrase- and

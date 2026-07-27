@@ -383,6 +383,8 @@ def check_sql_contract(errors: list[str]) -> None:
             )
 
     required = (
+        'Unified sparse posting access method for exact BM25 and '
+        'model-backed search',
         'CREATE FUNCTION ii42_index_generation_status_internal(',
         "AS 'MODULE_PATHNAME', "
         "'ii42_index_generation_status_internal_c'",

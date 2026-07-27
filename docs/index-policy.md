@@ -611,6 +611,6 @@ Representative benchmark summaries are collected in
 [Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).
 The archived detailed checkpoint report is stored in
 [Index Maintenance Benchmark](performance/reports/index-maintenance-benchmark.md).
-For the larger storage-format direction behind a more PostgreSQL-concurrent
-maintenance design, see
-[Online Maintenance Future Plan](online-maintenance-future-plan.md).
+For the implemented segmented publish, catch-up, crash, preload, and
+lower-memory rebuild design, see
+[Reliable Maintenance and Generation Lifecycle](reliable-maintenance-preload-generations.md).

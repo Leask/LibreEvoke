@@ -91,7 +91,7 @@ CREATE TYPE ii42_result_hybrid_hit AS (
 CREATE ACCESS METHOD ii42 TYPE INDEX HANDLER ii42_handler;
 
 COMMENT ON ACCESS METHOD ii42 IS
-'BM25S index access method backed by a serialized eager sparse index';
+'Unified sparse posting access method for exact BM25 and model-backed search';
 
 CREATE FUNCTION ii42_index_details(index_name regclass)
 RETURNS TABLE(

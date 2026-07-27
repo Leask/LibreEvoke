@@ -47,6 +47,7 @@ stage directory rather than added to the repository root.
 ## Curated Collections
 
 - [Design documents](designs/)
+- [Historical online-maintenance design](designs/ii42-online-maintenance-future-plan.md)
 - [Milestone and current-state summaries](milestones/)
 - [M1900-M1951 learned-sparse milestone](m1900-m1999/ii42-m1900-m1951-learned-sparse-one-index-milestone.md)
 - [M1934 unseen-transfer report](m1900-m1999/ii42-m1934-fixed-budget-unseen-transfer-report.md)

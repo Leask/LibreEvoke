@@ -19,8 +19,8 @@ the extension version from `ii42.control` as its release version.
 ## [0.2.0] - 2026-07-23
 
 - Added ABI-v2 model-backed indexes with deterministic full-text windows.
-- Added one unified lexical and semantic delta, tombstone, compaction, and
-  generation lifecycle.
+- Added one unified mutation delta carrying lexical and semantic postings,
+  with one tombstone, compaction, and generation lifecycle.
 - Established the current-only extension catalog. Historical II-42 catalogs
   require a source-relation rebuild; `psql_bm25s` migrates side by side.
 - Added package provenance and pinned ONNX Runtime 1.26 release artifacts.
