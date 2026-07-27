@@ -963,6 +963,8 @@ def check_source_migration_smoke(errors: list[str]) -> None:
         '--source-package-root',
         'CREATE EXTENSION psql_bm25s WITH SCHEMA public',
         'CREATE EXTENSION ii42 WITH SCHEMA ii42_ext',
+        'public.psql_bm25s_query(',
+        'public.psql_bm25s_index_maintain(',
         'CREATE INDEX CONCURRENTLY docs_new_idx',
         'side_by_side_score_parity',
         'pre_cutover_rollback',

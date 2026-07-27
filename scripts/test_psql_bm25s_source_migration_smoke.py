@@ -94,7 +94,7 @@ def old_hits(conn: psycopg.Connection[Any], query: str) -> list[Hit]:
     rows = conn.execute(
         '''
         SELECT docs.id, hit.score
-        FROM public.psql_bm25s_search_query_cfg(
+        FROM public.psql_bm25s_query(
             'docs_old_idx'::regclass,
             %s,
             100
@@ -416,7 +416,7 @@ def main() -> None:
             conn.execute('DELETE FROM docs WHERE id = 3')
             conn.execute('VACUUM docs')
             conn.execute(
-                "SELECT public.psql_bm25s_maintain_index("
+                "SELECT public.psql_bm25s_index_maintain("
                 "'docs_old_idx'::regclass)"
             )
             conn.execute(
