@@ -849,6 +849,13 @@ def main() -> None:
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
     if args.extension_libdir is not None:
         args.extension_libdir = args.extension_libdir.resolve()
         extension_libraries = [

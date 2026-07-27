@@ -58,6 +58,15 @@ def parse_args() -> argparse.Namespace:
         default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
     parser.add_argument('--model-path', type=Path, default=DEFAULT_MODEL_PATH)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     parser.add_argument('--port', type=int, default=55437)
     parser.add_argument('--soak-queries', type=int, default=0)
     parser.add_argument('--mixed-soak-cycles', type=int, default=0)
@@ -89,6 +98,18 @@ def run(
             print(result.stderr, file=sys.stderr)
         result.check_returncode()
     return result
+
+
+def extension_control_root(path: Path) -> Path:
+    resolved = path.resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
 
 
 def timed(metrics: dict[str, float], name: str, action: Callable[[], T]) -> T:
@@ -779,10 +800,30 @@ def relation_names(connection: psycopg.Connection[Any]) -> list[str]:
         return [str(row[0]) for row in cursor.fetchall()]
 
 
-def configure_cluster(data_dir: Path, socket_dir: Path, port: int) -> None:
+def configure_cluster(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
+) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
@@ -1313,7 +1354,13 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
         socket_dir.mkdir()
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust', '-U', 'postgres'])
-        configure_cluster(data_dir, socket_dir, args.port)
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            args.port,
+            args.extension_libdir,
+            args.extension_control_dir,
+        )
         started = False
         connection: psycopg.Connection[Any] | None = None
         try:
@@ -2569,6 +2616,23 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
     return {
         'api_version': 'ii42_index_v1',
         'route': 'unified relation-owned P2 SAE index lifecycle',
+        'extension_binding': {
+            'mode': (
+                'staged'
+                if args.extension_libdir is not None
+                else 'installed'
+            ),
+            'library_dir': (
+                str(args.extension_libdir)
+                if args.extension_libdir is not None
+                else None
+            ),
+            'control_root': (
+                str(args.extension_control_dir)
+                if args.extension_control_dir is not None
+                else None
+            ),
+        },
         'model_path': str(args.model_path),
         'model_id': manifest['model_id'],
         'runtime_abi': manifest['runtime_abi'],
@@ -2583,6 +2647,29 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> None:
     args = parse_args()
+    args.model_path = args.model_path.expanduser().resolve()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+        extension_libraries = [
+            args.extension_libdir / name
+            for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in extension_libraries):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     report = run_audit(args)
     rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
     if args.output is not None:

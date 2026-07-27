@@ -36,6 +36,11 @@ python3 scripts/test_p2_mutable_lifecycle_smoke.py \
     --output /tmp/ii42-unified-lifecycle.json
 ```
 
+To bind the result to a staged source build instead of the currently installed
+extension, provide both `--extension-libdir` and
+`--extension-control-dir`. The script rejects a partial staged binding and
+records the resolved library and control roots in the JSON report.
+
 The smoke starts a fresh PostgreSQL 18 instance with `ii42` preloaded and uses
 a real P2 model checkout. It validates:
 
