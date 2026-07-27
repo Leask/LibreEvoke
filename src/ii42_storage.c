@@ -1,5 +1,6 @@
 #include "ii42_storage.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -157,7 +158,17 @@ ii42_validate_header_values(
     {
         return II42_ERR_FORMAT;
     }
-    if (index->data_len > (uint64_t) UINT32_MAX)
+    if (!isfinite(index->params.k1) ||
+        !isfinite(index->params.b) ||
+        !isfinite(index->params.delta) ||
+        index->params.k1 < 0.0f ||
+        index->params.b < 0.0f ||
+        index->params.b > 1.0f ||
+        index->params.delta < 0.0f)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (index->data_len >= (uint64_t) UINT32_MAX)
     {
         return II42_ERR_FORMAT;
     }
@@ -180,6 +191,12 @@ ii42_validate_postings(const ii42_index *index)
     size_t indptr_len = (size_t) index->vocab_size + 1;
     uint64_t last = 0;
 
+    if (index->indptr == NULL ||
+        (index->data_len > 0 &&
+         (index->data == NULL || index->indices == NULL)))
+    {
+        return II42_ERR_INVALID;
+    }
     if (index->indptr[0] != 0)
     {
         return II42_ERR_FORMAT;
@@ -211,6 +228,85 @@ ii42_validate_postings(const ii42_index *index)
     return II42_OK;
 }
 
+static bool
+ii42_has_exact_stats(const ii42_index *index)
+{
+    bool has_any;
+
+    has_any =
+        index->term_frequencies != NULL ||
+        index->doc_lengths != NULL ||
+        index->doc_frequencies != NULL;
+    return has_any &&
+           (index->data_len == 0 || index->term_frequencies != NULL) &&
+           (index->num_docs == 0 || index->doc_lengths != NULL) &&
+           (index->vocab_size == 0 || index->doc_frequencies != NULL);
+}
+
+static ii42_status
+ii42_validate_payload_values(const ii42_index *index, uint16_t flags)
+{
+    bool has_exact_stats;
+    bool has_any_exact_stats;
+    uint64_t i;
+
+    if (index == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+
+    has_exact_stats = ii42_has_exact_stats(index);
+    has_any_exact_stats =
+        index->term_frequencies != NULL ||
+        index->doc_lengths != NULL ||
+        index->doc_frequencies != NULL;
+    if ((has_any_exact_stats && !has_exact_stats) ||
+        (((flags & II42_FLAG_HAS_EXACT_STATS) != 0) != has_exact_stats))
+    {
+        return II42_ERR_INVALID;
+    }
+    if (((flags & II42_FLAG_HAS_NONOCCURRENCE) != 0) !=
+        (index->nonoccurrence != NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    if (((flags & II42_FLAG_HAS_VOCAB) != 0) !=
+        (index->vocab != NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+
+    for (i = 0; i < index->data_len; i++)
+    {
+        if (!isfinite(index->data[i]) ||
+            (has_exact_stats && index->term_frequencies[i] == 0))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (i = 0; i < index->vocab_size; i++)
+    {
+        if (index->nonoccurrence != NULL &&
+            !isfinite(index->nonoccurrence[i]))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (has_exact_stats &&
+            (index->doc_frequencies[i] > index->num_docs ||
+             index->doc_frequencies[i] !=
+             index->indptr[i + 1] - index->indptr[i]))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (index->vocab != NULL && index->vocab[i] == NULL)
+        {
+            return II42_ERR_INVALID;
+        }
+    }
+
+    return II42_OK;
+}
+
 static uint16_t
 ii42_serialized_flags(const ii42_index *index)
 {
@@ -228,9 +324,7 @@ ii42_serialized_flags(const ii42_index *index)
     {
         flags |= II42_FLAG_HAS_EMPTY_TOKEN;
     }
-    if (index->term_frequencies != NULL &&
-        index->doc_lengths != NULL &&
-        index->doc_frequencies != NULL)
+    if (ii42_has_exact_stats(index))
     {
         flags |= II42_FLAG_HAS_EXACT_STATS;
     }
@@ -372,6 +466,19 @@ ii42_serialized_index_size(
     if (ii42_validate_header_values(index, flags) != II42_OK)
     {
         return II42_ERR_FORMAT;
+    }
+    {
+        ii42_status status = ii42_validate_postings(index);
+
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        status = ii42_validate_payload_values(index, flags);
+        if (status != II42_OK)
+        {
+            return status;
+        }
     }
 
     if (!ii42_checked_mul_size(
@@ -953,6 +1060,11 @@ ii42_deserialize_index(
                 ii42_index_free(index_out);
                 return II42_ERR_FORMAT;
             }
+            if (memchr(ptr, '\0', token_len) != NULL)
+            {
+                ii42_index_free(index_out);
+                return II42_ERR_FORMAT;
+            }
 
             index_out->vocab[i] = malloc((size_t) token_len + 1);
             if (index_out->vocab[i] == NULL)
@@ -968,6 +1080,12 @@ ii42_deserialize_index(
     }
 
     if (remaining != 0)
+    {
+        ii42_index_free(index_out);
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_validate_payload_values(index_out, flags);
+    if (status != II42_OK)
     {
         ii42_index_free(index_out);
         return II42_ERR_FORMAT;

@@ -31,6 +31,7 @@ typedef struct ii42_query_parser
     const ii42_query_token *tokens;
     size_t len;
     size_t pos;
+    size_t depth;
     ii42_query *query;
 } ii42_query_parser;
 
@@ -474,6 +475,19 @@ ii42_split_phrase(
             free(token_lens);
             return II42_ERR_NOMEM;
         }
+        if (token_len >= II42_QUERY_MAX_TOKENS)
+        {
+            size_t i;
+
+            free(token);
+            for (i = 0; i < token_len; i++)
+            {
+                free(tokens[i]);
+            }
+            free(tokens);
+            free(token_lens);
+            return II42_ERR_RANGE;
+        }
 
         new_tokens = realloc(tokens, sizeof(*tokens) * (token_len + 1));
         new_token_lens = realloc(
@@ -676,6 +690,12 @@ ii42_tokenize_query_string(
             }
         }
 
+        if (len >= II42_QUERY_MAX_TOKENS)
+        {
+            ii42_query_token_free(&token);
+            ii42_query_tokens_free(tokens, len);
+            return II42_ERR_RANGE;
+        }
         status = ii42_append_token(&tokens, &len, &token);
         if (status != II42_OK)
         {
@@ -868,8 +888,14 @@ ii42_parse_boolean_primary(
     {
         ii42_query_node *node;
 
+        if (parser->depth >= II42_QUERY_MAX_NESTING)
+        {
+            return II42_ERR_RANGE;
+        }
         ii42_query_parser_consume(parser);
+        parser->depth++;
         status = ii42_parse_boolean_or(parser, &node);
+        parser->depth--;
         if (status != II42_OK)
         {
             return status;
@@ -924,14 +950,27 @@ ii42_parse_boolean_unary(
     token = ii42_query_parser_peek(parser);
     if (token->kind == II42_QUERY_TOKEN_PLUS)
     {
+        if (parser->depth >= II42_QUERY_MAX_NESTING)
+        {
+            return II42_ERR_RANGE;
+        }
         ii42_query_parser_consume(parser);
-        return ii42_parse_boolean_unary(parser, node_out);
+        parser->depth++;
+        status = ii42_parse_boolean_unary(parser, node_out);
+        parser->depth--;
+        return status;
     }
     if (token->kind == II42_QUERY_TOKEN_MINUS ||
         token->kind == II42_QUERY_TOKEN_NOT)
     {
+        if (parser->depth >= II42_QUERY_MAX_NESTING)
+        {
+            return II42_ERR_RANGE;
+        }
         ii42_query_parser_consume(parser);
+        parser->depth++;
         status = ii42_parse_boolean_unary(parser, &child);
+        parser->depth--;
         if (status != II42_OK)
         {
             return status;
@@ -1063,6 +1102,7 @@ ii42_parse_boolean_tokens(
     parser.tokens = tokens;
     parser.len = len;
     parser.pos = 0;
+    parser.depth = 0;
     parser.query = &query;
 
     status = ii42_parse_boolean_or(&parser, &query.root);

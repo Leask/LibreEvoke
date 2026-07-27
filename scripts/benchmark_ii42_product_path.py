@@ -741,9 +741,14 @@ def main() -> int:
         )
     if args.extension_libdir is not None:
         args.extension_libdir = args.extension_libdir.resolve()
-        if not (args.extension_libdir / 'ii42.so').is_file():
+        extension_libraries = [
+            args.extension_libdir / name
+            for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in extension_libraries):
             raise FileNotFoundError(
-                f'ii42.so is missing: {args.extension_libdir / "ii42.so"}'
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
             )
     if args.extension_control_dir is not None:
         args.extension_control_dir = args.extension_control_dir.resolve()

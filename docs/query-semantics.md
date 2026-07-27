@@ -70,6 +70,10 @@ Supported behavior:
 Grouped boolean and phrase queries are exact, but may be slower because
 they can use bounded verification over ranked candidates.
 
+Raw queries are limited to 1,024 parser tokens and 128 nested groups or unary
+operators. Inputs beyond either limit fail instead of consuming unbounded
+backend stack or memory.
+
 ## Prepared Query Values
 
 For extension-owner diagnostics, `ii42_prepared_query(...)` creates an explicit

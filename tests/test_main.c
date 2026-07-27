@@ -371,6 +371,13 @@ typedef struct limited_term_entry_reader
     uint64_t pos;
 } limited_term_entry_reader;
 
+typedef struct changing_term_entry_reader
+{
+    ii42_term_entry entries[3][2];
+    uint64_t pos;
+    uint32_t pass;
+} changing_term_entry_reader;
+
 static ii42_status
 limited_term_entry_read(void *ctx, ii42_term_entry *entry_out)
 {
@@ -401,11 +408,40 @@ limited_term_entry_rewind(void *ctx)
     return II42_OK;
 }
 
+static ii42_status
+changing_term_entry_read(void *ctx, ii42_term_entry *entry_out)
+{
+    changing_term_entry_reader *reader = ctx;
+
+    if (reader == NULL || entry_out == NULL || reader->pass >= 3 ||
+        reader->pos >= 2)
+    {
+        return II42_ERR_RANGE;
+    }
+    *entry_out = reader->entries[reader->pass][reader->pos++];
+    return II42_OK;
+}
+
+static ii42_status
+changing_term_entry_rewind(void *ctx)
+{
+    changing_term_entry_reader *reader = ctx;
+
+    if (reader == NULL || reader->pass >= 2)
+    {
+        return II42_ERR_RANGE;
+    }
+    reader->pass++;
+    reader->pos = 0;
+    return II42_OK;
+}
+
 static void
 test_builders_reject_invalid_inputs(void)
 {
     const char *empty_tokens[] = {NULL};
     const char *nonempty_tokens[] = {"term"};
+    uint32_t zero_token_id[] = {0};
     uint32_t max_token_id[] = {UINT32_MAX};
     ii42_doc_tokens empty_docs[] = {
         {empty_tokens, 0}
@@ -418,6 +454,9 @@ test_builders_reject_invalid_inputs(void)
     };
     ii42_doc_ids missing_id_array[] = {
         {NULL, 1}
+    };
+    ii42_doc_ids valid_id_docs[] = {
+        {zero_token_id, 1}
     };
     ii42_doc_ids unrepresentable_vocab[] = {
         {max_token_id, 1}
@@ -433,6 +472,43 @@ test_builders_reject_invalid_inputs(void)
         .len = 0,
         .pos = 0
     };
+    changing_term_entry_reader changing_reader = {
+        .entries = {
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 0, .doc_id = 1, .tf = 1}
+            },
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 1, .doc_id = 1, .tf = 1}
+            },
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 0, .doc_id = 1, .tf = 1}
+            }
+        },
+        .pos = 0,
+        .pass = 0
+    };
+    changing_term_entry_reader late_changing_reader = {
+        .entries = {
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 1, .doc_id = 1, .tf = 1}
+            },
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 1, .doc_id = 1, .tf = 1}
+            },
+            {
+                {.token_id = 0, .doc_id = 0, .tf = 1},
+                {.token_id = 0, .doc_id = 1, .tf = 1}
+            }
+        },
+        .pos = 0,
+        .pass = 0
+    };
+    uint32_t changing_doc_lengths[] = {1, 1};
     ii42_params params = {
         .k1 = 1.5f,
         .b = 0.75f,
@@ -577,11 +653,69 @@ test_builders_reject_invalid_inputs(void)
         NULL,
         &index
     ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_term_entry_reader(
+        2,
+        changing_term_entry_read,
+        changing_term_entry_rewind,
+        &changing_reader,
+        changing_doc_lengths,
+        2,
+        2,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(ii42_build_index_from_term_entry_reader(
+        2,
+        changing_term_entry_read,
+        changing_term_entry_rewind,
+        &late_changing_reader,
+        changing_doc_lengths,
+        2,
+        2,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+
+    params.k1 = NAN;
+    ASSERT_TRUE(ii42_build_index_from_term_entries(
+        &entry,
+        1,
+        doc_lengths,
+        1,
+        1,
+        &params,
+        false,
+        false,
+        0,
+        NULL,
+        &index
+    ) == II42_ERR_INVALID);
+    params.k1 = 1.5f;
+    params.b = 1.1f;
+    ASSERT_TRUE(ii42_build_index_from_ids(
+        valid_id_docs,
+        1,
+        &params,
+        false,
+        &index
+    ) == II42_ERR_INVALID);
 }
 
 static void
 test_empty_index_builders_and_roundtrip(void)
 {
+    ii42_doc_ids empty_docs[] = {
+        {NULL, 0},
+        {NULL, 0}
+    };
     ii42_params params = {
         .k1 = 1.5f,
         .b = 0.75f,
@@ -650,6 +784,48 @@ test_empty_index_builders_and_roundtrip(void)
     ii42_index_free(&restored);
     ii42_index_free(&index);
     free(serialized);
+    serialized = NULL;
+
+    ii42_index_init(&index);
+    ii42_index_init(&restored);
+    ASSERT_TRUE(ii42_build_index_from_ids(
+        empty_docs,
+        2,
+        &params,
+        true,
+        &index
+    ) == II42_OK);
+    ASSERT_TRUE(index.num_docs == 2);
+    ASSERT_TRUE(index.vocab_size == 1);
+    ASSERT_TRUE(index.data_len == 0);
+    ASSERT_TRUE(index.has_empty_token);
+    ASSERT_TRUE(index.term_frequencies == NULL);
+    ASSERT_TRUE(index.doc_lengths != NULL);
+    ASSERT_TRUE(index.doc_frequencies != NULL);
+    ASSERT_TRUE(ii42_serialize_index(
+        &index,
+        &serialized,
+        &serialized_len
+    ) == II42_OK);
+    ASSERT_TRUE(ii42_deserialize_index(
+        serialized,
+        serialized_len,
+        &restored
+    ) == II42_OK);
+    ASSERT_TRUE(restored.num_docs == 2);
+    ASSERT_TRUE(restored.vocab_size == 1);
+    ASSERT_TRUE(restored.data_len == 0);
+    ASSERT_TRUE(restored.has_empty_token);
+    ASSERT_TRUE(restored.doc_lengths != NULL);
+    ASSERT_TRUE(restored.doc_frequencies != NULL);
+    ASSERT_TRUE(restored.doc_lengths[0] == 0);
+    ASSERT_TRUE(restored.doc_lengths[1] == 0);
+    ASSERT_TRUE(restored.doc_frequencies[0] == 0);
+
+    ii42_index_free(&restored);
+    ii42_index_free(&index);
+    free(serialized);
+    serialized = NULL;
 
     ii42_index_init(&index);
     ASSERT_TRUE(ii42_build_index_from_tokens_compact(
@@ -1235,6 +1411,196 @@ test_deserialize_rejects_corrupt_postings(void)
 }
 
 static void
+test_serialization_rejects_inconsistent_index(void)
+{
+    const char *doc0[] = {"alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    ii42_doc_tokens docs[] = {
+        {doc0, 2},
+        {doc1, 2}
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_LUCENE,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index index;
+    ii42_index malformed;
+    float saved_score;
+    uint32_t saved_frequency;
+    char *saved_vocab;
+    size_t len = 0;
+
+    ii42_index_init(&index);
+    ASSERT_STATUS_OK(ii42_build_index_from_tokens(
+        docs,
+        2,
+        &params,
+        &index
+    ));
+
+    malformed = index;
+    malformed.data = NULL;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &malformed,
+        &len
+    ) == II42_ERR_INVALID);
+
+    malformed = index;
+    malformed.indices = NULL;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &malformed,
+        &len
+    ) == II42_ERR_INVALID);
+
+    malformed = index;
+    malformed.indptr = NULL;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &malformed,
+        &len
+    ) == II42_ERR_INVALID);
+
+    malformed = index;
+    malformed.term_frequencies = NULL;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &malformed,
+        &len
+    ) == II42_ERR_INVALID);
+
+    saved_score = index.data[0];
+    index.data[0] = NAN;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &index,
+        &len
+    ) == II42_ERR_FORMAT);
+    index.data[0] = saved_score;
+
+    saved_frequency = index.doc_frequencies[0];
+    index.doc_frequencies[0]++;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &index,
+        &len
+    ) == II42_ERR_FORMAT);
+    index.doc_frequencies[0] = saved_frequency;
+
+    saved_vocab = index.vocab[0];
+    index.vocab[0] = NULL;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &index,
+        &len
+    ) == II42_ERR_INVALID);
+    index.vocab[0] = saved_vocab;
+
+    malformed = index;
+    malformed.data_len = UINT32_MAX;
+    ASSERT_TRUE(ii42_serialized_index_size(
+        &malformed,
+        &len
+    ) == II42_ERR_FORMAT);
+
+    ii42_index_free(&index);
+}
+
+static void
+test_deserialize_mutation_safety(void)
+{
+    const char *doc0[] = {"alpha", "beta"};
+    const char *doc1[] = {"beta", "gamma"};
+    ii42_doc_tokens docs[] = {
+        {doc0, 2},
+        {doc1, 2}
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_LUCENE,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    const uint8_t masks[] = {0x01U, 0x80U, 0xFFU};
+    ii42_index original;
+    ii42_index restored;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t len = 0;
+    size_t i;
+    size_t j;
+
+    ii42_index_init(&original);
+    ASSERT_STATUS_OK(ii42_build_index_from_tokens(
+        docs,
+        2,
+        &params,
+        &original
+    ));
+    ASSERT_STATUS_OK(ii42_serialize_index(&original, &bytes, &len));
+
+    for (i = 0; i < len; i++)
+    {
+        ii42_index_init(&restored);
+        ASSERT_TRUE(ii42_deserialize_index(
+            bytes,
+            i,
+            &restored
+        ) == II42_ERR_FORMAT);
+        ii42_index_free(&restored);
+    }
+
+    mutated = malloc(len + 1);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, len);
+    mutated[len] = 0;
+    ii42_index_init(&restored);
+    ASSERT_TRUE(ii42_deserialize_index(
+        mutated,
+        len + 1,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ii42_index_free(&restored);
+
+    for (i = 0; i < len; i++)
+    {
+        for (j = 0; j < sizeof(masks); j++)
+        {
+            ii42_status status;
+
+            memcpy(mutated, bytes, len);
+            mutated[i] ^= masks[j];
+            ii42_index_init(&restored);
+            status = ii42_deserialize_index(mutated, len, &restored);
+            ASSERT_TRUE(status == II42_OK || status == II42_ERR_FORMAT);
+            ii42_index_free(&restored);
+        }
+    }
+
+    memcpy(mutated, bytes, len);
+    write_u32_le(mutated + 16, 0x7FC00000U);
+    ii42_index_init(&restored);
+    ASSERT_TRUE(ii42_deserialize_index(
+        mutated,
+        len,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ii42_index_free(&restored);
+
+    memcpy(mutated, bytes, len);
+    mutated[len - 1] = '\0';
+    ii42_index_init(&restored);
+    ASSERT_TRUE(ii42_deserialize_index(
+        mutated,
+        len,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ii42_index_free(&restored);
+
+    free(mutated);
+    free(bytes);
+    ii42_index_free(&original);
+}
+
+static void
 test_topk_numpy_compatible_shape(void)
 {
     float scores[] = {1.0f, 5.0f, 3.0f, 2.0f, 4.0f};
@@ -1422,6 +1788,106 @@ test_query_parser_invalid_inputs(void)
     ASSERT_TRUE(ii42_parse_query_string("(cat OR bird", &query) ==
                 II42_ERR_INVALID);
     ii42_query_free(&query);
+}
+
+static void
+test_query_parser_complexity_limits(void)
+{
+    const size_t max_nesting = (size_t) II42_QUERY_MAX_NESTING;
+    const size_t max_token_count = (size_t) II42_QUERY_MAX_TOKENS;
+    const size_t nesting = (size_t) II42_QUERY_MAX_NESTING + 1;
+    const size_t token_count = (size_t) II42_QUERY_MAX_TOKENS + 1;
+    ii42_query query;
+    char *max_deep_query;
+    char *max_wide_query;
+    char *max_wide_phrase;
+    char *deep_query;
+    char *wide_query;
+    char *wide_phrase;
+    size_t i;
+
+    max_deep_query = malloc(max_nesting * 2 + 2);
+    max_wide_query = malloc(max_token_count * 2 + 1);
+    max_wide_phrase = malloc(max_token_count * 2 + 3);
+    deep_query = malloc(nesting * 2 + 2);
+    wide_query = malloc(token_count * 2 + 1);
+    wide_phrase = malloc(token_count * 2 + 3);
+    ASSERT_TRUE(
+        max_deep_query != NULL &&
+        max_wide_query != NULL &&
+        max_wide_phrase != NULL &&
+        deep_query != NULL &&
+        wide_query != NULL &&
+        wide_phrase != NULL
+    );
+
+    for (i = 0; i < max_nesting; i++)
+    {
+        max_deep_query[i] = '(';
+        max_deep_query[max_nesting + 1 + i] = ')';
+    }
+    max_deep_query[max_nesting] = 'x';
+    max_deep_query[max_nesting * 2 + 1] = '\0';
+
+    for (i = 0; i < max_token_count; i++)
+    {
+        max_wide_query[i * 2] = 'x';
+        max_wide_query[i * 2 + 1] = ' ';
+    }
+    max_wide_query[max_token_count * 2] = '\0';
+
+    max_wide_phrase[0] = '"';
+    memcpy(max_wide_phrase + 1, max_wide_query, max_token_count * 2);
+    max_wide_phrase[max_token_count * 2 + 1] = '"';
+    max_wide_phrase[max_token_count * 2 + 2] = '\0';
+
+    for (i = 0; i < nesting; i++)
+    {
+        deep_query[i] = '(';
+        deep_query[nesting + 1 + i] = ')';
+    }
+    deep_query[nesting] = 'x';
+    deep_query[nesting * 2 + 1] = '\0';
+
+    for (i = 0; i < token_count; i++)
+    {
+        wide_query[i * 2] = 'x';
+        wide_query[i * 2 + 1] = ' ';
+    }
+    wide_query[token_count * 2] = '\0';
+
+    wide_phrase[0] = '"';
+    memcpy(wide_phrase + 1, wide_query, token_count * 2);
+    wide_phrase[token_count * 2 + 1] = '"';
+    wide_phrase[token_count * 2 + 2] = '\0';
+
+    ii42_query_init(&query);
+    ASSERT_STATUS_OK(ii42_parse_query_string(max_deep_query, &query));
+    ii42_query_free(&query);
+    ASSERT_STATUS_OK(ii42_parse_query_string(max_wide_query, &query));
+    ii42_query_free(&query);
+    ASSERT_STATUS_OK(ii42_parse_query_string(max_wide_phrase, &query));
+    ii42_query_free(&query);
+    ASSERT_TRUE(ii42_parse_query_string(
+        deep_query,
+        &query
+    ) == II42_ERR_RANGE);
+    ASSERT_TRUE(ii42_parse_query_string(
+        wide_query,
+        &query
+    ) == II42_ERR_RANGE);
+    ASSERT_TRUE(ii42_parse_query_string(
+        wide_phrase,
+        &query
+    ) == II42_ERR_RANGE);
+    ii42_query_free(&query);
+
+    free(max_deep_query);
+    free(max_wide_query);
+    free(max_wide_phrase);
+    free(deep_query);
+    free(wide_query);
+    free(wide_phrase);
 }
 
 static void
@@ -1706,12 +2172,15 @@ main(void)
     test_storage_version_boundary();
     test_stream_serialization_matches_buffered();
     test_deserialize_rejects_corrupt_postings();
+    test_serialization_rejects_inconsistent_index();
+    test_deserialize_mutation_safety();
     test_topk_numpy_compatible_shape();
     test_topk_subset_buffered_keeps_stable_threshold();
     test_query_parser_basic_terms();
     test_query_parser_occurs_prefix_and_phrase();
     test_query_parser_textual_boolean_aliases();
     test_query_parser_invalid_inputs();
+    test_query_parser_complexity_limits();
     test_query_parser_simple_term_detection();
     test_text_normalize_token();
     test_text_normalize_query();

@@ -10025,6 +10025,11 @@ ii42_am_append_compact_doc_from_ids(
         build_state->index_tuples += 1.0;
         return;
     }
+    if (token_ids == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 compact document token ids are missing")));
+        pg_unreachable();
+    }
     if (!ii42_am_checked_mul_size(token_len, sizeof(*sorted_ids), &bytes))
     {
         ereport(ERROR, (errmsg("ii42 compact build is too large")));
@@ -10165,6 +10170,11 @@ ii42_am_append_compact_doc_from_int_array(
         &nulls,
         &nelems
     );
+    if (nelems < 0)
+    {
+        ereport(ERROR, (errmsg("ii42 compact document token count is invalid")));
+        pg_unreachable();
+    }
     if (nelems > 0)
     {
         token_ids = palloc(sizeof(*token_ids) * (size_t) nelems);
@@ -11893,6 +11903,37 @@ ii42_am_semantic_prune_keep_counts(
 }
 
 static void
+ii42_am_semantic_validate_document_map(
+    const ii42_am_semantic_builder *builder,
+    uint32 doc_count
+)
+{
+    size_t expected_starts = (size_t) doc_count + 1;
+
+    if (builder == NULL ||
+        builder->doc_pairs == NULL ||
+        builder->doc_starts == NULL ||
+        builder->doc_starts_len != expected_starts ||
+        builder->doc_starts[0] != 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document map is invalid")));
+    }
+
+    for (size_t i = 1; i < expected_starts; i++)
+    {
+        if (builder->doc_starts[i] < builder->doc_starts[i - 1] ||
+            (size_t) builder->doc_starts[i] > builder->pair_len)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic document map is invalid")));
+        }
+    }
+    if ((size_t) builder->doc_starts[doc_count] != builder->pair_len)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document map is invalid")));
+    }
+}
+
+static void
 ii42_am_semantic_merge_unified_rows(
     ii42_am_semantic_builder *builder,
     const ii42_index *lexical_index,
@@ -11958,6 +11999,11 @@ ii42_am_semantic_merge_unified_rows(
             sizeof(*semantic_pairs) * (Size) max_semantic_row
         );
     }
+    else if (builder->pair_len > 0)
+    {
+        ereport(ERROR, (errmsg("P2 semantic document map is empty")));
+        pg_unreachable();
+    }
     unified_file = BufFileCreateTemp(false);
     unified_starts = palloc0(
         sizeof(*unified_starts) * ((Size) doc_count + 1)
@@ -11978,6 +12024,13 @@ ii42_am_semantic_merge_unified_rows(
             semantic_source_starts[doc_ord];
         uint32 keep = semantic_keep[doc_ord];
 
+        if (semantic_length > max_semantic_row ||
+            keep > semantic_length ||
+            (semantic_length > 0 && semantic_pairs == NULL))
+        {
+            ereport(ERROR, (errmsg("P2 semantic row budget is invalid")));
+            pg_unreachable();
+        }
         for (uint32 offset = 0; offset < lexical_length; offset++)
         {
             ii42_am_lexical_pair lexical_pair;
@@ -12652,6 +12705,13 @@ ii42_am_semantic_builder_finish(
     {
         ereport(ERROR, (errmsg("ii42 lexical and semantic document maps diverged")));
     }
+    if (lexical_index == NULL ||
+        lexical_index->num_docs != doc_count ||
+        (doc_count > 0 && lexical_index->doc_lengths == NULL))
+    {
+        ereport(ERROR, (errmsg("ii42 lexical document map is invalid")));
+    }
+    ii42_am_semantic_validate_document_map(builder, doc_count);
     ii42_am_semantic_merge_unified_rows(
         builder,
         lexical_index,
@@ -23605,10 +23665,28 @@ ii42_am_record_exact_deletes(
         &deleted_doc_ids
     );
 
-    total_docs = payload.meta.num_docs + delta_tids.len;
+    if (!ii42_am_checked_add_size(
+            (size_t) payload.meta.num_docs,
+            delta_tids.len,
+            &total_docs) ||
+        total_docs > MaxAllocSize / sizeof(*deleted_flags))
+    {
+        ii42_tid_builder_free(&delta_tids);
+        ii42_docid_builder_free(&deleted_doc_ids);
+        ii42_am_payload_free(&payload);
+        ereport(ERROR, (errmsg("ii42 delete bitmap is too large")));
+    }
     if (total_docs > 0)
     {
         deleted_flags = palloc0(sizeof(*deleted_flags) * total_docs);
+        if (deleted_flags == NULL)
+        {
+            ii42_tid_builder_free(&delta_tids);
+            ii42_docid_builder_free(&deleted_doc_ids);
+            ii42_am_payload_free(&payload);
+            ereport(ERROR, (errmsg("ii42 delete bitmap allocation failed")));
+            pg_unreachable();
+        }
     }
     for (i = 0; i < deleted_doc_ids.len; i++)
     {
@@ -23628,7 +23706,16 @@ ii42_am_record_exact_deletes(
 
     for (i = 0; i < payload.meta.num_docs; i++)
     {
-        if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
+        if (deleted_flags == NULL)
+        {
+            ii42_tid_builder_free(&delta_tids);
+            ii42_docid_builder_free(&deleted_doc_ids);
+            ii42_am_payload_free(&payload);
+            ereport(ERROR, (errmsg("ii42 delete bitmap is missing")));
+            pg_unreachable();
+        }
+        if (!deleted_flags[i] &&
+            callback(&payload.doc_tids[i], callback_state))
         {
             if (record_tombstones)
             {
@@ -29298,6 +29385,80 @@ ii42_am_query_plan_free(ii42_am_query_plan *plan)
 }
 
 static ii42_status
+ii42_am_query_plan_validate(
+    const ii42_am_cache_entry *entry,
+    const ii42_am_query_plan *plan
+)
+{
+    size_t positive_clause_count = 0;
+    size_t must_clause_count = 0;
+    size_t positive_len = 0;
+    bool has_must_not = false;
+
+    if (entry == NULL || plan == NULL ||
+        (plan->len > 0 && plan->clauses == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+
+    for (size_t i = 0; i < plan->len; i++)
+    {
+        const ii42_am_query_clause *clause = &plan->clauses[i];
+
+        if (clause->occur != II42_QUERY_SHOULD &&
+            clause->occur != II42_QUERY_MUST &&
+            clause->occur != II42_QUERY_MUST_NOT)
+        {
+            return II42_ERR_INVALID;
+        }
+        if (clause->len > 0 && clause->token_ids == NULL)
+        {
+            return II42_ERR_INVALID;
+        }
+
+        for (size_t j = 0; j < clause->len; j++)
+        {
+            if (clause->token_ids[j] >=
+                entry->generation.index.vocab_size)
+            {
+                return II42_ERR_RANGE;
+            }
+        }
+
+        if (clause->occur == II42_QUERY_MUST_NOT)
+        {
+            has_must_not = true;
+            continue;
+        }
+
+        positive_clause_count++;
+        if (clause->occur == II42_QUERY_MUST)
+        {
+            must_clause_count++;
+        }
+        if (!ii42_am_checked_add_size(
+                positive_len,
+                clause->len,
+                &positive_len))
+        {
+            return II42_ERR_RANGE;
+        }
+    }
+
+    if (plan->positive_clause_count != positive_clause_count ||
+        plan->must_clause_count != must_clause_count ||
+        plan->has_must_not != has_must_not ||
+        plan->positive_len != positive_len ||
+        plan->positive_capacity < plan->positive_len ||
+        (plan->positive_len > 0 && plan->positive_ids == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+
+    return II42_OK;
+}
+
+static ii42_status
 ii42_am_query_plan_append_positive(
     ii42_am_query_plan *plan,
     const uint32_t *token_ids,
@@ -29312,20 +29473,44 @@ ii42_am_query_plan_append_positive(
     {
         return II42_ERR_INVALID;
     }
+    if (plan->positive_len > plan->positive_capacity ||
+        (plan->positive_capacity > 0 && plan->positive_ids == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
 
     if (len == 0)
     {
         return II42_OK;
     }
 
-    new_len = plan->positive_len + len;
+    if (!ii42_am_checked_add_size(plan->positive_len, len, &new_len))
+    {
+        return II42_ERR_RANGE;
+    }
     if (new_len > plan->positive_capacity)
     {
-        size_t new_capacity = plan->positive_capacity == 0 ?
-            len : plan->positive_capacity * 2;
+        size_t new_capacity;
+
+        if (plan->positive_capacity == 0)
+        {
+            new_capacity = len;
+        }
+        else
+        {
+            if (plan->positive_capacity > SIZE_MAX / 2)
+            {
+                return II42_ERR_RANGE;
+            }
+            new_capacity = plan->positive_capacity * 2;
+        }
 
         while (new_capacity < new_len)
         {
+            if (new_capacity > SIZE_MAX / 2)
+            {
+                return II42_ERR_RANGE;
+            }
             new_capacity *= 2;
         }
 
@@ -29344,6 +29529,10 @@ ii42_am_query_plan_append_positive(
         }
         plan->positive_ids = resized;
         plan->positive_capacity = new_capacity;
+    }
+    if (plan->positive_ids == NULL)
+    {
+        return II42_ERR_INVALID;
     }
 
     memcpy(
@@ -29972,14 +30161,36 @@ ii42_am_append_clause_token_ids(
         return II42_OK;
     }
 
-    new_len = *token_len_io + append_len;
+    if (!ii42_am_checked_add_size(
+            *token_len_io,
+            append_len,
+            &new_len))
+    {
+        return II42_ERR_RANGE;
+    }
     if (new_len > *token_capacity_io)
     {
-        size_t new_capacity = *token_capacity_io == 0 ?
-            append_len : *token_capacity_io * 2;
+        size_t new_capacity;
+
+        if (*token_capacity_io == 0)
+        {
+            new_capacity = append_len;
+        }
+        else
+        {
+            if (*token_capacity_io > SIZE_MAX / 2)
+            {
+                return II42_ERR_RANGE;
+            }
+            new_capacity = *token_capacity_io * 2;
+        }
 
         while (new_capacity < new_len)
         {
+            if (new_capacity > SIZE_MAX / 2)
+            {
+                return II42_ERR_RANGE;
+            }
             new_capacity *= 2;
         }
 
@@ -30289,6 +30500,7 @@ ii42_am_build_boolean_ast_conjunction_plan(
         return II42_OK;
     }
 
+    plan.len = clause_index;
     *plan_out = plan;
     return II42_OK;
 }
@@ -32387,6 +32599,10 @@ ii42_am_collect_query_candidate_ids(
     {
         return;
     }
+    if (ii42_am_query_plan_validate(entry, plan) != II42_OK)
+    {
+        ereport(ERROR, (errmsg("ii42 query plan is invalid")));
+    }
     num_docs = entry->generation.index.num_docs;
     if (num_docs == 0)
     {
@@ -32911,13 +33127,25 @@ ii42_am_collect_query_candidate_ids(
 
                 if (clause->occur == II42_QUERY_MUST_NOT)
                 {
+                    if (excluded == NULL)
+                    {
+                        ereport(ERROR, (errmsg("ii42 exclusion plan is invalid")));
+                        pg_unreachable();
+                    }
                     excluded[doc_id] = true;
                 }
-                else if (clause->occur == II42_QUERY_MUST &&
-                         last_must_clause[doc_id] != (uint32_t) i)
+                else if (clause->occur == II42_QUERY_MUST)
                 {
-                    last_must_clause[doc_id] = (uint32_t) i;
-                    must_counts[doc_id]++;
+                    if (last_must_clause == NULL || must_counts == NULL)
+                    {
+                        ereport(ERROR, (errmsg("ii42 required plan is invalid")));
+                        pg_unreachable();
+                    }
+                    if (last_must_clause[doc_id] != (uint32_t) i)
+                    {
+                        last_must_clause[doc_id] = (uint32_t) i;
+                        must_counts[doc_id]++;
+                    }
                 }
             }
         }

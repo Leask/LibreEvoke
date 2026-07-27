@@ -39,6 +39,16 @@ BM25-only and model-backed indexes.
    - bind every maturity test to the staged package;
    - require identical preflight/postflight fingerprints;
    - run PostgreSQL 17/18 ZIP dry runs and the PostgreSQL 18 container smoke.
+6. **Defensive source qualification**
+   - build the extension with and without ONNX Runtime;
+   - run normal and ASAN/UBSAN unit tests;
+   - reject malformed serialized payloads, inconsistent readers, invalid
+     scoring parameters, and over-complex raw queries;
+   - review PostgreSQL access-method and semantic-runtime analyzer output,
+     classifying intentional exception-cleanup dead stores separately from
+     actionable memory, bounds, initialization, and nullability findings;
+   - bind isolated source-tree smokes to the staged extension library and SQL
+     files rather than accepting an already installed system extension.
 
 ## Qualification Matrix
 
@@ -52,6 +62,8 @@ BM25-only and model-backed indexes.
 | Failure lifecycle | Fast restart, immediate crash, corrupt payload/model, failed rebuild, and bounded runtime-resource soak |
 | Concurrent operations | `CREATE INDEX CONCURRENTLY`, `REINDEX CONCURRENTLY`, active writer, relation rewrite, truncate, and concurrent drop |
 | Physical replication | Primary and standby agree after build, all CRUD families, maintenance, type conversion, `REINDEX`, and drop |
+| Defensive C/runtime boundaries | ORT and no-ORT builds, ASAN/UBSAN tests, malformed-payload and query-complexity tests, and no unclassified analyzer findings |
+| Evidence binding | Isolated smokes name and load the staged extension library, control files, model checkout, and source identity under test |
 | Release artifacts | Clean source identity, pinned runtime checksum/license, staged-package pre/post fingerprint, PG17/18 ZIP, and PG18 container |
 
 Evidence is valid only when it names the tested commit and staged package.
@@ -65,6 +77,8 @@ Release readiness is complete only when:
 - no tracked research artifact remains at repository root;
 - documentation contains no retired product API or split-lifecycle guidance;
 - current C exports and installed SQL bindings close in both directions;
+- ORT/no-ORT builds, sanitizers, adversarial inputs, and analyzer review have
+  no unclassified failure;
 - the full Python, shell, PostgreSQL, source-table migration, current-index
   conversion, lifecycle, replication, and package-bound maturity gates pass
   from a clean commit;

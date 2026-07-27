@@ -1610,6 +1610,7 @@ sae_run_evidence_atom_query_resident(
     uint32 raw_candidate_count = 0;
     uint32 candidate_count = 0;
     uint32 scored_count = 0;
+    bool use_reader = resident->read_fn != NULL;
 
     memset(&result, 0, sizeof(result));
     if (top_k == 0u ||
@@ -1648,9 +1649,13 @@ sae_run_evidence_atom_query_resident(
 
         query_weights[dim] = query_dims[i].query_weight;
     }
-    if (resident->read_fn != NULL)
+    if (use_reader)
     {
         doc_starts = sae_load_resident_doc_starts(resident);
+        if (doc_starts == NULL)
+        {
+            sae_payload_error("unified semantic doc starts are missing");
+        }
     }
 
     result.trace.query_terms = query->dim_count;
@@ -1681,7 +1686,7 @@ sae_run_evidence_atom_query_resident(
     }
     result.trace.candidate_docs = candidate_count;
     rows = palloc0((Size) candidate_count * sizeof(*rows));
-    if (resident->read_fn != NULL)
+    if (use_reader)
     {
         uint32 max_doc_pairs = 0;
 
@@ -1968,6 +1973,7 @@ ii42_checkout_read_manifest_text(const char *model_path, Size *len_out)
     return buffer;
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static char *
 ii42_checkout_read_artifact_text(
     const char *model_path,
@@ -2069,6 +2075,7 @@ ii42_checkout_read_artifact_text(
     }
     return buffer;
 }
+#endif
 
 static Datum
 ii42_checkout_manifest_jsonb_from_text(const char *manifest_text)
@@ -2664,6 +2671,7 @@ ii42_checkout_validation_cache_clear(void)
     ii42_checkout_validated_artifact_count = 0;
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static char *
 ii42_checkout_manifest_artifact_relpath(
     Datum manifest,
@@ -2724,8 +2732,8 @@ ii42_checkout_manifest_artifact_relpath(
     SPI_finish();
     return relpath;
 }
+#endif
 
-#ifdef II42_ENABLE_ONNXRUNTIME
 static char *
 ii42_checkout_manifest_text_path(
     Datum manifest,
@@ -2813,6 +2821,7 @@ ii42_checkout_manifest_text_path(
     return value;
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static char *
 ii42_checkout_jsonb_text_key(
     Datum jsonb_value,
@@ -2877,6 +2886,7 @@ ii42_checkout_jsonb_text_key(
     SPI_finish();
     return value;
 }
+#endif
 
 static char *
 ii42_checkout_jsonb_text_path(
@@ -2927,6 +2937,7 @@ ii42_checkout_parse_int32_setting(
     return (int32) parsed;
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static int32
 ii42_checkout_jsonb_int_key(
     Datum jsonb_value,
@@ -2948,6 +2959,7 @@ ii42_checkout_jsonb_int_key(
         min_value,
         max_value);
 }
+#endif
 
 static int32
 ii42_checkout_jsonb_int_path(
@@ -3044,6 +3056,7 @@ ii42_checkout_jsonb_double_path(
     );
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static Datum
 ii42_checkout_artifact_jsonb(
     Datum manifest,
@@ -3061,7 +3074,6 @@ ii42_checkout_artifact_jsonb(
 
     return ii42_checkout_manifest_jsonb_from_text(artifact_text);
 }
-
 #endif
 
 static void
@@ -4072,7 +4084,6 @@ ii42_onnxruntime_build_info(PG_FUNCTION_ARGS)
 #endif
 }
 
-#ifdef II42_ENABLE_ONNXRUNTIME
 static double
 ii42_monotonic_ms(void)
 {
@@ -4086,6 +4097,41 @@ ii42_monotonic_ms(void)
         + ((double) ts.tv_nsec / 1000000.0);
 }
 
+static void
+ii42_append_json_string(StringInfo out, const char *value)
+{
+    const unsigned char *ptr = (const unsigned char *) value;
+
+    appendStringInfoChar(out, '"');
+    while (*ptr != '\0')
+    {
+        if (*ptr == '"' || *ptr == '\\')
+        {
+            appendStringInfoChar(out, '\\');
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        else if (*ptr == '\n')
+        {
+            appendStringInfoString(out, "\\n");
+        }
+        else if (*ptr == '\r')
+        {
+            appendStringInfoString(out, "\\r");
+        }
+        else if (*ptr == '\t')
+        {
+            appendStringInfoString(out, "\\t");
+        }
+        else
+        {
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        ptr++;
+    }
+    appendStringInfoChar(out, '"');
+}
+
+#ifdef II42_ENABLE_ONNXRUNTIME
 static uint64 ii42_ort_error_count = 0;
 
 static void
@@ -4383,40 +4429,6 @@ ii42_ort_cache_apply_size_limit(const OrtApi *ort, int max_sessions)
         ii42_ort_session_cache.evictions++;
         ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
     }
-}
-
-static void
-ii42_append_json_string(StringInfo out, const char *value)
-{
-    const unsigned char *ptr = (const unsigned char *) value;
-
-    appendStringInfoChar(out, '"');
-    while (*ptr != '\0')
-    {
-        if (*ptr == '"' || *ptr == '\\')
-        {
-            appendStringInfoChar(out, '\\');
-            appendStringInfoChar(out, (char) *ptr);
-        }
-        else if (*ptr == '\n')
-        {
-            appendStringInfoString(out, "\\n");
-        }
-        else if (*ptr == '\r')
-        {
-            appendStringInfoString(out, "\\r");
-        }
-        else if (*ptr == '\t')
-        {
-            appendStringInfoString(out, "\\t");
-        }
-        else
-        {
-            appendStringInfoChar(out, (char) *ptr);
-        }
-        ptr++;
-    }
-    appendStringInfoChar(out, '"');
 }
 
 typedef OrtStatus *(ORT_API_CALL *Ii42OrtAppendCoreMLFn)(
@@ -7585,8 +7597,10 @@ ii42_runtime_worker_main(Datum main_arg)
         uint32 text_offsets[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE + 1];
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
+#ifdef II42_ENABLE_ONNXRUNTIME
         bool started_xact = false;
         bool pushed_snapshot = false;
+#endif
         double runtime_started_ms = 0.0;
         uint64 runtime_us = 0;
 
@@ -11790,6 +11804,14 @@ sae_score_unified_base_candidate_lexical(
     const uint8 *lexical_data;
     double score = 0.0;
 
+    if (meta->lexical_count == 0)
+    {
+        return 0.0;
+    }
+    if (lexical_bytes == 0)
+    {
+        sae_payload_error("unified base lexical byte count is invalid");
+    }
     if (resident->read_fn != NULL)
     {
         if (lexical_bytes > lexical_buffer_bytes ||
@@ -11877,6 +11899,14 @@ sae_score_unified_base_candidate_semantic(
     const uint8 *semantic_data;
     double score = 0.0;
 
+    if (meta->semantic_count == 0)
+    {
+        return 0.0;
+    }
+    if (semantic_bytes == 0)
+    {
+        sae_payload_error("unified base semantic byte count is invalid");
+    }
     if (resident->read_fn != NULL)
     {
         if (semantic_bytes > semantic_buffer_bytes ||

@@ -1,4 +1,5 @@
 /build/
+/build_sanitized/
 /build_tmp/
 /*.o
 /*.so

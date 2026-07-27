@@ -75,6 +75,23 @@ jobs:
             - name: Run unit tests
               run: ctest --test-dir build_tmp --output-on-failure
 
+            - name: Run sanitized unit tests
+              if: matrix.pg_major == 18
+              run: |
+                  cmake -S . -B build_sanitized \
+                    -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
+                    -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined'
+                  cmake --build build_sanitized
+                  ASAN_OPTIONS=detect_leaks=1 \
+                    ctest --test-dir build_sanitized --output-on-failure
+
+            - name: Build extension without ONNX Runtime
+              run: |
+                  make clean
+                  make II42_ENABLE_ONNXRUNTIME=0 \
+                    PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
+                  make clean
+
             - name: Build extension
               run: |
                   make clean

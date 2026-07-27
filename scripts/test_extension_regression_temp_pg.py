@@ -27,6 +27,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help='Keep pg_regress output in this directory.',
     )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -53,6 +62,18 @@ def reserve_port() -> int:
         return int(listener.getsockname()[1])
 
 
+def extension_control_root(path: Path) -> Path:
+    resolved = path.resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
+
+
 def print_failure_artifacts(output_dir: Path) -> None:
     for name in ('regression.diffs', 'regression.out'):
         path = output_dir / name
@@ -68,6 +89,8 @@ def run_regression(
     output_dir: Path,
     *,
     regression_name: str,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
 ) -> int:
     pg_regress = find_pg_regress(pg_bin)
     instance_dir = work_root / 'instance'
@@ -76,6 +99,16 @@ def run_regression(
         "shared_preload_libraries = 'ii42'",
         'max_worker_processes = 16',
     ]
+    if extension_libdir is not None:
+        libdir = str(extension_libdir).replace("'", "''")
+        config_lines.append(
+            f"dynamic_library_path = '{libdir}:$libdir'"
+        )
+    if extension_control_dir is not None:
+        control_dir = str(extension_control_dir).replace("'", "''")
+        config_lines.append(
+            f"extension_control_path = '{control_dir}:$system'"
+        )
     config_path.write_text(
         '\n'.join(config_lines) + '\n',
         encoding='utf-8',
@@ -115,6 +148,21 @@ def main() -> int:
         path = args.pg_bin / executable
         if not path.is_file():
             raise FileNotFoundError(f'missing PostgreSQL executable: {path}')
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+        extension_libraries = [
+            args.extension_libdir / name
+            for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in extension_libraries):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
 
     with tempfile.TemporaryDirectory(
         prefix='ii42-extension-regression-'
@@ -126,6 +174,8 @@ def main() -> int:
             work_root,
             output_dir,
             regression_name='ii42_integration',
+            extension_libdir=args.extension_libdir,
+            extension_control_dir=args.extension_control_dir,
         )
         if result != 0:
             return result

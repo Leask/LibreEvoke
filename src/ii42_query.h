@@ -6,6 +6,9 @@
 
 #include "ii42_core.h"
 
+#define II42_QUERY_MAX_TOKENS 1024U
+#define II42_QUERY_MAX_NESTING 128U
+
 typedef enum ii42_query_occur
 {
     II42_QUERY_SHOULD = 0,
