@@ -1,5 +1,9 @@
 # Hybrid Vector/BM25 Search Use-Case Design
 
+> Historical design note. The current product route uses one model-backed
+> unified posting index and `ii42_search(...)`. The late-fusion engine remains
+> an owner-only diagnostic surface, not an application route.
+
 This document records the first concrete use-case design for hybrid
 Vector/BM25 retrieval in the current Commons deployment.
 
@@ -832,5 +836,5 @@ The remaining open work is:
 
 ## Related Files
 
-- [Hybrid Vector/BM25 Search](hybrid-search.md)
-- [Hybrid Fusion Engine](hybrid-fusion-engine.md)
+- [Hybrid Vector/BM25 Search](../../hybrid-search.md)
+- [Hybrid Fusion Engine](../../hybrid-fusion-engine.md)

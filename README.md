@@ -478,7 +478,6 @@ Check these links for detailed documentation:
 - [Index Parameters](docs/index-parameters.md)
 - [Supported Input Types](docs/input-types.md)
 - [Hybrid Vector/BM25 Search](docs/hybrid-search.md)
-- [Hybrid Vector/BM25 Search Use-Case Design](docs/hybrid-vector-bm25-use-case-design.md)
 - [Hybrid Fusion Engine](docs/hybrid-fusion-engine.md)
 - [Query Semantics](docs/query-semantics.md)
 - [Multi-Field Search](docs/multi-field-search.md)

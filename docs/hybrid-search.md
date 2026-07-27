@@ -98,9 +98,9 @@ Degenerate cases are handled deliberately:
 For mixed BM25/vector workloads, prefer `rrf` first. Use score fusion only
 after measuring whether a specific normalization improves result quality.
 
-For a concrete SQL-first use-case design where vector is the primary signal
-and BM25 acts as a lexical boost, see
-[Hybrid Vector/BM25 Search Use-Case Design](hybrid-vector-bm25-use-case-design.md).
+For the historical SQL-first dual-engine design that motivated this diagnostic
+surface, see the archived
+[Hybrid Vector/BM25 Search Use-Case Design](research-reports/designs/ii42-hybrid-vector-bm25-use-case-design.md).
 
 ## BM25 Sources
 
