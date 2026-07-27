@@ -34,6 +34,15 @@ def parse_args() -> argparse.Namespace:
             'match the PostgreSQL installation selected by --pg-bin.'
         ),
     )
+    parser.add_argument(
+        '--source-package-root',
+        type=Path,
+        required=True,
+        help=(
+            'DESTDIR-style staged psql_bm25s package used to qualify the '
+            'only supported historical source-table migration.'
+        ),
+    )
     parser.add_argument('--lifecycle-docs', type=int, default=50_000)
     parser.add_argument('--benchmark-docs', type=int, default=75_000)
     parser.add_argument('--benchmark-repeats', type=int, default=4)
@@ -357,6 +366,18 @@ def main() -> int:
     ]
     if args.model_path is not None:
         provider_matrix_cmd.extend(['--model-path', args.model_path])
+    source_migration_cmd: list[str | Path] = [
+        sys.executable,
+        'scripts/test_psql_bm25s_source_migration_smoke.py',
+        '--pg-bin',
+        args.pg_bin,
+        '--source-package-root',
+        args.source_package_root,
+        '--output',
+        args.output.with_name(
+            f'{args.output.stem}.source-migration.json'
+        ),
+    ]
     steps: list[tuple[str, list[str | Path]]] = [
         (
             'product convergence inventory',
@@ -406,6 +427,10 @@ def main() -> int:
                 '--pg-bin',
                 args.pg_bin,
             ],
+        ),
+        (
+            'source-table BM25S migration smoke',
+            source_migration_cmd,
         ),
         (
             'isolated ONNX Runtime ABI smoke',
@@ -643,6 +668,7 @@ def main() -> int:
             'elapsed_ms': round((time.perf_counter() - started) * 1000.0, 3),
             'pg_bin': str(args.pg_bin),
             'output': str(args.output),
+            'source_package_root': str(args.source_package_root),
             'benchmark_output': None
                 if args.skip_benchmark
                 else str(benchmark_output),

@@ -17,6 +17,7 @@ def test_failed_step_is_persisted_before_suite_stops(
     args = SimpleNamespace(
         pg_bin=tmp_path / 'pg-bin',
         package_root=tmp_path / 'package',
+        source_package_root=tmp_path / 'source-package',
         output=output,
         lifecycle_docs=10,
         benchmark_docs=10,
@@ -73,6 +74,7 @@ def test_package_mismatch_stops_before_product_steps(
     args = SimpleNamespace(
         pg_bin=tmp_path / 'pg-bin',
         package_root=tmp_path / 'package',
+        source_package_root=tmp_path / 'source-package',
         output=output,
         lifecycle_docs=10,
         benchmark_docs=10,
@@ -192,6 +194,7 @@ def test_maturity_suite_uses_only_current_catalog_stages(
     args = SimpleNamespace(
         pg_bin=tmp_path / 'pg-bin',
         package_root=tmp_path / 'package',
+        source_package_root=tmp_path / 'source-package',
         output=output,
         lifecycle_docs=10,
         benchmark_docs=10,
@@ -239,3 +242,14 @@ def test_maturity_suite_uses_only_current_catalog_stages(
 
     assert run_product_maturity_suite.main() == 0
     assert all('upgrade' not in name.lower() for name in commands)
+    source_migration = commands['source-table BM25S migration smoke']
+    assert source_migration == [
+        run_product_maturity_suite.sys.executable,
+        'scripts/test_psql_bm25s_source_migration_smoke.py',
+        '--pg-bin',
+        str(args.pg_bin),
+        '--source-package-root',
+        str(args.source_package_root),
+        '--output',
+        str(output.with_name('maturity.source-migration.json')),
+    ]

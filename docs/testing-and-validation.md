@@ -164,14 +164,16 @@ python3 scripts/test_extension_schema_smoke.py \
 ```bash
 python3 scripts/run_product_maturity_suite.py \
     --package-root /path/to/staged/package \
+    --source-package-root /path/to/psql_bm25s-package \
     --model-path /path/to/model-checkout \
     --skip-benchmark \
     --output /tmp/ii42-product-maturity.json
 ```
 
-The default suite uses the unified lifecycle smoke, runtime-service checks,
-immediate-crash recovery for non-empty unified indexes, and persistence of
-pending BM25 write/delete maintenance state across a crash. Historical
+The suite requires both the current staged package and an internally
+consistent historical `psql_bm25s` package. It runs the supported source-table
+migration in the same result set as the unified lifecycle, runtime-service,
+immediate-crash, and pending write/delete recovery gates. Historical II-42
 generation-publication and sidecar tests are research archaeology, not product
 acceptance.
 

@@ -38,12 +38,7 @@ jobs:
               run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
 
             - name: Run Python product unit tests
-              run: |
-                  python3 -m pytest -q \
-                    tests/test_release_provenance.py \
-                    tests/test_bump_extension_version.py \
-                    tests/test_run_product_maturity_suite.py \
-                    tests/test_test_onnxruntime_smoke.py
+              run: python3 -m pytest -q
 
             - name: Verify product convergence inventory
               run: python3 scripts/test_product_convergence_inventory.py

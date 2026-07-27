@@ -12,9 +12,9 @@ the extension version from `ii42.control` as its release version.
 - Retired historical catalog and semantic-payload upgrade paths. A current
   BM25-only II-42 index moves to `sae = true` through reloptions and an atomic
   `REINDEX`; an external `psql_bm25s` deployment migrates side by side.
-- Expanded package-bound maturity coverage for schema placement, CRUD,
-  restart and crash recovery, physical replication, concurrent DDL,
-  model-backed lifecycle, and resource stability.
+- Expanded package-bound maturity coverage for schema placement, source-table
+  migration, CRUD, restart and crash recovery, physical replication,
+  concurrent DDL, model-backed lifecycle, and resource stability.
 
 ## [0.2.0] - 2026-07-23
 

@@ -907,6 +907,7 @@ def check_maturity_suite(errors: list[str]) -> None:
     required = (
         'scripts/test_extension_regression_temp_pg.py',
         'scripts/test_extension_schema_smoke.py',
+        'source-table BM25S migration smoke',
         'scripts/test_v2_crash_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_replication_lifecycle_smoke.py',
