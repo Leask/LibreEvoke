@@ -28,6 +28,15 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help='Production P2 runtime ABI v2 model checkout.',
     )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -69,6 +78,18 @@ def psql(psql_bin: Path, socket_dir: Path, port: int, sql: str) -> str:
         input=sql,
     )
     return result.stdout.strip()
+
+
+def extension_control_root(path: Path) -> Path:
+    resolved = path.resolve()
+    if (resolved / 'extension' / 'ii42.control').is_file():
+        return resolved
+    if (resolved / 'ii42.control').is_file():
+        return resolved.parent
+    raise FileNotFoundError(
+        'ii42.control is missing below extension control path: '
+        f'{resolved}'
+    )
 
 
 def privilege_sql(model_path: Path) -> str:
@@ -828,6 +849,21 @@ def main() -> None:
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+        extension_libraries = [
+            args.extension_libdir / name
+            for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in extension_libraries):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
 
     with tempfile.TemporaryDirectory(prefix='ii42_product_priv_') as tmp:
         root = Path(tmp)
@@ -857,6 +893,23 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
+            if args.extension_libdir is not None:
+                libdir = str(args.extension_libdir).replace("'", "''")
+                f.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_dir = str(args.extension_control_dir).replace(
+                    "'",
+                    "''",
+                )
+                f.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
             f.write("listen_addresses = ''\n")
             f.write("max_worker_processes = 16\n")
 
