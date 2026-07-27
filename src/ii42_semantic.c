@@ -1917,7 +1917,7 @@ ii42_checkout_read_manifest_text(const char *model_path, Size *len_out)
     {
         ereport(ERROR, (errmsg("ii42 model manifest must be a regular file")));
     }
-    if (st.st_size <= 0 || st.st_size > II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES)
+    if (st.st_size <= 0 || st.st_size > II42_CHECKOUT_MAX_MANIFEST_BYTES)
     {
         ereport(
             ERROR,
@@ -2009,7 +2009,8 @@ ii42_checkout_read_artifact_text(
             )
         );
     }
-    if (st.st_size <= 0 || st.st_size > II42_CHECKOUT_MAX_MANIFEST_BYTES)
+    if (st.st_size <= 0 ||
+        st.st_size > II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES)
     {
         ereport(
             ERROR,
