@@ -7,6 +7,8 @@ Caller backends do not own ONNX sessions or load arbitrary model files.
 
 - `shared_preload_libraries = 'ii42'` enables the shared runtime worker;
 - encode requests use a bounded FIFO queue;
+- a crashed runtime worker is marked unavailable instead of accepting work
+  behind a stale PID; PostgreSQL restarts it after five seconds;
 - cancellation and worker restart resolve every in-flight request;
 - unavailable runtime fails the advanced route instead of falling back;
 - the source corpus is encoded only as part of index build or rebuild.

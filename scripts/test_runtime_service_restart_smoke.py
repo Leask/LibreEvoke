@@ -123,6 +123,26 @@ def wait_for_restarted_worker(
     )
 
 
+def wait_for_unavailable_worker(
+    conn: psycopg.Connection[Any],
+    old_pid: int,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + 4.0
+    last_status: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        last_status = fetch_status(conn)
+        if (
+            int(last_status.get('worker_pid', 0)) == 0
+            and last_status.get('worker_ready') is False
+        ):
+            return last_status
+    raise AssertionError(
+        'terminated runtime worker remained ready: '
+        f'old_pid={old_pid}, last_status={last_status}',
+    )
+
+
 def product_query_rows(
     conn: psycopg.Connection[Any],
 ) -> list[int]:
@@ -206,12 +226,33 @@ def main() -> None:
                     raise AssertionError(
                         f'pg_terminate_backend({old_pid}) returned false',
                     )
+                unavailable = wait_for_unavailable_worker(conn, old_pid)
+                try:
+                    product_query_rows(conn)
+                except psycopg.Error as exc:
+                    if 'runtime worker is not ready' not in str(exc):
+                        raise AssertionError(
+                            'unavailable worker returned an unexpected '
+                            f'query error: {exc}'
+                        ) from exc
+                else:
+                    raise AssertionError(
+                        'query succeeded while runtime worker was unavailable: '
+                        f'{unavailable}'
+                    )
 
                 after_restart = wait_for_restarted_worker(
                     conn,
                     old_pid,
                     args.restart_wait_seconds,
                 )
+                if int(after_restart.get('worker_recoveries', 0)) <= int(
+                    before.get('worker_recoveries', 0)
+                ):
+                    raise AssertionError(
+                        'runtime worker restart did not increment recovery '
+                        f'count: before={before}, after={after_restart}'
+                    )
                 query_rows = product_query_rows(conn)
                 if query_rows != query_rows_before:
                     raise AssertionError(

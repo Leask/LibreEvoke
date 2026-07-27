@@ -6622,6 +6622,48 @@ ii42_runtime_service_available(void)
         ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION;
 }
 
+static bool
+ii42_runtime_service_worker_is_ready(void)
+{
+    bool worker_ready;
+    pid_t worker_pid;
+
+    if (!ii42_runtime_service_available())
+    {
+        return false;
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    worker_ready = ii42_runtime_service->worker_ready;
+    worker_pid = ii42_runtime_service->worker_pid;
+    SpinLockRelease(&ii42_runtime_service->mutex);
+
+    if (!worker_ready || worker_pid <= 0)
+    {
+        return false;
+    }
+    if (IsBackendPid((int) worker_pid))
+    {
+        return true;
+    }
+
+    /*
+     * A SIGTERM'ed background worker leaves shared memory behind until
+     * PostgreSQL launches its replacement. Do not queue work behind that
+     * dead PID during the restart interval.
+     */
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    if (ii42_runtime_service->worker_pid == worker_pid)
+    {
+        ii42_runtime_service->worker_ready = false;
+        ii42_runtime_service->worker_pid = 0;
+        ii42_runtime_service->active_provider[0] = '\0';
+    }
+    SpinLockRelease(&ii42_runtime_service->mutex);
+
+    return false;
+}
+
 static void
 ii42_runtime_service_clear_response_locked(void)
 {
@@ -6793,6 +6835,10 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     provider[0] = '\0';
     active_provider[0] = '\0';
     available = ii42_runtime_service_available();
+    if (available)
+    {
+        (void) ii42_runtime_service_worker_is_ready();
+    }
     if (available)
     {
         SpinLockAcquire(&ii42_runtime_service->mutex);
@@ -7142,13 +7188,21 @@ ii42_runtime_service_submit(
             uint32 slot;
 
             CHECK_FOR_INTERRUPTS();
-            SpinLockAcquire(&ii42_runtime_service->mutex);
-            if (!ii42_runtime_service->worker_ready)
+            if (!ii42_runtime_service_worker_is_ready())
             {
-                SpinLockRelease(&ii42_runtime_service->mutex);
-                ereport(ERROR, (errmsg("ii42 SAE runtime worker is not ready")));
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("ii42 SAE runtime worker is not ready"),
+                        errhint(
+                            "Retry after the shared runtime worker has "
+                            "restarted."
+                        )
+                    )
+                );
             }
 
+            SpinLockAcquire(&ii42_runtime_service->mutex);
             queue_full = ii42_runtime_service->queue_count >=
                 II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
             if (!queue_full)
@@ -7281,6 +7335,20 @@ ii42_runtime_service_submit(
                     error_message = NULL;
                 }
                 continue;
+            }
+
+            if (!ii42_runtime_service_worker_is_ready())
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("ii42 SAE runtime worker became unavailable"),
+                        errhint(
+                            "Retry after the shared runtime worker has "
+                            "restarted."
+                        )
+                    )
+                );
             }
 
             pg_usleep(1000L);
@@ -7447,6 +7515,10 @@ ii42_runtime_worker_main(Datum main_arg)
     if (ii42_runtime_service_available())
     {
         SpinLockAcquire(&ii42_runtime_service->mutex);
+        if (ii42_runtime_service->worker_started)
+        {
+            ii42_runtime_service->worker_recoveries++;
+        }
         if (
             ii42_runtime_service->request_processing &&
             ii42_runtime_service->processing_request_id != 0
@@ -7470,7 +7542,6 @@ ii42_runtime_worker_main(Datum main_arg)
                 sizeof(ii42_runtime_service->error)
             );
             ii42_runtime_service->failures++;
-            ii42_runtime_service->worker_recoveries++;
         }
         ii42_runtime_service->worker_started = true;
         ii42_runtime_service->worker_ready = true;
