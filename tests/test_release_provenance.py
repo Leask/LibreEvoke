@@ -39,6 +39,7 @@ def test_release_zip_checksum_is_portable() -> None:
     assert 'shasum -a 256 "$zip_basename"' in script
     assert 'sha256sum "$zip_path"' not in script
     assert 'shasum -a 256 "$zip_path"' not in script
+    assert 'zip -T "$zip_path"' in script
 
 
 def test_release_zip_records_postgres_installation_identity() -> None:

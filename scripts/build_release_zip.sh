@@ -177,6 +177,7 @@ cp "${repo_root}/README.md" "${stage_dir}/README.md"
     cd "$dist_dir"
     zip -qry "$(basename "$zip_path")" "$(basename "$stage_dir")"
 )
+zip -T "$zip_path" >/dev/null
 
 zip_basename="$(basename "$zip_path")"
 checksum_basename="$(basename "$checksum_path")"
