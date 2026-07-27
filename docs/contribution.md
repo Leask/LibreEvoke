@@ -92,6 +92,7 @@ Current release line:
 Automation model in this development repository:
 
 - pushes and pull requests build and test on GitHub Actions
+- a manual `CI` dispatch runs the same full matrix for a candidate commit
 - release-branch pushes build PostgreSQL 17/18 ZIP packages and a PostgreSQL
   18 Docker image as a dry run
 - tag pushes or manual dispatches repeat the same release dry run
@@ -103,7 +104,8 @@ Automation model in this development repository:
 Current workflows:
 
 - `CI`
-  - runs on push to `main`, push to `release`, and on pull requests
+  - runs on push to `main`, push to `release`, pull requests, and manual
+    dispatch
   - builds and tests PostgreSQL `17` and `18`
   - builds and smoke-tests the PostgreSQL `18` Docker image without publishing
     it
