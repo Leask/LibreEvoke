@@ -118,8 +118,34 @@ Two storage invariants are also explicit release gates:
   stayed below the two-generation footprint bound.
 
 The focused gates and the complete lifecycle matrix are both required. The
-queue is closed in source and installed-extension tests; clean-commit package
-qualification remains the separate external release gate below.
+transaction and maintenance queue is closed in source and installed-extension
+tests. The independent failure-safety queue below remains open; clean-commit
+package qualification remains the separate external release gate.
+
+## Post-Commit Failure-Safety Audit
+
+The post-commit review of `4b395de5` found no new transaction, lock-order, or
+index-consistency regression. It did find ownership gaps around allocations
+that PostgreSQL memory contexts and resource owners cannot reclaim after an
+`ERROR` or query cancellation. These are a separate release blocker class:
+
+| Priority | Finding | Required closure | Acceptance evidence |
+| --- | --- | --- | --- |
+| P0 | `ii42_am_generation_build_shared_from_payload()` pins a DSM segment before interruptible fill and validation, but transfers ownership to the cache entry only afterward. Cancellation before transfer, validation failure, or descriptor-write failure can leave a pinned segment with no descriptor through which it can later be pruned. | Track unpublished DSM ownership in a stable cleanup object. Before descriptor publication, every failure must unpin the segment, release the pinned mapping, and detach. After descriptor publication, persistent segment ownership remains descriptor-managed. | Deterministic cancellation and injected validation/descriptor-write failures leave both the generation-cache descriptor inventory and PostgreSQL DSM inventory unchanged across repeated attempts in one cluster. A subsequent publish and attach still succeeds. |
+| P1 | Cold local generation construction allocates the generation block and sorted-vocabulary workspace with `malloc()` before interruptible work. Until ownership is published to the cache entry, its outer `PG_CATCH` cannot reclaim either allocation. | Put transient sort storage under a PostgreSQL memory context and publish local generation-block ownership before the first interruptible operation, or guard both allocations with explicit `PG_TRY` cleanup. | Repeated deterministic cancellation during local generation fill in one surviving backend has bounded RSS and leaves no partial cache entry. Retry returns exact native/oracle results. |
+| P1 | Payload readers, BM25 overlay construction, and exact VACUUM deletion use local libc-owned payload/index builders across `CHECK_FOR_INTERRUPTS()`, buffer reads, visibility checks, and callback-driven work. Explicit corruption branches free them, but asynchronous `ERROR` paths can bypass cleanup before ownership reaches the cache entry. | Give payload loaders internal exception cleanup and guard overlay/VACUUM local builders with one stable cleanup object. Ownership transfer to a cache entry must be explicit and happen once. | Cancellation is injected during payload page reads, overlay reconstruction, and exact-delete traversal. Repeated failures in the same backend keep RSS bounded; no stale cache entry, lock, or tombstone state remains; retry, compaction, and `REINDEX` match the heap-visible oracle. |
+| P2 | Existing cancellation coverage targets a waiting query, and corruption coverage checks fail-closed behavior once. Neither gate repeatedly interrupts the publishing backend at allocation/ownership boundaries or checks DSM/RSS stability. | Add deterministic fault points for local fill, DSM fill/validation/publication, payload reads, overlay construction, and VACUUM traversal. Reuse a backend where backend-local retention matters and inspect shared DSM state where cluster-wide retention matters. | The focused failure-safety suite passes normal, cancellation, corruption, retry, restart, and resource-stability cases and is included in the product maturity suite. |
+
+Close this queue in dependency order:
+
+1. define exception-safe ownership helpers for local generation blocks, payload
+   buffers, overlay builders, and unpublished DSM segments;
+2. apply those helpers to cold cache loading, shared publication, BM25 overlay
+   construction, and exact VACUUM deletion;
+3. add deterministic failure injection and same-backend RSS/cluster DSM
+   assertions before broad stress;
+4. rerun the focused failure suite, mutable and transactional lifecycle,
+   replication, corruption, sanitizer, static-analysis, and maturity gates.
 
 ## Current Technical Closure
 
@@ -138,7 +164,8 @@ restart, corruption, and replication paths:
 - exact delta-versus-compacted and delta-versus-full-overlay comparisons;
 - the formal paired latency, memory-scaling, and 10,000-index discovery gates.
 
-The remediation queue is closed. Release readiness still requires the complete
+The transaction and maintenance remediation queue is closed. Release readiness
+still requires closure of the failure-safety queue above and the complete
 source, package, schema, migration, and clean-commit matrix below.
 
 ## External Release Execution Gate
