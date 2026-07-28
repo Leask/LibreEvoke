@@ -110,6 +110,9 @@ lexical or semantic delta generations. Queries compose the published base,
 visible unified delta, and tombstones, so committed inserts and updates are
 searchable without exposing a lexical-only intermediate state. The same
 maintenance worker later folds the delta into a complete unified generation.
+For a healthy compatible generation, that compaction reads persisted posting
+rows and performs zero document inference. Only the changed row was encoded at
+mutation time.
 
 `manual` never schedules background convergence. Use it only when an operator
 always calls `ii42_index_maintain(...)`.
@@ -141,6 +144,9 @@ model-only reloptions before setting `sae = false`.
 Online eventual maintenance stages the replacement identity map and posting
 payload together. Successive rebuilds reuse retired relation pages when safe
 and truncate obsolete tail pages, keeping storage bounded without a sidecar.
+Normal automatic maintenance does not rescan or re-encode unchanged source
+rows. Explicit `CREATE INDEX` / `REINDEX`, model-contract changes, and
+corrupt/incomplete generation recovery are the full-corpus inference paths.
 
 ## Health
 

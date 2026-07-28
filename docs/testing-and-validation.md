@@ -85,7 +85,10 @@ validates:
 17. `ii42_index_drop(...)` removes only the index and its payloads;
 18. deterministic full-text windows retrieve tail-only markers, one-window
     inputs retain parity, and oversized inputs fail explicitly;
-19. delta results match compaction and full `REINDEX` within the documented
+19. changed SAE rows are encoded exactly once at mutation time, while healthy
+    automatic compaction performs zero document inference;
+20. explicit `REINDEX` re-encodes every live document;
+21. delta results match compaction and full `REINDEX` within the documented
     float32 score tolerance.
 
 Any failed gate is a product failure, not a known-warning baseline.

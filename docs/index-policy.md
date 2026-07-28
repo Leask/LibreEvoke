@@ -31,6 +31,14 @@ relation-owned unified delta. They never create a semantic side delta:
 | `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
 | `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
 
+When the active SAE generation is healthy and its runtime contract still
+matches, automatic compaction reads the immutable base, unified delta, and
+tombstones directly. It does not scan source text or invoke the document
+encoder again. The compactor still rebuilds corpus-derived IDF, semantic
+budget, impact-head, rank, and inverted-posting structures from the persisted
+per-document rows. Explicit full rebuilds and recovery from stale, corrupt, or
+contract-incompatible state use the heap and infer every live document.
+
 Semantic candidate traversal validates physical TIDs against the active PostgreSQL
 snapshot. A committed delete therefore cannot consume a returned top-k slot
 before VACUUM records delete debt. This visibility check is candidate-bounded;
@@ -46,9 +54,9 @@ freshness expectation.
 
 Internally, the index records exact maintenance debt. Pending state is either
 merged through an exact bounded overlay or consolidated by foreground
-maintenance when required. If a single text-like delta payload is too large for
-the compact delta page format, `realtime` marks the index stale and forces
-foreground consolidation instead of failing the write.
+maintenance when required. For `sae=false`, if a single text-like delta payload
+is too large for the compact delta page format, `realtime` marks the index
+stale and forces foreground consolidation instead of failing the write.
 
 Canonical reads preserve exact committed BM25 semantics. A query may wait for
 in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or
@@ -70,9 +78,9 @@ read/write latency matters more than immediate compaction.
 Internally, the index is query-first. Writes record durable maintenance debt,
 but foreground queries and writers do not perform long rebuilds. Small pending
 deltas can be overlaid; larger or unstable pending state returns the stable
-base index and converges later. If one changed row is too large for the delta
-page format, `eventual` skips that exact payload, marks the index stale, and
-leaves convergence to background or explicit maintenance.
+base index and converges later. For `sae=false`, if one changed row is too
+large for the delta page format, `eventual` skips that exact payload, marks the
+index stale, and leaves convergence to background or explicit maintenance.
 
 Queries stay responsive by design. They use bounded overlays when cheap and
 otherwise return base-index results with maintenance debt left for convergence.
@@ -110,6 +118,9 @@ smaller of 256 MB and one sixteenth of arena capacity, with a 64 KB floor. This
 leaves headroom for the observed 7x-12x expansion from durable delta bytes to
 the compiled shared-cache representation. Admission failure also forces
 compaction so an oversized volatile cache cannot starve queries indefinitely.
+An SAE mutation whose complete unified record cannot fit the durable record
+format fails the write; it is never committed as an unrepresented semantic
+change.
 
 ### `manual`
 
@@ -362,12 +373,15 @@ automatic convergence. Automatic maintenance evaluates builders in this order:
 
 | Builder | Automatic admission condition | Operational intent |
 | --- | --- | --- |
+| `incremental_unified` | The SAE base is healthy, complete, and compatible with the current runtime contract. | Rebuilds one generation from persisted base rows, delta rows, tombstones, and MVCC TID visibility. It performs no document inference or source-text scan. |
 | `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget. | Unified posting pairs, impact-head starts, sort runs, and compact payload use PostgreSQL temporary files; publication is page-streamed. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
 | skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable resident generation and report `reason=memory_budget`. |
 
+`incremental_unified` uses the same bounded semantic-stream workspace admission
+but consumes persisted posting rows instead of encoder output.
 `semantic_stream` is selected independently of the BM25 builder ladder. The
 standard and compact payload caps are hard-coded safety rails in addition
 to the budget headroom. They prevent large payloads from entering builders with
@@ -392,11 +406,13 @@ not perfectly captured by the payload multipliers. If a host shows rebuild RSS
 too close to the configured budget, lower the budget or let the headroom push
 more work to spill.
 
-Automatic maintenance and explicit operator rebuilds differ in one important
-way. Automatic workers skip when no builder fits the budget. Explicit
-`CREATE INDEX` / `REINDEX` still builds because the operator asked for a
-controlled rebuild now; if no builder is admitted, it emits a `NOTICE` and uses
-the bounded `semantic_stream` or BM25 spill builder.
+Automatic maintenance and explicit operator rebuilds differ in two important
+ways. Automatic workers skip when no builder fits the budget, and healthy SAE
+indexes use `incremental_unified` without re-encoding the corpus. Explicit
+`CREATE INDEX` / `REINDEX` always scans and derives the complete live corpus
+because the operator requested a controlled rebuild; if no builder is
+admitted, it emits a `NOTICE` and uses the bounded `semantic_stream` or BM25
+spill builder.
 
 The skip result includes `standard_estimated_bytes`,
 `compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`; use
@@ -438,16 +454,13 @@ runs.
 
 Online publish distinguishes true stale data from heap-TID freshness debt.
 Concurrent `indexUnchanged` updates can advance pending counters without
-materialized delta text because the indexed terms did not change. After a full
-heap snapshot rebuild, that debt remains non-stale and is folded into a later
-base generation by the normal threshold instead of forcing immediate repeated
-full-table rebuilds under steady non-indexed-column update traffic.
-Eventual indexes treat oversized delta payloads the same way: if a changed text
-value is too large for the compact delta page format, the write contributes
-pending freshness debt and is folded into the next threshold-driven rebuild
-instead of making the resident generation stale immediately. Eager/realtime
-policies still mark such cases stale because they promise tighter refresh
-semantics.
+materialized delta text because the indexed values did not change. Automatic
+SAE compaction resolves the old base TID through its HOT chain and folds that
+counter-only debt into the replacement without source-text inference.
+BM25-only eventual indexes may also carry oversized text payloads as pending
+freshness debt for the next threshold-driven rebuild. SAE changes never use
+that lossy fallback: their complete unified record must be durable before
+commit.
 
 ## Maintenance APIs
 
@@ -476,19 +489,22 @@ semantics.
 - `ii42_generation_cache_preload(regclass)` warms the best available
   generation-cache tier for one index before application traffic arrives.
 
-For query-first eventual indexes, `ii42_index_try_maintain(...)` uses
-staged generation maintenance: it builds the replacement payload from a normal
-MVCC heap snapshot, stages the new generation in PostgreSQL-managed relation
-pages, and then publishes with a small metapage switch. A crash before publish
-keeps the old generation active; a crash after publish sees a complete new
-generation. Maintenance first tries to reuse retired front pages behind a
-non-blocking `AccessExclusiveLock` fence; if readers are active, it appends the
-staged generation instead of waiting. If uncommitted writer deltas already
-exist, maintenance skips and retries later so the build snapshot cannot
-accidentally clear invisible delta records. If concurrent writes arrive during
-the build, online maintenance carries the segmented delta tail forward when it
-can map the records safely. The new base then remains non-stale and queries use
-the normal bounded overlay. If tail mapping is not safe, the published base is
+For query-first eventual indexes, `ii42_index_try_maintain(...)` uses staged
+generation maintenance. BM25 and SAE recovery/full-rebuild paths derive the
+replacement from a normal MVCC heap snapshot. A healthy compatible SAE index
+instead derives it from the persisted immutable generation plus the starting
+unified delta, using the snapshot only to resolve live TIDs and tombstones.
+Both paths stage the new generation in PostgreSQL-managed relation pages and
+publish it with a small metapage switch. A crash before publish keeps the old
+generation active; a crash after publish sees a complete new generation.
+Maintenance first tries to reuse retired front pages behind a non-blocking
+`AccessExclusiveLock` fence; if readers are active, it appends the staged
+generation instead of waiting. If uncommitted writer deltas already exist,
+maintenance skips and retries later so the build snapshot cannot accidentally
+clear invisible delta records. If concurrent writes arrive during the build,
+online maintenance carries the segmented delta tail forward when it can map
+the records safely. The new base then remains non-stale and queries use the
+normal bounded overlay. If tail mapping is not safe, the published base is
 marked stale and a later full pass repairs it.
 
 The same tail-handoff fence applies to semantic-enabled indexes. Complete

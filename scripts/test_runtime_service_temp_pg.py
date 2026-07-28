@@ -1201,6 +1201,18 @@ def run_semantic_generation_reuse_probe(
         psycopg.connect(dsn, autocommit=False) as lock_conn,
         psycopg.connect(dsn, autocommit=True) as worker_conn,
     ):
+        def encoded_texts() -> int:
+            with worker_conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT (
+                        ii42_runtime_service_status()->>'encoded_texts'
+                    )::int8
+                    """
+                )
+                return int(cursor.fetchone()[0])
+
+        before_initial_build = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute(
                 """
@@ -1227,6 +1239,13 @@ def run_semantic_generation_reuse_probe(
                     auto_rebuild_threshold = 1
                 )
                 """
+            )
+        after_initial_build = encoded_texts()
+        if after_initial_build - before_initial_build != 8:
+            raise AssertionError(
+                'initial SAE build did not encode each source document once: '
+                f'before={before_initial_build}, '
+                f'after={after_initial_build}'
             )
 
         def acquire_lock() -> None:
@@ -1298,6 +1317,7 @@ def run_semantic_generation_reuse_probe(
         for cycle in range(1, 5):
             acquire_lock()
             try:
+                before_insert = encoded_texts()
                 with worker_conn.cursor() as cursor:
                     cursor.execute(
                         """
@@ -1317,6 +1337,13 @@ def run_semantic_generation_reuse_probe(
                         """
                     )
                     busy_result = str(cursor.fetchone()[0])
+                after_insert = encoded_texts()
+                if after_insert - before_insert != 1:
+                    raise AssertionError(
+                        'SAE insert did not encode exactly one changed '
+                        f'document: before={before_insert}, '
+                        f'after={after_insert}'
+                    )
                 pending_status, _ = status_and_pages()
                 if 'reason=lock_busy' not in busy_result:
                     raise AssertionError(
@@ -1351,6 +1378,7 @@ def run_semantic_generation_reuse_probe(
             finally:
                 release_lock()
 
+            before_maintain = encoded_texts()
             with worker_conn.cursor() as cursor:
                 cursor.execute(
                     """
@@ -1360,6 +1388,7 @@ def run_semantic_generation_reuse_probe(
                     """
                 )
                 maintain_result = str(cursor.fetchone()[0])
+            after_maintain = encoded_texts()
             converged_status, relation_pages = status_and_pages()
             generation = converged_status['generation']
             active_pages = (
@@ -1370,6 +1399,8 @@ def run_semantic_generation_reuse_probe(
             expected_docs = 8 + cycle
             if (
                 'maintained=true' not in maintain_result
+                or 'builder=incremental_unified' not in maintain_result
+                or after_maintain != before_maintain
                 or not generation['atomic']
                 or not generation['valid']
                 or generation['generation_id'] == previous_generation
@@ -1381,7 +1412,9 @@ def run_semantic_generation_reuse_probe(
                     'unified generation did not converge within its storage '
                     f'bound: result={maintain_result}, '
                     f'status={converged_status}, pages={relation_pages}, '
-                    f'budget={page_budget}'
+                    f'budget={page_budget}, '
+                    f'encoded_before={before_maintain}, '
+                    f'encoded_after={after_maintain}'
                 )
             saw_reuse = saw_reuse or 'segment_reused=true' in maintain_result
             saw_truncate = (
@@ -1398,8 +1431,81 @@ def run_semantic_generation_reuse_probe(
 
         acquire_lock()
         try:
+            before_update = encoded_texts()
             with worker_conn.cursor() as cursor:
-                cursor.execute('DELETE FROM semantic_reuse_docs WHERE id = 1')
+                cursor.execute(
+                    """
+                    UPDATE semantic_reuse_docs
+                    SET body = 'semantic reuse updated boundary document'
+                    WHERE id = 2
+                    """
+                )
+            after_update = encoded_texts()
+            pending_update_status, _ = status_and_pages()
+            update_result_ids = search_ids(
+                'semantic reuse updated boundary document'
+            )
+            if (
+                after_update - before_update != 1
+                or int(
+                    pending_update_status['details']['pending_writes']
+                ) < 1
+                or int(
+                    pending_update_status['details']['delta_records']
+                ) != 1
+                or 2 not in update_result_ids
+            ):
+                raise AssertionError(
+                    'SAE indexed update did not expose one encoded delta: '
+                    f'before={before_update}, after={after_update}, '
+                    f'status={pending_update_status}, '
+                    f'results={update_result_ids}'
+                )
+        finally:
+            release_lock()
+
+        before_update_maintain = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            update_maintain_result = str(cursor.fetchone()[0])
+        after_update_maintain = encoded_texts()
+        updated_status, _ = status_and_pages()
+        if (
+            'ii42_access_index' not in update_maintain_result
+            or after_update_maintain != before_update_maintain
+            or int(updated_status['generation']['docs']) != 12
+            or int(
+                updated_status['generation']['posting']['record_count']
+            ) != 12
+            or int(updated_status['details']['delta_records']) != 0
+        ):
+            raise AssertionError(
+                'SAE indexed update did not compact without inference: '
+                f'result={update_maintain_result}, '
+                f'status={updated_status}, '
+                f'encoded_before={before_update_maintain}, '
+                f'encoded_after={after_update_maintain}'
+            )
+
+        before_delete = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute('DELETE FROM semantic_reuse_docs WHERE id = 1')
+        after_delete = encoded_texts()
+        if after_delete != before_delete:
+            raise AssertionError(
+                'SAE delete unexpectedly invoked document inference: '
+                f'before={before_delete}, after={after_delete}'
+            )
+
+        acquire_lock()
+        try:
+            with worker_conn.cursor() as cursor:
                 cursor.execute('VACUUM semantic_reuse_docs')
             pending_delete_status, _ = status_and_pages()
             pending_delete_generation = pending_delete_status['generation']
@@ -1412,7 +1518,9 @@ def run_semantic_generation_reuse_probe(
                 pending_delete_status['details']['delta_bytes']
             )
             if (
-                int(pending_delete_status['details']['pending_deletes']) < 1
+                int(
+                    pending_delete_status['details']['pending_deletes']
+                ) < 1
                 or pending_delete_records < 1
                 or pending_delete_bytes < 1
                 or not isinstance(pending_delete_delta, dict)
@@ -1425,11 +1533,14 @@ def run_semantic_generation_reuse_probe(
                 raise AssertionError(
                     'SAE delete/vacuum did not expose the relation-owned '
                     f'tombstone delta: status={pending_delete_status}, '
-                    f'results={deleted_result_ids}'
+                    f'results={deleted_result_ids}, '
+                    f'encoded_before={before_delete}, '
+                    f'encoded_after={after_delete}'
                 )
         finally:
             release_lock()
 
+        before_delete_maintain = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute(
                 """
@@ -1439,6 +1550,7 @@ def run_semantic_generation_reuse_probe(
                 """
             )
             delete_maintain_result = str(cursor.fetchone()[0])
+        after_delete_maintain = encoded_texts()
         final_status, final_pages = status_and_pages()
         final_generation = final_status['generation']
         final_active_pages = (
@@ -1447,6 +1559,9 @@ def run_semantic_generation_reuse_probe(
         )
         if (
             'maintained=true' not in delete_maintain_result
+            or 'builder=incremental_unified'
+            not in delete_maintain_result
+            or after_delete_maintain != before_delete_maintain
             or int(final_generation['docs']) != 11
             or int(final_generation['posting']['record_count']) != 11
             or int(final_status['details']['pending_deletes']) != 0
@@ -1457,11 +1572,205 @@ def run_semantic_generation_reuse_probe(
             raise AssertionError(
                 'SAE delete/vacuum did not converge atomically: '
                 f'result={delete_maintain_result}, status={final_status}, '
-                f'pages={final_pages}'
+                f'pages={final_pages}, '
+                f'encoded_before={before_delete_maintain}, '
+                f'encoded_after={after_delete_maintain}'
+            )
+
+        before_reindex = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute('REINDEX INDEX semantic_reuse_docs_idx')
+        after_reindex = encoded_texts()
+        if after_reindex - before_reindex != 11:
+            raise AssertionError(
+                'explicit SAE REINDEX did not globally re-encode the live '
+                f'corpus: before={before_reindex}, after={after_reindex}'
             )
 
         with worker_conn.cursor() as cursor:
             cursor.execute('DROP TABLE semantic_reuse_docs')
+
+        before_realtime_build = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                CREATE TABLE semantic_realtime_reuse_docs (
+                    id integer PRIMARY KEY,
+                    body text NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                """
+                INSERT INTO semantic_realtime_reuse_docs
+                SELECT value, 'semantic realtime base ' || value
+                FROM pg_catalog.generate_series(1, 4) AS value
+                """
+            )
+            cursor.execute(
+                """
+                CREATE INDEX semantic_realtime_reuse_docs_idx
+                ON semantic_realtime_reuse_docs USING ii42 (body)
+                WITH (sae = true, consistency = realtime)
+                """
+            )
+        after_realtime_build = encoded_texts()
+        if after_realtime_build - before_realtime_build != 4:
+            raise AssertionError(
+                'initial realtime SAE build did not encode four documents: '
+                f'before={before_realtime_build}, '
+                f'after={after_realtime_build}'
+            )
+
+        before_realtime_insert = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO semantic_realtime_reuse_docs (id, body)
+                VALUES (5, 'semantic realtime inserted document')
+                """
+            )
+        after_realtime_insert = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            realtime_insert_status = cursor.fetchone()[0]
+        if (
+            after_realtime_insert - before_realtime_insert != 1
+            or int(realtime_insert_status['generation']['docs']) != 5
+            or int(realtime_insert_status['details']['delta_records']) != 0
+            or int(realtime_insert_status['details']['pending_writes']) != 0
+        ):
+            raise AssertionError(
+                'realtime insert did not encode only its changed document: '
+                f'before={before_realtime_insert}, '
+                f'after={after_realtime_insert}, '
+                f'status={realtime_insert_status}'
+            )
+
+        before_realtime_update = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE semantic_realtime_reuse_docs
+                SET body = 'semantic realtime updated document'
+                WHERE id = 2
+                """
+            )
+        after_realtime_update = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            realtime_update_status = cursor.fetchone()[0]
+        if (
+            after_realtime_update - before_realtime_update != 1
+            or int(realtime_update_status['generation']['docs']) != 5
+            or int(realtime_update_status['details']['delta_records']) != 0
+            or int(realtime_update_status['details']['pending_writes']) != 0
+        ):
+            raise AssertionError(
+                'realtime update did not encode only its changed document: '
+                f'before={before_realtime_update}, '
+                f'after={after_realtime_update}, '
+                f'status={realtime_update_status}'
+            )
+
+        before_realtime_delete = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                'DELETE FROM semantic_realtime_reuse_docs WHERE id = 1'
+            )
+            cursor.execute('VACUUM semantic_realtime_reuse_docs')
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            realtime_delete_status = cursor.fetchone()[0]
+        after_realtime_delete = encoded_texts()
+        if (
+            after_realtime_delete != before_realtime_delete
+            or int(realtime_delete_status['generation']['docs']) != 4
+            or int(realtime_delete_status['details']['delta_records']) != 0
+            or int(realtime_delete_status['details']['pending_deletes']) != 0
+        ):
+            raise AssertionError(
+                'realtime delete/vacuum unexpectedly re-encoded the corpus: '
+                f'before={before_realtime_delete}, '
+                f'after={after_realtime_delete}, '
+                f'status={realtime_delete_status}'
+            )
+
+        before_empty_compaction = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute('DELETE FROM semantic_realtime_reuse_docs')
+            cursor.execute('VACUUM semantic_realtime_reuse_docs')
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            empty_compaction_status = cursor.fetchone()[0]
+        after_empty_compaction = encoded_texts()
+        if (
+            after_empty_compaction != before_empty_compaction
+            or int(empty_compaction_status['generation']['docs']) != 0
+            or int(empty_compaction_status['details']['delta_records']) != 0
+            or int(empty_compaction_status['details']['pending_deletes']) != 0
+        ):
+            raise AssertionError(
+                'realtime empty compaction unexpectedly re-encoded the corpus: '
+                f'before={before_empty_compaction}, '
+                f'after={after_empty_compaction}, '
+                f'status={empty_compaction_status}'
+            )
+
+        before_empty_reinsert = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO semantic_realtime_reuse_docs (id, body)
+                VALUES (6, 'semantic realtime after empty compaction')
+                """
+            )
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            empty_reinsert_status = cursor.fetchone()[0]
+        after_empty_reinsert = encoded_texts()
+        if (
+            after_empty_reinsert - before_empty_reinsert != 1
+            or int(empty_reinsert_status['generation']['docs']) != 1
+            or int(empty_reinsert_status['details']['delta_records']) != 0
+            or int(empty_reinsert_status['details']['pending_writes']) != 0
+        ):
+            raise AssertionError(
+                'realtime insert after empty compaction was not incremental: '
+                f'before={before_empty_reinsert}, '
+                f'after={after_empty_reinsert}, '
+                f'status={empty_reinsert_status}'
+            )
+
+        with worker_conn.cursor() as cursor:
+            cursor.execute('DROP TABLE semantic_realtime_reuse_docs')
 
 
 def run_app_role_product_query(

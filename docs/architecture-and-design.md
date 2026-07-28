@@ -147,7 +147,8 @@ during top-level pre-commit, so it cannot encode rolled-back heap rows.
 - `realtime`: a changed semantic-enabled row is compiled atomically and
   transaction completion publishes or compacts the unified generation;
 - `eventual`: committed complete unified records are queryable immediately and
-  the regular worker later compacts them at the count threshold;
+  the regular worker later compacts them at the count threshold without
+  re-encoding unchanged rows;
 - `manual`: like manual BM25, writes mark the base stale without a queryable
   delta and only explicit maintenance rebuilds it.
 
@@ -158,9 +159,14 @@ compacts a coherent generation. VACUUM reads only the ordinal-to-TID identity
 prefix and tombstone IDs; it does not decode posting payloads or allocate a
 document-count bitmap. Online eventual rebuilds stage both physical sections
 together, carry complete concurrent delta/tombstone tails, reuse retired front
-pages when safe, and truncate obsolete tails. `REINDEX` uses the same complete
-build path. SAE indexes reject exact-BM25 low-level queries because no duplicate
-BM25 payload exists.
+pages when safe, and truncate obsolete tails. A healthy compatible SAE
+generation is compacted from its persisted document rows plus unified delta;
+the active snapshot is used only for TID visibility. Corpus-level lexical IDF,
+semantic budget, head, rank, and inverted structures are then recomputed from
+those rows. `CREATE INDEX`, `REINDEX`, runtime-contract invalidation, or
+corrupt/incomplete state uses the complete heap-scan and inference path. SAE
+indexes reject exact-BM25 low-level queries because no duplicate BM25 payload
+exists.
 
 ## Runtime Ownership
 

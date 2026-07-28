@@ -117,6 +117,20 @@ void ii42_semantic_write_unified_payload(
 );
 
 typedef struct Ii42SemanticReader Ii42SemanticReader;
+typedef struct Ii42SemanticDocumentCursor Ii42SemanticDocumentCursor;
+
+typedef struct Ii42SemanticGenerationInfo
+{
+    uint32 doc_count;
+    uint32 lexical_dims;
+    uint32 semantic_dims;
+    uint32 method;
+    uint32 idf_method;
+    float4 k1;
+    float4 b;
+    float4 delta;
+    float4 semantic_budget_ratio;
+} Ii42SemanticGenerationInfo;
 
 typedef struct Ii42UnifiedDeltaDocument
 {
@@ -206,6 +220,42 @@ void ii42_semantic_reader_copy(
     Size length
 );
 void ii42_semantic_reader_close(Ii42SemanticReader *reader);
+Ii42SemanticDocumentCursor *ii42_semantic_document_cursor_open(
+    Ii42SemanticReader *reader
+);
+void ii42_semantic_document_cursor_info(
+    const Ii42SemanticDocumentCursor *cursor,
+    Ii42SemanticGenerationInfo *info_out
+);
+uint32 ii42_semantic_document_cursor_doc_length(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord
+);
+uint32 ii42_semantic_document_cursor_lexical_count(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord
+);
+void ii42_semantic_document_cursor_lexical_pair(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord,
+    uint32 pair_offset,
+    uint32 *atom_id_out,
+    uint32 *term_frequency_out
+);
+uint32 ii42_semantic_document_cursor_semantic_count(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord
+);
+void ii42_semantic_document_cursor_semantic_pair(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord,
+    uint32 pair_offset,
+    uint32 *atom_id_out,
+    float4 *impact_out
+);
+void ii42_semantic_document_cursor_close(
+    Ii42SemanticDocumentCursor *cursor
+);
 
 void ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out);
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);

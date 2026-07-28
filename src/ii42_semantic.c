@@ -162,6 +162,12 @@ typedef struct SaeEvidenceResidentPayload
     Size semantic_rank_candidates_offset;
 } SaeEvidenceResidentPayload;
 
+struct Ii42SemanticDocumentCursor
+{
+    Ii42SemanticReader *reader;
+    SaeEvidenceResidentPayload resident;
+};
+
 typedef struct SaeScoreRow
 {
     uint32 doc_ord;
@@ -1345,6 +1351,197 @@ sae_evidence_resident_reader_view_init(
         read_fn,
         read_context,
         resident);
+}
+
+Ii42SemanticDocumentCursor *
+ii42_semantic_document_cursor_open(Ii42SemanticReader *reader)
+{
+    Ii42SemanticDocumentCursor *cursor;
+
+    if (reader == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic reader is required")));
+    }
+    cursor = palloc0(sizeof(*cursor));
+    cursor->reader = reader;
+    if (!sae_evidence_resident_reader_view_init(
+            ii42_semantic_reader_length(reader),
+            ii42_semantic_reader_copy,
+            reader,
+            &cursor->resident))
+    {
+        pfree(cursor);
+        ereport(ERROR, (errmsg("ii42 semantic generation is not unified")));
+    }
+    if (cursor->resident.doc_count !=
+        ii42_semantic_reader_doc_count(reader))
+    {
+        pfree(cursor);
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic generation document maps diverged"))
+        );
+    }
+    return cursor;
+}
+
+void
+ii42_semantic_document_cursor_info(
+    const Ii42SemanticDocumentCursor *cursor,
+    Ii42SemanticGenerationInfo *info_out)
+{
+    const SaeEvidenceResidentPayload *resident;
+
+    if (cursor == NULL || info_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic generation info is required")));
+    }
+    resident = &cursor->resident;
+    memset(info_out, 0, sizeof(*info_out));
+    info_out->doc_count = resident->doc_count;
+    info_out->lexical_dims = resident->lexical_dims;
+    info_out->semantic_dims = resident->atom_count - resident->lexical_dims;
+    info_out->method = resident->method;
+    info_out->idf_method = resident->idf_method;
+    info_out->k1 = resident->k1;
+    info_out->b = resident->b;
+    info_out->delta = resident->delta;
+    info_out->semantic_budget_ratio = resident->semantic_budget_ratio;
+}
+
+uint32
+ii42_semantic_document_cursor_doc_length(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord)
+{
+    if (cursor == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document cursor is required")));
+    }
+    return sae_resident_doc_length(&cursor->resident, doc_ord);
+}
+
+uint32
+ii42_semantic_document_cursor_lexical_count(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord)
+{
+    uint32 start;
+    uint32 end;
+
+    if (cursor == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document cursor is required")));
+    }
+    start = sae_resident_lexical_start(&cursor->resident, doc_ord);
+    end = sae_resident_lexical_start(&cursor->resident, doc_ord + 1u);
+    if (start > end || end > cursor->resident.lexical_pair_count)
+    {
+        sae_payload_error("unified lexical document row is invalid");
+    }
+    return end - start;
+}
+
+void
+ii42_semantic_document_cursor_lexical_pair(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord,
+    uint32 pair_offset,
+    uint32 *atom_id_out,
+    uint32 *term_frequency_out)
+{
+    uint32 start;
+    uint32 count;
+
+    if (cursor == NULL || atom_id_out == NULL ||
+        term_frequency_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic lexical pair is required")));
+    }
+    start = sae_resident_lexical_start(&cursor->resident, doc_ord);
+    count = ii42_semantic_document_cursor_lexical_count(cursor, doc_ord);
+    if (pair_offset >= count)
+    {
+        sae_payload_error("unified lexical pair offset is out of range");
+    }
+    *atom_id_out = sae_resident_lexical_atom_id(
+        &cursor->resident,
+        start + pair_offset
+    );
+    *term_frequency_out = sae_resident_lexical_term_frequency(
+        &cursor->resident,
+        start + pair_offset
+    );
+}
+
+uint32
+ii42_semantic_document_cursor_semantic_count(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord)
+{
+    uint32 start;
+    uint32 end;
+
+    if (cursor == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document cursor is required")));
+    }
+    start = sae_resident_semantic_frontier_start(
+        &cursor->resident,
+        doc_ord
+    );
+    end = sae_resident_semantic_frontier_start(
+        &cursor->resident,
+        doc_ord + 1u
+    );
+    if (start > end || end > cursor->resident.semantic_frontier_pair_count)
+    {
+        sae_payload_error("unified semantic document row is invalid");
+    }
+    return end - start;
+}
+
+void
+ii42_semantic_document_cursor_semantic_pair(
+    const Ii42SemanticDocumentCursor *cursor,
+    uint32 doc_ord,
+    uint32 pair_offset,
+    uint32 *atom_id_out,
+    float4 *impact_out)
+{
+    uint32 start;
+    uint32 count;
+
+    if (cursor == NULL || atom_id_out == NULL || impact_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic frontier pair is required")));
+    }
+    start = sae_resident_semantic_frontier_start(
+        &cursor->resident,
+        doc_ord
+    );
+    count = ii42_semantic_document_cursor_semantic_count(cursor, doc_ord);
+    if (pair_offset >= count)
+    {
+        sae_payload_error("unified semantic pair offset is out of range");
+    }
+    *atom_id_out = sae_resident_semantic_frontier_atom_id(
+        &cursor->resident,
+        start + pair_offset
+    );
+    *impact_out = sae_resident_semantic_frontier_impact(
+        &cursor->resident,
+        start + pair_offset
+    );
+}
+
+void
+ii42_semantic_document_cursor_close(Ii42SemanticDocumentCursor *cursor)
+{
+    if (cursor != NULL)
+    {
+        pfree(cursor);
+    }
 }
 
 static int
