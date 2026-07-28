@@ -558,32 +558,35 @@ def run_semantic_product_contract_probe(
                 """,
                 'not valid with sae=true',
             )
-            expect_database_error(
-                cursor,
+            cursor.execute(
                 """
-                CREATE INDEX invalid_sae_delta_idx
+                CREATE INDEX valid_sae_automatic_idx
                 ON docs USING ii42 (body)
                 WITH (
                     sae = true,
                     consistency = realtime,
+                    auto_rebuild_threshold = 1,
                     auto_rebuild_delta_bytes = 1024
                 )
-                """,
-                "not valid with sae=true and consistency='realtime'",
-            )
-            expect_database_error(
-                cursor,
                 """
-                CREATE INDEX invalid_sae_realtime_threshold_idx
-                ON docs USING ii42 (body)
-                WITH (
-                    sae = true,
-                    consistency = realtime,
-                    auto_rebuild_threshold = 1
-                )
-                """,
-                "not valid with sae=true and consistency='realtime'",
             )
+            cursor.execute(
+                """
+                SELECT
+                    auto_rebuild_threshold,
+                    auto_rebuild_delta_bytes
+                FROM ii42_index_details(
+                    'valid_sae_automatic_idx'::regclass
+                )
+                """
+            )
+            automatic_details = cursor.fetchone()
+            if automatic_details != (1, 1024):
+                raise AssertionError(
+                    'SAE realtime compaction thresholds were not preserved: '
+                    f'{automatic_details}'
+                )
+            cursor.execute('DROP INDEX valid_sae_automatic_idx')
 
             cursor.execute(
                 """
@@ -716,6 +719,17 @@ def run_semantic_product_contract_probe(
             )
             cursor.execute(
                 """
+                SELECT ii42_index_status(
+                    'semantic_realtime_docs_idx'::regclass
+                )
+                """
+            )
+            initial_realtime_status = cursor.fetchone()[0]
+            initial_realtime_generation = initial_realtime_status[
+                'generation'
+            ]['generation_id']
+            cursor.execute(
+                """
                 INSERT INTO semantic_realtime_docs
                 VALUES (3, 'realtime semantic committed third')
                 """
@@ -739,13 +753,15 @@ def run_semantic_product_contract_probe(
             realtime_status, realtime_hits = cursor.fetchone()
             if (
                 int(realtime_hits) != 3
-                or int(realtime_status['generation']['docs']) != 3
-                or int(realtime_status['details']['pending_writes']) != 0
-                or int(realtime_status['details']['delta_records']) != 0
-                or int(realtime_status['details']['delta_bytes']) != 0
+                or realtime_status['generation']['generation_id']
+                != initial_realtime_generation
+                or int(realtime_status['generation']['docs']) != 2
+                or int(realtime_status['details']['pending_writes']) != 1
+                or int(realtime_status['details']['delta_records']) != 1
+                or int(realtime_status['details']['delta_bytes']) <= 0
             ):
                 raise AssertionError(
-                    'realtime SAE insert was not atomically visible: '
+                    'realtime SAE insert did not expose one exact delta: '
                     f'{realtime_status}, hits={realtime_hits}'
                 )
             cursor.execute(
@@ -798,13 +814,45 @@ def run_semantic_product_contract_probe(
             )
             vacuumed_status = cursor.fetchone()[0]
             if (
-                int(vacuumed_status['generation']['docs']) != 2
-                or int(vacuumed_status['details']['pending_deletes']) != 0
-                or int(vacuumed_status['details']['delta_records']) != 0
+                vacuumed_status['generation']['generation_id']
+                != initial_realtime_generation
+                or int(vacuumed_status['generation']['docs']) != 2
+                or int(vacuumed_status['details']['pending_deletes']) < 1
+                or int(vacuumed_status['details']['delta_records']) < 2
+                or int(vacuumed_status['details']['delta_bytes']) <= 0
             ):
                 raise AssertionError(
-                    'realtime SAE vacuum did not republish exactly: '
+                    'realtime SAE vacuum did not publish a tombstone delta: '
                     f'{vacuumed_status}'
+                )
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_realtime_docs_idx'::regclass
+                )
+                """
+            )
+            cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_docs_idx'::regclass
+                )
+                """
+            )
+            compacted_status = cursor.fetchone()[0]
+            if (
+                compacted_status['generation']['generation_id']
+                == initial_realtime_generation
+                or int(compacted_status['generation']['docs']) != 2
+                or int(compacted_status['details']['pending_writes']) != 0
+                or int(compacted_status['details']['pending_deletes']) != 0
+                or int(compacted_status['details']['delta_records']) != 0
+                or int(compacted_status['details']['delta_bytes']) != 0
+            ):
+                raise AssertionError(
+                    'realtime SAE delta did not compact exactly: '
+                    f'{compacted_status}'
                 )
             cursor.execute('DROP TABLE semantic_realtime_docs')
 
@@ -865,7 +913,9 @@ def run_low_work_mem_semantic_rebuild_probe(
                     USING ii42 (body)
                     WITH (
                         sae = true,
-                        consistency = manual
+                        consistency = realtime,
+                        auto_rebuild_threshold = 1000000,
+                        auto_rebuild_delta_bytes = 2147483647
                     )
                     """
                 )
@@ -903,6 +953,48 @@ def run_low_work_mem_semantic_rebuild_probe(
                     WHERE id <= 256
                     """
                 )
+                cursor.execute(
+                    """
+                    ALTER INDEX semantic_spill_docs_idx SET (
+                        auto_rebuild_threshold = 1
+                    )
+                    """
+                )
+                budget_results: list[str] = []
+                for _ in range(3):
+                    cursor.execute(
+                        """
+                        SELECT ii42_index_try_maintain(
+                            'semantic_spill_docs_idx'::regclass
+                        )
+                        """
+                    )
+                    budget_result = str(cursor.fetchone()[0])
+                    budget_results.append(budget_result)
+                    if 'reason=shared_unified_delta' not in budget_result:
+                        break
+                cursor.execute(
+                    """
+                    SELECT ii42_index_status(
+                        'semantic_spill_docs_idx'::regclass
+                    )
+                    """
+                )
+                budget_status = cursor.fetchone()[0]
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_search(
+                        'semantic_spill_docs_idx'::regclass,
+                        'semantic spill batch rebuilt',
+                        100
+                    ) AS hit
+                    JOIN semantic_spill_docs AS docs
+                      ON docs.ctid = hit.ctid
+                    WHERE docs.id <= 256
+                    """
+                )
+                budget_hits = int(cursor.fetchone()[0])
                 cursor.execute('REINDEX INDEX semantic_spill_docs_idx')
                 cursor.execute(
                     """
@@ -941,6 +1033,7 @@ def run_low_work_mem_semantic_rebuild_probe(
                     time.sleep(0.05)
 
     initial_generation = initial_status['generation']
+    budget_generation = budget_status['generation']
     rebuilt_generation = rebuilt_status['generation']
     if initial_hits != 10:
         raise AssertionError(
@@ -955,6 +1048,19 @@ def run_low_work_mem_semantic_rebuild_probe(
     ):
         raise AssertionError(
             f'low-work-mem initial generation is invalid: {initial_status}'
+        )
+    if (
+        'reason=memory_budget' not in budget_result
+        or budget_generation['generation_id']
+            != initial_generation['generation_id']
+        or int(budget_status['details']['delta_records']) <= 0
+        or int(budget_status['details']['pending_writes']) <= 0
+        or budget_hits <= 0
+    ):
+        raise AssertionError(
+            'automatic semantic compaction did not preserve exact delta under '
+            f'the memory gate: results={budget_results}, '
+            f'status={budget_status}, hits={budget_hits}'
         )
     if (
         not rebuilt_generation['atomic']
@@ -1621,6 +1727,18 @@ def run_semantic_generation_reuse_probe(
                 f'before={before_realtime_build}, '
                 f'after={after_realtime_build}'
             )
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            realtime_base_status = cursor.fetchone()[0]
+        realtime_base_generation = realtime_base_status['generation'][
+            'generation_id'
+        ]
 
         before_realtime_insert = encoded_texts()
         with worker_conn.cursor() as cursor:
@@ -1642,12 +1760,14 @@ def run_semantic_generation_reuse_probe(
             realtime_insert_status = cursor.fetchone()[0]
         if (
             after_realtime_insert - before_realtime_insert != 1
-            or int(realtime_insert_status['generation']['docs']) != 5
-            or int(realtime_insert_status['details']['delta_records']) != 0
-            or int(realtime_insert_status['details']['pending_writes']) != 0
+            or realtime_insert_status['generation']['generation_id']
+            != realtime_base_generation
+            or int(realtime_insert_status['generation']['docs']) != 4
+            or int(realtime_insert_status['details']['delta_records']) != 1
+            or int(realtime_insert_status['details']['pending_writes']) != 1
         ):
             raise AssertionError(
-                'realtime insert did not encode only its changed document: '
+                'realtime insert did not expose one encoded delta: '
                 f'before={before_realtime_insert}, '
                 f'after={after_realtime_insert}, '
                 f'status={realtime_insert_status}'
@@ -1674,16 +1794,59 @@ def run_semantic_generation_reuse_probe(
             realtime_update_status = cursor.fetchone()[0]
         if (
             after_realtime_update - before_realtime_update != 1
-            or int(realtime_update_status['generation']['docs']) != 5
-            or int(realtime_update_status['details']['delta_records']) != 0
-            or int(realtime_update_status['details']['pending_writes']) != 0
+            or realtime_update_status['generation']['generation_id']
+            != realtime_base_generation
+            or int(realtime_update_status['generation']['docs']) != 4
+            or int(realtime_update_status['details']['delta_records']) != 2
+            or int(realtime_update_status['details']['pending_writes']) != 2
         ):
             raise AssertionError(
-                'realtime update did not encode only its changed document: '
+                'realtime update did not append one encoded delta: '
                 f'before={before_realtime_update}, '
                 f'after={after_realtime_update}, '
                 f'status={realtime_update_status}'
             )
+
+        before_realtime_compact = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            realtime_compacted_status = cursor.fetchone()[0]
+        after_realtime_compact = encoded_texts()
+        if (
+            after_realtime_compact != before_realtime_compact
+            or realtime_compacted_status['generation']['generation_id']
+            == realtime_base_generation
+            or int(realtime_compacted_status['generation']['docs']) != 5
+            or int(
+                realtime_compacted_status['details']['delta_records']
+            ) != 0
+            or int(
+                realtime_compacted_status['details']['pending_writes']
+            ) != 0
+        ):
+            raise AssertionError(
+                'realtime write deltas did not compact without inference: '
+                f'before={before_realtime_compact}, '
+                f'after={after_realtime_compact}, '
+                f'status={realtime_compacted_status}'
+            )
+        realtime_live_generation = realtime_compacted_status['generation'][
+            'generation_id'
+        ]
 
         before_realtime_delete = encoded_texts()
         with worker_conn.cursor() as cursor:
@@ -1702,15 +1865,51 @@ def run_semantic_generation_reuse_probe(
         after_realtime_delete = encoded_texts()
         if (
             after_realtime_delete != before_realtime_delete
-            or int(realtime_delete_status['generation']['docs']) != 4
-            or int(realtime_delete_status['details']['delta_records']) != 0
-            or int(realtime_delete_status['details']['pending_deletes']) != 0
+            or realtime_delete_status['generation']['generation_id']
+            != realtime_live_generation
+            or int(realtime_delete_status['generation']['docs']) != 5
+            or int(realtime_delete_status['details']['delta_records']) < 1
+            or int(realtime_delete_status['details']['pending_deletes']) < 1
         ):
             raise AssertionError(
-                'realtime delete/vacuum unexpectedly re-encoded the corpus: '
+                'realtime delete/vacuum did not expose a tombstone delta: '
                 f'before={before_realtime_delete}, '
                 f'after={after_realtime_delete}, '
                 f'status={realtime_delete_status}'
+            )
+
+        before_delete_compaction = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            delete_compaction_status = cursor.fetchone()[0]
+        after_delete_compaction = encoded_texts()
+        if (
+            after_delete_compaction != before_delete_compaction
+            or int(delete_compaction_status['generation']['docs']) != 4
+            or int(delete_compaction_status['details']['delta_records']) != 0
+            or int(
+                delete_compaction_status['details']['pending_deletes']
+            ) != 0
+        ):
+            raise AssertionError(
+                'realtime tombstone did not compact without inference: '
+                f'before={before_delete_compaction}, '
+                f'after={after_delete_compaction}, '
+                f'status={delete_compaction_status}'
             )
 
         before_empty_compaction = encoded_texts()
@@ -1724,20 +1923,55 @@ def run_semantic_generation_reuse_probe(
                 )
                 """
             )
-            empty_compaction_status = cursor.fetchone()[0]
+            pending_empty_status = cursor.fetchone()[0]
         after_empty_compaction = encoded_texts()
         if (
             after_empty_compaction != before_empty_compaction
+            or int(pending_empty_status['generation']['docs']) != 4
+            or int(pending_empty_status['details']['delta_records']) < 4
+            or int(pending_empty_status['details']['pending_deletes']) < 4
+        ):
+            raise AssertionError(
+                'realtime delete-all did not expose tombstone deltas: '
+                f'before={before_empty_compaction}, '
+                f'after={after_empty_compaction}, '
+                f'status={pending_empty_status}'
+            )
+
+        before_empty_maintain = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            empty_compaction_status = cursor.fetchone()[0]
+        after_empty_maintain = encoded_texts()
+        if (
+            after_empty_maintain != before_empty_maintain
             or int(empty_compaction_status['generation']['docs']) != 0
             or int(empty_compaction_status['details']['delta_records']) != 0
             or int(empty_compaction_status['details']['pending_deletes']) != 0
         ):
             raise AssertionError(
-                'realtime empty compaction unexpectedly re-encoded the corpus: '
-                f'before={before_empty_compaction}, '
-                f'after={after_empty_compaction}, '
+                'realtime empty generation did not compact without inference: '
+                f'before={before_empty_maintain}, '
+                f'after={after_empty_maintain}, '
                 f'status={empty_compaction_status}'
             )
+        empty_generation = empty_compaction_status['generation'][
+            'generation_id'
+        ]
 
         before_empty_reinsert = encoded_texts()
         with worker_conn.cursor() as cursor:
@@ -1758,15 +1992,53 @@ def run_semantic_generation_reuse_probe(
         after_empty_reinsert = encoded_texts()
         if (
             after_empty_reinsert - before_empty_reinsert != 1
-            or int(empty_reinsert_status['generation']['docs']) != 1
-            or int(empty_reinsert_status['details']['delta_records']) != 0
-            or int(empty_reinsert_status['details']['pending_writes']) != 0
+            or empty_reinsert_status['generation']['generation_id']
+            != empty_generation
+            or int(empty_reinsert_status['generation']['docs']) != 0
+            or int(empty_reinsert_status['details']['delta_records']) != 1
+            or int(empty_reinsert_status['details']['pending_writes']) != 1
         ):
             raise AssertionError(
-                'realtime insert after empty compaction was not incremental: '
+                'realtime insert after empty compaction was not a delta: '
                 f'before={before_empty_reinsert}, '
                 f'after={after_empty_reinsert}, '
                 f'status={empty_reinsert_status}'
+            )
+
+        before_reinsert_compact = encoded_texts()
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT ii42_index_maintain(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            cursor.fetchone()
+            cursor.execute(
+                """
+                SELECT ii42_index_status(
+                    'semantic_realtime_reuse_docs_idx'::regclass
+                )
+                """
+            )
+            reinsert_compacted_status = cursor.fetchone()[0]
+        after_reinsert_compact = encoded_texts()
+        if (
+            after_reinsert_compact != before_reinsert_compact
+            or int(reinsert_compacted_status['generation']['docs']) != 1
+            or int(
+                reinsert_compacted_status['details']['delta_records']
+            ) != 0
+            or int(
+                reinsert_compacted_status['details']['pending_writes']
+            ) != 0
+        ):
+            raise AssertionError(
+                'realtime reinsert did not compact without inference: '
+                f'before={before_reinsert_compact}, '
+                f'after={after_reinsert_compact}, '
+                f'status={reinsert_compacted_status}'
             )
 
         with worker_conn.cursor() as cursor:

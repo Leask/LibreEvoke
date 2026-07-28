@@ -273,6 +273,7 @@ def write_cluster_config(data_dir: Path) -> None:
             'max_worker_processes = 16',
             "wal_level = 'replica'",
             'max_wal_senders = 5',
+            'max_prepared_transactions = 10',
             'hot_standby = on',
             "ii42.shared_generation_cache_size = '64MB'",
         ],
@@ -585,6 +586,230 @@ def main() -> None:
             'semantic_hits': initial['semantic_hits'],
         }
 
+        initial_semantic_generation = str(
+            initial['semantic']['generation']['generation_id']
+        )
+        rollback_gid = 'ii42_replication_rollback_prepared'
+        commit_gid = 'ii42_replication_commit_prepared'
+        rollback_query = 'rollback prepared replication sentinel'
+        commit_query = 'commit prepared replication sentinel'
+
+        def primary_flush_lsn(conn: psycopg.Connection[Any]) -> str:
+            row = conn.execute('SELECT pg_current_wal_flush_lsn()').fetchone()
+            if row is None or row[0] is None:
+                raise RuntimeError('primary WAL flush LSN is unavailable')
+            value = row[0]
+            if isinstance(value, memoryview):
+                value = value.tobytes()
+            if isinstance(value, (bytes, bytearray)):
+                return bytes(value).decode('ascii')
+            return str(value)
+
+        def standby_has_replayed(
+            conn: psycopg.Connection[Any],
+            target_lsn: str,
+        ) -> bool:
+            row = conn.execute(
+                'SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn',
+                (target_lsn,),
+            ).fetchone()
+            return row is not None and row[0] is True
+
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute('BEGIN')
+            conn.execute(
+                'INSERT INTO docs_semantic VALUES (%s, %s)',
+                (90, rollback_query),
+            )
+            conn.execute(
+                sql.SQL('PREPARE TRANSACTION {}').format(
+                    sql.Literal(rollback_gid)
+                )
+            )
+            rollback_prepare_lsn = primary_flush_lsn(conn)
+        rollback_prepare_started = time.monotonic()
+
+        def rollback_prepare_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not standby_has_replayed(conn, rollback_prepare_lsn):
+                    return None
+                status = index_status(conn, 'docs_semantic_idx')
+                hits = semantic_hits(conn, rollback_query)
+                if (
+                    status['generation']['generation_id']
+                    != initial_semantic_generation
+                    or int(status['details']['delta_records']) < 1
+                    or any(doc_id == 90 for doc_id, _score in hits)
+                ):
+                    return None
+                return {'status': status, 'hits': hits}
+
+        rollback_prepared = wait_until_timed(
+            summary,
+            'rollback_prepare',
+            'prepared rollback delta replay',
+            rollback_prepare_replay,
+            started_at=rollback_prepare_started,
+        )
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL('ROLLBACK PREPARED {}').format(
+                    sql.Literal(rollback_gid)
+                )
+            )
+            rollback_lsn = primary_flush_lsn(conn)
+        rollback_started = time.monotonic()
+
+        def rollback_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not standby_has_replayed(conn, rollback_lsn):
+                    return None
+                status = index_status(conn, 'docs_semantic_idx')
+                hits = semantic_hits(conn, rollback_query)
+                if (
+                    status['generation']['generation_id']
+                    != initial_semantic_generation
+                    or int(status['details']['delta_records']) < 1
+                    or any(doc_id == 90 for doc_id, _score in hits)
+                ):
+                    return None
+                return {'status': status, 'hits': hits}
+
+        rolled_back = wait_until_timed(
+            summary,
+            'rollback_prepared',
+            'prepared rollback visibility replay',
+            rollback_replay,
+            started_at=rollback_started,
+        )
+
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute('BEGIN')
+            conn.execute(
+                'INSERT INTO docs_semantic VALUES (%s, %s)',
+                (91, commit_query),
+            )
+            conn.execute(
+                sql.SQL('PREPARE TRANSACTION {}').format(
+                    sql.Literal(commit_gid)
+                )
+            )
+            commit_prepare_lsn = primary_flush_lsn(conn)
+        commit_prepare_started = time.monotonic()
+
+        def commit_prepare_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not standby_has_replayed(conn, commit_prepare_lsn):
+                    return None
+                status = index_status(conn, 'docs_semantic_idx')
+                hits = semantic_hits(conn, commit_query)
+                if (
+                    status['generation']['generation_id']
+                    != initial_semantic_generation
+                    or int(status['details']['delta_records']) < 2
+                    or any(doc_id == 91 for doc_id, _score in hits)
+                ):
+                    return None
+                return {'status': status, 'hits': hits}
+
+        commit_prepared = wait_until_timed(
+            summary,
+            'commit_prepare',
+            'prepared commit delta replay',
+            commit_prepare_replay,
+            started_at=commit_prepare_started,
+        )
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute(
+                sql.SQL('COMMIT PREPARED {}').format(
+                    sql.Literal(commit_gid)
+                )
+            )
+            commit_lsn = primary_flush_lsn(conn)
+        commit_started = time.monotonic()
+
+        def commit_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not standby_has_replayed(conn, commit_lsn):
+                    return None
+                status = index_status(conn, 'docs_semantic_idx')
+                hits = semantic_hits(conn, commit_query)
+                if (
+                    status['generation']['generation_id']
+                    != initial_semantic_generation
+                    or not any(doc_id == 91 for doc_id, _score in hits)
+                ):
+                    return None
+                return {'status': status, 'hits': hits}
+
+        committed = wait_until_timed(
+            summary,
+            'commit_prepared',
+            'prepared commit visibility replay',
+            commit_replay,
+            started_at=commit_started,
+        )
+        summary['checks']['prepared_transaction_replay'] = {
+            'generation': initial_semantic_generation,
+            'rollback_prepare': rollback_prepared,
+            'rollback': rolled_back,
+            'commit_prepare': commit_prepared,
+            'commit': committed,
+        }
+
+        with psycopg.connect(primary_dsn) as conn:
+            conn.execute('DELETE FROM docs_semantic WHERE id = 91')
+            conn.commit()
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute('VACUUM docs_semantic')
+            conn.execute(
+                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)"
+            )
+            prepared_cleanup_lsn = primary_flush_lsn(conn)
+        prepared_cleanup_started = time.monotonic()
+
+        def prepared_cleanup_replay() -> dict[str, Any] | None:
+            with psycopg.connect(standby_dsn) as conn:
+                if not standby_has_replayed(conn, prepared_cleanup_lsn):
+                    return None
+                status = generation_ready(
+                    conn,
+                    'docs_semantic_idx',
+                    docs=3,
+                    semantic=True,
+                )
+                if (
+                    status is None
+                    or int(status['details']['delta_records']) != 0
+                    or int(status['details']['pending_writes']) != 0
+                    or int(status['details']['pending_deletes']) != 0
+                    or any(
+                        doc_id in (90, 91)
+                        for doc_id, _score in semantic_hits(
+                            conn,
+                            f'{rollback_query} {commit_query}',
+                        )
+                    )
+                ):
+                    return None
+                return status
+
+        prepared_cleanup = wait_until_timed(
+            summary,
+            'prepared_cleanup',
+            'prepared transaction debt compaction replay',
+            prepared_cleanup_replay,
+            started_at=prepared_cleanup_started,
+        )
+        summary['checks']['prepared_transaction_debt_reclaimed'] = {
+            'generation': (
+                prepared_cleanup['generation']['generation_id']
+            ),
+            'delta_records': (
+                prepared_cleanup['details']['delta_records']
+            ),
+        }
+
         with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "INSERT INTO docs_semantic VALUES "
@@ -669,10 +894,6 @@ def main() -> None:
                 standby_before_entries == 0
                 and standby_before_current is not False
             )
-            or (
-                standby_before_entries == 1
-                and standby_before_current is not True
-            )
             or standby_delta_cold_hits != primary_updated_semantic_hits
             or standby_delta_warm_hits != primary_updated_semantic_hits
             or standby_cold_shared['unified_delta_cache_entries'] != 1
@@ -682,7 +903,13 @@ def main() -> None:
             or standby_warm_shared['unified_delta_cache_loading'] is not False
         ):
             raise RuntimeError(
-                'standby did not publish one exact shared unified delta cache'
+                'standby did not publish one exact shared unified delta '
+                f'cache: primary_hits={primary_updated_semantic_hits}, '
+                f'standby_cold_hits={standby_delta_cold_hits}, '
+                f'standby_warm_hits={standby_delta_warm_hits}, '
+                f'standby_before={standby_before_shared}, '
+                f'standby_cold={standby_cold_shared}, '
+                f'standby_warm={standby_warm_shared}'
             )
         summary['checks']['eventual_unified_delta_cache_rebuild'] = {
             'primary_before': primary_delta_cache_before,

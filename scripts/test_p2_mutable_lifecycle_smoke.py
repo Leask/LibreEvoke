@@ -141,6 +141,40 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     )
 
 
+def acquire_maintenance_lock(
+    socket_dir: Path,
+    port: int,
+    index_name: str,
+) -> psycopg.Connection[Any]:
+    connection = connect(socket_dir, port)
+    connection.autocommit = False
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or row[0] is not True:
+        connection.close()
+        raise AssertionError('could not acquire maintenance test gate')
+    return connection
+
+
+def release_maintenance_lock(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_maintenance_unlock(%s::regclass)',
+                (index_name,),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def fetch_json(
     connection: psycopg.Connection[Any],
     query: str,
@@ -751,6 +785,124 @@ def eventual_deferred_query_hits(
     ]
 
 
+def run_semantic_delta_snapshot_race_audit(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+    expected_rows: list[tuple[str, float]],
+) -> dict[str, Any]:
+    index_name = 'p2_eventual.deferred_idx'
+    before_status = eventual_deferred_status(connection)
+    guard_connection = acquire_maintenance_lock(
+        socket_dir,
+        port,
+        index_name,
+    )
+    threshold_lowered = False
+    actor_started = threading.Event()
+    actor_pid: list[int] = []
+    maintain_result = ''
+    query_rows: list[tuple[str, float]] = []
+
+    def query_actor() -> list[tuple[str, float]]:
+        actor_connection = connect(socket_dir, port)
+        try:
+            with actor_connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_unified_delta_snapshot_pause_ms = '1000'"
+                )
+                cursor.execute('SELECT pg_backend_pid()')
+                actor_pid.append(int(cursor.fetchone()[0]))
+            actor_started.set()
+            return eventual_deferred_query_rows(actor_connection)
+        finally:
+            actor_connection.close()
+
+    def wait_for_snapshot_pause(
+        future: concurrent.futures.Future[list[tuple[str, float]]],
+    ) -> None:
+        deadline = time.monotonic() + 15.0
+        while True:
+            if actor_pid:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM pg_stat_activity
+                            WHERE pid = %s
+                              AND wait_event_type = 'Extension'
+                        )
+                        """,
+                        (actor_pid[0],),
+                    )
+                    paused = bool(cursor.fetchone()[0])
+                if paused:
+                    return
+            if future.done():
+                raise AssertionError(
+                    'semantic query finished before its snapshot pause: '
+                    f'{future.result()}'
+                )
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    'semantic query did not reach its delta snapshot pause'
+                )
+            time.sleep(0.002)
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'ALTER INDEX p2_eventual.deferred_idx '
+                'SET (auto_rebuild_threshold = 1)'
+            )
+        threshold_lowered = True
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=1,
+        ) as executor:
+            query_future = executor.submit(query_actor)
+            if not actor_started.wait(timeout=10.0):
+                raise TimeoutError('semantic query actor did not start')
+            wait_for_snapshot_pause(query_future)
+            with guard_connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_try_maintain("
+                    "'p2_eventual.deferred_idx'::regclass)"
+                )
+                row = cursor.fetchone()
+            if row is None:
+                raise AssertionError('semantic maintenance returned no row')
+            maintain_result = str(row[0])
+            query_rows = query_future.result(timeout=30.0)
+        after_status = eventual_deferred_status(connection)
+    finally:
+        if threshold_lowered:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'ALTER INDEX p2_eventual.deferred_idx '
+                    'SET (auto_rebuild_threshold = 1000)'
+                )
+        release_maintenance_lock(guard_connection, index_name)
+
+    passed = (
+        actor_pid
+        and 'reason=lock_busy' in maintain_result
+        and 'mode=online' in maintain_result
+        and generation_identity(after_status)
+            == generation_identity(before_status)
+        and query_digest(query_rows) == query_digest(expected_rows)
+    )
+    return {
+        'query_pid': actor_pid[0],
+        'before_status': before_status,
+        'maintain_result': maintain_result,
+        'after_status': after_status,
+        'expected_digest': query_digest(expected_rows),
+        'query_digest': query_digest(query_rows),
+        'passed': passed,
+    }
+
+
 def bm25_status(connection: psycopg.Connection[Any]) -> dict[str, Any]:
     return fetch_json(
         connection,
@@ -822,6 +974,7 @@ def configure_cluster(
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
         handle.write('max_worker_processes = 16\n')
+        handle.write('max_prepared_transactions = 10\n')
         handle.write("ii42.maintenance_timer_interval_ms = '100ms'\n")
         handle.write("ii42.shared_generation_cache_size = '256MB'\n")
 
@@ -1009,6 +1162,860 @@ def setup_bm25(connection: psycopg.Connection[Any]) -> None:
     """
     with connection.cursor() as cursor:
         cursor.execute(ddl)
+
+
+def bm25_fold_status(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    return fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_bm25_fold.docs_idx'::regclass)",
+    )
+
+
+def bm25_fold_query_hits(
+    connection: psycopg.Connection[Any],
+    query_text: str,
+) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id
+            FROM ii42_search(
+                'p2_bm25_fold.docs_idx'::regclass,
+                %s,
+                20
+            ) AS hit
+            JOIN p2_bm25_fold.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (query_text,),
+        )
+        return [str(row[0]) for row in cursor.fetchall()]
+
+
+def acquire_bm25_fold_maintenance_guard(
+    connection: psycopg.Connection[Any],
+    *,
+    timeout_seconds: float = 10.0,
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_try_maintenance_lock("
+                "'p2_bm25_fold.docs_idx'::regclass)"
+            )
+            acquired = bool(cursor.fetchone()[0])
+        if acquired:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                'could not acquire the BM25 fold maintenance guard'
+            )
+        time.sleep(0.002)
+
+
+def release_bm25_fold_maintenance_guard(
+    connection: psycopg.Connection[Any],
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_maintenance_unlock("
+            "'p2_bm25_fold.docs_idx'::regclass)"
+        )
+
+
+def run_bm25_lightweight_fold_race_audit(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    ddl = """
+        CREATE SCHEMA p2_bm25_fold;
+        CREATE TABLE p2_bm25_fold.docs (
+            id text PRIMARY KEY,
+            body text NOT NULL
+        );
+        INSERT INTO p2_bm25_fold.docs VALUES
+            ('fold-base-a', 'fold baseline database index'),
+            ('fold-base-b', 'fold baseline semantic retrieval');
+        CREATE INDEX docs_idx
+        ON p2_bm25_fold.docs
+        USING ii42 (body)
+        WITH (
+            sae = false,
+            consistency = eventual,
+            auto_rebuild_threshold = 1,
+            query_overlay_max_records = 64
+        );
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(ddl)
+
+    guard_held = False
+    acquire_bm25_fold_maintenance_guard(connection)
+    guard_held = True
+    initial_status = bm25_fold_status(connection)
+
+    same_xact_errors: dict[str, str] = {}
+    same_xact_connection = connect(socket_dir, port)
+    same_xact_connection.autocommit = False
+    try:
+        with same_xact_connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO p2_bm25_fold.docs VALUES (%s, %s)',
+                (
+                    'fold-same-xact-abort',
+                    'foldsamexactabortunique rejected maintenance',
+                ),
+            )
+            for ordinal, function_name in enumerate(
+                (
+                    'ii42_index_try_maintain',
+                    'ii42_index_maintain',
+                    'ii42_index_refresh',
+                ),
+                start=1,
+            ):
+                savepoint = f'ii42_same_xact_{ordinal}'
+                cursor.execute(f'SAVEPOINT {savepoint}')
+                try:
+                    cursor.execute(
+                        f"SELECT {function_name}("
+                        "'p2_bm25_fold.docs_idx'::regclass)"
+                    )
+                    row = cursor.fetchone()
+                    same_xact_errors[function_name] = (
+                        f'unexpected success: {row}'
+                    )
+                except psycopg.Error as error:
+                    same_xact_errors[function_name] = str(error)
+                    cursor.execute(f'ROLLBACK TO SAVEPOINT {savepoint}')
+                cursor.execute(f'RELEASE SAVEPOINT {savepoint}')
+        same_xact_connection.rollback()
+    finally:
+        same_xact_connection.close()
+
+    savepoint_connection = connect(socket_dir, port)
+    savepoint_connection.autocommit = False
+    try:
+        with savepoint_connection.cursor() as cursor:
+            cursor.execute('SAVEPOINT ii42_bm25_fold_abort')
+            cursor.execute(
+                'INSERT INTO p2_bm25_fold.docs VALUES (%s, %s)',
+                (
+                    'fold-savepoint-abort',
+                    'foldsavepointabortunique rejected row',
+                ),
+            )
+            cursor.execute('ROLLBACK TO SAVEPOINT ii42_bm25_fold_abort')
+            cursor.execute('RELEASE SAVEPOINT ii42_bm25_fold_abort')
+        savepoint_connection.commit()
+    finally:
+        savepoint_connection.close()
+
+    writer_connection = connect(socket_dir, port)
+    writer_connection.autocommit = False
+    try:
+        with writer_connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO p2_bm25_fold.docs VALUES (%s, %s)',
+                (
+                    'fold-open-abort',
+                    'foldopenabortunique uncommitted writer',
+                ),
+            )
+        before_blocked_maintain = bm25_fold_status(connection)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_try_maintain("
+                "'p2_bm25_fold.docs_idx'::regclass)"
+            )
+            blocked_maintain_result = str(cursor.fetchone()[0])
+        after_blocked_maintain = bm25_fold_status(connection)
+        writer_connection.rollback()
+    finally:
+        writer_connection.close()
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'INSERT INTO p2_bm25_fold.docs VALUES (%s, %s)',
+            (
+                'fold-seed',
+                'foldseedunique committed snapshot member',
+            ),
+        )
+    before_race_status = bm25_fold_status(connection)
+
+    actor_started = threading.Event()
+    actor_guard_acquired = threading.Event()
+    actor_pid: list[int] = []
+
+    def maintenance_actor() -> str:
+        actor_connection = connect(socket_dir, port)
+        actor_guard_held = False
+        try:
+            with actor_connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_online_maintenance_pause_ms = '1000'"
+                )
+                cursor.execute('SELECT pg_backend_pid()')
+                actor_pid.append(int(cursor.fetchone()[0]))
+            actor_started.set()
+            acquire_bm25_fold_maintenance_guard(actor_connection)
+            actor_guard_held = True
+            actor_guard_acquired.set()
+            with actor_connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_try_maintain("
+                    "'p2_bm25_fold.docs_idx'::regclass)"
+                )
+                row = cursor.fetchone()
+            if row is None:
+                raise AssertionError('BM25 fold maintenance returned no row')
+            return str(row[0])
+        finally:
+            if actor_guard_held:
+                release_bm25_fold_maintenance_guard(actor_connection)
+            actor_connection.close()
+
+    def wait_for_actor_pause(
+        future: concurrent.futures.Future[str],
+    ) -> None:
+        deadline = time.monotonic() + 15.0
+        while True:
+            if actor_pid:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM pg_stat_activity
+                            WHERE pid = %s
+                              AND wait_event_type = 'Extension'
+                        )
+                        """,
+                        (actor_pid[0],),
+                    )
+                    paused = bool(cursor.fetchone()[0])
+                if paused:
+                    return
+            if future.done():
+                raise AssertionError(
+                    'BM25 fold maintenance finished before its test pause: '
+                    f'{future.result()}'
+                )
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    'BM25 fold maintenance did not reach its test pause'
+                )
+            time.sleep(0.002)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        maintenance_future = executor.submit(maintenance_actor)
+        if not actor_started.wait(timeout=10.0):
+            raise TimeoutError('BM25 fold maintenance actor did not start')
+        release_bm25_fold_maintenance_guard(connection)
+        guard_held = False
+        if not actor_guard_acquired.wait(timeout=10.0):
+            raise TimeoutError(
+                'BM25 fold maintenance actor did not acquire its guard'
+            )
+        wait_for_actor_pause(maintenance_future)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO p2_bm25_fold.docs VALUES (%s, %s)',
+                (
+                    'fold-tail',
+                    'foldtailunique concurrent committed writer',
+                ),
+            )
+        race_result = maintenance_future.result(timeout=30.0)
+
+    after_race_status = bm25_fold_status(connection)
+    acquire_bm25_fold_maintenance_guard(connection)
+    guard_held = True
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_try_maintain("
+                "'p2_bm25_fold.docs_idx'::regclass)"
+            )
+            retry_result = str(cursor.fetchone()[0])
+    finally:
+        release_bm25_fold_maintenance_guard(connection)
+        guard_held = False
+
+    compacted_status = bm25_fold_status(connection)
+    seed_hits = bm25_fold_query_hits(connection, 'foldseedunique')
+    tail_hits = bm25_fold_query_hits(connection, 'foldtailunique')
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT id FROM p2_bm25_fold.docs ORDER BY id'
+        )
+        table_ids = [str(row[0]) for row in cursor.fetchall()]
+
+    expected_ids = [
+        'fold-base-a',
+        'fold-base-b',
+        'fold-seed',
+        'fold-tail',
+    ]
+    passed = (
+        bm25_generation_ready(initial_status, expected_docs=2)
+        and all(
+            'modified by this transaction' in message
+            for message in same_xact_errors.values()
+        )
+        and len(same_xact_errors) == 3
+        and 'reason=lock_busy' in blocked_maintain_result
+        and 'mode=lightweight_delta_fold' in blocked_maintain_result
+        and generation_identity(before_blocked_maintain)
+            == generation_identity(after_blocked_maintain)
+        and int(before_race_status['details']['delta_records']) == 4
+        and int(before_race_status['details']['pending_writes']) == 4
+        and 'reason=meta_changed' in race_result
+        and generation_identity(after_race_status)
+            == generation_identity(before_race_status)
+        and int(after_race_status['details']['delta_records']) == 5
+        and int(after_race_status['details']['pending_writes']) == 5
+        and 'reason=lightweight_delta_fold' in retry_result
+        and bm25_generation_ready(compacted_status, expected_docs=7)
+        and int(compacted_status['details']['delta_records']) == 0
+        and int(compacted_status['details']['pending_writes']) == 0
+        and table_ids == expected_ids
+        and seed_hits
+        and seed_hits[0] == 'fold-seed'
+        and tail_hits
+        and tail_hits[0] == 'fold-tail'
+    )
+    return {
+        'initial_status': initial_status,
+        'same_transaction_errors': same_xact_errors,
+        'before_blocked_maintain': before_blocked_maintain,
+        'blocked_maintain_result': blocked_maintain_result,
+        'after_blocked_maintain': after_blocked_maintain,
+        'before_race_status': before_race_status,
+        'maintenance_pid': actor_pid[0],
+        'race_result': race_result,
+        'after_race_status': after_race_status,
+        'retry_result': retry_result,
+        'compacted_status': compacted_status,
+        'table_ids': table_ids,
+        'seed_hits': seed_hits,
+        'tail_hits': tail_hits,
+        'passed': passed,
+    }
+
+
+def backend_memory_state(
+    connection: psycopg.Connection[Any],
+) -> dict[str, int]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                count(*) FILTER (
+                    WHERE name = 'ii42 pending SAE mutation'
+                )::int8,
+                COALESCE(
+                    sum(total_bytes) FILTER (
+                        WHERE name = 'ii42 pending SAE mutation'
+                    ),
+                    0
+                )::int8,
+                COALESCE(sum(total_bytes), 0)::int8
+            FROM pg_backend_memory_contexts
+            """
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError('backend memory context query returned no row')
+    return {
+        'pending_contexts': int(row[0]),
+        'pending_context_bytes': int(row[1]),
+        'backend_total_bytes': int(row[2]),
+    }
+
+
+def relation_page_lsn(
+    connection: psycopg.Connection[Any],
+    relation_name: str,
+    block_number: int,
+) -> str:
+    if block_number < 0 or block_number >= 131_072:
+        raise AssertionError('test relation page is outside its first segment')
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                current_setting('data_directory'),
+                pg_relation_filepath(%s::regclass)
+            """,
+            (relation_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or row[1] is None:
+        raise RuntimeError('relation file path query returned no row')
+    relation_path = Path(str(row[0])) / str(row[1])
+    with relation_path.open('rb') as relation_file:
+        relation_file.seek(block_number * 8192)
+        page_lsn = relation_file.read(8)
+    if len(page_lsn) != 8:
+        raise RuntimeError('could not read the relation page LSN')
+    return page_lsn.hex()
+
+
+def run_failed_subtransaction_memory_audit(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    warmup_cycles = 4
+    measured_cycles = 64
+    max_backend_growth_bytes = 2 * 1024 * 1024
+    body = 'subtransaction mutation payload ' * 2048
+    errors = 0
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE FUNCTION p2_mutable.reject_memory_sentinel()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                IF NEW.id LIKE 'memory-fail-%' THEN
+                    RAISE EXCEPTION 'intentional mutation batch failure';
+                END IF;
+                RETURN NEW;
+            END
+            $$;
+            CREATE TRIGGER reject_memory_sentinel
+            BEFORE INSERT ON p2_mutable.docs
+            FOR EACH ROW
+            EXECUTE FUNCTION p2_mutable.reject_memory_sentinel();
+            """
+        )
+
+    status_before = index_status(connection)
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            for cycle in range(warmup_cycles + measured_cycles):
+                cursor.execute('SAVEPOINT ii42_failed_mutation')
+                try:
+                    cursor.execute(
+                        """
+                        INSERT INTO p2_mutable.docs (id, body)
+                        VALUES
+                            (%s, %s),
+                            (%s, %s)
+                        """,
+                        (
+                            f'memory-good-{cycle}',
+                            body,
+                            f'memory-fail-{cycle}',
+                            body,
+                        ),
+                    )
+                except psycopg.errors.RaiseException:
+                    errors += 1
+                    cursor.execute(
+                        'ROLLBACK TO SAVEPOINT ii42_failed_mutation'
+                    )
+                else:
+                    raise AssertionError(
+                        'memory-sentinel insert unexpectedly succeeded'
+                    )
+                cursor.execute(
+                    'RELEASE SAVEPOINT ii42_failed_mutation'
+                )
+                if cycle + 1 == warmup_cycles:
+                    baseline = backend_memory_state(connection)
+            after = backend_memory_state(connection)
+            cursor.execute(
+                "SELECT count(*) FROM p2_mutable.docs "
+                "WHERE id LIKE 'memory-%'"
+            )
+            leaked_rows = int(cursor.fetchone()[0])
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.autocommit = True
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'DROP TRIGGER reject_memory_sentinel '
+                'ON p2_mutable.docs'
+            )
+            cursor.execute(
+                'DROP FUNCTION p2_mutable.reject_memory_sentinel()'
+            )
+
+    status_after = index_status(connection)
+    backend_growth_bytes = (
+        after['backend_total_bytes'] - baseline['backend_total_bytes']
+    )
+    return {
+        'warmup_cycles': warmup_cycles,
+        'measured_cycles': measured_cycles,
+        'caught_errors': errors,
+        'payload_bytes_per_row': len(body.encode('utf-8')),
+        'baseline_memory': baseline,
+        'after_memory': after,
+        'backend_growth_bytes': backend_growth_bytes,
+        'max_backend_growth_bytes': max_backend_growth_bytes,
+        'leaked_rows': leaked_rows,
+        'status_before': status_before,
+        'status_after': status_after,
+        'passed': (
+            errors == warmup_cycles + measured_cycles
+            and leaked_rows == 0
+            and baseline['pending_contexts'] == 0
+            and after['pending_contexts'] == 0
+            and after['pending_context_bytes'] == 0
+            and backend_growth_bytes <= max_backend_growth_bytes
+            and generation_identity(status_after)
+                == generation_identity(status_before)
+            and int(status_after['details']['delta_records'])
+                == int(status_before['details']['delta_records'])
+        ),
+    }
+
+
+def run_partial_batch_failure_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    vocabulary_path = (
+        model_path
+        / manifest['artifacts']['lexical_vocabulary']['path']
+    )
+    vocabulary = json.loads(vocabulary_path.read_text(encoding='utf-8'))
+    large_terms: list[str] = []
+    large_text_bytes = 0
+    for value in vocabulary:
+        token = str(value)
+        if (
+            not token.isascii()
+            or not token.isalpha()
+            or len(token) < 4
+            or len(token) > 16
+        ):
+            continue
+        next_bytes = len(token.encode('utf-8')) + 1
+        if large_text_bytes + next_bytes > 32 * 1024:
+            break
+        large_terms.append(token)
+        large_text_bytes += next_bytes
+    if len(large_terms) < 2000:
+        raise AssertionError('lexical vocabulary cannot build a large row')
+    large_body = ' '.join(large_terms)
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE SCHEMA p2_partial_batch;
+            CREATE TABLE p2_partial_batch.docs (
+                id text PRIMARY KEY,
+                body text NOT NULL
+            );
+            INSERT INTO p2_partial_batch.docs VALUES (
+                'baseline',
+                'partial batch baseline document'
+            );
+            """
+        )
+        cursor.execute(
+            f"""
+            CREATE INDEX docs_idx
+            ON p2_partial_batch.docs
+            USING ii42 (body)
+            WITH (
+                sae = true,
+                model_path = {sql_literal(str(model_path))},
+                consistency = realtime
+            )
+            """
+        )
+
+    status_query = (
+        "SELECT ii42_index_status("
+        "'p2_partial_batch.docs_idx'::regclass)"
+    )
+    status_before = fetch_json(connection, status_query)
+    error_message = ''
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SAVEPOINT ii42_partial_batch')
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO p2_partial_batch.docs (id, body)
+                    VALUES
+                        ('small-rolled-back', 'small valid mutation'),
+                        ('large-rolled-back', %s)
+                    """,
+                    (large_body,),
+                )
+            except psycopg.Error as error:
+                error_message = str(error).splitlines()[0]
+                cursor.execute(
+                    'ROLLBACK TO SAVEPOINT ii42_partial_batch'
+                )
+            else:
+                raise AssertionError(
+                    'oversized partial mutation batch unexpectedly succeeded'
+                )
+            cursor.execute('RELEASE SAVEPOINT ii42_partial_batch')
+            memory_after = backend_memory_state(connection)
+            cursor.execute(
+                "SELECT count(*) FROM p2_partial_batch.docs "
+                "WHERE id LIKE '%-rolled-back'"
+            )
+            leaked_rows = int(cursor.fetchone()[0])
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.autocommit = True
+
+    status_after = fetch_json(connection, status_query)
+    with connection.cursor() as cursor:
+        cursor.execute('CHECKPOINT')
+    delta_last_block = (
+        int(status_after['generation']['delta']['start_block'])
+        + int(status_after['generation']['delta']['pages'])
+        - 1
+    )
+    meta_page_lsn = relation_page_lsn(
+        connection,
+        'p2_partial_batch.docs_idx',
+        0,
+    )
+    delta_page_lsn = relation_page_lsn(
+        connection,
+        'p2_partial_batch.docs_idx',
+        delta_last_block,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('DROP SCHEMA p2_partial_batch CASCADE')
+    return {
+        'large_term_count': len(large_terms),
+        'large_text_bytes': len(large_body.encode('utf-8')),
+        'error': error_message,
+        'memory_after': memory_after,
+        'leaked_rows': leaked_rows,
+        'status_before': status_before,
+        'status_after': status_after,
+        'meta_page_lsn': meta_page_lsn,
+        'delta_page_lsn': delta_page_lsn,
+        'wal_record_atomic': (
+            meta_page_lsn != '0000000000000000'
+            and meta_page_lsn == delta_page_lsn
+        ),
+        'passed': (
+            'unified delta record is too large' in error_message
+            and leaked_rows == 0
+            and memory_after['pending_contexts'] == 0
+            and memory_after['pending_context_bytes'] == 0
+            and generation_identity(status_after)
+                == generation_identity(status_before)
+            and int(status_after['details']['delta_records'])
+                == int(status_before['details']['delta_records']) + 1
+            and int(status_after['details']['pending_writes'])
+                == int(status_before['details']['pending_writes']) + 1
+            and meta_page_lsn != '0000000000000000'
+            and meta_page_lsn == delta_page_lsn
+        ),
+    }
+
+
+def run_bulk_dml_batch_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+) -> dict[str, Any]:
+    insert_select_rows = 96
+    copy_rows = 64
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE SCHEMA p2_batch;
+            CREATE TABLE p2_batch.docs (
+                id int PRIMARY KEY,
+                body text NOT NULL
+            );
+            INSERT INTO p2_batch.docs VALUES (
+                0,
+                'batch encoder baseline document'
+            );
+            """
+        )
+        cursor.execute(
+            f"""
+            CREATE INDEX docs_idx
+            ON p2_batch.docs
+            USING ii42 (body)
+            WITH (
+                sae = true,
+                model_path = {sql_literal(str(model_path))},
+                consistency = realtime
+            )
+            """
+        )
+
+    initial_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
+    )
+    runtime_before = fetch_json(
+        connection,
+        'SELECT ii42_runtime_service_status()',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO p2_batch.docs
+            SELECT value,
+                   'insert select batch semantic marker ' || value::text
+            FROM generate_series(1, %s) AS value
+            """,
+            (insert_select_rows,),
+        )
+    runtime_after_insert_select = fetch_json(
+        connection,
+        'SELECT ii42_runtime_service_status()',
+    )
+    with connection.cursor() as cursor:
+        with cursor.copy(
+            'COPY p2_batch.docs (id, body) FROM STDIN'
+        ) as copy:
+            for offset in range(copy_rows):
+                copy.write_row((
+                    insert_select_rows + offset + 1,
+                    f'copy batch semantic marker {offset}',
+                ))
+    runtime_after_copy = fetch_json(
+        connection,
+        'SELECT ii42_runtime_service_status()',
+    )
+    overlay_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT count(*) FROM p2_batch.docs')
+        row_count = int(cursor.fetchone()[0])
+        cursor.execute(
+            """
+            SELECT source.id
+            FROM ii42_search(
+                'p2_batch.docs_idx'::regclass,
+                'copy batch semantic marker 63',
+                20
+            ) AS hit
+            JOIN p2_batch.docs AS source ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        copy_hits = [int(row[0]) for row in cursor.fetchall()]
+
+    max_batch_size = int(runtime_before['max_supported_batch_size'])
+    expected_insert_requests = math.ceil(
+        insert_select_rows / max_batch_size
+    )
+    expected_copy_requests = math.ceil(copy_rows / max_batch_size)
+    insert_request_delta = (
+        int(runtime_after_insert_select['requests'])
+        - int(runtime_before['requests'])
+    )
+    copy_request_delta = (
+        int(runtime_after_copy['requests'])
+        - int(runtime_after_insert_select['requests'])
+    )
+    insert_encoded_delta = (
+        int(runtime_after_insert_select['encoded_texts'])
+        - int(runtime_before['encoded_texts'])
+    )
+    copy_encoded_delta = (
+        int(runtime_after_copy['encoded_texts'])
+        - int(runtime_after_insert_select['encoded_texts'])
+    )
+    insert_batch_success_delta = (
+        int(runtime_after_insert_select['batch_successes'])
+        - int(runtime_before['batch_successes'])
+    )
+    copy_batch_success_delta = (
+        int(runtime_after_copy['batch_successes'])
+        - int(runtime_after_insert_select['batch_successes'])
+    )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_maintain("
+            "'p2_batch.docs_idx'::regclass)"
+        )
+        maintain_result = str(cursor.fetchone()[0])
+    compacted_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
+    )
+    expected_rows = 1 + insert_select_rows + copy_rows
+    passed = (
+        generation_identity(overlay_status)
+        == generation_identity(initial_status)
+        and row_count == expected_rows
+        and int(overlay_status['details']['delta_records'])
+            == insert_select_rows + copy_rows
+        and int(overlay_status['details']['pending_writes'])
+            == insert_select_rows + copy_rows
+        and insert_request_delta == expected_insert_requests
+        and copy_request_delta == expected_copy_requests
+        and insert_encoded_delta == insert_select_rows
+        and copy_encoded_delta == copy_rows
+        and insert_batch_success_delta == expected_insert_requests
+        and copy_batch_success_delta == expected_copy_requests
+        and int(runtime_after_copy['max_observed_batch_size'])
+            >= max_batch_size
+        and bool(copy_hits)
+        and copy_hits[0] == insert_select_rows + copy_rows
+        and unified_generation_ready(
+            compacted_status,
+            expected_records=expected_rows,
+        )
+        and int(compacted_status['details']['delta_records']) == 0
+        and int(compacted_status['details']['pending_writes']) == 0
+    )
+    return {
+        'insert_select_rows': insert_select_rows,
+        'copy_rows': copy_rows,
+        'expected_rows': expected_rows,
+        'row_count': row_count,
+        'max_batch_size': max_batch_size,
+        'expected_insert_requests': expected_insert_requests,
+        'expected_copy_requests': expected_copy_requests,
+        'insert_request_delta': insert_request_delta,
+        'copy_request_delta': copy_request_delta,
+        'insert_encoded_delta': insert_encoded_delta,
+        'copy_encoded_delta': copy_encoded_delta,
+        'insert_batch_success_delta': insert_batch_success_delta,
+        'copy_batch_success_delta': copy_batch_success_delta,
+        'initial_status': initial_status,
+        'overlay_status': overlay_status,
+        'compacted_status': compacted_status,
+        'maintain_result': maintain_result,
+        'copy_hits': copy_hits,
+        'runtime_before': runtime_before,
+        'runtime_after_insert_select': runtime_after_insert_select,
+        'runtime_after_copy': runtime_after_copy,
+        'passed': passed,
+    }
 
 
 def run_mixed_soak(
@@ -1484,6 +2491,206 @@ def delta_trace_query_rows(
         return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
 
 
+def tid_reuse_query_rows(
+    connection: psycopg.Connection[Any],
+    query_text: str,
+    *,
+    oracle: bool = False,
+) -> list[tuple[str, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config("
+            "'ii42.test_unified_overlay_oracle', %s, false)",
+            ('on' if oracle else 'off',),
+        )
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'p2_tid_reuse.docs_idx'::regclass,
+                %s,
+                100
+            ) AS hit
+            JOIN p2_tid_reuse.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (query_text,),
+        )
+        return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def run_tid_reuse_after_vacuum_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+) -> dict[str, Any]:
+    old_query = 'obsolete narwhal amber archive'
+    new_query = 'replacement zephyr cobalt ledger'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE SCHEMA p2_tid_reuse;
+            CREATE TABLE p2_tid_reuse.docs (
+                id text PRIMARY KEY,
+                body text NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            INSERT INTO p2_tid_reuse.docs
+            VALUES ('old-row', %s)
+            RETURNING ctid::text
+            """,
+            (old_query,),
+        )
+        old_tid = str(cursor.fetchone()[0])
+        cursor.execute(
+            'CREATE INDEX docs_idx ON p2_tid_reuse.docs '
+            'USING ii42 (body) WITH ('
+            'sae = true, '
+            f'model_path = {sql_literal(str(model_path))}, '
+            'consistency = eventual, auto_rebuild_threshold = 1000)'
+        )
+
+    initial_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
+    )
+    initial_generation = generation_identity(initial_status)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM p2_tid_reuse.docs WHERE id = 'old-row'"
+        )
+        cursor.execute('VACUUM p2_tid_reuse.docs')
+        cursor.execute(
+            """
+            INSERT INTO p2_tid_reuse.docs
+            VALUES ('replacement-row', %s)
+            RETURNING ctid::text
+            """,
+            (new_query,),
+        )
+        replacement_tid = str(cursor.fetchone()[0])
+
+    overlay_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
+    )
+    queries = [old_query, new_query]
+    overlay_rows = {
+        query_text: tid_reuse_query_rows(connection, query_text)
+        for query_text in queries
+    }
+    oracle_rows = {
+        query_text: tid_reuse_query_rows(
+            connection,
+            query_text,
+            oracle=True,
+        )
+        for query_text in queries
+    }
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_maintain("
+            "'p2_tid_reuse.docs_idx'::regclass)"
+        )
+        maintain_result = str(cursor.fetchone()[0])
+    compacted_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
+    )
+    compacted_rows = {
+        query_text: tid_reuse_query_rows(connection, query_text)
+        for query_text in queries
+    }
+    with connection.cursor() as cursor:
+        cursor.execute('REINDEX INDEX p2_tid_reuse.docs_idx')
+    reindexed_status = fetch_json(
+        connection,
+        "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
+    )
+    reindexed_rows = {
+        query_text: tid_reuse_query_rows(connection, query_text)
+        for query_text in queries
+    }
+    overlay_ids = {
+        doc_id
+        for rows in overlay_rows.values()
+        for doc_id, _score in rows
+    }
+    overlay_generation = generation_identity(overlay_status)
+    overlay_delta_records = int(
+        overlay_status['details']['delta_records']
+    )
+    transition_state_valid = (
+        (
+            overlay_generation == initial_generation
+            and overlay_delta_records >= 2
+        )
+        or (
+            overlay_generation != initial_generation
+            and overlay_delta_records == 0
+            and posting_records(overlay_status) == 1
+        )
+    )
+    passed = (
+        replacement_tid == old_tid
+        and transition_state_valid
+        and query_matrix_matches(overlay_rows, oracle_rows)
+        and query_matrix_matches(overlay_rows, compacted_rows)
+        and query_matrix_matches(compacted_rows, reindexed_rows)
+        and int(compacted_status['details']['delta_records']) == 0
+        and int(reindexed_status['details']['delta_records']) == 0
+        and posting_records(compacted_status) == 1
+        and posting_records(reindexed_status) == 1
+        and 'old-row' not in overlay_ids
+        and 'replacement-row' in overlay_ids
+    )
+    return {
+        'old_tid': old_tid,
+        'replacement_tid': replacement_tid,
+        'tid_reused': replacement_tid == old_tid,
+        'transition_state': (
+            'exact_delta'
+            if overlay_generation == initial_generation
+            else 'reconciled_generation'
+        ),
+        'transition_state_valid': transition_state_valid,
+        'initial_status': initial_status,
+        'overlay_status': overlay_status,
+        'overlay_digests': {
+            query_text: query_digest(rows)
+            for query_text, rows in overlay_rows.items()
+        },
+        'oracle_digests': {
+            query_text: query_digest(rows)
+            for query_text, rows in oracle_rows.items()
+        },
+        'maintain_result': maintain_result,
+        'compacted_status': compacted_status,
+        'compacted_digests': {
+            query_text: query_digest(rows)
+            for query_text, rows in compacted_rows.items()
+        },
+        'reindexed_status': reindexed_status,
+        'reindexed_digests': {
+            query_text: query_digest(rows)
+            for query_text, rows in reindexed_rows.items()
+        },
+        'overlay_to_oracle_max_score_delta': (
+            query_matrix_max_score_delta(overlay_rows, oracle_rows)
+        ),
+        'overlay_to_compaction_max_score_delta': (
+            query_matrix_max_score_delta(overlay_rows, compacted_rows)
+        ),
+        'compaction_to_reindex_max_score_delta': (
+            query_matrix_max_score_delta(compacted_rows, reindexed_rows)
+        ),
+        'passed': passed,
+    }
+
+
 def run_unified_delta_crud_differential(
     connection: psycopg.Connection[Any],
     model_path: Path,
@@ -1693,8 +2900,7 @@ def run_unified_delta_crud_differential(
             and 'trace-deleted-target' not in overlay_ids
         ),
         'passed': (
-            generation_identity(overlay_status) == initial_generation
-            and int(overlay_status['details']['delta_records']) > 0
+            int(overlay_status['details']['delta_records']) > 0
             and int(overlay_status['details']['delta_bytes']) > 0
             and query_matrix_matches(overlay_rows, oracle_rows)
             and query_matrix_matches(oracle_rows, compacted_rows)
@@ -1771,6 +2977,37 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 'create_index_ms',
                 lambda: setup(connection, args.model_path),
             )
+            failed_subtransaction_memory_audit = timed(
+                metrics,
+                'failed_subtransaction_memory_audit_ms',
+                lambda: run_failed_subtransaction_memory_audit(
+                    connection,
+                ),
+            )
+            evidence['failed_subtransaction_memory_audit'] = (
+                failed_subtransaction_memory_audit
+            )
+            gates[
+                'failed_subtransactions_release_pending_mutation_memory'
+            ] = failed_subtransaction_memory_audit['passed']
+            partial_batch_failure_audit = timed(
+                metrics,
+                'partial_batch_failure_audit_ms',
+                lambda: run_partial_batch_failure_audit(
+                    connection,
+                    args.model_path,
+                    manifest,
+                ),
+            )
+            evidence['partial_batch_failure_audit'] = (
+                partial_batch_failure_audit
+            )
+            gates[
+                'partial_batch_failure_releases_all_mutation_memory'
+            ] = partial_batch_failure_audit['passed']
+            gates[
+                'delta_and_manifest_share_one_wal_record'
+            ] = partial_batch_failure_audit['wal_record_atomic']
             full_text_audit = timed(
                 metrics,
                 'full_text_window_audit_ms',
@@ -1782,6 +3019,18 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             gates.update(full_text_audit['gates'])
             evidence['full_text_window_audit'] = full_text_audit['evidence']
+            bulk_dml_batch_audit = timed(
+                metrics,
+                'bulk_dml_batch_audit_ms',
+                lambda: run_bulk_dml_batch_audit(
+                    connection,
+                    args.model_path,
+                ),
+            )
+            evidence['bulk_dml_batch_audit'] = bulk_dml_batch_audit
+            gates['bulk_dml_uses_bounded_document_batches'] = (
+                bulk_dml_batch_audit['passed']
+            )
 
             initial_status = index_status(connection)
             initial_relations = relation_names(connection)
@@ -2013,7 +3262,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['rollback_status_before'] = rollback_before
             evidence['rollback_status_after'] = rollback_after
             evidence['rollback_hits'] = rollback_hits
-            gates['aborted_dml_does_not_publish_generation'] = (
+            gates['aborted_dml_is_hidden_with_reclaimable_delta_debt'] = (
                 generation_identity(rollback_after)
                 == generation_identity(rollback_before)
                 and unified_generation_ready(
@@ -2025,7 +3274,23 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'pending_writes',
                         -1,
                     )
-                ) == 0
+                ) == int(
+                    rollback_before.get('details', {}).get(
+                        'pending_writes',
+                        -1,
+                    )
+                ) + 1
+                and int(
+                    rollback_after.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) == int(
+                    rollback_before.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) + 1
                 and 'rollback-target'
                     not in {item[0] for item in rollback_hits}
             )
@@ -2053,7 +3318,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['savepoint_status_before'] = savepoint_before
             evidence['savepoint_status_after'] = savepoint_after
             evidence['savepoint_hits'] = savepoint_hits
-            gates['savepoint_rollback_does_not_publish_generation'] = (
+            gates['savepoint_rollback_is_hidden_with_reclaimable_delta_debt'] = (
                 generation_identity(savepoint_after)
                 == generation_identity(savepoint_before)
                 and unified_generation_ready(
@@ -2065,7 +3330,23 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'pending_writes',
                         -1,
                     )
-                ) == 0
+                ) == int(
+                    savepoint_before.get('details', {}).get(
+                        'pending_writes',
+                        -1,
+                    )
+                ) + 1
+                and int(
+                    savepoint_after.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) == int(
+                    savepoint_before.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) + 1
                 and 'savepoint-target'
                     not in {item[0] for item in savepoint_hits}
             )
@@ -2088,20 +3369,24 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             inserted_hits = query_hits(connection)
             evidence['insert_status'] = inserted_status
             evidence['insert_hits'] = inserted_hits
-            gates['insert_advances_shared_generation'] = (
+            gates['insert_uses_exact_delta_without_generation_rewrite'] = (
                 generation_identity(inserted_status)
-                != generation_identity(initial_status)
+                == generation_identity(initial_status)
                 and unified_generation_ready(
                     inserted_status,
-                    expected_records=5,
+                    expected_records=4,
                 )
+                and int(inserted_status['details']['delta_records'])
+                    == int(savepoint_after['details']['delta_records']) + 1
+                and int(inserted_status['details']['pending_writes'])
+                    == int(savepoint_after['details']['pending_writes']) + 1
             )
             gates['insert_is_semantically_visible'] = (
                 bool(inserted_hits)
                 and inserted_hits[0][0] == 'insert-target'
             )
-            gates['savepoint_commit_publishes_generation'] = (
-                gates['insert_advances_shared_generation']
+            gates['savepoint_commit_is_immediately_visible_via_delta'] = (
+                gates['insert_uses_exact_delta_without_generation_rewrite']
                 and gates['insert_is_semantically_visible']
             )
 
@@ -2119,13 +3404,17 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             updated_hits = query_hits(connection, update_query)
             evidence['update_status'] = updated_status
             evidence['update_hits'] = updated_hits
-            gates['update_advances_shared_generation'] = (
+            gates['update_uses_exact_delta_without_generation_rewrite'] = (
                 generation_identity(updated_status)
-                != generation_identity(inserted_status)
+                == generation_identity(inserted_status)
                 and unified_generation_ready(
                     updated_status,
-                    expected_records=5,
+                    expected_records=4,
                 )
+                and int(updated_status['details']['delta_records'])
+                    == int(inserted_status['details']['delta_records']) + 1
+                and int(updated_status['details']['pending_writes'])
+                    == int(inserted_status['details']['pending_writes']) + 1
             )
             gates['update_is_semantically_visible'] = (
                 bool(updated_hits)
@@ -2143,24 +3432,71 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['delete_is_immediately_hidden'] = (
                 'insert-target' not in {item[0] for item in deleted_hits}
             )
-            gates['delete_waits_for_physical_vacuum'] = (
-                unified_generation_ready(
+            gates['delete_is_mvcc_hidden_before_physical_vacuum'] = (
+                generation_identity(pre_vacuum_status)
+                == generation_identity(updated_status)
+                and unified_generation_ready(
                     pre_vacuum_status,
-                    expected_records=5,
+                    expected_records=4,
                 )
+                and int(pre_vacuum_status['details']['delta_records'])
+                    == int(updated_status['details']['delta_records'])
+                and gates['delete_is_immediately_hidden']
             )
 
             with connection.cursor() as cursor:
                 cursor.execute('VACUUM p2_mutable.docs')
             vacuum_status = index_status(connection)
             evidence['vacuum_status'] = vacuum_status
-            gates['vacuum_converges_unified_generation'] = (
+            gates['vacuum_records_generation_pinned_tombstones'] = (
                 generation_identity(vacuum_status)
-                != generation_identity(updated_status)
+                == generation_identity(updated_status)
                 and unified_generation_ready(
                     vacuum_status,
                     expected_records=4,
                 )
+                and int(vacuum_status['details']['delta_records'])
+                    > int(pre_vacuum_status['details']['delta_records'])
+                and int(vacuum_status['details']['pending_deletes']) > 0
+            )
+            digest_before_compaction = query_digest(
+                query_hits(connection, update_query)
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_maintain("
+                    "'p2_mutable.docs_idx'::regclass)"
+                )
+                lifecycle_maintain_result = str(cursor.fetchone()[0])
+            compacted_lifecycle_status = index_status(connection)
+            digest_after_compaction = query_digest(
+                query_hits(connection, update_query)
+            )
+            evidence['lifecycle_maintain_result'] = (
+                lifecycle_maintain_result
+            )
+            evidence['compacted_lifecycle_status'] = (
+                compacted_lifecycle_status
+            )
+            evidence['digest_before_compaction'] = digest_before_compaction
+            evidence['digest_after_compaction'] = digest_after_compaction
+            gates['aborted_savepoint_and_vacuum_debt_is_reclaimed'] = (
+                generation_identity(compacted_lifecycle_status)
+                != generation_identity(vacuum_status)
+                and unified_generation_ready(
+                    compacted_lifecycle_status,
+                    expected_records=4,
+                )
+                and int(
+                    compacted_lifecycle_status['details']['delta_records']
+                ) == 0
+                and int(
+                    compacted_lifecycle_status['details']['pending_writes']
+                ) == 0
+                and int(
+                    compacted_lifecycle_status['details']['pending_deletes']
+                ) == 0
+                and digest_after_compaction == digest_before_compaction
             )
 
             digest_before_reindex = query_digest(
@@ -2263,15 +3599,26 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     expected_records=2,
                 )
                 and (
-                    unified_generation_ready(
-                        eventual_before_maintain,
-                        expected_records=2,
+                    (
+                        generation_identity(eventual_before_maintain)
+                            == generation_identity(eventual_initial)
+                        and unified_generation_ready(
+                            eventual_before_maintain,
+                            expected_records=2,
+                        )
+                        and int(
+                            eventual_before_maintain['generation'][
+                                'delta'
+                            ]['records']
+                        ) == 1
+                        and int(
+                            eventual_before_maintain['details'][
+                                'pending_writes'
+                            ]
+                        ) == 1
                     )
                     or eventual_auto_converged
                 )
-                and int(
-                    eventual_before_maintain['generation']['delta']['records']
-                ) == 0
             )
             gates['eventual_maintain_converges_unified_generation'] = (
                 unified_generation_ready(
@@ -2381,6 +3728,22 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and 'tier=postgres_buffer_cache' in deferred_preload_result
                 and 'index_bytes=0' in deferred_preload_result
             )
+            semantic_snapshot_race = timed(
+                metrics,
+                'semantic_delta_snapshot_race_audit_ms',
+                lambda: run_semantic_delta_snapshot_race_audit(
+                    connection,
+                    socket_dir,
+                    args.port,
+                    deferred_rows_before,
+                ),
+            )
+            evidence['semantic_delta_snapshot_race_audit'] = (
+                semantic_snapshot_race
+            )
+            gates['semantic_query_pins_base_and_delta_manifest'] = bool(
+                semantic_snapshot_race['passed']
+            )
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT ii42_index_maintain("
@@ -2483,8 +3846,44 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     "'p2_delta_trace.docs_idx'::regclass)"
                 )
 
+            tid_reuse_audit = timed(
+                metrics,
+                'tid_reuse_after_vacuum_audit_ms',
+                lambda: run_tid_reuse_after_vacuum_audit(
+                    connection,
+                    args.model_path,
+                ),
+            )
+            evidence['tid_reuse_after_vacuum_audit'] = tid_reuse_audit
+            gates['vacuum_tombstone_prevents_tid_reuse_resurrection'] = (
+                tid_reuse_audit['passed']
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_drop("
+                    "'p2_tid_reuse.docs_idx'::regclass)"
+                )
+
             setup_bm25(connection)
+            bm25_fold_audit = timed(
+                metrics,
+                'bm25_lightweight_fold_race_audit_ms',
+                lambda: run_bm25_lightweight_fold_race_audit(
+                    connection,
+                    socket_dir,
+                    args.port,
+                ),
+            )
+            evidence['bm25_lightweight_fold_race_audit'] = bm25_fold_audit
+            gates[
+                'bm25_lightweight_fold_is_snapshot_and_writer_safe'
+            ] = bm25_fold_audit['passed']
             bm25_initial = bm25_status(connection)
+            bm25_delta_lock_connection = acquire_maintenance_lock(
+                socket_dir,
+                args.port,
+                'p2_bm25.docs_idx',
+            )
 
             bm25_rollback_connection = connect(socket_dir, args.port)
             bm25_rollback_connection.autocommit = False
@@ -2522,7 +3921,23 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'pending_writes',
                         -1,
                     )
-                ) == 0
+                ) == int(
+                    bm25_initial.get('details', {}).get(
+                        'pending_writes',
+                        -1,
+                    )
+                ) + 1
+                and int(
+                    bm25_after_rollback_query.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) == int(
+                    bm25_initial.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) + 1
             )
 
             bm25_savepoint_before = bm25_after_rollback_query
@@ -2565,7 +3980,23 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'pending_writes',
                         -1,
                     )
-                ) == 0
+                ) == int(
+                    bm25_savepoint_before.get('details', {}).get(
+                        'pending_writes',
+                        -1,
+                    )
+                ) + 1
+                and int(
+                    bm25_after_savepoint_query.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) == int(
+                    bm25_savepoint_before.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) + 1
             )
 
             with connection.cursor() as cursor:
@@ -2582,10 +4013,20 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 bm25_generation_ready(bm25_initial, expected_docs=2)
                 and bm25_generation_ready(
                     bm25_after_insert,
-                    expected_docs=3,
+                    expected_docs=2,
                 )
                 and generation_identity(bm25_after_insert)
-                != generation_identity(bm25_initial)
+                    == generation_identity(bm25_initial)
+                and int(
+                    bm25_after_insert['details']['delta_records']
+                ) == int(
+                    bm25_after_savepoint_query['details']['delta_records']
+                ) + 1
+                and int(
+                    bm25_after_insert['details']['pending_writes']
+                ) == int(
+                    bm25_after_savepoint_query['details']['pending_writes']
+                ) + 1
                 and bool(bm25_hits)
                 and bm25_hits[0] == 'bm25-target'
             )
@@ -2662,8 +4103,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     in bm25_text_option_error
                 and bm25_generation_ready(
                     bm25_text_option_restored,
-                    expected_docs=3,
+                    expected_docs=2,
                 )
+                and int(
+                    bm25_text_option_restored['details']['delta_records']
+                ) == 3
                 and bm25_text_option_restored.get('runtime_signature')
                     == bm25_initial_signature
                 and bm25_scoring_option_pending.get('query_ready') is False
@@ -2683,6 +4127,10 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 and bm25_contract_restored.get('runtime_signature')
                     == bm25_initial_signature
+            )
+            release_maintenance_lock(
+                bm25_delta_lock_connection,
+                'p2_bm25.docs_idx',
             )
 
             contract_initial = fetch_json(
@@ -2930,8 +4378,24 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['digest_after_restart'] = digest_after_restart
             bm25_restart_status = bm25_status(connection)
             bm25_restart_hits = bm25_query_hits(connection)
+            bm25_fold_restart_status = bm25_fold_status(connection)
+            bm25_fold_restart_seed_hits = bm25_fold_query_hits(
+                connection,
+                'foldseedunique',
+            )
+            bm25_fold_restart_tail_hits = bm25_fold_query_hits(
+                connection,
+                'foldtailunique',
+            )
             evidence['bm25_restart_status'] = bm25_restart_status
             evidence['bm25_restart_hits'] = bm25_restart_hits
+            evidence['bm25_fold_restart_status'] = bm25_fold_restart_status
+            evidence['bm25_fold_restart_seed_hits'] = (
+                bm25_fold_restart_seed_hits
+            )
+            evidence['bm25_fold_restart_tail_hits'] = (
+                bm25_fold_restart_tail_hits
+            )
             gates['cold_restart_preserves_results'] = (
                 digest_after_restart == digest_after_reindex
                 and unified_generation_ready(
@@ -2945,6 +4409,19 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     expected_docs=3,
                 )
                 and bm25_restart_hits == bm25_hits
+            )
+            gates['bm25_lightweight_fold_survives_cold_restart'] = (
+                bm25_generation_ready(
+                    bm25_fold_restart_status,
+                    expected_docs=7,
+                )
+                and int(
+                    bm25_fold_restart_status['details']['delta_records']
+                ) == 0
+                and bm25_fold_restart_seed_hits
+                    == bm25_fold_audit['seed_hits']
+                and bm25_fold_restart_tail_hits
+                    == bm25_fold_audit['tail_hits']
             )
 
             connection.close()
@@ -2961,10 +4438,26 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             bm25_crash_status = bm25_status(connection)
             bm25_crash_hits = bm25_query_hits(connection)
+            bm25_fold_crash_status = bm25_fold_status(connection)
+            bm25_fold_crash_seed_hits = bm25_fold_query_hits(
+                connection,
+                'foldseedunique',
+            )
+            bm25_fold_crash_tail_hits = bm25_fold_query_hits(
+                connection,
+                'foldtailunique',
+            )
             evidence['crash_status'] = crash_status
             evidence['digest_after_crash'] = digest_after_crash
             evidence['bm25_crash_status'] = bm25_crash_status
             evidence['bm25_crash_hits'] = bm25_crash_hits
+            evidence['bm25_fold_crash_status'] = bm25_fold_crash_status
+            evidence['bm25_fold_crash_seed_hits'] = (
+                bm25_fold_crash_seed_hits
+            )
+            evidence['bm25_fold_crash_tail_hits'] = (
+                bm25_fold_crash_tail_hits
+            )
             gates['crash_restart_preserves_results'] = (
                 digest_after_crash == digest_after_restart
                 and unified_generation_ready(
@@ -2979,8 +4472,63 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 and bm25_crash_hits == bm25_restart_hits
             )
+            gates['bm25_lightweight_fold_survives_crash_restart'] = (
+                bm25_generation_ready(
+                    bm25_fold_crash_status,
+                    expected_docs=7,
+                )
+                and int(
+                    bm25_fold_crash_status['details']['delta_records']
+                ) == 0
+                and bm25_fold_crash_seed_hits
+                    == bm25_fold_restart_seed_hits
+                and bm25_fold_crash_tail_hits
+                    == bm25_fold_restart_tail_hits
+            )
+
+            bm25_fold_before_reindex = bm25_fold_crash_status
+            with connection.cursor() as cursor:
+                cursor.execute('REINDEX INDEX p2_bm25_fold.docs_idx')
+            bm25_fold_after_reindex = bm25_fold_status(connection)
+            bm25_fold_reindex_seed_hits = bm25_fold_query_hits(
+                connection,
+                'foldseedunique',
+            )
+            bm25_fold_reindex_tail_hits = bm25_fold_query_hits(
+                connection,
+                'foldtailunique',
+            )
+            evidence['bm25_fold_before_reindex'] = (
+                bm25_fold_before_reindex
+            )
+            evidence['bm25_fold_after_reindex'] = bm25_fold_after_reindex
+            evidence['bm25_fold_reindex_seed_hits'] = (
+                bm25_fold_reindex_seed_hits
+            )
+            evidence['bm25_fold_reindex_tail_hits'] = (
+                bm25_fold_reindex_tail_hits
+            )
+            gates['bm25_lightweight_fold_survives_full_reindex'] = (
+                bm25_generation_ready(
+                    bm25_fold_after_reindex,
+                    expected_docs=4,
+                )
+                and generation_identity(bm25_fold_after_reindex)
+                    != generation_identity(bm25_fold_before_reindex)
+                and int(
+                    bm25_fold_after_reindex['details']['delta_records']
+                ) == 0
+                and bm25_fold_reindex_seed_hits
+                    == bm25_fold_crash_seed_hits
+                and bm25_fold_reindex_tail_hits
+                    == bm25_fold_crash_tail_hits
+            )
 
             with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_drop("
+                    "'p2_bm25_fold.docs_idx'::regclass)"
+                )
                 cursor.execute(
                     "SELECT ii42_index_drop("
                     "'p2_bm25.docs_idx'::regclass)"

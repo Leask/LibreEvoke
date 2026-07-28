@@ -691,13 +691,92 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_semantic_builder_finish(',
         'ii42_am_generation_manifest',
         'ii42_am_publish_replacement_generation(',
-        'ii42_am_schedule_refresh(indexRelation)',
+        'ii42_am_try_lock_maintenance(indexRelation)',
+        'ii42_am_schedule_background_maintenance(indexRelation)',
+        'ii42_semantic_reader_open_delta_snapshot(Oid index_oid)',
         'must be superuser to clear the ii42 generation cache',
         'ii42.onnxruntime_intra_op_threads',
     )
     for needle in required:
         if needle not in source:
             errors.append(f'{AM_SOURCE_PATH.name}: missing {needle!r}')
+
+    if source.count('ii42_am_try_lock_maintenance(indexRelation)') < 2:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: online generation publishers do not both '
+            'use the non-blocking mutation lock'
+        )
+
+    reader_start = source.find(
+        'ii42_semantic_reader_open_expected_internal('
+    )
+    reader_end = source.find(
+        '\nIi42SemanticReader *\nii42_semantic_reader_open_expected(',
+        reader_start,
+    )
+    if reader_start < 0 or reader_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: stable semantic reader block not found'
+        )
+    else:
+        reader_block = source[reader_start:reader_end]
+        reader_order = (
+            'ii42_am_flush_pending_sae_mutations(index_oid)',
+            'reader->index_relation = index_open(index_oid, AccessShareLock)',
+            'ii42_unified_delta_snapshot_lock(index_oid)',
+            'ii42_am_read_meta(reader->index_relation, &meta)',
+        )
+        reader_positions = [
+            reader_block.find(needle) for needle in reader_order
+        ]
+        if (
+            any(position < 0 for position in reader_positions)
+            or reader_positions != sorted(reader_positions)
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: semantic reader no longer acquires '
+                'relation and delta snapshot in the required order'
+            )
+
+    callback_start = source.find(
+        '\nstatic void\nii42_am_xact_callback('
+    )
+    callback_end = source.find(
+        '\nstatic bool\nii42_am_meta_uses_segmented_storage(',
+        callback_start,
+    )
+    if callback_start < 0 or callback_end < 0:
+        errors.append(f'{AM_SOURCE_PATH.name}: transaction callback not found')
+    else:
+        callback_block = source[callback_start:callback_end]
+        for needle in (
+            'ii42_am_flush_all_pending_sae_mutations()',
+            'ii42_am_flush_pending_maintenance_activity()',
+        ):
+            if needle not in callback_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: transaction callback is missing '
+                    f'append-only flush {needle!r}'
+                )
+        for forbidden in (
+            'ii42_am_reindex_relation(',
+            'ii42_am_publish_replacement_generation(',
+        ):
+            if forbidden in callback_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: transaction callback can publish '
+                    f'a non-rollbackable generation via {forbidden!r}'
+                )
+
+    for needle in (
+        'ii42_semantic_reader_open_delta_snapshot(index_oid)',
+        'ii42_semantic_reader_release_delta_snapshot(cleanup->reader)',
+    ):
+        if needle not in semantic_source:
+            errors.append(
+                f'{SEMANTIC_SOURCE_PATH.name}: missing stable base/delta '
+                f'snapshot contract {needle!r}'
+            )
 
     if 'SetIntraOpNumThreads' not in semantic_source:
         errors.append(
@@ -924,9 +1003,13 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         "generation.get('contract_signature')",
         'bm25_build_options_are_generation_bound',
         'bm25_contract_drift_forces_heap_rebuild',
-        'aborted_dml_does_not_publish_generation',
-        'savepoint_rollback_does_not_publish_generation',
-        'savepoint_commit_publishes_generation',
+        'aborted_dml_is_hidden_with_reclaimable_delta_debt',
+        'savepoint_rollback_is_hidden_with_reclaimable_delta_debt',
+        'savepoint_commit_is_immediately_visible_via_delta',
+        'bulk_dml_uses_bounded_document_batches',
+        'failed_subtransactions_release_pending_mutation_memory',
+        'vacuum_tombstone_prevents_tid_reuse_resurrection',
+        'semantic_query_pins_base_and_delta_manifest',
         'nonindexed_hot_update_preserves_generation',
         'bm25_aborted_dml_is_hidden_and_converges',
         'bm25_savepoint_rollback_is_hidden_and_converges',
@@ -956,6 +1039,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'source-table BM25S migration smoke',
         'scripts/test_crash_recovery_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
+        'scripts/test_transactional_delta_lifecycle.py',
         'scripts/test_replication_lifecycle_smoke.py',
         'scripts/test_payload_health_corruption_smoke.py',
         'scripts/test_onnxruntime_resource_soak.py',

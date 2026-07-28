@@ -113,7 +113,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         )
 
 
-def setup_model_eventual(
+def setup_model_realtime(
     connection: psycopg.Connection[Any],
     model_path: Path,
 ) -> None:
@@ -139,7 +139,7 @@ def setup_model_eventual(
                 WITH (
                     sae = true,
                     model_path = {},
-                    consistency = eventual,
+                    consistency = realtime,
                     auto_rebuild_threshold = 64
                 )
                 """
@@ -200,6 +200,383 @@ def fetch_json(
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(f'invalid JSON result: {row}')
     return dict(row[0])
+
+
+def maintain_model_until_clean(
+    connection: psycopg.Connection[Any],
+    *,
+    max_attempts: int = 4,
+) -> dict[str, Any]:
+    results: list[str] = []
+
+    for _ in range(max_attempts + 1):
+        status_value = fetch_json(
+            connection,
+            "SELECT ii42_index_status("
+            "'model_docs_body_idx'::regclass)",
+        )
+        details = status_value.get('details', {})
+        if (
+            int(details.get('delta_records', -1)) == 0
+            and int(details.get('pending_writes', -1)) == 0
+            and int(details.get('pending_deletes', -1)) == 0
+            and details.get('stale') is False
+        ):
+            return {
+                'results': results,
+                'status': status_value,
+            }
+        if len(results) == max_attempts:
+            break
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_try_maintain("
+                "'model_docs_body_idx'::regclass)"
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('model maintenance returned no row')
+        results.append(str(row[0]))
+
+    evidence = {
+        'results': results,
+        'status': status_value,
+    }
+    raise AssertionError(
+        'model maintenance did not converge within '
+        f'{max_attempts} attempts: '
+        f'{json.dumps(evidence, sort_keys=True)}'
+    )
+
+
+def active_generation_pages(status_value: dict[str, Any]) -> int:
+    generation = status_value.get('generation', {})
+    return (
+        1
+        + int(generation.get('primary', {}).get('pages', 0))
+        + int(generation.get('posting', {}).get('pages', 0))
+        + int(generation.get('delta', {}).get('pages', 0))
+    )
+
+
+def exercise_generation_staging_reuse(
+    connection: psycopg.Connection[Any],
+    *,
+    cycles: int = 4,
+) -> dict[str, Any]:
+    snapshots: list[dict[str, Any]] = []
+
+    def capture(phase: str, cycle: int, result: str) -> None:
+        status_value = fetch_json(
+            connection,
+            "SELECT ii42_index_status("
+            "'model_docs_body_idx'::regclass)",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_relation_size("
+                "'model_docs_body_idx'::regclass)"
+            )
+            relation_bytes = int(cursor.fetchone()[0])
+        snapshots.append({
+            'cycle': cycle,
+            'phase': phase,
+            'maintain_result': result,
+            'physical_pages': int(
+                status_value.get('details', {}).get('pages', -1)
+            ),
+            'relation_bytes': relation_bytes,
+            'active_generation_pages': active_generation_pages(status_value),
+            'generation': int(
+                status_value.get('generation', {}).get('generation', -1)
+            ),
+            'delta_records': int(
+                status_value.get('details', {}).get('delta_records', -1)
+            ),
+        })
+
+    for cycle in range(cycles):
+        doc_id = f'staging-reuse-{cycle}'
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO model_docs VALUES (%s, %s)',
+                (
+                    doc_id,
+                    'staging replacement semantic generation '
+                    f'cycle {cycle}',
+                ),
+            )
+        insert_maintenance = maintain_model_until_clean(connection)
+        insert_result = ' -> '.join(insert_maintenance['results'])
+        capture('insert', cycle, insert_result)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'DELETE FROM model_docs WHERE id = %s',
+                (doc_id,),
+            )
+            cursor.execute('VACUUM model_docs')
+        delete_maintenance = maintain_model_until_clean(connection)
+        delete_result = ' -> '.join(delete_maintenance['results'])
+        capture('delete', cycle, delete_result)
+
+    physical_pages = [
+        int(snapshot['physical_pages'])
+        for snapshot in snapshots
+    ]
+    active_pages = [
+        int(snapshot['active_generation_pages'])
+        for snapshot in snapshots
+    ]
+    warmup_pages = physical_pages[:4]
+    steady_pages = physical_pages[4:]
+    footprint_limit = (2 * max(active_pages)) + 2
+    plateau_limit = max(warmup_pages) + 2
+    normal_rows = model_search_ids(
+        connection,
+        'semantic retrieval database',
+    )
+    oracle_rows = model_search_ids(
+        connection,
+        'semantic retrieval database',
+        oracle=True,
+    )
+    passed = (
+        len(snapshots) == cycles * 2
+        and all(
+            int(snapshot['delta_records']) == 0
+            for snapshot in snapshots
+        )
+        and max(physical_pages) <= footprint_limit
+        and max(steady_pages) <= plateau_limit
+        and normal_rows == oracle_rows
+    )
+    return {
+        'cycles': cycles,
+        'snapshots': snapshots,
+        'footprint_limit_pages': footprint_limit,
+        'plateau_limit_pages': plateau_limit,
+        'maximum_physical_pages': max(physical_pages),
+        'maximum_steady_pages': max(steady_pages),
+        'normal_query_ids': normal_rows,
+        'oracle_query_ids': oracle_rows,
+        'passed': passed,
+    }
+
+
+def exercise_online_tail_handoff(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    observer = connect(socket_dir, port, autocommit=True)
+    maintenance_ready = threading.Event()
+    maintenance_pid: list[int] = []
+
+    def maintenance_actor() -> str:
+        with connect(socket_dir, port, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_online_maintenance_pause_ms = '1000'"
+                )
+                cursor.execute('SELECT pg_backend_pid()')
+                maintenance_pid.append(int(cursor.fetchone()[0]))
+                maintenance_ready.set()
+                cursor.execute(
+                    "SELECT ii42_index_try_maintain("
+                    "'model_docs_body_idx'::regclass)"
+                )
+                row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('tail-handoff maintenance returned no row')
+        return str(row[0])
+
+    def wait_for_test_pause(
+        pid: int,
+        maintenance_future: concurrent.futures.Future[str],
+    ) -> None:
+        deadline = time.monotonic() + 15.0
+        while True:
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_stat_activity
+                        WHERE pid = %s
+                          AND wait_event_type = 'Extension'
+                    )
+                    """,
+                    (pid,),
+                )
+                found = bool(cursor.fetchone()[0])
+            if found:
+                return
+            if maintenance_future.done():
+                raise AssertionError(
+                    'tail-handoff maintenance finished before the test '
+                    f'pause: {maintenance_future.result()}'
+                )
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f'backend {pid} did not reach the maintenance test pause'
+                )
+            time.sleep(0.002)
+
+    try:
+        with observer.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO model_docs VALUES (%s, %s)',
+                (
+                    'tail-seed',
+                    'seedhandoffunique maintenance snapshot delta',
+                ),
+            )
+        baseline = fetch_json(
+            observer,
+            "SELECT ii42_index_status("
+            "'model_docs_body_idx'::regclass)",
+        )
+        if int(
+            baseline.get(
+                'generation',
+                {},
+            ).get('primary', {}).get('start_block', -1)
+        ) != 1:
+            raise AssertionError(
+                'tail-handoff audit requires a first-generation layout: '
+                f'{baseline}'
+            )
+        with observer.cursor() as cursor:
+            cursor.execute(
+                'ALTER INDEX model_docs_body_idx '
+                'SET (auto_rebuild_threshold = 1)'
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            maintenance_future = executor.submit(maintenance_actor)
+            if not maintenance_ready.wait(timeout=10.0):
+                raise TimeoutError('tail-handoff maintenance did not start')
+            wait_for_test_pause(
+                maintenance_pid[0],
+                maintenance_future,
+            )
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO model_docs VALUES (%s, %s)',
+                    (
+                        'tail-handoff',
+                        'tailhandoffunique concurrent semantic delta',
+                    ),
+                )
+            maintenance_result = maintenance_future.result(timeout=30.0)
+
+        tail_status = fetch_json(
+            observer,
+            "SELECT ii42_index_status("
+            "'model_docs_body_idx'::regclass)",
+        )
+        details = tail_status.get('details', {})
+        normal_rows = model_search_ids(
+            observer,
+            'tailhandoffunique concurrent semantic delta',
+        )
+        oracle_rows = model_search_ids(
+            observer,
+            'tailhandoffunique concurrent semantic delta',
+            oracle=True,
+        )
+        passed = (
+            'tail_carried=true' in maintenance_result
+            and 'tail_records=1' in maintenance_result
+            and 'segment_reused=false' in maintenance_result
+            and int(details.get('delta_records', -1)) == 1
+            and int(details.get('pending_writes', -1)) == 1
+            and int(details.get('pending_deletes', -1)) == 0
+            and 'tail-handoff' in normal_rows
+            and normal_rows == oracle_rows
+        )
+        evidence = {
+            'maintenance_pid': maintenance_pid[0],
+            'maintenance_result': maintenance_result,
+            'tail_status': tail_status,
+            'normal_query_ids': normal_rows,
+            'oracle_query_ids': oracle_rows,
+            'passed': passed,
+        }
+        if not passed:
+            raise AssertionError(
+                'online fallback tail handoff failed: '
+                f'{json.dumps(evidence, sort_keys=True)}'
+            )
+        return evidence
+    finally:
+        observer.close()
+
+
+def verify_online_tail_handoff_after_restart(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    with connect(socket_dir, port, autocommit=True) as connection:
+        before = fetch_json(
+            connection,
+            "SELECT ii42_index_status("
+            "'model_docs_body_idx'::regclass)",
+        )
+        normal_rows = model_search_ids(
+            connection,
+            'tailhandoffunique concurrent semantic delta',
+        )
+        oracle_rows = model_search_ids(
+            connection,
+            'tailhandoffunique concurrent semantic delta',
+            oracle=True,
+        )
+        compact_maintenance = maintain_model_until_clean(connection)
+        compacted = compact_maintenance['status']
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM model_docs "
+                "WHERE id IN ('tail-seed', 'tail-handoff')"
+            )
+            cursor.execute('VACUUM model_docs')
+        cleanup_maintenance = maintain_model_until_clean(connection)
+        cleaned = cleanup_maintenance['status']
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'ALTER INDEX model_docs_body_idx '
+                'SET (auto_rebuild_threshold = 64)'
+            )
+
+    before_details = before.get('details', {})
+    compacted_details = compacted.get('details', {})
+    cleaned_details = cleaned.get('details', {})
+    passed = (
+        int(before_details.get('delta_records', -1)) == 1
+        and int(before_details.get('pending_writes', -1)) == 1
+        and 'tail-handoff' in normal_rows
+        and normal_rows == oracle_rows
+        and int(compacted_details.get('delta_records', -1)) == 0
+        and int(compacted_details.get('pending_writes', -1)) == 0
+        and int(cleaned_details.get('delta_records', -1)) == 0
+        and int(cleaned_details.get('pending_writes', -1)) == 0
+        and int(cleaned.get('generation', {}).get('docs', -1)) == 4
+    )
+    evidence = {
+        'before_compaction': before,
+        'normal_query_ids': normal_rows,
+        'oracle_query_ids': oracle_rows,
+        'compact_results': compact_maintenance['results'],
+        'compacted': compacted,
+        'cleanup_results': cleanup_maintenance['results'],
+        'cleaned': cleaned,
+        'passed': passed,
+    }
+    if not passed:
+        raise AssertionError(
+            'online fallback tail restart failed: '
+            f'{json.dumps(evidence, sort_keys=True)}'
+        )
+    return evidence
 
 
 def search_ids(
@@ -397,7 +774,7 @@ def exercise_writer_protocol(
         observer.close()
 
 
-def exercise_model_eventual_concurrency(
+def exercise_model_realtime_concurrency(
     socket_dir: Path,
     port: int,
     *,
@@ -409,7 +786,7 @@ def exercise_model_eventual_concurrency(
         raise ValueError('model concurrency dimensions must be positive')
 
     stop_event = threading.Event()
-    start_barrier = threading.Barrier(readers + writers + 1, timeout=30.0)
+    start_barrier = threading.Barrier(readers + writers + 2, timeout=30.0)
 
     def configure(connection: psycopg.Connection[Any]) -> None:
         with connection.cursor() as cursor:
@@ -596,8 +973,34 @@ def exercise_model_eventual_concurrency(
                 'error': str(error),
             }
 
+    def vacuum_actor() -> dict[str, Any]:
+        calls = 0
+        try:
+            with connect(socket_dir, port, autocommit=True) as connection:
+                configure(connection)
+                start_barrier.wait()
+                while not stop_event.is_set():
+                    with connection.cursor() as cursor:
+                        cursor.execute('VACUUM model_docs')
+                    calls += 1
+                    time.sleep(0.005)
+            return {
+                'actor': 'vacuum',
+                'ok': True,
+                'calls': calls,
+            }
+        except Exception as error:
+            stop_event.set()
+            start_barrier.abort()
+            return {
+                'actor': 'vacuum',
+                'ok': False,
+                'calls': calls,
+                'error': str(error),
+            }
+
     with concurrent.futures.ThreadPoolExecutor(
-        max_workers=readers + writers + 1
+        max_workers=readers + writers + 2
     ) as executor:
         reader_futures = [
             executor.submit(reader_actor, reader_id)
@@ -608,22 +1011,21 @@ def exercise_model_eventual_concurrency(
             for writer_id in range(writers)
         ]
         maintenance_future = executor.submit(maintenance_actor)
+        vacuum_future = executor.submit(vacuum_actor)
         writer_results = [future.result() for future in writer_futures]
         stop_event.set()
         reader_results = [future.result() for future in reader_futures]
         maintenance_result = maintenance_future.result()
+        vacuum_result = vacuum_future.result()
 
     with connect(socket_dir, port, autocommit=True) as connection:
         configure(connection)
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ii42_index_maintain("
-                "'model_docs_body_idx'::regclass)"
-            )
-            final_maintenance = str(cursor.fetchone()[0])
             cursor.execute('VACUUM model_docs')
             cursor.execute('SELECT count(*) FROM model_docs')
             final_rows = int(cursor.fetchone()[0])
+        final_maintenance = maintain_model_until_clean(connection)
+        staging_reuse = exercise_generation_staging_reuse(connection)
         final_status = fetch_json(
             connection,
             "SELECT ii42_index_status("
@@ -633,8 +1035,20 @@ def exercise_model_eventual_concurrency(
             connection,
             'SELECT ii42_runtime_service_status()',
         )
+        normal_rows = model_search_ids(
+            connection,
+            'semantic retrieval database',
+        )
+        oracle_rows = model_search_ids(
+            connection,
+            'semantic retrieval database',
+            oracle=True,
+        )
 
-    actors = reader_results + writer_results + [maintenance_result]
+    actors = reader_results + writer_results + [
+        maintenance_result,
+        vacuum_result,
+    ]
     expected_operations = writers * cycles * 3
     observed_operations = sum(
         int(result.get('operations', 0))
@@ -650,12 +1064,15 @@ def exercise_model_eventual_concurrency(
             for actor in reader_results
         ) > 0
         and int(maintenance_result.get('calls', 0)) > 0
+        and int(vacuum_result.get('calls', 0)) > 0
         and final_rows == 4
+        and staging_reuse['passed']
         and int(generation.get('docs', -1)) == 4
         and int(details.get('pending_writes', -1)) == 0
         and int(details.get('pending_deletes', -1)) == 0
         and int(details.get('delta_records', -1)) == 0
         and final_status.get('query_ready') is True
+        and normal_rows == oracle_rows
         and runtime_status.get('worker_ready') is True
         and int(runtime_status.get('failures', -1)) == 0
         and int(runtime_status.get('busy_rejections', -1)) == 0
@@ -668,14 +1085,17 @@ def exercise_model_eventual_concurrency(
         'expected_operations': expected_operations,
         'observed_operations': observed_operations,
         'final_rows': final_rows,
-        'final_maintenance': final_maintenance,
+        'final_maintenance': final_maintenance['results'],
+        'generation_staging_reuse': staging_reuse,
         'final_status': final_status,
+        'normal_query_ids': normal_rows,
+        'oracle_query_ids': oracle_rows,
         'runtime_status': runtime_status,
         'passed': passed,
     }
     if not passed:
         raise AssertionError(
-            'model-backed eventual concurrency failed: '
+            'model-backed realtime concurrency failed: '
             f'{json.dumps(evidence, sort_keys=True)}'
         )
     return evidence
@@ -743,9 +1163,41 @@ def main() -> None:
                         port,
                         autocommit=True,
                     ) as connection:
-                        setup_model_eventual(connection, model_path)
-                    evidence['model_eventual_concurrency'] = (
-                        exercise_model_eventual_concurrency(
+                        setup_model_realtime(connection, model_path)
+                    tail_handoff = exercise_online_tail_handoff(
+                        socket_dir,
+                        port,
+                    )
+                    run(
+                        [
+                            str(pg_ctl),
+                            '-D',
+                            str(data_dir),
+                            '-l',
+                            str(log_path),
+                            'restart',
+                            '-m',
+                            'fast',
+                            '-w',
+                        ]
+                    )
+                    tail_handoff['restart_and_compaction'] = (
+                        verify_online_tail_handoff_after_restart(
+                            socket_dir,
+                            port,
+                        )
+                    )
+                    tail_handoff['passed'] = (
+                        bool(tail_handoff['passed'])
+                        and bool(
+                            tail_handoff[
+                                'restart_and_compaction'
+                            ]['passed']
+                        )
+                    )
+                    evidence['online_tail_handoff'] = tail_handoff
+                    evidence['model_realtime_concurrency'] = (
+                        exercise_model_realtime_concurrency(
                             socket_dir,
                             port,
                             readers=args.model_readers,

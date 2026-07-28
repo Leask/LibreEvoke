@@ -14,7 +14,10 @@ indexes may still use a selected backend-local path, while large BM25
 generations use DSM or shared-preload. SAE has a stricter contract: the model
 runtime and mutable unified-delta cache require a positive postmaster-owned
 shared-preload arena. SAE never falls back to a per-backend model session,
-private unified cache, or full-corpus overlay.
+private unified cache, or full-corpus overlay for ordinary cross-backend
+queries. The transaction that modified an SAE index may construct one exact,
+non-published local read-your-writes view because a shared publisher cannot see
+its uncommitted heap tuple; transaction cleanup destroys that view.
 
 ## Why This Matters For Connection Pools
 
@@ -284,7 +287,9 @@ This keeps deployment flexible:
 SAE does not use that fallback ladder. It requires Tier 2 and attaches only the
 exact shared mutable identity. A miss wakes a bounded targeted publisher; the
 query waits up to `ii42.sae_delta_cache_wait_timeout` and fails closed rather
-than accepting an older prefix, building locally, or scanning the corpus.
+than accepting an older prefix, building an ordinary local fallback, or
+scanning the corpus. The modifying transaction's exact non-published
+read-your-writes view is the sole exception.
 
 ## Generation Key
 
@@ -347,7 +352,9 @@ Unified delta caches are immutable and single-flight per exact identity. A
 generation or delta change makes an old entry ineligible, while active leases
 keep its memory valid until readers release it. PostgreSQL restart and physical
 replication preserve only relation pages; a primary or standby reconstructs the
-cache on first use.
+cache on first use. Readers acquire the relation and mutation snapshot before
+reading the base manifest and exact delta identity, then keep that snapshot
+through cache acquisition. Replacement publication uses the same lock order.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps

@@ -146,16 +146,16 @@ $ii42_comment$
 Try to acquire the ii42 per-index maintenance lock used by C background
 workers. SQL maintenance wrappers use this to deduplicate manual or external
 scheduler calls with worker-driven generation lifecycle work. The lock is
-transaction-scoped; internal callers that coordinate multiple statements must
-keep the acquisition transaction open until they release the lock.
+session-scoped; internal callers that coordinate multiple statements must
+release it explicitly from the same backend, including after statement errors.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_index_maintenance_unlock(regclass) IS
 $ii42_comment$
 Release the ii42 per-index maintenance lock acquired by
 ii42_index_try_maintenance_lock. This is an internal lifecycle coordination
-helper for SQL maintenance wrappers and must run in the transaction that
-acquired the lock.
+helper for SQL maintenance wrappers and must run in the backend that acquired
+the lock.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_index_maintenance_lock_held(regclass) IS
@@ -4398,7 +4398,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION ii42_encode_document_batch_internal(regclass, text[]) IS
-'Internal document batch encoder used only by ii42 index build, REINDEX, and lifecycle rebuild operations.';
+'Internal bounded document batch encoder used by ii42 build, REINDEX, lifecycle rebuild, and mutable SAE DML.';
 
 CREATE FUNCTION ii42_index_semantic_query_internal(
     index_name regclass,

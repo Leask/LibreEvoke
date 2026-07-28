@@ -49,8 +49,10 @@ Corpus encoding is not an index parameter. `CREATE INDEX` and every rebuild
 encode the source rows and publish the identity map plus one merged posting
 payload as one physical generation. No external corpus relation can be
 attached. A checkout may declare `runtime_parameters.max_batch_size`; this
-controls only internal build/rebuild inference. It does not batch
-`ii42_search(...)` requests and is not a per-index reloption.
+controls internal build/rebuild inference and bounded existing-index mutation
+flushes. It does not batch `ii42_search(...)` requests and is not a per-index
+reloption. The mutation queue also flushes at 256 rows or 8 MiB, whichever
+limit is reached first.
 
 The best build batch is hardware- and sequence-length-dependent. Checkout
 publishers should benchmark the intended deployment and set
@@ -204,15 +206,18 @@ being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may compact in foreground paths. `'eventual'` keeps complete automatic-policy deltas queryable while compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
-| `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | Valid for `sae=false` realtime/eventual and `sae=true` eventual. It triggers consolidation from pending write/delete counts. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
-| `auto_rebuild_delta_bytes` | `0` | Valid for `sae=false` realtime/eventual and `sae=true` eventual. For semantic eventual indexes, an unset value self-sizes to the smaller of 256 MB and one sixteenth of the shared arena, with a 64 KB floor. The conservative arena fraction accounts for the observed 7x-12x expansion from durable delta bytes to compiled shared-cache bytes. An explicit value overrides the derived threshold; admission failure still forces compaction. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. BM25 realtime may compact in foreground paths. Automatic SAE policies keep complete unified deltas exact while bounded compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
+| `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual and automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. It triggers consolidation from pending write/delete counts. |
+| `auto_rebuild_delta_bytes` | `0` for BM25; self-sized for automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. For automatic SAE indexes, an unset value self-sizes to the smaller of 256 MB and one sixteenth of the shared arena, with a 64 KB floor. The conservative arena fraction accounts for the observed 7x-12x expansion from durable delta bytes to compiled shared-cache bytes. An explicit value overrides the derived threshold; admission failure defers compaction without dropping the exact delta. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
 
-For `sae=false` realtime, threshold-bounded deferral preserves exact committed
-query results through bounded base-plus-delta reads or foreground maintenance.
-For `sae=true` realtime, thresholds are not accepted: transaction completion
-publishes one complete identity-map plus unified-posting generation.
+For `sae=false` realtime, exact committed query results use snapshot-filtered
+base-plus-delta reads; post-transaction maintenance folds committed debt.
+Unrepresentable same-transaction state fails closed instead of publishing a
+replacement from a transaction callback.
+For `sae=true` realtime and eventual, complete relation-owned delta records are
+exact after commit and count/byte thresholds control bounded background
+compaction. Neither policy accepts `auto_rebuild_churn_ratio`.
 
 ## Eventual Consistency Parameters
 
@@ -242,14 +247,19 @@ checks current heap visibility, so a committed delete cannot consume a top-k
 slot before VACUUM materializes its tombstone.
 
 The query path derives one exact unified delta cache from those records. For
-`sae=true` the cache must be shared; no product backend-local fallback exists.
-It is not a reloption, relation, WAL object, or second maintenance policy. Its
-identity includes the active relation locator, generation, cache epoch, delta
-extent and counters, and semantic runtime contract signature. Inserts, deletes,
-and updates all require that exact identity. A query waits up to
-`ii42.sae_delta_cache_wait_timeout` for a bounded targeted worker to publish it
-and fails closed at the timeout; it never accepts an older prefix, builds the
-cache privately, or falls back to a base full scan.
+`sae=true` the ordinary cross-backend cache must be shared; there is no
+backend-local or DSM product fallback. The transaction that modified the index
+may build one exact local read-your-writes view because a shared publisher
+cannot observe its uncommitted heap version; that view is never published and
+dies with the transaction. The cache is not a reloption, relation, WAL object,
+or second maintenance policy. Its identity includes the active relation
+locator, generation, cache epoch, delta extent and counters, and semantic
+runtime contract signature. Readers acquire the relation and shared mutation
+snapshot before reading that identity and retain the snapshot through cache
+acquisition. A query waits up to `ii42.sae_delta_cache_wait_timeout` for a
+bounded targeted worker to publish a missing shared identity and fails closed
+at the timeout; it never accepts an older prefix or falls back to a base full
+scan.
 
 ## Shared-Preload Parameters
 

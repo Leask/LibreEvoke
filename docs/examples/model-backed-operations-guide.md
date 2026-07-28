@@ -90,11 +90,18 @@ application or deployment monitor.
 
 ## Consistency
 
-`realtime` rebuilds and publishes the selected generation at transaction
-completion. This is simple and exact, but corpus encoding can make write
-commits expensive. Full builds and rebuilds use checkout-bounded encoder
-batches; individual application queries remain immediate single-text runtime
-requests.
+`realtime` encodes changed documents in bounded transaction batches and appends
+complete unified records. Committed changes are exact through shared
+base-plus-delta reads; background maintenance later compacts the relation
+without re-encoding unchanged documents. Full builds and explicit `REINDEX`
+use checkout-bounded encoder batches; individual application queries remain
+immediate single-text runtime requests.
+
+Transaction callbacks append complete records and debt only; neither
+`PRE_COMMIT` nor `PRE_PREPARE` publishes a replacement generation. A semantic
+reader opens the relation, pins one mutation snapshot, and then acquires the
+matching base manifest and unified delta cache. Online replacement retries
+rather than mixing identities when that snapshot is active.
 
 Build batching is a throughput/latency deployment choice, not a query API
 change. The runtime worker cannot preempt an in-flight inference batch. An
@@ -193,6 +200,9 @@ Maintenance workers do not build a competing generation while a server is in
 recovery. Shared-arena caches are derived acceleration state, not WAL state; a
 standby reconstructs them from replayed relation pages with a preload-only
 worker. Query backends do not construct private SAE caches.
+The transaction that modified an SAE index may construct one exact,
+non-published local read-your-writes view; this is not a cross-backend cache or
+another lifecycle.
 
 After initial sync, CRUD, maintenance, or `REINDEX`, wait for replay and compare
 both status and representative results:

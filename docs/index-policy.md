@@ -14,7 +14,7 @@ layers can preserve committed BM25 behavior before consolidation.
 
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
-| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics.<br>Queries may wait, use exact overlay, or trigger required foreground maintenance. | Records exact maintenance debt.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
+| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics through snapshot-filtered base-plus-delta reads.<br>Unrepresentable same-transaction state fails closed. | Appends exact delta/debt in transaction callbacks; replacement is post-transaction maintenance.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
 | `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
@@ -27,7 +27,7 @@ relation-owned unified delta. They never create a semantic side delta:
 
 | Policy | Semantic-enabled contract | Valid maintenance parameters |
 | --- | --- | --- |
-| `realtime` | A changed row is compiled atomically. Transaction completion publishes a fresh generation; compiler or publication failure fails closed without exposing a lexical-only row. | none |
+| `realtime` | A changed row is compiled into one complete unified delta record. Committed records are immediately exact through heap-MVCC-filtered base-plus-delta reads; bounded background maintenance compacts them without re-encoding. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
 | `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
 | `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
 
@@ -52,23 +52,28 @@ Use `realtime` for mutable tables where results must reflect committed writes
 immediately. This is the default and is closest to PostgreSQL's usual index
 freshness expectation.
 
-Internally, the index records exact maintenance debt. Pending state is either
-merged through an exact bounded overlay or consolidated by foreground
-maintenance when required. For `sae=false`, if a single text-like delta payload
-is too large for the compact delta page format, `realtime` marks the index
-stale and forces foreground consolidation instead of failing the write.
-
-Canonical reads preserve exact committed BM25 semantics. A query may wait for
-in-flight maintenance to stabilize, use an exact base-plus-delta overlay, or
-trigger required foreground maintenance.
+Internally, the index appends exact mutation records and maintenance debt.
+`PRE_COMMIT` and `PRE_PREPARE` never publish a replacement generation.
+Canonical reads apply the statement snapshot to base plus delta, then perform
+replacement-chain pruning. Ordinary post-transaction maintenance publishes
+shared delta layers or folds committed debt. If a text-like payload cannot fit
+the compact BM25 delta format, the transaction records stale counter debt. A
+same-transaction query cannot reconstruct that state exactly and fails closed;
+after commit, maintenance rebuilds it from the heap.
 
 For `sae=true`, the write path first compiles one complete unified posting
-record. Transaction completion then folds or republishes the generation before
-the new result becomes externally visible. No lexical-only intermediate state
-is queryable.
+record. Committed records become externally visible through the exact shared
+unified delta; uncommitted, aborted, and prepared records remain hidden by heap
+MVCC. Foreground commits never rewrite the full generation, and no lexical-only
+intermediate state is queryable.
 
 `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
-maintenance. Repeated writes in one top-level transaction are batched.
+maintenance. Repeated writes in one top-level transaction are encoded in
+bounded batches. The physical delta remains append-only across abort and
+savepoint rollback, while later compaction reclaims records that have no live
+heap tuple. Pending document copies use independently reclaimable transaction
+contexts; a failed savepoint drops them immediately rather than retaining
+inactive rows until the outer transaction ends.
 
 ### `eventual`
 
@@ -98,6 +103,11 @@ delta identity; an older insert-only prefix is never accepted as current. A
 miss wakes a targeted bounded publisher and waits up to
 `ii42.sae_delta_cache_wait_timeout`, then fails closed instead of building a
 backend-local copy.
+
+The only local semantic exception is read-your-writes inside the transaction
+that modified the index. That transaction builds an exact, snapshot-pinned
+local view and never publishes it. Other backends still require the shared
+arena and cannot observe uncommitted records.
 
 SAE deployments must load `ii42` through `shared_preload_libraries` and
 configure a positive `ii42.shared_generation_cache_size`. That starts the
@@ -158,7 +168,7 @@ For `sae=false` the validation matrix is:
 | `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `query_overlay_max_records`, `query_overlay_max_bytes` | `auto_rebuild_churn_ratio` |
 | `manual` | none | all automatic-maintenance, overlay, and worker parameters |
 
-The default realtime thresholds are all disabled:
+For `sae=false`, the default realtime thresholds are all disabled:
 
 - `auto_rebuild_threshold = 0`
 - `auto_rebuild_delta_bytes = 0`
@@ -166,6 +176,15 @@ The default realtime thresholds are all disabled:
 
 That preserves the original eager strong-consistency behavior unless the user
 explicitly chooses deferred realtime consolidation.
+
+For `sae=true`, both automatic policies default to:
+
+- `auto_rebuild_threshold = 50000`
+- a self-sized `auto_rebuild_delta_bytes` threshold, capped at 256 MB and one
+  sixteenth of the shared arena, with a 64 KB floor
+
+An explicit count or byte threshold overrides the corresponding default.
+`auto_rebuild_churn_ratio` remains BM25-only.
 
 The default eventual overlay limits are intentionally conservative:
 
@@ -238,6 +257,11 @@ tombstones, counters, and generation ownership. Manual policy does not store
 queryable delta payloads or materialize delete tombstones; its counters are
 only stale-state signals for explicit refresh tooling.
 
+Each automatic-policy append updates the delta page and metapage counters in
+one PostgreSQL Generic WAL record. Their matching page LSN is a lifecycle gate:
+crash recovery cannot expose delta bytes without the corresponding extent,
+record count, byte count, and maintenance debt.
+
 Query acceleration does not change this ownership. BM25 may derive a
 `LEXICAL_DELTA_CACHE`; semantic-enabled indexes derive a
 `UNIFIED_DELTA_CACHE` containing lexical and semantic postings together. These
@@ -263,7 +287,10 @@ and existing tombstone identifiers. It does not decode the BM25 payload,
 unified posting pages, or allocate a corpus-sized deleted-row bitmap. The
 identity pass is still O(indexed documents), so delete-heavy, very large
 indexes should budget autovacuum time accordingly and use eventual maintenance
-to keep foreground compaction out of the write path.
+to keep foreground compaction out of the write path. VACUUM pins the generation
+writer barrier before reading that identity prefix and keeps it through
+tombstone publication. PostgreSQL cannot recycle a dead tuple's TID before the
+corresponding old posting is hidden.
 
 ## Parameters
 
@@ -277,8 +304,8 @@ Automatic maintenance debt parameters:
 
 | Parameter | Default | Applies to | Meaning |
 | --- | --- | --- | --- |
-| `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | BM25 realtime/eventual; semantic-enabled eventual | Pending write/delete count that makes consolidation due. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
-| `auto_rebuild_delta_bytes` | `0` | BM25 realtime/eventual; semantic-enabled eventual | Pending durable-delta byte threshold. An unset semantic eventual value derives from shared arena capacity; an explicit value overrides it. |
+| `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual and automatic SAE | BM25 realtime/eventual; semantic-enabled realtime/eventual | Pending write/delete count that makes consolidation due. |
+| `auto_rebuild_delta_bytes` | `0` for BM25; self-sized for automatic SAE | BM25 realtime/eventual; semantic-enabled realtime/eventual | Pending durable-delta byte threshold. An unset automatic SAE value derives from shared arena capacity; an explicit value overrides it. |
 | `auto_rebuild_churn_ratio` | `0.0` | BM25 realtime | Pending changes divided by indexed document count. |
 
 Eventual query parameters:
@@ -498,14 +525,21 @@ Both paths stage the new generation in PostgreSQL-managed relation pages and
 publish it with a small metapage switch. A crash before publish keeps the old
 generation active; a crash after publish sees a complete new generation.
 Maintenance first tries to reuse retired front pages behind a non-blocking
-`AccessExclusiveLock` fence; if readers are active, it appends the staged
-generation instead of waiting. If uncommitted writer deltas already exist,
-maintenance skips and retries later so the build snapshot cannot accidentally
-clear invisible delta records. If concurrent writes arrive during the build,
-online maintenance carries the segmented delta tail forward when it can map
-the records safely. The new base then remains non-stale and queries use the
-normal bounded overlay. If tail mapping is not safe, the published base is
-marked stale and a later full pass repairs it.
+`AccessExclusiveLock` fence. Only this fenced retired prefix may receive a
+replacement before the publication locks are acquired. If the fence is busy,
+maintenance writes no staged pages; after obtaining the publication and
+writer-barrier locks it uses the locked replacement path instead. Losing a
+later non-blocking publication lock therefore cannot orphan an appended
+replacement tail. The locked path writes the complete replacement and carried
+tail before one manifest switch; it does not publish a base and then replay
+tail records. Tail records, bytes, and pending debt consequently become visible
+once and are not double-counted. If uncommitted writer deltas already exist, maintenance
+skips and retries later so the build snapshot cannot accidentally clear
+invisible delta records. If concurrent writes arrive during the build, online
+maintenance carries the segmented delta tail forward when it can map the
+records safely. The new base then remains non-stale and queries use the normal
+bounded overlay. If tail mapping is not safe, the published base is marked
+stale and a later full pass repairs it.
 
 The same tail-handoff fence applies to semantic-enabled indexes. Complete
 versioned unified records and tombstones that arrived after the replacement
@@ -545,7 +579,9 @@ large BM25 generations are share-required and never silently multiply private
 copies across a connection pool. SAE is stricter: creation and query require a
 postmaster-owned shared runtime and positive shared arena. Its base posting
 pages use shared buffers, and its mutable unified-delta cache has no
-backend-local or DSM fallback.
+ordinary backend-local or DSM fallback. A modifying transaction may construct
+one exact non-published local read-your-writes view because a shared publisher
+cannot see that transaction's uncommitted heap tuple.
 
 Unified delta cache publication is single-flight per exact identity. A bounded
 background publisher builds one shared payload while foreground queries attach
@@ -553,6 +589,12 @@ that exact identity or wait up to `ii42.sae_delta_cache_wait_timeout`. They
 never accept an older prefix, build a private semantic cache, or scan the
 corpus. The accepted 32-backend cold-start gate records zero foreground builds
 and zero overlay full scans.
+
+An SAE reader opens the relation, acquires the shared mutation snapshot, and
+only then reads the base manifest and exact delta identity. It retains that
+snapshot through cache acquisition. Online replacement follows the same lock
+order and retries when the mutation lock is busy, so no query can combine an
+old base with a new delta manifest.
 
 `REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing

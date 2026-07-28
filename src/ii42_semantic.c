@@ -10371,6 +10371,7 @@ sae_unified_delta_cache_acquire(
     SaeUnifiedDeltaCache *cache,
     SaeCandidateTrace *trace,
     bool publisher,
+    bool local_only,
     bool *admission_failed_out
 )
 {
@@ -10401,6 +10402,43 @@ sae_unified_delta_cache_acquire(
             ii42_unified_delta_shared_release(shared_lease);
         }
         return false;
+    }
+    if (local_only)
+    {
+        if (shared_attached)
+        {
+            ii42_unified_delta_shared_release(shared_lease);
+        }
+        trace->delta_cache_misses++;
+        delta = palloc0(sizeof(*delta));
+        PG_TRY();
+        {
+            ii42_unified_delta_load(index_oid, delta);
+            *identity_out = delta->identity;
+            if (payload_bytes_out != NULL)
+            {
+                *payload_bytes_out = delta->payload_bytes;
+            }
+            sae_unified_delta_cache_build(
+                delta,
+                resident,
+                reader,
+                cache
+            );
+            trace->overlay_delta_docs_scanned = delta->document_count;
+            trace->delta_cache_builds++;
+            ii42_unified_delta_free(delta);
+        }
+        PG_CATCH();
+        {
+            ii42_unified_delta_free(delta);
+            sae_unified_delta_cache_free(cache);
+            pfree(delta);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        pfree(delta);
+        return true;
     }
     if (shared_attached)
     {
@@ -10688,7 +10726,13 @@ ii42_unified_delta_cache_preload(Oid index_oid)
 
     PG_TRY();
     {
-        reader = ii42_semantic_reader_open(index_oid);
+        /*
+         * Open a reader-owned stable snapshot so the semantic base, delta pages,
+         * and published identity come from one immutable manifest. This shared
+         * lock is compatible with queries; only append/swap waits for the
+         * bounded cache build.
+         */
+        reader = ii42_semantic_reader_open_delta_snapshot(index_oid);
         if (!sae_evidence_resident_reader_view_init(
                 ii42_semantic_reader_length(reader),
                 ii42_semantic_reader_copy,
@@ -10709,6 +10753,7 @@ ii42_unified_delta_cache_preload(Oid index_oid)
             cache,
             &trace,
             true,
+            false,
             &admission_failed
         );
         sae_unified_delta_cache_free(cache);
@@ -12130,6 +12175,7 @@ sae_load_unified_live_docs(
     Size capacity = (Size) resident->doc_count + delta->document_count;
     SaeUnifiedLiveDoc *live_docs;
     SaeUnifiedSemanticPair *semantic_pairs;
+    bool *tombstoned;
     uint64 lexical_pair_count = 0;
     uint64 semantic_pair_count = 0;
     uint32 live_count = 0;
@@ -12140,6 +12186,19 @@ sae_load_unified_live_docs(
         sae_payload_error("unified live document set is too large");
     }
     live_docs = palloc0(capacity * sizeof(*live_docs));
+    tombstoned = palloc0(capacity * sizeof(*tombstoned));
+    for (uint32 i = 0; i < delta->tombstone_count; i++)
+    {
+        uint32 doc_ord = delta->tombstone_doc_ords[i];
+
+        if ((Size) doc_ord >= capacity)
+        {
+            pfree(tombstoned);
+            pfree(live_docs);
+            sae_payload_error("unified tombstone is out of range");
+        }
+        tombstoned[doc_ord] = true;
+    }
     for (uint32 doc_ord = 0; doc_ord < resident->doc_count; doc_ord++)
     {
         ItemPointerData heap_tid;
@@ -12148,7 +12207,8 @@ sae_load_unified_live_docs(
         uint32 semantic_start;
         uint32 semantic_end;
 
-        if (tid_map == NULL || tid_map->read == NULL ||
+        if (tombstoned[doc_ord] ||
+            tid_map == NULL || tid_map->read == NULL ||
             !tid_map->read(tid_map->read_context, doc_ord, &heap_tid))
         {
             continue;
@@ -12189,7 +12249,8 @@ sae_load_unified_live_docs(
         const Ii42UnifiedDeltaDocument *source = &delta->documents[i];
         ItemPointerData heap_tid;
 
-        if (tid_map == NULL || tid_map->read == NULL ||
+        if (tombstoned[source->doc_ord] ||
+            tid_map == NULL || tid_map->read == NULL ||
             !tid_map->read(
                 tid_map->read_context,
                 source->doc_ord,
@@ -12207,6 +12268,7 @@ sae_load_unified_live_docs(
         semantic_pair_count += source->semantic_atom_count;
         live_count++;
     }
+    pfree(tombstoned);
     if (semantic_pair_count > UINT32_MAX ||
         semantic_pair_count > MaxAllocSize / sizeof(*semantic_pairs))
     {
@@ -14487,7 +14549,6 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         SaeUnifiedDeltaCache delta_cache;
         Ii42SemanticReader *reader;
         Relation heap_relation;
-        bool delta_snapshot_locked;
     } *cleanup;
     Oid index_oid;
     Oid heap_oid;
@@ -14602,9 +14663,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         int ignored_lease = -1;
 
         cleanup->heap_relation = table_open(heap_oid, AccessShareLock);
-        cleanup->reader = ii42_semantic_reader_open(index_oid);
-        ii42_unified_delta_snapshot_lock(index_oid);
-        cleanup->delta_snapshot_locked = true;
+        cleanup->reader = ii42_semantic_reader_open_delta_snapshot(index_oid);
         doc_count = ii42_semantic_reader_doc_count(cleanup->reader);
         memory_bytes = (uint64) ii42_semantic_reader_length(
             cleanup->reader
@@ -14650,6 +14709,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                 &cleanup->delta_cache,
                 &cache_trace,
                 false,
+                ii42_unified_delta_current_xact_modified(index_oid),
                 NULL
             );
             if (has_delta_cache)
@@ -14659,8 +14719,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                 has_delta_surface = true;
             }
         }
-        ii42_unified_delta_snapshot_unlock(index_oid);
-        cleanup->delta_snapshot_locked = false;
+        ii42_semantic_reader_release_delta_snapshot(cleanup->reader);
         if (doc_count > UINT32_MAX - delta_document_count)
         {
             ereport(ERROR, (errmsg("ii42 unified document count overflow")));
@@ -14744,10 +14803,6 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        if (cleanup->delta_snapshot_locked)
-        {
-            ii42_unified_delta_snapshot_unlock(index_oid);
-        }
         if (cleanup->tid_context.slot != NULL)
         {
             ExecDropSingleTupleTableSlot(cleanup->tid_context.slot);

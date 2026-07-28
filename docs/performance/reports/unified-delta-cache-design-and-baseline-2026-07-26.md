@@ -78,8 +78,9 @@ behind the explicit differential-test oracle used by the acceptance suite.
 
 ## Consistency And Failure Semantics
 
-- `realtime`: committed changes are immediately searchable; transaction
-  completion may converge the generation in the foreground.
+- `realtime`: committed changes are immediately searchable through exact
+  heap-MVCC-filtered base-plus-delta state; bounded background maintenance
+  converges the generation.
 - `eventual`: committed complete mutation records remain exactly searchable
   through the unified cache while maintenance compacts them later.
 - `manual`: changes mark the index stale and become visible after explicit
@@ -145,9 +146,11 @@ exactness passed, and no base full scan occurred.
   foreground build, and produced one exact ranking digest.
 - A PostgreSQL restart cleared volatile cache state; the background publisher
   restored it before the first query, and cold/warm exact comparisons passed.
-- The mutable lifecycle suite passed 50/50 gates, including INSERT, indexed
+- The current mutable lifecycle suite passed 58/58 gates, including INSERT, indexed
   UPDATE, HOT update, DELETE, VACUUM, maintenance, REINDEX, restart, immediate
-  crash recovery, rollback, savepoints, failed rebuild rollback, and DROP.
+  crash recovery, rollback, savepoints, failed rebuild rollback, bounded
+  failed-batch memory, atomic delta/metapage WAL, online tail handoff, BM25
+  lightweight-fold races, semantic base/delta snapshot races, and DROP.
 - Physical replication passed for BM25 and SAE. A hot standby rebuilt the
   unified cache from replicated relation pages and returned the same results.
 - Shared-preload oversized admission and pressure eviction lifecycle tests
@@ -159,7 +162,7 @@ exactness passed, and no base full scan occurred.
 
 - The PostgreSQL 18 production build and install completed successfully.
 - Normal CTest and the ASAN/UBSAN CTest build both passed.
-- The current installed build passed the 50-gate mutable lifecycle, physical
+- The current installed build passed the 58-gate mutable lifecycle, physical
   replication, corruption fail-closed, concurrent DDL/rewrite, same-index
   concurrency, and 1,000-request runtime resource-soak gates.
 - Full `pytest` passed 80/80. Python compilation, shell syntax, extension schema

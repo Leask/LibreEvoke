@@ -526,6 +526,7 @@ def main() -> int:
                 'scripts/test_maintenance_concurrency_stress.py',
                 'scripts/test_maintenance_concurrency_families.py',
                 'scripts/test_same_index_writer_concurrency_temp_pg.py',
+                'scripts/test_transactional_delta_lifecycle.py',
                 'scripts/test_generation_waiter_temp_pg.py',
                 'scripts/benchmark_maintenance_discovery_scale.py',
                 'scripts/test_payload_health_corruption_smoke.py',
@@ -603,6 +604,21 @@ def main() -> int:
                 '--output',
                 args.output.with_name(
                     f'{args.output.stem}.writer-concurrency.json'
+                ),
+            ],
+        ),
+        (
+            'SAE two-phase transaction lifecycle smoke',
+            [
+                sys.executable,
+                'scripts/test_transactional_delta_lifecycle.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.sae-two-phase.json'
                 ),
             ],
         ),

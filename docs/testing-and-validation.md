@@ -65,12 +65,13 @@ validates:
 5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
    second payload;
 6. realtime `INSERT` and indexed-column `UPDATE` publish complete unified delta
-   records and are searchable, while top-level and savepoint rollbacks expose no
-   committed delta record;
+   records and are searchable, while top-level and savepoint rollbacks remain
+   hidden by heap MVCC and leave only reclaimable physical debt;
 7. a non-indexed HOT update keeps the generation stable and resolves its old
    indexed TID to the current visible tuple;
 8. committed `DELETE` is hidden immediately;
-9. `VACUUM` removes dead posting records;
+9. `VACUUM` pins one generation while it discovers dead TIDs and publishes
+   tombstones, and a recycled CTID cannot revive the retired posting;
 10. `REINDEX` preserves the rounded ranking digest;
 11. a failed model rebuild preserves the complete previous generation;
 12. eventual writes use the same relation-owned unified delta and converge
@@ -81,17 +82,72 @@ validates:
     fold their dead index debt on the next exact query without false hits;
 15. cold and immediate-crash PostgreSQL restarts preserve readiness and
     ranking for non-empty logged indexes in both modes;
-16. a released savepoint publishes once during top-level pre-commit;
+16. a released savepoint appends its encoded mutations once during top-level
+    pre-commit;
 17. `ii42_index_drop(...)` removes only the index and its payloads;
 18. deterministic full-text windows retrieve tail-only markers, one-window
     inputs retain parity, and oversized inputs fail explicitly;
 19. changed SAE rows are encoded exactly once at mutation time, while healthy
     automatic compaction performs zero document inference;
 20. explicit `REINDEX` re-encodes every live document;
-21. delta results match compaction and full `REINDEX` within the documented
-    float32 score tolerance.
+21. delta results match the full-overlay oracle, compaction, and full
+    `REINDEX` within the documented float32 score tolerance;
+22. 96-row `INSERT ... SELECT` and 64-row COPY use bounded multi-document
+    runtime batches while application queries remain single-text;
+23. automatic reconciliation may race a state sample, but either the exact
+    delta or its atomically published replacement must satisfy the same result
+    oracle;
+24. 68 caught multi-row write failures inside one outer transaction leave no
+    pending mutation context, row, delta record, or generation change, and
+    backend memory remains within a 2 MiB bounded-growth gate;
+25. an oversized second row after one valid row was physically appended leaves
+    no visible row or pending mutation context, while preserving exactly one
+    reclaimable delta/debt record;
+26. after `CHECKPOINT`, the owning metapage and active delta page have the same
+    nonzero LSN, proving their bytes and counters were emitted by one Generic
+    WAL action;
+27. a deterministic online-maintenance pause fixes the build snapshot, then a
+    concurrent writer forces the first-generation, no-prefix fallback. The
+    replacement publishes exactly one carried record and one pending write,
+    matches the full-overlay oracle before and after fast restart, compacts to
+    zero debt, and then retains the bounded generation-page plateau;
+28. a deterministic BM25 lightweight-fold pause permits a normal writer to
+    commit during the build, rejects the stale publication with `meta_changed`,
+    and preserves every physical TID not authorized for reclamation by a VACUUM
+    tombstone. An open writer produces `lock_busy`; old snapshots retain their
+    old tuple version until snapshot end plus VACUUM; cold restart, crash
+    restart, and full `REINDEX` remain exact;
+29. a deterministic semantic-reader pause pins the relation, mutation snapshot,
+    base manifest, and exact delta identity as one read surface. Concurrent
+    online publication returns `lock_busy`, leaves the generation unchanged,
+    and produces the same query digest; a later maintenance attempt converges.
 
 Any failed gate is a product failure, not a known-warning baseline.
+
+The focused transaction and writer gates are:
+
+```bash
+python3 scripts/test_transactional_delta_lifecycle.py \
+    --model-path /path/to/model-checkout
+
+python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
+    --model-path /path/to/model-checkout
+```
+
+The first is a 19-gate BM25-and-SAE transaction suite. It covers
+commit-prepared, rollback-prepared, deterministic late-pre-commit failure,
+old/new statement snapshots, savepoint rollback, non-HOT `indexUnchanged`,
+NULL and oversized transitions, append-only callback publication, restart,
+VACUUM-only physical reclamation, and zero-debt convergence. Neither
+`PRE_COMMIT` nor `PRE_PREPARE` may publish a replacement generation.
+
+The second runs eight semantic writers, eight readers, maintenance, and VACUUM
+together, then alternates four insert/delete-compaction cycles. It requires
+exact normal/oracle results, zero final debt, and a physical relation size that
+plateaus within two active generation footprints. Before that stress phase, it
+also forces the no-prefix online tail-handoff fallback, restarts PostgreSQL
+with the carried tail active, and proves exact counters, visibility, and
+subsequent reclamation.
 
 The focused concurrency smoke verifies that the canonical `ii42_search(...)`
 route remains bounded while another transaction holds unrelated row locks:
@@ -321,7 +377,8 @@ an 8.9 ms foreground CRUD/VACUUM command sequence, about 21.3 s for
 convergence, and
 21.5 s for `REINDEX`. Batch encoding improves full-build throughput. P2.2 adds
 the separately validated relation-owned unified delta for incremental writes;
-batching remains build/rebuild-only and query encoding remains immediate.
+bulk DML also uses bounded mutation batches, while query encoding remains
+immediate.
 
 These values are CPU-only. The P2 checkout is validated for
 `CPUExecutionProvider`, so they make no CUDA throughput claim.

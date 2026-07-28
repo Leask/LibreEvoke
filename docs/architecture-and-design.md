@@ -95,11 +95,12 @@ oracle.
 builder owns each index mode. The BM25 builder tokenizes rows into an exact
 BM25 payload. The SAE compiler encodes each row directly into the merged
 posting namespace and emits the identity map needed to resolve document
-ordinals. During `CREATE INDEX` and full rebuilds only, it groups consecutive
-rows into manifest-bounded inference batches. A batch preserves heap scan
-order and flushes before any document boundary, so TID ordinals and posting
-payloads are unchanged. Publication occurs only after the selected builder
-validates.
+ordinals. During `CREATE INDEX`, full rebuilds, and existing-index mutation
+flushes, it groups consecutive rows into manifest-bounded inference batches.
+Mutation batches additionally stop at 256 rows or 8 MiB. A build batch
+preserves heap scan order; a mutation batch preserves queued operation order.
+Both flush only at document boundaries, so TID ordinals and posting payloads
+are unchanged. Publication occurs only after the selected builder validates.
 
 ```text
 heap row
@@ -139,13 +140,32 @@ complete lexical-plus-semantic posting record into the same relation-owned
 delta and use the same tombstone stream. There is no semantic side overlay,
 journal, identity relation, scheduler, or generation.
 
-SAE write debt and refresh intent are transaction-scoped. Top-level aborts
-discard both, while savepoint commit reparents them to the parent transaction
-and savepoint rollback discards them. A complete generation can publish only
-during top-level pre-commit, so it cannot encode rolled-back heap rows.
+Unflushed SAE mutation batches and refresh intent are transaction-scoped.
+Savepoint commit reparents them to the parent transaction; abort and savepoint
+rollback discard only work that has not reached relation pages. Once a complete
+record is appended, its physical delta record and debt survive abort as
+reclaimable relation state. Heap MVCC keeps aborted, rolled-back, uncommitted,
+and prepared tuples invisible, and later compaction removes records without a
+live heap tuple. `PRE_COMMIT` and `PRE_PREPARE` may append complete records and
+counter debt, but neither callback may replace a generation. Replacement is
+post-transaction maintenance, so a later callback failure cannot publish an
+aborted heap state and `COMMIT PREPARED` does not depend on the original
+backend. Each queued mutation owns a child memory context. A failed
+subtransaction removes its list entry and deletes that context immediately, so
+a long transaction that repeatedly catches failed multi-row writes cannot
+accumulate inactive document copies outside the batch byte limit.
+
+Appending one delta record changes its data page and the owning metapage in one
+PostgreSQL Generic WAL action. The record bytes, delta extent, record count,
+byte count, and maintenance debt therefore share one LSN. A crash cannot leave
+an uncounted physical record ahead of a later committed append. Error cleanup
+also restores the caller memory context; if a later row in a compiled batch
+fails after earlier rows were appended, subtransaction abort releases every
+copied row while retaining only the physically appended, MVCC-filtered debt.
 
 - `realtime`: a changed semantic-enabled row is compiled atomically and
-  transaction completion publishes or compacts the unified generation;
+  committed base-plus-delta state is exact immediately; bounded background
+  maintenance compacts it without re-encoding;
 - `eventual`: committed complete unified records are queryable immediately and
   the regular worker later compacts them at the count threshold without
   re-encoding unchanged rows;
@@ -155,18 +175,43 @@ during top-level pre-commit, so it cannot encode rolled-back heap rows.
 Candidate traversal validates TIDs against the active PostgreSQL snapshot, so
 committed deletes cannot occupy returned top-k slots before VACUUM.
 Automatic-policy `VACUUM` materializes tombstones and the selected policy later
-compacts a coherent generation. VACUUM reads only the ordinal-to-TID identity
-prefix and tombstone IDs; it does not decode posting payloads or allocate a
-document-count bitmap. Online eventual rebuilds stage both physical sections
-together, carry complete concurrent delta/tombstone tails, reuse retired front
-pages when safe, and truncate obsolete tails. A healthy compatible SAE
-generation is compacted from its persisted document rows plus unified delta;
-the active snapshot is used only for TID visibility. Corpus-level lexical IDF,
-semantic budget, head, rank, and inverted structures are then recomputed from
-those rows. `CREATE INDEX`, `REINDEX`, runtime-contract invalidation, or
-corrupt/incomplete state uses the complete heap-scan and inference path. SAE
-indexes reject exact-BM25 low-level queries because no duplicate BM25 payload
-exists.
+compacts a coherent generation. VACUUM holds the generation writer barrier
+from identity-map read through tombstone publication. This orders the
+tombstone before PostgreSQL can recycle a dead tuple's TID, so a later tuple at
+the same TID cannot revive the retired posting. VACUUM reads only the
+ordinal-to-TID identity prefix and tombstone IDs; it does not decode posting
+payloads or allocate a document-count bitmap. A physical BM25 fold preserves
+every untombstoned TID even when it is not visible to the fold statement;
+VACUUM, not a latest snapshot, is the only reclamation authority. Query
+overlays still apply their own PostgreSQL snapshot before replacement-chain
+pruning, which preserves old-version visibility for long-running transactions.
+
+An SAE query fixes one coherent base-plus-delta surface in a
+relation-before-mutation order: it opens the index with `AccessShareLock`,
+acquires the shared mutation snapshot, then reads the manifest and exact delta
+identity. The mutation snapshot is held through base/delta cache acquisition
+and released before scoring. Replacement publication uses the same lock order
+and a nonblocking exclusive mutation lock, so it retries instead of mixing an
+old base manifest with a new delta identity.
+
+Online eventual rebuilds stage both physical sections together, carry complete
+concurrent delta/tombstone tails, reuse retired front pages when safe, and
+truncate obsolete tails. Pre-publication page writes are allowed only in a
+retired prefix protected by an `AccessExclusiveLock` fence. If that prefix
+cannot be fenced, no page is staged; the replacement is written only after the
+publication locks are held. A failed lock attempt therefore cannot leave an
+appended replacement tail. In that locked fallback, the complete primary
+section, unified posting section, and concurrent delta/tombstone tail are
+written before one metapage manifest switch. Tail records, bytes, and debt are
+therefore visible together and counted once; no post-publication replay exists.
+
+A healthy compatible SAE generation is compacted from its persisted document
+rows plus unified delta; the active snapshot is used only for TID visibility.
+Corpus-level lexical IDF, semantic budget, head, rank, and inverted structures
+are then recomputed from those rows. `CREATE INDEX`, `REINDEX`,
+runtime-contract invalidation, or corrupt/incomplete state uses the complete
+heap-scan and inference path. SAE indexes reject exact-BM25 low-level queries
+because no duplicate BM25 payload exists.
 
 ## Runtime Ownership
 

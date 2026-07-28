@@ -100,7 +100,9 @@ through `shared_preload_libraries`.
 Before creating or querying `sae=true` indexes, every primary and standby must
 load `ii42` through `shared_preload_libraries` and configure a positive
 `ii42.shared_generation_cache_size`. Model sessions and mutable unified-delta
-caches are intentionally unavailable as backend-local fallbacks.
+caches are intentionally unavailable as ordinary backend-local fallbacks. A
+modifying transaction may use the exact non-published read-your-writes view;
+all cross-backend query state still requires the shared runtime and arena.
 
 Do not combine a current catalog with an older binary. If validation fails,
 keep traffic disabled and either rebuild the current index with corrected

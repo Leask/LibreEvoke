@@ -4258,12 +4258,36 @@ COPY (
         )
     )
     SELECT
+        docs = 1 AND
+        pending_writes = 1 AND
+        pending_deletes = 0 AND
+        delta_records = 0 AND
+        delta_bytes = 0 AND
+        stale AS realtime_large_delta_fails_closed
+    FROM state
+) TO STDOUT;
+
+COPY (
+    WITH maintenance AS MATERIALIZED (
+        SELECT public.ii42_index_maintain(
+            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+        ) AS result
+    ),
+    state AS (
+        SELECT details.*, maintenance.result
+        FROM maintenance
+        CROSS JOIN LATERAL public.ii42_index_details(
+            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+        ) AS details
+    )
+    SELECT
+        result IS NOT NULL AND
         docs = 2 AND
         pending_writes = 0 AND
         pending_deletes = 0 AND
         delta_records = 0 AND
         delta_bytes = 0 AND
-        NOT stale AS realtime_large_delta_refreshes
+        NOT stale AS realtime_large_delta_converges
     FROM state
 ) TO STDOUT;
 

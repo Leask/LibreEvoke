@@ -199,6 +199,10 @@ Ii42SemanticReader *ii42_semantic_reader_open_expected(
     uint32 expected_record_count
 );
 Ii42SemanticReader *ii42_semantic_reader_open(Oid index_oid);
+Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot(Oid index_oid);
+void ii42_semantic_reader_release_delta_snapshot(
+    Ii42SemanticReader *reader
+);
 Size ii42_semantic_reader_length(const Ii42SemanticReader *reader);
 uint32 ii42_semantic_reader_doc_count(
     const Ii42SemanticReader *reader
@@ -262,6 +266,7 @@ void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
 void ii42_unified_require_shared_runtime(void);
 void ii42_unified_delta_snapshot_lock(Oid index_oid);
 void ii42_unified_delta_snapshot_unlock(Oid index_oid);
+bool ii42_unified_delta_current_xact_modified(Oid index_oid);
 Ii42UnifiedDeltaPreloadResult ii42_unified_delta_cache_preload(
     Oid index_oid
 );
