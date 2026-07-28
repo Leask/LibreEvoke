@@ -12,12 +12,6 @@ from typing import Any
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODEL_PATH = Path(
-    '/Volumes/Betty/Tmp/ii42-p2-model-checkouts/'
-    'ii42_p2_p22_nfcorpus_v2_smoke'
-)
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -30,7 +24,7 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
-    parser.add_argument('--model-path', type=Path, default=DEFAULT_MODEL_PATH)
+    parser.add_argument('--model-path', type=Path, required=True)
     parser.add_argument('--base-docs', default='256,1024,4096')
     parser.add_argument('--delta-docs', type=int, default=32)
     parser.add_argument('--warm-runs', type=int, default=7)

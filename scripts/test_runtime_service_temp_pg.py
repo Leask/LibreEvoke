@@ -30,7 +30,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     return parser.parse_args()
 
@@ -144,7 +144,8 @@ def runtime_service_sql(model_path: Path) -> str:
     WITH (
         sae = true,
         consistency = eventual,
-        auto_rebuild_threshold = 1
+        auto_rebuild_threshold = 1,
+        auto_rebuild_delta_bytes = 1048576
     );
 
     CREATE ROLE ii42_app_user;
@@ -169,7 +170,12 @@ def runtime_service_sql(model_path: Path) -> str:
                 IS DISTINCT FROM true
             OR service_status->>'queue_policy' <> 'fifo_bounded'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'queue_capacity')::int <= 0 THEN
+            OR (service_status->>'queue_capacity')::int <= 0
+            OR (service_status->>'response_capacity')::int <> 8
+            OR (service_status->>'response_slots_in_use')::int <> 0
+            OR (service_status->>'response_slots_ready')::int <> 0
+            OR (service_status->>'response_slots_writing')::int <> 0
+            OR (service_status->>'document_queue_limit')::int <> 2 THEN
             RAISE EXCEPTION 'runtime service is not ready: %',
                 service_status;
         END IF;
@@ -320,6 +326,16 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'queue timeout policy changed: {status}')
     if int(status.get('queue_capacity', 0)) <= 0:
         raise AssertionError(f'FIFO queue capacity missing: {status}')
+    if int(status.get('response_capacity', 0)) != 8:
+        raise AssertionError(f'response slot capacity mismatch: {status}')
+    if int(status.get('response_slots_in_use', -1)) != 0:
+        raise AssertionError(f'response slots leaked after queries: {status}')
+    if int(status.get('response_slots_ready', -1)) != 0:
+        raise AssertionError(f'ready response slots were not consumed: {status}')
+    if int(status.get('response_slots_writing', -1)) != 0:
+        raise AssertionError(f'writing response slots were not released: {status}')
+    if int(status.get('document_queue_limit', 0)) != 2:
+        raise AssertionError(f'document queue limit missing: {status}')
     for key in ('canceled_requests', 'orphan_responses', 'worker_recoveries'):
         if key not in status:
             raise AssertionError(f'runtime recovery counter missing: {status}')
@@ -327,6 +343,130 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'concurrent queries did not hit service: {status}')
     if int(status.get('successes', 0)) < 8:
         raise AssertionError(f'concurrent queries did not complete: {status}')
+
+
+def run_runtime_owner_cancellation_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    victim = psycopg.connect(dsn, autocommit=True)
+    control = psycopg.connect(dsn, autocommit=True)
+
+    try:
+        with victim.cursor() as cursor:
+            cursor.execute('SELECT pg_backend_pid()')
+            victim_pid = int(cursor.fetchone()[0])
+        with control.cursor() as cursor:
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            before = dict(cursor.fetchone()[0])
+
+        texts = [
+            (
+                f'cancellation batch row {row} '
+                + ('semantic runtime owner cancellation sentinel ' * 40)
+            )
+            for row in range(32)
+        ]
+
+        def submit_victim() -> str:
+            with victim.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_query_atoms_batch(%s, %s)',
+                    (str(model_path), texts),
+                )
+                row = cursor.fetchone()
+            return 'completed' if row is not None else 'missing'
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(submit_victim)
+            deadline = time.monotonic() + 15.0
+            observed_processing = False
+            while time.monotonic() < deadline:
+                with control.cursor() as cursor:
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    current = dict(cursor.fetchone()[0])
+                if (
+                    current.get('request_processing') is True
+                    and int(current.get('processing_owner_pid', 0))
+                        == victim_pid
+                    and int(current.get('processing_batch_count', 0)) == 32
+                ):
+                    observed_processing = True
+                    break
+                if future.done():
+                    break
+                time.sleep(0.005)
+            if not observed_processing:
+                raise AssertionError(
+                    'large runtime batch completed before cancellation '
+                    f'could observe it: status={current}'
+                )
+
+            with control.cursor() as cursor:
+                cursor.execute('SELECT pg_cancel_backend(%s)', (victim_pid,))
+                canceled = bool(cursor.fetchone()[0])
+            if not canceled:
+                raise AssertionError(
+                    f'pg_cancel_backend({victim_pid}) returned false'
+                )
+            try:
+                future.result(timeout=15)
+            except psycopg.errors.QueryCanceled:
+                pass
+            else:
+                raise AssertionError(
+                    'runtime owner request completed despite cancellation'
+                )
+        victim.close()
+
+        with control.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                (str(model_path), 'post cancellation service sentinel'),
+            )
+            if cursor.fetchone() is None:
+                raise AssertionError(
+                    'post-cancellation runtime request returned no row'
+                )
+
+        deadline = time.monotonic() + 15.0
+        after: dict[str, object] = {}
+        while time.monotonic() < deadline:
+            with control.cursor() as cursor:
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                after = dict(cursor.fetchone()[0])
+            if (
+                after.get('request_processing') is False
+                and int(after.get('response_slots_in_use', -1)) == 0
+                and int(after.get('response_slots_ready', -1)) == 0
+                and int(after.get('response_slots_writing', -1)) == 0
+            ):
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError(
+                f'runtime slots did not drain after cancellation: {after}'
+            )
+
+        if int(after.get('canceled_requests', 0)) <= int(
+            before.get('canceled_requests', 0)
+        ):
+            raise AssertionError(
+                f'caller cancellation was not recorded: before={before}, '
+                f'after={after}'
+            )
+        if int(after.get('orphan_responses', 0)) <= int(
+            before.get('orphan_responses', 0)
+        ):
+            raise AssertionError(
+                f'orphan response was not discarded: before={before}, '
+                f'after={after}'
+            )
+    finally:
+        victim.close()
+        control.close()
 
 
 def run_batch_request_validation_probe(
@@ -423,9 +563,13 @@ def run_semantic_product_contract_probe(
                 """
                 CREATE INDEX invalid_sae_delta_idx
                 ON docs USING ii42 (body)
-                WITH (sae = true, auto_rebuild_delta_bytes = 1024)
+                WITH (
+                    sae = true,
+                    consistency = realtime,
+                    auto_rebuild_delta_bytes = 1024
+                )
                 """,
-                'not valid with sae=true',
+                "not valid with sae=true and consistency='realtime'",
             )
             expect_database_error(
                 cursor,
@@ -453,7 +597,7 @@ def run_semantic_product_contract_probe(
                 """
             )
             details = cursor.fetchone()
-            if details != (1, None, None, None, None):
+            if details != (1, 1048576, None, None, None):
                 raise AssertionError(
                     f'SAE details expose inapplicable policy fields: {details}'
                 )
@@ -986,7 +1130,7 @@ def run_maintenance_lock_contention_probe(
                 )
             if int(pending_status['generation']['posting']['record_count']) != 3:
                 raise AssertionError(
-                    f'blocked semantic generation changed: {pending_status}',
+                    f'blocked unified generation changed: {pending_status}',
                 )
             if int(pending_status['details']['pending_writes']) < 1:
                 raise AssertionError(
@@ -1234,7 +1378,7 @@ def run_semantic_generation_reuse_probe(
                 or relation_pages > page_budget
             ):
                 raise AssertionError(
-                    'semantic generation did not converge within its storage '
+                    'unified generation did not converge within its storage '
                     f'bound: result={maintain_result}, '
                     f'status={converged_status}, pages={relation_pages}, '
                     f'budget={page_budget}'
@@ -1248,7 +1392,7 @@ def run_semantic_generation_reuse_probe(
 
         if not saw_reuse or not saw_truncate:
             raise AssertionError(
-                'semantic generations did not reuse and truncate retired '
+                'unified generations did not reuse and truncate retired '
                 f'storage: reuse={saw_reuse}, truncate={saw_truncate}'
             )
 
@@ -1408,6 +1552,11 @@ def main() -> None:
                 run_maintenance_lock_contention_probe(socket_dir, port)
                 run_semantic_generation_reuse_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
+                run_runtime_owner_cancellation_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                )
                 run_app_role_product_query(psql_bin, socket_dir, port)
                 log_text = log_path.read_text(encoding='utf-8')
                 if "you don't own a lock of type ExclusiveLock" in log_text:

@@ -36,7 +36,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument(
         '--restart-wait-seconds',

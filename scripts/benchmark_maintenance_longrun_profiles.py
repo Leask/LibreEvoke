@@ -6,17 +6,17 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from benchmark_v2_policy_matrix import aggregate_repeats
-from benchmark_v2_policy_matrix import database_name
-from benchmark_v2_policy_matrix import normalized_run_id
-from benchmark_v2_policy_matrix import summarize_matrix
-from benchmark_v2_policy_sweep import POLICIES
-from benchmark_v2_policy_sweep import ScenarioConfig
-from benchmark_v2_policy_sweep import run_scenario
-from benchmark_v2_policy_sweep import summarize_scenario
+from benchmark_maintenance_policy_matrix import aggregate_repeats
+from benchmark_maintenance_policy_matrix import database_name
+from benchmark_maintenance_policy_matrix import normalized_run_id
+from benchmark_maintenance_policy_matrix import summarize_matrix
+from benchmark_maintenance_policy_sweep import POLICIES
+from benchmark_maintenance_policy_sweep import ScenarioConfig
+from benchmark_maintenance_policy_sweep import run_scenario
+from benchmark_maintenance_policy_sweep import summarize_scenario
 
 
-DEFAULT_DB_NAME = 'ii42_v2_longrun_mixed'
+DEFAULT_DB_NAME = 'ii42_maintenance_longrun_mixed'
 DEFAULT_DOC_COUNT = 15000
 DEFAULT_QUERY_COUNT = 150
 DEFAULT_CYCLE_COUNT = 12
@@ -30,7 +30,7 @@ DEFAULT_SEED_STEP = 97
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a repeatable long-run v2 policy comparison.'
+        description='Run a repeatable long-run maintenance policy comparison.'
     )
     parser.add_argument('--db-name', default=DEFAULT_DB_NAME)
     parser.add_argument('--doc-count', type=int, default=DEFAULT_DOC_COUNT)
@@ -79,7 +79,7 @@ def main() -> None:
     repeats: list[dict[str, object]] = []
 
     with tempfile.TemporaryDirectory(
-        prefix='ii42_v2_longrun_profiles_'
+        prefix='ii42_maintenance_longrun_profiles_'
     ) as td:
         tmpdir = Path(td)
         for repeat_idx in range(args.repeat_count):

@@ -28,7 +28,7 @@ relation-owned unified delta. They never create a semantic side delta:
 | Policy | Semantic-enabled contract | Valid maintenance parameters |
 | --- | --- | --- |
 | `realtime` | A changed row is compiled atomically. Transaction completion publishes a fresh generation; compiler or publication failure fails closed without exposing a lexical-only row. | none |
-| `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold` |
+| `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
 | `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
 
 Semantic candidate traversal validates physical TIDs against the active PostgreSQL
@@ -84,25 +84,32 @@ BM25 results are allowed.
 
 That base-only fallback applies to `sae=false`. For `sae=true`, a committed
 complete unified delta is part of the exact query surface. Queries traverse an
-exact shared or bounded backend-local unified delta cache and never silently
-drop it or scan the complete base corpus. An exact cache identity miss either
-rebuilds from the owning relation delta or fails closed.
+exact shared unified delta cache and never silently drop it or scan the complete
+base corpus. Every insert, delete, and update requires the complete current
+delta identity; an older insert-only prefix is never accepted as current. A
+miss wakes a targeted bounded publisher and waits up to
+`ii42.sae_delta_cache_wait_timeout`, then fails closed instead of building a
+backend-local copy.
 
-The recommended deployment path loads `ii42` through
-`shared_preload_libraries`. That starts a timer-based generic catch-up
-supervisor which periodically wakes bounded workers. Each worker maintains at
-most one due index, exits, and uses advisory locks to avoid duplicate work on
-the same index. Due indexes are prioritized by stale state, hot shared-cache
-presence, urgency, and debt. Deployments without `shared_preload_libraries`
-fall back to lightweight touch wakeups from commit/query/vacuum paths; those
-touches only launch the same generic worker and never wait for maintenance.
-External schedulers may also call the maintenance helpers. Canceled maintenance
-before the final swap is retryable and leaves the old index plus debt intact.
+SAE deployments must load `ii42` through `shared_preload_libraries` and
+configure a positive `ii42.shared_generation_cache_size`. That starts the
+shared runtime, arena, and timer-based catch-up supervisor. Each worker
+maintains at most one due index, exits, and uses advisory locks to avoid
+duplicate work on the same index. Due indexes are prioritized by shared-cache
+publication, stale state, urgency, and debt. BM25-only deployments may still
+use lightweight touch wakeups without shared preload. External schedulers may
+also call the maintenance helpers. Canceled maintenance before the final swap
+is retryable and leaves the old index plus debt intact.
 
 For `sae=true`, every changed text value is already compiled into a complete
 unified delta record before commit. Queries score the active base plus visible
-unified delta minus tombstones. `auto_rebuild_threshold` controls compaction,
-not whether lexical and semantic portions are available.
+unified delta minus tombstones. `auto_rebuild_threshold` and
+`auto_rebuild_delta_bytes` control compaction, not whether lexical and semantic
+portions are available. When the byte threshold is unset, it self-sizes to the
+smaller of 256 MB and one sixteenth of arena capacity, with a 64 KB floor. This
+leaves headroom for the observed 7x-12x expansion from durable delta bytes to
+the compiled shared-cache representation. Admission failure also forces
+compaction so an oversized volatile cache cannot starve queries indefinitely.
 
 ### `manual`
 
@@ -240,6 +247,13 @@ check candidate TIDs against the current snapshot immediately, so deleted rows
 cannot consume top-k slots before VACUUM materializes the tombstone. In manual
 policy, VACUUM marks the index stale.
 
+The VACUUM callback reads only the generation's ordinal-to-TID identity prefix
+and existing tombstone identifiers. It does not decode the BM25 payload,
+unified posting pages, or allocate a corpus-sized deleted-row bitmap. The
+identity pass is still O(indexed documents), so delete-heavy, very large
+indexes should budget autovacuum time accordingly and use eventual maintenance
+to keep foreground compaction out of the write path.
+
 ## Parameters
 
 Core policy parameter:
@@ -253,7 +267,7 @@ Automatic maintenance debt parameters:
 | Parameter | Default | Applies to | Meaning |
 | --- | --- | --- | --- |
 | `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | BM25 realtime/eventual; semantic-enabled eventual | Pending write/delete count that makes consolidation due. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
-| `auto_rebuild_delta_bytes` | `0` | BM25 realtime/eventual | Pending BM25 source-payload byte threshold. Semantic-enabled indexes expose unified-delta bytes diagnostically but currently compact by count. |
+| `auto_rebuild_delta_bytes` | `0` | BM25 realtime/eventual; semantic-enabled eventual | Pending durable-delta byte threshold. An unset semantic eventual value derives from shared arena capacity; an explicit value overrides it. |
 | `auto_rebuild_churn_ratio` | `0.0` | BM25 realtime | Pending changes divided by indexed document count. |
 
 Eventual query parameters:
@@ -273,17 +287,19 @@ Shared-preload parameters:
 | `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables proactive background preload only. Positive values mark the index for background preload when `ii42` is loaded through `shared_preload_libraries` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
 
 `auto_preload` is independent of `consistency`: it controls proactive immutable
-generation residency, not write/query freshness. In a shared-preload
-deployment, frontend queries first try the shared-preload tier. DSM-eligible
-large generations remain required-share and error if no shared tier can publish
-them, which avoids one large private copy per backend in connection-pool
-deployments. Small non-DSM generations still prefer shared-preload, but may
-fall back to backend-local decoding only after shared attach/wait/publish plus
-eligible pressure eviction cannot admit them.
-Marked indexes wait for the background preloader when possible; unmarked
-indexes wait for an active shared publisher when one exists or publish a
-first-use generation into the shared tier themselves. Without shared-preload,
-ordinary lazy DSM/backend-local behavior still applies.
+generation residency, not write/query freshness. For BM25-only indexes in a
+shared-preload deployment, frontend queries first try the shared-preload tier.
+DSM-eligible large generations remain required-share and error if no shared
+tier can publish them, which avoids one large private copy per backend in
+connection-pool deployments. Small non-DSM BM25 generations still prefer
+shared-preload, but may fall back to backend-local decoding only after shared
+attach/wait/publish plus eligible pressure eviction cannot admit them. Marked
+BM25 indexes wait for the background preloader when possible; unmarked indexes
+wait for an active shared publisher when one exists or publish a first-use
+generation into the shared tier themselves. Without shared-preload, this
+ordinary lazy DSM/backend-local behavior applies only to BM25-only indexes.
+SAE indexes require shared-preload and a positive arena; they never use this
+private fallback.
 The shared-preload resident registry is sized automatically from the configured
 arena, so there is no separate startup preload batch limit beyond arena
 admission.
@@ -296,6 +312,7 @@ Global maintenance GUCs:
 | `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
+| `ii42.sae_delta_cache_wait_timeout` | `30000ms` | Bounded semantic-query wait for the exact shared delta cache; timeout fails closed. |
 
 These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
@@ -484,12 +501,14 @@ semantic generations.
 
 ## Shared Generation Cache
 
-Large immutable index payloads may be decoded into a server-wide DSM-backed
-generation cache. The durable source of truth remains the PostgreSQL index
-relation; the shared generation is a volatile acceleration structure.
+Large immutable BM25 payloads may be decoded into a server-wide DSM-backed
+generation cache. SAE base postings remain relation-owned and use PostgreSQL
+shared buffers; their reconstructible mutable unified-delta cache and model
+runtime use the postmaster-owned shared arena. The durable source of truth
+always remains the PostgreSQL index relation.
 
-For the full deployment model, connection-pool guidance, DSM V2 behavior, and
-optional `shared_preload_libraries` arena, see
+For the full deployment model, connection-pool guidance, DSM behavior, and the
+`shared_preload_libraries` arena, see
 [Shared Generation Cache](shared-generation-cache.md).
 
 The generation key includes:
@@ -504,31 +523,32 @@ The generation key includes:
 - runtime contract signature for semantic-enabled payloads
 
 Backends attach to a shared generation only when the current metapage still
-matches the descriptor. Small indexes without the optional shared-preload
-arena can use the selected backend-local cache path. DSM-eligible large
-generations are share-required: the extension waits for the active publisher,
-retries attach, publishes into shared memory, or reports a shared-cache error.
-It does not silently load many private backend-local copies for a
-share-required generation. Small non-DSM generations still prefer
-shared-preload when the arena is configured, but may fall back to backend-local
-decoding only after shared attach, wait, publish, and eligible pressure
-eviction cannot admit them.
+matches the descriptor. BM25-only small indexes may use a selected
+backend-local path when no shared-preload arena is configured. DSM-eligible
+large BM25 generations are share-required and never silently multiply private
+copies across a connection pool. SAE is stricter: creation and query require a
+postmaster-owned shared runtime and positive shared arena. Its base posting
+pages use shared buffers, and its mutable unified-delta cache has no
+backend-local or DSM fallback.
 
-Unified delta cache publication is single-flight per exact identity. In the
-accepted 32-backend cold-start gate, one backend built the payload and the
-remaining 31 attached it. With no shared arena, each backend may build a
-bounded local copy; this preserves correctness but is not the preferred
-connection-pool configuration.
+Unified delta cache publication is single-flight per exact identity. A bounded
+background publisher builds one shared payload while foreground queries attach
+that exact identity or wait up to `ii42.sae_delta_cache_wait_timeout`. They
+never accept an older prefix, build a private semantic cache, or scan the
+corpus. The accepted 32-backend cold-start gate records zero foreground builds
+and zero overlay full scans.
 
 `REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing
 readers keep using the generation they already attached to; new readers attach
-the latest valid generation or rebuild a local view from the index relation.
-When the optional shared-preload arena is enabled, old resident generations are
-retired after a rebuild and the background worker warms marked
-`auto_preload` indexes again on a later preload cycle. Standby servers use the
-same preload path for replicated generations, but skip maintenance while in
-recovery. In recovery, `ii42_index_refresh(...)`,
+the latest valid generation. BM25-only readers may reconstruct an eligible
+local view from the relation. SAE readers use the relation-owned base pages and
+an exact shared mutable cache. When shared-preload is enabled for BM25, or
+required for SAE, old resident entries are retired after a rebuild and the
+background worker warms marked `auto_preload` indexes again on a later preload
+cycle. Standby servers use the same preload path for replicated generations,
+but skip durable maintenance while in recovery. In recovery,
+`ii42_index_refresh(...)`,
 `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
 `ii42_index_maintain_due(...)` are no-op maintenance surfaces; this keeps
 read-only replicas useful for hot shared-holder queries without letting a
@@ -536,9 +556,10 @@ backend or scheduler attempt primary-side rebuild work.
 
 Operational notes:
 
-- The shared cache is enabled by default for sufficiently large payloads.
-- Small and medium indexes skip descriptor lookup to avoid adding overhead to
-  the hot path unless the optional shared-preload arena is active.
+- BM25 uses shared caching automatically for sufficiently large payloads;
+  small BM25 indexes may retain the selected local path.
+- SAE always requires shared-preload. Its relation-owned base remains in shared
+  buffers, while mutable unified-delta entries occupy the bounded arena.
 - `ii42_generation_cache_state(...)` is for diagnostics and tests; it is
   not needed in normal query paths.
 - `ii42_generation_cache_state_json(...)` is the preferred scheduler and ops
@@ -546,22 +567,29 @@ Operational notes:
   `shared_holder_effective.*_publish_due` fields distinguish debt already
   served by current shared delta/tombstone generations from debt that still
   needs maintenance publication.
+- For SAE, monitor `unified_delta_admission_misses`,
+  `unified_delta_admission_miss_bytes`, and
+  `last_unified_delta_admission_miss`. Admission pressure schedules compaction;
+  it never enables a private-cache or full-scan fallback.
 - Field-aware multicolumn indexes created with `field_aware = true` follow the
   same eventual shared-holder rules as ordinary token indexes. A hot resident
   field-aware base can serve weighted queries through the current shared
-  lexical delta cache and tombstone entries; uncovered debt wakes maintenance
-  instead of making each backend rebuild its own delta cache.
+  lexical delta cache and tombstone entries. Uncovered debt wakes maintenance;
+  if it remains within `query_overlay_max_*`, the current statement may also
+  build one bounded lexical mini-index while the reusable shared cache
+  publishes. Larger debt stays on the stable base path.
 - `ii42_generation_cache_preload(...)` is useful in deployment hooks,
   rolling restarts, or scheduled warmup jobs for large connection pools.
 - `ii42_generation_cache_clear()` is an operational cleanup tool. It can
   remove descriptors, but the next reader can always reconstruct from the
   index relation.
-- The first backend still pays the cost to read and publish the generation.
-  Later backends can share immutable memory, but first-query latency can still
-  be dominated by DSM attach/mapping cost on some platforms.
-- Large connection-pool deployments should treat the current DSM path as the
-  zero-configuration sharing tier. The optional shared-preload arena is the
-  target path for the lowest fresh-backend first-query cost.
+- For BM25, the first backend may still pay the cost to publish a generation,
+  and DSM attach/mapping can dominate first-query latency.
+- SAE foreground queries delegate missing exact mutable-cache publication to a
+  bounded worker and wait or fail closed. Size the arena and maintenance worker
+  capacity from observed write debt and admission diagnostics.
+- Large BM25 connection pools may use DSM as the zero-configuration sharing
+  tier. SAE has no zero-configuration product mode.
 
 ## Scheduling With pg_cron
 

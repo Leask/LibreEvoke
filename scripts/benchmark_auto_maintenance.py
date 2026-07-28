@@ -81,7 +81,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'ii42_maintenance_state(rebuilds=%s, '
+            'maintenance_state(rebuilds=%s, '
             'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
             'delta_bytes=%s, stale=%s)',
             rebuilds,

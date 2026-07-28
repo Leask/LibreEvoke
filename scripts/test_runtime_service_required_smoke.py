@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     return parser.parse_args()
 
@@ -111,7 +111,8 @@ def runtime_required_sql(model_path: Path) -> str:
                 service_status;
         END IF;
         IF service_status->>'queue_policy' <> 'fifo_bounded'
-            OR service_status->>'queue_timeout_policy' <> 'none' THEN
+            OR service_status->>'queue_timeout_policy' <> 'none'
+            OR (service_status->>'document_queue_limit')::int <> 2 THEN
             RAISE EXCEPTION
                 'runtime queue policy contract changed: %',
                 service_status;
@@ -183,6 +184,138 @@ def runtime_required_sql(model_path: Path) -> str:
     '''
 
 
+def arena_required_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    return f'''
+    DROP INDEX docs_body_idx;
+
+    DO $$
+    BEGIN
+        EXECUTE format(
+            'CREATE INDEX docs_body_idx ON docs USING ii42 (body) '
+            || 'WITH (sae = true, model_path = %L)',
+            '{escaped_path}'
+        );
+        RAISE EXCEPTION
+            'SAE index build should require the shared arena';
+    EXCEPTION WHEN others THEN
+        IF position(
+            'ii42 SAE shared arena is not available'
+            IN SQLERRM
+        ) = 0 THEN
+            RAISE EXCEPTION
+                'unexpected shared-arena failure: %',
+                SQLERRM;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
+        IF to_regclass('docs_body_idx') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'failed SAE arena check left a partial index relation';
+        END IF;
+    END;
+    $$;
+
+    CREATE INDEX docs_body_idx ON docs USING ii42 (body)
+    WITH (sae = false);
+
+    SELECT count(*)
+    FROM ii42_search(
+        'docs_body_idx'::regclass,
+        'semantic gpu',
+        3
+    );
+    '''
+
+
+def arena_pressure_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    return f'''
+    DROP INDEX docs_body_idx;
+
+    CREATE INDEX docs_body_idx
+    ON docs USING ii42 (body)
+    WITH (
+        sae = true,
+        model_path = '{escaped_path}',
+        consistency = eventual,
+        auto_rebuild_threshold = 1000000,
+        auto_rebuild_delta_bytes = 100000000
+    );
+
+    INSERT INTO docs (id, body)
+    SELECT
+        1000 + ordinal,
+        'arena pressure semantic gpu sentinel ' || ordinal::text
+    FROM generate_series(1, 256) AS ordinal;
+
+    DO $$
+    DECLARE
+        deadline timestamptz := clock_timestamp() + interval '60 seconds';
+        state jsonb;
+        status jsonb;
+    BEGIN
+        LOOP
+            PERFORM ii42_index_touch_maintenance();
+            SELECT ii42_generation_cache_state_json(
+                'docs_body_idx'::regclass
+            )
+            INTO state;
+            SELECT ii42_index_status('docs_body_idx'::regclass)
+            INTO status;
+            EXIT WHEN
+                (
+                    state#>>
+                    '{{shared_preload,unified_delta_admission_misses}}'
+                )::int8 > 0
+                AND (status#>>'{{details,delta_records}}')::int8 = 0
+                AND (status->>'query_ready')::boolean;
+            IF clock_timestamp() >= deadline THEN
+                RAISE EXCEPTION
+                    'arena pressure did not compact: state=% status=%',
+                    state,
+                    status;
+            END IF;
+            PERFORM pg_sleep(0.05);
+        END LOOP;
+    END;
+    $$;
+
+    DO $$
+    DECLARE
+        hit_count int;
+        state jsonb;
+    BEGIN
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'arena pressure semantic gpu sentinel 256',
+            10
+        ) AS hit
+        JOIN docs AS source ON source.ctid = hit.ctid
+        WHERE source.id = 1256;
+        SELECT ii42_generation_cache_state_json(
+            'docs_body_idx'::regclass
+        )
+        INTO state;
+        IF hit_count = 0
+            OR (
+                state#>>'{{shared_preload,unified_delta_cache_entries}}'
+            )::int8 <> 0 THEN
+            RAISE EXCEPTION
+                'arena pressure closure is incomplete: hits=% state=%',
+                hit_count,
+                state;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def main() -> None:
     args = parse_args()
     pg_bin = Path(args.pg_bin)
@@ -238,6 +371,75 @@ def main() -> None:
                 psql(psql_bin, socket_dir, port, runtime_required_sql(
                     model_path,
                 ))
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    'stop',
+                    '-m',
+                    'fast',
+                    '-w',
+                ])
+                started = False
+                with (
+                    data_dir / 'postgresql.conf'
+                ).open('a', encoding='utf-8') as f:
+                    f.write("\nshared_preload_libraries = 'ii42'\n")
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    '-l',
+                    str(log_path),
+                    '-o',
+                    f'-k {socket_dir} -p {port}',
+                    'start',
+                    '-w',
+                ])
+                started = True
+                psql(
+                    psql_bin,
+                    socket_dir,
+                    port,
+                    arena_required_sql(model_path),
+                )
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    'stop',
+                    '-m',
+                    'fast',
+                    '-w',
+                ])
+                started = False
+                with (
+                    data_dir / 'postgresql.conf'
+                ).open('a', encoding='utf-8') as f:
+                    f.write(
+                        "ii42.shared_generation_cache_size = '1MB'\n"
+                    )
+                    f.write(
+                        "ii42.maintenance_timer_interval_ms = '100ms'\n"
+                    )
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    '-l',
+                    str(log_path),
+                    '-o',
+                    f'-k {socket_dir} -p {port}',
+                    'start',
+                    '-w',
+                ])
+                started = True
+                psql(
+                    psql_bin,
+                    socket_dir,
+                    port,
+                    arena_pressure_sql(model_path),
+                )
             except Exception:
                 if log_path.exists():
                     print(log_path.read_text(encoding='utf-8'), file=sys.stderr)

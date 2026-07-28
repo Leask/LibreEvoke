@@ -9,7 +9,8 @@ The important split is:
 - Immutable generation payloads are either decoded BM25 contents or
   relation-owned unified posting pages. Large BM25 payloads are shared through
   DSM by default; unified posting pages use PostgreSQL's shared buffer cache.
-  Both modes can use optional shared-preload state for predictable warmup.
+  BM25 can optionally use shared-preload for predictable warmup. SAE requires
+  shared-preload for its model runtime and mutable unified-delta cache.
 - Mutable query workspace is backend-local scratch memory used while scoring
   and ranking. It is not shared, because it is tied to one query execution and
   one backend snapshot.
@@ -38,7 +39,9 @@ Resident memory tools can be misleading:
 Build throughput and query latency use different runtime shapes. A model-backed
 `CREATE INDEX`, `REINDEX`, or full lifecycle rebuild sends checkout-bounded
 batches to the shared encoder. An application `ii42_search(...)` request sends
-one text immediately and never waits for a batch.
+one text immediately and never waits to form a batch. The shared runtime allows
+at most two queued document batches, so concurrent builds and mutation encoding
+backpressure writers instead of filling the entire queue ahead of queries.
 
 The model-backed builder does not materialize the complete unified posting
 payload in backend memory:
@@ -109,24 +112,28 @@ or shared-preload generation payloads.
 
 ## Shared Generation Tiers
 
-The immutable generation cache has three tiers:
+BM25 immutable generation caching has three tiers:
 
 1. Optional shared-preload arena, configured at PostgreSQL start.
 2. Zero-configuration DSM cache.
 3. Backend-local selected path for small indexes and query-sensitive overlay
    materializations.
 
-For very large connection pools, the optional shared-preload arena can remove
-most fresh-backend mapping overhead:
+For very large BM25 connection pools, the optional shared-preload arena can
+remove most fresh-backend mapping overhead. For every SAE deployment, the same
+configuration is mandatory because model sessions and mutable unified-delta
+caches are postmaster-owned rather than duplicated in application backends:
 
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '32GB'
 ```
 
-The arena must be sized for the resident hot indexes that should stay warm.
-If the arena is not configured, DSM sharing still prevents every backend from
-privately decoding and copying the same large immutable generation.
+For BM25, size the arena for resident hot indexes; without it, DSM sharing still
+prevents every backend from privately decoding a large immutable generation.
+For SAE, size it for hot mutable unified-delta caches and runtime state. The
+relation-owned base remains in PostgreSQL shared buffers and is not copied into
+the arena.
 
 See [Shared Generation Cache](shared-generation-cache.md) for the cache-tier
 design and failure behavior.
@@ -144,14 +151,15 @@ SELECT public.ii42_generation_cache_preload(
 
 The function returns a diagnostic string describing the warmed generation. In
 a shared-preload deployment it can populate the main shared-memory arena before
-application traffic reaches the index. This is an optional deployment hook:
-if a share-capable index is first queried before manual warmup, ii42
-still uses shared publication instead of privately loading one copy per backend.
+application traffic reaches the index. This is an optional warmup hook: if a
+share-capable index is first queried before manual warmup, ii42 still uses
+shared publication instead of privately loading one copy per backend.
 Without shared-preload, BM25 generations can use DSM or backend-local cache.
-SAE generations stay in PostgreSQL's shared buffer cache; preload scans the
-identity and unified posting pages and stores only a generation marker in the
-optional preload arena. Their mutable freshness is tracked by the same index
-pending counters and maintenance scheduler as BM25, not by a separate SQL
+SAE cannot be created or queried without shared-preload. Its base generations
+stay in PostgreSQL's shared buffer cache; preload scans the identity and unified
+posting pages, records a generation marker, and publishes exact reconstructible
+mutable delta state in the mandatory arena. Freshness is tracked by the same
+index pending counters and maintenance scheduler as BM25, not by a separate SQL
 ledger or corpus-generation object.
 
 A simple warmup script can preload selected indexes after deploy or restart:

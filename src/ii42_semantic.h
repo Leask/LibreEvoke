@@ -171,6 +171,14 @@ typedef struct Ii42UnifiedDelta
     uint64 payload_bytes;
 } Ii42UnifiedDelta;
 
+typedef enum Ii42UnifiedDeltaPreloadResult
+{
+    II42_UNIFIED_DELTA_PRELOAD_NONE = 0,
+    II42_UNIFIED_DELTA_PRELOAD_CURRENT,
+    II42_UNIFIED_DELTA_PRELOAD_PUBLISHED,
+    II42_UNIFIED_DELTA_PRELOAD_ADMISSION_FAILED
+} Ii42UnifiedDeltaPreloadResult;
+
 Ii42SemanticReader *ii42_semantic_reader_open_expected(
     Oid index_oid,
     const char *expected_signature,
@@ -201,7 +209,24 @@ void ii42_semantic_reader_close(Ii42SemanticReader *reader);
 
 void ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out);
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
+void ii42_unified_require_shared_runtime(void);
+void ii42_unified_delta_snapshot_lock(Oid index_oid);
+void ii42_unified_delta_snapshot_unlock(Oid index_oid);
+Ii42UnifiedDeltaPreloadResult ii42_unified_delta_cache_preload(
+    Oid index_oid
+);
 bool ii42_unified_delta_shared_available(void);
+void ii42_unified_delta_request_background(Oid index_oid);
+bool ii42_unified_delta_shared_prepare_wait(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity
+);
+bool ii42_unified_delta_shared_timed_wait(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    long timeout_ms
+);
+void ii42_unified_delta_shared_cancel_wait(bool interrupted);
 void ii42_unified_delta_shared_build_lock(Oid index_oid);
 void ii42_unified_delta_shared_build_unlock(Oid index_oid);
 bool ii42_unified_delta_shared_resolve(
@@ -219,5 +244,7 @@ bool ii42_unified_delta_shared_publish(
     Size payload_size
 );
 void ii42_unified_delta_shared_release(int lease);
+
+extern int ii42_unified_delta_cache_wait_timeout_ms;
 
 #endif

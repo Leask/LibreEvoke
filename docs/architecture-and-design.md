@@ -71,9 +71,18 @@ sae=true  -> UNIFIED_DELTA_CACHE
 The unified cache contains lexical and semantic postings together, plus
 tombstones, rank metadata, and effective corpus statistics. It is keyed by the
 exact relation locator, generation, cache epoch, delta extent and counters, and
-runtime contract signature. A cache can be shared-preload resident or bounded
-backend-local; it has no WAL, relation, scheduler, or publication generation.
-Restart and standby readers rebuild it from replicated relation pages.
+runtime contract signature. For `sae=true` it exists only in the mandatory
+postmaster shared arena; query backends never own a private copy. It has no
+WAL, relation, scheduler, or publication generation. Restart and standby
+workers rebuild it from replicated relation pages.
+
+Every query requires an exact cache identity after inserts, deletes, or updates.
+An older append-only prefix is not an eligible result surface. A cache miss
+wakes a targeted worker, waits up to `ii42.sae_delta_cache_wait_timeout`, and
+fails closed if the exact cache cannot be published. Foreground queries never
+compile the cache or scan the complete base corpus. If arena admission fails,
+maintenance compacts the durable delta into a new base generation instead of
+retrying an oversized volatile cache indefinitely.
 
 Base and delta postings feed one score accumulator and one exact top-k
 selection. The product runtime does not reconstruct or scan every base document
@@ -116,7 +125,10 @@ There is no separate corpus-generation lifecycle.
 The model route does not call pgvector, VectorChord, or another ANN index.
 Query encoding always submits one FIFO runtime request immediately. It never
 waits to form a micro-batch; build batching therefore changes throughput but
-not query latency, cancellation, or queue semantics.
+not query output or cancellation semantics. At most two document batches may
+wait in the shared runtime queue. This applies backpressure to concurrent
+builds and write-heavy ingestion before they can occupy all bounded queue slots
+ahead of online queries.
 
 ## Mutation Lifecycle
 
@@ -142,18 +154,27 @@ during top-level pre-commit, so it cannot encode rolled-back heap rows.
 Candidate traversal validates TIDs against the active PostgreSQL snapshot, so
 committed deletes cannot occupy returned top-k slots before VACUUM.
 Automatic-policy `VACUUM` materializes tombstones and the selected policy later
-compacts a coherent generation. Online eventual rebuilds stage both physical
-sections together, carry complete concurrent delta/tombstone tails, reuse
-retired front pages when safe, and truncate obsolete tails. `REINDEX` uses the same
-complete build path. SAE indexes reject exact-BM25 low-level queries because no
-duplicate BM25 payload exists.
+compacts a coherent generation. VACUUM reads only the ordinal-to-TID identity
+prefix and tombstone IDs; it does not decode posting payloads or allocate a
+document-count bitmap. Online eventual rebuilds stage both physical sections
+together, carry complete concurrent delta/tombstone tails, reuse retired front
+pages when safe, and truncate obsolete tails. `REINDEX` uses the same complete
+build path. SAE indexes reject exact-BM25 low-level queries because no duplicate
+BM25 payload exists.
 
 ## Runtime Ownership
 
 The model checkout supplies its manifest, runtime ABI, atom namespace, and
 scoring profile. The index uses `model_path` or the server default
 `ii42.sae_model_path`. ONNX sessions are owned by the bounded shared runtime
-service; application backends do not load arbitrary server files.
+service; application backends do not load arbitrary server files. SAE indexes
+therefore require `shared_preload_libraries = 'ii42'` and a positive
+`ii42.shared_generation_cache_size`.
+
+The durable base posting pages remain in the index relation and PostgreSQL
+shared buffers. The shared arena is not a second corpus copy: it stores
+volatile warm-state metadata and mutable compiled delta caches. Product
+backends retain only bounded query workspaces.
 
 The checkout is external executable configuration, not corpus state. It must be
 present for query encoding and rebuilds, while the encoded corpus payload stays

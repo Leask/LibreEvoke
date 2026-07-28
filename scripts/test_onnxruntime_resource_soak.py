@@ -18,7 +18,7 @@ PG_BIN_DEFAULT = Path('/opt/homebrew/opt/postgresql@18/bin')
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Soak the current P2 v2 shared runtime worker and reject linear '
+            'Soak the shared model runtime worker and reject linear '
             'worker RSS growth.'
         ),
     )
@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Current P2 runtime ABI v2 model checkout.',
+        help='Current model checkout.',
     )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()

@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument('--extension-libdir', type=Path)
     parser.add_argument(
@@ -186,7 +186,8 @@ def privilege_sql(model_path: Path) -> str:
                 service_status;
         END IF;
         IF service_status->>'queue_policy' <> 'fifo_bounded'
-            OR service_status->>'queue_timeout_policy' <> 'none' THEN
+            OR service_status->>'queue_timeout_policy' <> 'none'
+            OR (service_status->>'document_queue_limit')::int <> 2 THEN
             RAISE EXCEPTION
                 'runtime queue policy contract changed: %',
                 service_status;
@@ -365,6 +366,25 @@ def privilege_sql(model_path: Path) -> str:
     RESET ROLE;
 
     SET ROLE ii42_product_app;
+
+    SET ii42.test_unified_overlay_oracle = 'on';
+
+    DO $$
+    BEGIN
+        PERFORM *
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'application role must not enable the full overlay oracle',
+            3
+        );
+        RAISE EXCEPTION
+            'application role should not reach the full overlay oracle';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    SET ii42.test_unified_overlay_oracle = 'off';
 
     DO $$
     DECLARE
@@ -890,6 +910,7 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
+            f.write("ii42.shared_generation_cache_size = '64MB'\n")
             if args.extension_libdir is not None:
                 libdir = str(args.extension_libdir).replace("'", "''")
                 f.write(

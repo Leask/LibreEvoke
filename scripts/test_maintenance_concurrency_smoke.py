@@ -8,12 +8,14 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MATRIX_SCRIPT = REPO_ROOT / 'scripts' / 'benchmark_v2_policy_matrix.py'
+MATRIX_SCRIPT = (
+    REPO_ROOT / 'scripts' / 'benchmark_maintenance_policy_matrix.py'
+)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a concurrent v2 maintenance stability smoke test.'
+        description='Run a concurrent index maintenance stability smoke.'
     )
     parser.add_argument('--repeat-count', type=int, default=3)
     return parser.parse_args()
@@ -23,7 +25,7 @@ def main() -> None:
     args = parse_args()
 
     with tempfile.TemporaryDirectory(
-        prefix='ii42_v2_concurrent_smoke_'
+        prefix='ii42_maintenance_concurrency_smoke_'
     ) as td:
         tmpdir = Path(td)
         commands = [

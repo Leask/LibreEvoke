@@ -63,13 +63,15 @@
 #define SBMX_CANDIDATE_RESULT_COLS 22
 #define II42_CHECKOUT_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
+#define II42_UNIFIED_DELTA_WAIT_WATCHDOG_MS 1000
 #define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
-#define SAE_UNIFIED_DELTA_CACHE_VERSION 3u
+#define SAE_UNIFIED_DELTA_CACHE_VERSION 5u
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
 extern int ii42_onnxruntime_intra_op_threads;
 int ii42_onnxruntime_intra_op_threads = 0;
+int ii42_unified_delta_cache_wait_timeout_ms = 30000;
 
 typedef struct Ii42CheckoutArtifactIdentity
 {
@@ -274,6 +276,13 @@ typedef struct SaeUnifiedBaseSemanticAddition
     uint32 local_rank;
 } SaeUnifiedBaseSemanticAddition;
 
+typedef struct SaeUnifiedSemanticSelection
+{
+    uint32 base_rank_count;
+    bool has_cutoff;
+    SaeUnifiedExtraCandidate cutoff;
+} SaeUnifiedSemanticSelection;
+
 typedef struct SaeUnifiedDeltaCacheHeader
 {
     uint32 magic;
@@ -291,9 +300,13 @@ typedef struct SaeUnifiedDeltaCacheHeader
     uint32 unique_tombstone_count;
     uint32 lexical_head_patch_count;
     uint32 lexical_head_candidate_count;
+    uint32 semantic_addition_count;
+    uint32 semantic_head_monotonic;
     uint64 active_total_doc_length;
     uint64 active_lexical_pair_count;
     uint64 active_semantic_pair_count;
+    SaeUnifiedSemanticSelection semantic_selection;
+    SaeUnifiedSemanticSelection base_semantic_selection;
     uint64 live_documents_offset;
     uint64 live_heap_tids_offset;
     uint64 tombstone_doc_ords_offset;
@@ -306,6 +319,7 @@ typedef struct SaeUnifiedDeltaCacheHeader
     uint64 rank_candidates_offset;
     uint64 lexical_head_patches_offset;
     uint64 lexical_head_candidates_offset;
+    uint64 semantic_additions_offset;
 } SaeUnifiedDeltaCacheHeader;
 
 typedef struct SaeUnifiedDeltaCache
@@ -328,6 +342,9 @@ typedef struct SaeUnifiedDeltaCache
     uint32 lexical_head_patch_count;
     const SaeUnifiedDeltaLexicalHeadCandidate *lexical_head_candidates;
     uint32 lexical_head_candidate_count;
+    const SaeUnifiedBaseSemanticAddition *semantic_additions;
+    uint32 semantic_addition_count;
+    bool semantic_head_monotonic;
     uint32 max_semantic_rank;
     void *owned_block;
     Size block_size;
@@ -346,13 +363,6 @@ typedef struct SaeUnifiedActiveDelta
     uint64 lexical_pair_count;
     uint64 semantic_pair_count;
 } SaeUnifiedActiveDelta;
-
-typedef struct SaeUnifiedSemanticSelection
-{
-    uint32 base_rank_count;
-    bool has_cutoff;
-    SaeUnifiedExtraCandidate cutoff;
-} SaeUnifiedSemanticSelection;
 
 typedef struct SaeUnifiedPostingCandidate
 {
@@ -465,6 +475,21 @@ sae_unified_lexical_head_patches_build(
     uint32 *patch_count_out,
     SaeUnifiedDeltaLexicalHeadCandidate **candidates_out,
     uint32 *candidate_count_out
+);
+
+static void
+sae_unified_delta_cache_selections_build(
+    const SaeEvidenceResidentPayload *resident,
+    Ii42SemanticReader *reader,
+    SaeUnifiedDeltaCache *cache
+);
+
+static void
+sae_unified_delta_cache_semantic_metadata_build(
+    const Ii42UnifiedDeltaIdentity *identity,
+    const SaeEvidenceResidentPayload *resident,
+    Ii42SemanticReader *reader,
+    SaeUnifiedDeltaCache *cache
 );
 
 pg_noreturn static void
@@ -4830,8 +4855,34 @@ ii42_ort_cache_session(
 {
     Ii42OrtSessionBuild *build;
     Ii42OrtSessionCacheEntry *entry;
+    bool runtime_worker_owner = false;
     double started_ms;
     int max_sessions;
+
+    if (
+        ii42_runtime_service != NULL &&
+        ii42_runtime_service->magic == II42_RUNTIME_SERVICE_MAGIC &&
+        ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION
+    )
+    {
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        runtime_worker_owner =
+            ii42_runtime_service->worker_pid == MyProcPid;
+        SpinLockRelease(&ii42_runtime_service->mutex);
+    }
+    if (!runtime_worker_owner)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 model session requested outside runtime worker"),
+                errdetail(
+                    "ONNX Runtime sessions are owned only by the shared "
+                    "ii42 runtime worker."
+                )
+            )
+        );
+    }
 
     *transient_env = NULL;
     *transient_session_options = NULL;
@@ -5131,13 +5182,14 @@ ii42_p2_run_semantic_windows(
             (uint32) max_batch_size,
             total_windows - offset
         );
-        Ii42OrtRunResources run_resources = {0};
+        Ii42OrtRunResources *run_resources;
         int64 *input_ids = NULL;
         int64 *attention_mask = NULL;
         int64 input_shape[2];
         int32 sequence_length = 0;
 
-        run_resources.ort = ort;
+        run_resources = palloc0(sizeof(*run_resources));
+        run_resources->ort = ort;
         for (uint32 i = 0; i < chunk_count; i++)
         {
             sequence_length = Max(
@@ -5190,35 +5242,35 @@ ii42_p2_run_semantic_windows(
                 ort->CreateCpuMemoryInfo(
                     OrtArenaAllocator,
                     OrtMemTypeDefault,
-                    &run_resources.memory_info
+                    &run_resources->memory_info
                 ),
                 "CreateCpuMemoryInfo(P2 windows)"
             );
             ii42_ort_check(
                 ort,
                 ort->CreateTensorWithDataAsOrtValue(
-                    run_resources.memory_info,
+                    run_resources->memory_info,
                     input_ids,
                     sizeof(*input_ids) * (Size) chunk_count *
                         (Size) sequence_length,
                     input_shape,
                     2,
                     ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-                    &run_resources.inputs[0]
+                    &run_resources->inputs[0]
                 ),
                 "CreateTensorWithDataAsOrtValue(P2 window input_ids)"
             );
             ii42_ort_check(
                 ort,
                 ort->CreateTensorWithDataAsOrtValue(
-                    run_resources.memory_info,
+                    run_resources->memory_info,
                     attention_mask,
                     sizeof(*attention_mask) * (Size) chunk_count *
                         (Size) sequence_length,
                     input_shape,
                     2,
                     ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
-                    &run_resources.inputs[1]
+                    &run_resources->inputs[1]
                 ),
                 "CreateTensorWithDataAsOrtValue(P2 window attention_mask)"
             );
@@ -5228,34 +5280,34 @@ ii42_p2_run_semantic_windows(
                     session,
                     NULL,
                     input_names,
-                    (const OrtValue *const *) run_resources.inputs,
+                    (const OrtValue *const *) run_resources->inputs,
                     2,
                     output_names,
                     2,
-                    run_resources.outputs
+                    run_resources->outputs
                 ),
                 "Run(P2 windows)"
             );
             ii42_ort_check(
                 ort,
                 ort->GetTensorTypeAndShape(
-                    run_resources.outputs[0],
-                    &run_resources.atom_shape
+                    run_resources->outputs[0],
+                    &run_resources->atom_shape
                 ),
                 "GetTensorTypeAndShape(P2 window semantic_ids)"
             );
             ii42_ort_check(
                 ort,
                 ort->GetTensorTypeAndShape(
-                    run_resources.outputs[1],
-                    &run_resources.weight_shape
+                    run_resources->outputs[1],
+                    &run_resources->weight_shape
                 ),
                 "GetTensorTypeAndShape(P2 window semantic_weights)"
             );
             ii42_ort_check(
                 ort,
                 ort->GetDimensionsCount(
-                    run_resources.atom_shape,
+                    run_resources->atom_shape,
                     &atom_dimension_count
                 ),
                 "GetDimensionsCount(P2 window semantic_ids)"
@@ -5263,7 +5315,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetDimensionsCount(
-                    run_resources.weight_shape,
+                    run_resources->weight_shape,
                     &weight_dimension_count
                 ),
                 "GetDimensionsCount(P2 window semantic_weights)"
@@ -5275,7 +5327,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetDimensions(
-                    run_resources.atom_shape,
+                    run_resources->atom_shape,
                     atom_dimensions,
                     2
                 ),
@@ -5284,7 +5336,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetDimensions(
-                    run_resources.weight_shape,
+                    run_resources->weight_shape,
                     weight_dimensions,
                     2
                 ),
@@ -5293,7 +5345,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorShapeElementCount(
-                    run_resources.atom_shape,
+                    run_resources->atom_shape,
                     &atom_count
                 ),
                 "GetTensorShapeElementCount(P2 window semantic_ids)"
@@ -5301,7 +5353,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorShapeElementCount(
-                    run_resources.weight_shape,
+                    run_resources->weight_shape,
                     &weight_count
                 ),
                 "GetTensorShapeElementCount(P2 window semantic_weights)"
@@ -5309,7 +5361,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorElementType(
-                    run_resources.atom_shape,
+                    run_resources->atom_shape,
                     &atom_element_type
                 ),
                 "GetTensorElementType(P2 window semantic_ids)"
@@ -5317,7 +5369,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorElementType(
-                    run_resources.weight_shape,
+                    run_resources->weight_shape,
                     &weight_element_type
                 ),
                 "GetTensorElementType(P2 window semantic_weights)"
@@ -5352,7 +5404,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorMutableData(
-                    run_resources.outputs[0],
+                    run_resources->outputs[0],
                     (void **) &atom_data
                 ),
                 "GetTensorMutableData(P2 window semantic_ids)"
@@ -5360,7 +5412,7 @@ ii42_p2_run_semantic_windows(
             ii42_ort_check(
                 ort,
                 ort->GetTensorMutableData(
-                    run_resources.outputs[1],
+                    run_resources->outputs[1],
                     (void **) &weight_data
                 ),
                 "GetTensorMutableData(P2 window semantic_weights)"
@@ -5407,7 +5459,8 @@ ii42_p2_run_semantic_windows(
         }
         PG_FINALLY();
         {
-            ii42_ort_release_run_resources(&run_resources);
+            ii42_ort_release_run_resources(run_resources);
+            pfree(run_resources);
         }
         PG_END_TRY();
 
@@ -5473,6 +5526,12 @@ ii42_p2_onnxruntime_query_atoms_json(
     const char *runtime_abi
 )
 {
+    struct
+    {
+        Ii42P2TokenizedWindows tokenized;
+        Ii42P2SemanticAtoms *semantic;
+        Ii42P2CompiledAtoms compiled;
+    } *cleanup;
     char *tokenizer_vocabulary_relpath;
     char *tokenizer_merges_relpath;
     char *lexical_vocabulary_relpath;
@@ -5487,9 +5546,6 @@ ii42_p2_onnxruntime_query_atoms_json(
     const OrtApi *ort;
     Ii42OrtRunResources *resources;
     OrtSession *session = NULL;
-    Ii42P2TokenizedWindows tokenized = {0};
-    Ii42P2SemanticAtoms *semantic = NULL;
-    Ii42P2CompiledAtoms compiled = {0};
     char *input_ids_name;
     char *attention_mask_name;
     char *semantic_ids_name;
@@ -5709,6 +5765,7 @@ ii42_p2_onnxruntime_query_atoms_json(
     ii42_ort_record_provider(requested_provider, active_provider);
     resources = palloc0(sizeof(*resources));
     resources->ort = ort;
+    cleanup = palloc0(sizeof(*cleanup));
     session = ii42_ort_cache_session(
         ort,
         manifest,
@@ -5736,14 +5793,14 @@ ii42_p2_onnxruntime_query_atoms_json(
             max_length,
             window_stride,
             max_windows,
-            &tokenized
+            &cleanup->tokenized
         );
-        semantic = ii42_p2_run_semantic_windows(
+        cleanup->semantic = ii42_p2_run_semantic_windows(
             ort,
             session,
             input_names,
             output_names,
-            &tokenized,
+            &cleanup->tokenized,
             1,
             total_dims - lexical_dims,
             semantic_max_atoms,
@@ -5753,18 +5810,18 @@ ii42_p2_onnxruntime_query_atoms_json(
             lexical_vocabulary_path,
             calibration_path,
             query_text,
-            semantic[0].ids,
-            semantic[0].weights,
-            semantic[0].count,
+            cleanup->semantic[0].ids,
+            cleanup->semantic[0].weights,
+            cleanup->semantic[0].count,
             lexical_dims,
             total_dims,
             global_scale,
             multiplier,
             clip_min,
             clip_max,
-            &compiled
+            &cleanup->compiled
         );
-        if (compiled.atom_count > max_output_atoms)
+        if (cleanup->compiled.atom_count > max_output_atoms)
         {
             ereport(
                 ERROR,
@@ -5772,7 +5829,7 @@ ii42_p2_onnxruntime_query_atoms_json(
                     errmsg("P2 compiler output exceeds runtime atom limit"),
                     errdetail(
                         "atoms=%d max_atoms=%d",
-                        compiled.atom_count,
+                        cleanup->compiled.atom_count,
                         max_output_atoms
                     )
                 )
@@ -5782,7 +5839,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         ii42_ort_session_cache.last_run_ms =
             elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
         ii42_ort_session_cache.last_atom_count =
-            (size_t) compiled.atom_count;
+            (size_t) cleanup->compiled.atom_count;
         ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
         for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
         {
@@ -5791,7 +5848,7 @@ ii42_p2_onnxruntime_query_atoms_json(
                 ii42_ort_session_cache.entries[i].last_run_ms =
                     ii42_ort_session_cache.last_run_ms;
                 ii42_ort_session_cache.entries[i].last_atom_count =
-                    (size_t) compiled.atom_count;
+                    (size_t) cleanup->compiled.atom_count;
                 ii42_ort_session_cache.entries[i].last_used_at =
                     ii42_ort_session_cache.last_used_at;
                 break;
@@ -5800,16 +5857,20 @@ ii42_p2_onnxruntime_query_atoms_json(
 
         initStringInfo(&json);
         appendStringInfoString(&json, "{\"atoms\":[");
-        for (int32 i = 0; i < compiled.atom_count; i++)
+        for (int32 i = 0; i < cleanup->compiled.atom_count; i++)
         {
             if (i > 0)
             {
                 appendStringInfoChar(&json, ',');
             }
-            appendStringInfo(&json, "%d", compiled.atom_ids[i]);
+            appendStringInfo(
+                &json,
+                "%d",
+                cleanup->compiled.atom_ids[i]
+            );
         }
         appendStringInfoString(&json, "],\"weights\":[");
-        for (int32 i = 0; i < compiled.atom_count; i++)
+        for (int32 i = 0; i < cleanup->compiled.atom_count; i++)
         {
             if (i > 0)
             {
@@ -5818,7 +5879,7 @@ ii42_p2_onnxruntime_query_atoms_json(
             appendStringInfo(
                 &json,
                 "%.9g",
-                (double) compiled.atom_weights[i]
+                (double) cleanup->compiled.atom_weights[i]
             );
         }
         appendStringInfoString(
@@ -5853,16 +5914,16 @@ ii42_p2_onnxruntime_query_atoms_json(
             "\"atom_count\":%d,\"latency_ms\":%.3f,"
             "\"session_cache_hit\":%s,\"session_load_ms\":%.3f}",
             max_length,
-            tokenized.full_token_count,
-            tokenized.window_count,
-            tokenized.window_stride,
+            cleanup->tokenized.full_token_count,
+            cleanup->tokenized.window_count,
+            cleanup->tokenized.window_stride,
             window_overlap,
-            compiled.lexical_atom_count,
-            compiled.semantic_atom_count,
-            compiled.lexical_proxy,
-            compiled.semantic_proxy,
-            compiled.query_scale,
-            compiled.atom_count,
+            cleanup->compiled.lexical_atom_count,
+            cleanup->compiled.semantic_atom_count,
+            cleanup->compiled.lexical_proxy,
+            cleanup->compiled.semantic_proxy,
+            cleanup->compiled.query_scale,
+            cleanup->compiled.atom_count,
             elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
             cache_hit ? "true" : "false",
             load_ms < 0.0 ? 0.0 : load_ms
@@ -5870,17 +5931,19 @@ ii42_p2_onnxruntime_query_atoms_json(
     }
     PG_FINALLY();
     {
-        if (compiled.atom_ids != NULL)
+        if (cleanup->compiled.atom_ids != NULL)
         {
-            pfree(compiled.atom_ids);
+            pfree(cleanup->compiled.atom_ids);
         }
-        if (compiled.atom_weights != NULL)
+        if (cleanup->compiled.atom_weights != NULL)
         {
-            pfree(compiled.atom_weights);
+            pfree(cleanup->compiled.atom_weights);
         }
-        ii42_p2_semantic_atoms_free(semantic, 1);
-        ii42_p2_tokenized_windows_free(&tokenized);
+        ii42_p2_semantic_atoms_free(cleanup->semantic, 1);
+        ii42_p2_tokenized_windows_free(&cleanup->tokenized);
         ii42_ort_release_run_resources(resources);
+        pfree(resources);
+        pfree(cleanup);
     }
     PG_END_TRY();
     return json.data;
@@ -5964,7 +6027,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     Ii42OrtRunResources *resources;
     OrtSession *session = NULL;
     Ii42P2TokenizedWindows *tokenized;
-    Ii42P2SemanticAtoms *semantic = NULL;
+    Ii42P2SemanticAtoms *volatile semantic = NULL;
     Ii42P2CompiledAtoms *compiled;
     char *input_ids_name;
     char *attention_mask_name;
@@ -6214,6 +6277,8 @@ ii42_p2_onnxruntime_atoms_batch_json(
         semantic_runtime
     );
     ii42_ort_record_provider(requested_provider, active_provider);
+    tokenized = palloc0(sizeof(*tokenized) * (Size) batch_count);
+    compiled = palloc0(sizeof(*compiled) * (Size) batch_count);
     resources = palloc0(sizeof(*resources));
     resources->ort = ort;
     session = ii42_ort_cache_session(
@@ -6233,8 +6298,6 @@ ii42_p2_onnxruntime_atoms_batch_json(
         resources->owned_session = session;
     }
 
-    tokenized = palloc0(sizeof(*tokenized) * (Size) batch_count);
-    compiled = palloc0(sizeof(*compiled) * (Size) batch_count);
     PG_TRY();
     {
         started_ms = ii42_monotonic_ms();
@@ -6400,6 +6463,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         pfree(tokenized);
         pfree(compiled);
         ii42_ort_release_run_resources(resources);
+        pfree(resources);
     }
     PG_END_TRY();
     return json.data;
@@ -6573,6 +6637,24 @@ ii42_onnxruntime_atoms_batch_json(
 #endif
 
 static bool
+ii42_runtime_service_signal_backend(pid_t pid)
+{
+    PGPROC *proc;
+
+    if (pid <= 0)
+    {
+        return false;
+    }
+    proc = BackendPidGetProc((int) pid);
+    if (proc == NULL)
+    {
+        return false;
+    }
+    SetLatch(&proc->procLatch);
+    return true;
+}
+
+static bool
 ii42_runtime_service_preload_configured(void)
 {
     const char *preload;
@@ -6591,6 +6673,8 @@ ii42_runtime_service_init_control(ii42_runtime_service_control *control)
     memset(control, 0, sizeof(*control));
     control->magic = II42_RUNTIME_SERVICE_MAGIC;
     control->version = II42_RUNTIME_SERVICE_VERSION;
+    control->processing_response_slot =
+        II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     SpinLockInit(&control->mutex);
     snprintf(control->provider, sizeof(control->provider), "auto");
     snprintf(control->active_provider, sizeof(control->active_provider), "cpu");
@@ -6641,6 +6725,46 @@ ii42_runtime_service_available(void)
         ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION;
 }
 
+void
+ii42_unified_require_shared_runtime(void)
+{
+    if (!ii42_runtime_service_available())
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE runtime service is not available"),
+                errdetail(
+                    "SAE indexes require shared_preload_libraries='ii42' "
+                    "so one runtime worker owns model sessions."
+                ),
+                errhint(
+                    "Add ii42 to shared_preload_libraries and restart "
+                    "PostgreSQL."
+                )
+            )
+        );
+    }
+    if (!ii42_unified_delta_shared_available())
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE shared arena is not available"),
+                errdetail(
+                    "SAE indexes require a positive "
+                    "ii42.shared_generation_cache_size so mutable unified "
+                    "posting caches are never duplicated by query backends."
+                ),
+                errhint(
+                    "Set ii42.shared_generation_cache_size to cover hot "
+                    "unified delta caches and restart PostgreSQL."
+                )
+            )
+        );
+    }
+}
+
 static bool
 ii42_runtime_service_worker_is_ready(void)
 {
@@ -6684,21 +6808,44 @@ ii42_runtime_service_worker_is_ready(void)
 }
 
 static void
-ii42_runtime_service_clear_response_locked(void)
+ii42_runtime_service_clear_response_locked(uint32 response_slot)
 {
-    ii42_runtime_service->response_ready = false;
-    ii42_runtime_service->response_error = false;
-    ii42_runtime_service->response_owner_pid = 0;
-    ii42_runtime_service->completed_request_id = 0;
-    ii42_runtime_service->result_len = 0;
-    ii42_runtime_service->result_json[0] = '\0';
-    ii42_runtime_service->error[0] = '\0';
+    ii42_runtime_service_response *response;
+
+    if (response_slot >= II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+    {
+        return;
+    }
+    response = &ii42_runtime_service->responses[response_slot];
+    response->occupied = false;
+    response->ready = false;
+    response->writing = false;
+    response->error = false;
+    response->request_id = 0;
+    response->owner_pid = 0;
+    response->result_len = 0;
+    response->result_json[0] = '\0';
+    response->error_message[0] = '\0';
+}
+
+static uint32
+ii42_runtime_service_find_response_slot_locked(void)
+{
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY; i++)
+    {
+        if (!ii42_runtime_service->responses[i].occupied)
+        {
+            return i;
+        }
+    }
+    return II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
 }
 
 static void
 ii42_runtime_service_cancel_request(uint64 request_id)
 {
     bool canceled = false;
+    pid_t worker_pid = 0;
 
     if (request_id == 0 || !ii42_runtime_service_available())
     {
@@ -6714,6 +6861,15 @@ ii42_runtime_service_cancel_request(uint64 request_id)
         if (request->occupied && request->request_id == request_id)
         {
             request->canceled = true;
+            if (request->response_slot <
+                    II42_RUNTIME_SERVICE_RESPONSE_CAPACITY &&
+                ii42_runtime_service->responses[
+                    request->response_slot].request_id == request_id)
+            {
+                ii42_runtime_service_clear_response_locked(
+                    request->response_slot
+                );
+            }
             canceled = true;
             break;
         }
@@ -6729,63 +6885,105 @@ ii42_runtime_service_cancel_request(uint64 request_id)
          * the worker can discard it and continue with the FIFO.
          */
         ii42_runtime_service->processing_owner_pid = 0;
+        if (ii42_runtime_service->processing_response_slot <
+                II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+        {
+            ii42_runtime_service->responses[
+                ii42_runtime_service->processing_response_slot].owner_pid = 0;
+        }
         canceled = true;
     }
-    if (
-        ii42_runtime_service->response_ready &&
-        ii42_runtime_service->completed_request_id == request_id
-    )
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY; i++)
     {
-        ii42_runtime_service_clear_response_locked();
+        ii42_runtime_service_response *response =
+            &ii42_runtime_service->responses[i];
+
+        if (!response->occupied || response->request_id != request_id)
+        {
+            continue;
+        }
+        response->owner_pid = 0;
+        if (response->ready)
+        {
+            ii42_runtime_service_clear_response_locked(i);
+        }
         canceled = true;
+        break;
     }
     if (canceled)
     {
         ii42_runtime_service->canceled_requests++;
+        worker_pid = ii42_runtime_service->worker_pid;
     }
     SpinLockRelease(&ii42_runtime_service->mutex);
+    if (canceled)
+    {
+        (void) ii42_runtime_service_signal_backend(worker_pid);
+    }
 }
 
 static void
-ii42_runtime_service_drop_orphan_response(void)
+ii42_runtime_service_drop_orphan_responses(void)
 {
-    bool response_ready;
-    pid_t owner_pid;
-    uint64 completed_request_id;
-    bool owner_alive;
-
     if (!ii42_runtime_service_available())
     {
         return;
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
-    response_ready = ii42_runtime_service->response_ready;
-    owner_pid = ii42_runtime_service->response_owner_pid;
-    completed_request_id = ii42_runtime_service->completed_request_id;
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    for (uint32 slot = 0;
+         slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY;
+         slot++)
+    {
+        bool occupied;
+        pid_t owner_pid;
+        uint64 request_id;
 
-    if (!response_ready)
-    {
-        return;
-    }
-    owner_alive = owner_pid > 0 && IsBackendPid((int) owner_pid);
-    if (owner_alive)
-    {
-        return;
-    }
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        occupied = ii42_runtime_service->responses[slot].occupied;
+        owner_pid = ii42_runtime_service->responses[slot].owner_pid;
+        request_id = ii42_runtime_service->responses[slot].request_id;
+        SpinLockRelease(&ii42_runtime_service->mutex);
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
-    if (
-        ii42_runtime_service->response_ready &&
-        ii42_runtime_service->response_owner_pid == owner_pid &&
-        ii42_runtime_service->completed_request_id == completed_request_id
-    )
-    {
-        ii42_runtime_service_clear_response_locked();
-        ii42_runtime_service->orphan_responses++;
+        if (!occupied || owner_pid <= 0 ||
+            IsBackendPid((int) owner_pid))
+        {
+            continue;
+        }
+
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        if (ii42_runtime_service->responses[slot].occupied &&
+            ii42_runtime_service->responses[slot].owner_pid == owner_pid &&
+            ii42_runtime_service->responses[slot].request_id == request_id)
+        {
+            if ((ii42_runtime_service->request_processing &&
+                 ii42_runtime_service->processing_request_id == request_id) ||
+                ii42_runtime_service->responses[slot].writing)
+            {
+                ii42_runtime_service->processing_owner_pid = 0;
+                ii42_runtime_service->responses[slot].owner_pid = 0;
+            }
+            else
+            {
+                for (uint32 i = 0;
+                     i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+                     i++)
+                {
+                    ii42_runtime_service_request *request =
+                        &ii42_runtime_service->queue[i];
+
+                    if (request->occupied &&
+                        request->request_id == request_id)
+                    {
+                        request->canceled = true;
+                        break;
+                    }
+                }
+                ii42_runtime_service_clear_response_locked(slot);
+                ii42_runtime_service->orphan_responses++;
+            }
+        }
+        SpinLockRelease(&ii42_runtime_service->mutex);
     }
-    SpinLockRelease(&ii42_runtime_service->mutex);
 }
 
 static void
@@ -6798,7 +6996,17 @@ ii42_runtime_service_drop_canceled_queue_heads_locked(void)
     )
     {
         uint32 slot = ii42_runtime_service->queue_head;
+        uint32 response_slot =
+            ii42_runtime_service->queue[slot].response_slot;
+        uint64 request_id =
+            ii42_runtime_service->queue[slot].request_id;
 
+        if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY &&
+            ii42_runtime_service->responses[
+                response_slot].request_id == request_id)
+        {
+            ii42_runtime_service_clear_response_locked(response_slot);
+        }
         memset(
             &ii42_runtime_service->queue[slot],
             0,
@@ -6812,6 +7020,28 @@ ii42_runtime_service_drop_canceled_queue_heads_locked(void)
         ii42_runtime_service->queue_count > 0;
 }
 
+static uint32
+ii42_runtime_service_pending_document_requests_locked(void)
+{
+    uint32 pending = 0;
+
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
+    {
+        const ii42_runtime_service_request *request =
+            &ii42_runtime_service->queue[i];
+
+        if (
+            request->occupied &&
+            !request->canceled &&
+            request->request_kind == II42_RUNTIME_REQUEST_DOCUMENT
+        )
+        {
+            pending++;
+        }
+    }
+    return pending;
+}
+
 static void
 ii42_runtime_service_copy_status(StringInfoData *json)
 {
@@ -6822,7 +7052,9 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     bool request_processing = false;
     bool response_ready = false;
     pid_t worker_pid = 0;
+    pid_t processing_owner_pid = 0;
     uint64 request_id = 0;
+    uint64 processing_request_id = 0;
     uint64 completed_request_id = 0;
     uint64 requests = 0;
     uint64 successes = 0;
@@ -6842,6 +7074,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint32 queue_depth = 0;
     uint32 queue_capacity = II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
     uint32 queue_max_depth = 0;
+    uint32 response_slots_in_use = 0;
+    uint32 response_slots_ready = 0;
+    uint32 response_slots_writing = 0;
+    uint32 processing_response_slot =
+        II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     uint32 processing_batch_count = 0;
     uint32 last_batch_size = 0;
     uint32 max_observed_batch_size = 0;
@@ -6865,10 +7102,14 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         worker_ready = ii42_runtime_service->worker_ready;
         request_pending = ii42_runtime_service->request_pending;
         request_processing = ii42_runtime_service->request_processing;
-        response_ready = ii42_runtime_service->response_ready;
         worker_pid = ii42_runtime_service->worker_pid;
+        processing_owner_pid =
+            ii42_runtime_service->processing_owner_pid;
         request_id = ii42_runtime_service->request_id;
-        completed_request_id = ii42_runtime_service->completed_request_id;
+        processing_request_id =
+            ii42_runtime_service->processing_request_id;
+        completed_request_id =
+            ii42_runtime_service->last_completed_request_id;
         requests = ii42_runtime_service->requests;
         successes = ii42_runtime_service->successes;
         failures = ii42_runtime_service->failures;
@@ -6886,8 +7127,28 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         batch_successes = ii42_runtime_service->batch_successes;
         queue_depth = ii42_runtime_service->queue_count;
         queue_max_depth = ii42_runtime_service->queue_max_depth;
+        for (uint32 i = 0;
+             i < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY;
+             i++)
+        {
+            if (ii42_runtime_service->responses[i].occupied)
+            {
+                response_slots_in_use++;
+            }
+            if (ii42_runtime_service->responses[i].ready)
+            {
+                response_slots_ready++;
+            }
+            if (ii42_runtime_service->responses[i].writing)
+            {
+                response_slots_writing++;
+            }
+        }
+        response_ready = response_slots_ready > 0;
         processing_batch_count =
             ii42_runtime_service->processing_batch_count;
+        processing_response_slot =
+            ii42_runtime_service->processing_response_slot;
         last_batch_size = ii42_runtime_service->last_batch_size;
         max_observed_batch_size =
             ii42_runtime_service->max_observed_batch_size;
@@ -6922,8 +7183,18 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfo(json, "\"response_ready\":%s,",
         response_ready ? "true" : "false");
     appendStringInfo(json, "\"worker_pid\":%d,", (int) worker_pid);
+    appendStringInfo(
+        json,
+        "\"processing_owner_pid\":%d,",
+        (int) processing_owner_pid
+    );
     appendStringInfo(json, "\"request_id\":%llu,",
         (unsigned long long) request_id);
+    appendStringInfo(
+        json,
+        "\"processing_request_id\":%llu,",
+        (unsigned long long) processing_request_id
+    );
     appendStringInfo(json, "\"completed_request_id\":%llu,",
         (unsigned long long) completed_request_id);
     appendStringInfo(json, "\"requests\":%llu,",
@@ -6958,11 +7229,41 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         (unsigned long long) batch_successes);
     appendStringInfo(json, "\"queue_depth\":%u,", queue_depth);
     appendStringInfo(json, "\"queue_capacity\":%u,", queue_capacity);
+    appendStringInfo(
+        json,
+        "\"response_capacity\":%u,",
+        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
+    );
+    appendStringInfo(
+        json,
+        "\"response_slots_in_use\":%u,",
+        response_slots_in_use
+    );
+    appendStringInfo(
+        json,
+        "\"response_slots_ready\":%u,",
+        response_slots_ready
+    );
+    appendStringInfo(
+        json,
+        "\"response_slots_writing\":%u,",
+        response_slots_writing
+    );
+    appendStringInfo(
+        json,
+        "\"document_queue_limit\":%u,",
+        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    );
     appendStringInfo(json, "\"queue_max_depth\":%u,", queue_max_depth);
     appendStringInfo(
         json,
         "\"processing_batch_count\":%u,",
         processing_batch_count
+    );
+    appendStringInfo(
+        json,
+        "\"processing_response_slot\":%u,",
+        processing_response_slot
     );
     appendStringInfo(json, "\"last_batch_size\":%u,", last_batch_size);
     appendStringInfo(
@@ -7028,28 +7329,26 @@ ii42_runtime_service_status(PG_FUNCTION_ARGS)
 }
 
 static void
-ii42_runtime_service_store_response(
+ii42_runtime_service_finish_request_locked(
     uint64 request_id,
-    pid_t owner_pid,
     uint32 batch_count,
     uint64 runtime_us,
-    const char *result_json,
-    const char *error_message
+    bool is_error
 )
 {
-    if (error_message == NULL && result_json == NULL)
+    if (
+        !ii42_runtime_service->request_processing ||
+        ii42_runtime_service->processing_request_id != request_id
+    )
     {
-        error_message = "runtime returned no result";
+        return;
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
-    if (ii42_runtime_service->processing_request_id == request_id)
-    {
-        owner_pid = ii42_runtime_service->processing_owner_pid;
-    }
     ii42_runtime_service->request_processing = false;
     ii42_runtime_service->processing_request_id = 0;
     ii42_runtime_service->processing_owner_pid = 0;
+    ii42_runtime_service->processing_response_slot =
+        II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     ii42_runtime_service->processing_batch_count = 0;
     ii42_runtime_service->runtime_runs++;
     ii42_runtime_service->runtime_total_us += runtime_us;
@@ -7062,12 +7361,11 @@ ii42_runtime_service_store_response(
         ii42_runtime_service->max_observed_batch_size,
         batch_count
     );
-    ii42_runtime_service->response_ready = true;
-    ii42_runtime_service->response_error = error_message != NULL;
-    ii42_runtime_service->response_owner_pid = owner_pid;
-    ii42_runtime_service->completed_request_id = request_id;
-    ii42_runtime_service->last_response_at = GetCurrentTimestamp();
-    if (error_message == NULL)
+    if (is_error)
+    {
+        ii42_runtime_service->failures++;
+    }
+    else
     {
         ii42_runtime_service->successes++;
         ii42_runtime_service->encoded_texts += batch_count;
@@ -7075,34 +7373,119 @@ ii42_runtime_service_store_response(
         {
             ii42_runtime_service->batch_successes++;
         }
-        ii42_runtime_service->error[0] = '\0';
-        ii42_runtime_service->result_len = strlen(result_json);
-        if (ii42_runtime_service->result_len >=
-            II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
-        {
-            ii42_runtime_service->result_len =
-                II42_RUNTIME_SERVICE_RESULT_MAX_BYTES - 1;
-        }
-        memcpy(
-            ii42_runtime_service->result_json,
-            result_json,
-            ii42_runtime_service->result_len
-        );
-        ii42_runtime_service->result_json[
-            ii42_runtime_service->result_len] = '\0';
     }
-    else
+}
+
+static void
+ii42_runtime_service_store_response(
+    uint64 request_id,
+    uint32 response_slot,
+    uint32 batch_count,
+    uint64 runtime_us,
+    const char *result_json,
+    const char *error_message
+)
+{
+    ii42_runtime_service_response *response;
+    bool deliver = false;
+    bool is_error;
+    Size result_len = 0;
+    pid_t response_owner_pid = 0;
+
+    if (error_message == NULL && result_json == NULL)
     {
-        ii42_runtime_service->failures++;
-        ii42_runtime_service->result_len = 0;
-        ii42_runtime_service->result_json[0] = '\0';
-        strlcpy(
-            ii42_runtime_service->error,
-            error_message,
-            sizeof(ii42_runtime_service->error)
+        error_message = "runtime returned no result";
+    }
+    is_error = error_message != NULL;
+    if (!is_error)
+    {
+        result_len = strlen(result_json);
+        if (result_len >= II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
+        {
+            result_len = II42_RUNTIME_SERVICE_RESULT_MAX_BYTES - 1;
+        }
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+    {
+        response = &ii42_runtime_service->responses[response_slot];
+        if (response->occupied &&
+            response->request_id == request_id &&
+            response->owner_pid > 0)
+        {
+            response->ready = false;
+            response->writing = true;
+            response->error = is_error;
+            response->result_len = result_len;
+            response_owner_pid = response->owner_pid;
+            deliver = true;
+        }
+        else if (response->occupied &&
+                 response->request_id == request_id)
+        {
+            ii42_runtime_service_clear_response_locked(response_slot);
+            ii42_runtime_service->orphan_responses++;
+        }
+    }
+    if (!deliver)
+    {
+        ii42_runtime_service_finish_request_locked(
+            request_id,
+            batch_count,
+            runtime_us,
+            is_error
         );
     }
     SpinLockRelease(&ii42_runtime_service->mutex);
+
+    if (!deliver)
+    {
+        return;
+    }
+
+    response = &ii42_runtime_service->responses[response_slot];
+    if (is_error)
+    {
+        strlcpy(
+            response->error_message,
+            error_message,
+            sizeof(response->error_message)
+        );
+        response->result_json[0] = '\0';
+    }
+    else
+    {
+        response->error_message[0] = '\0';
+        memcpy(response->result_json, result_json, result_len);
+        response->result_json[result_len] = '\0';
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    response = &ii42_runtime_service->responses[response_slot];
+    if (response->occupied &&
+        response->request_id == request_id &&
+        response->owner_pid == response_owner_pid)
+    {
+        response->writing = false;
+        response->ready = true;
+        ii42_runtime_service->last_completed_request_id = request_id;
+        ii42_runtime_service->last_response_at = GetCurrentTimestamp();
+    }
+    else
+    {
+        ii42_runtime_service_clear_response_locked(response_slot);
+        response_owner_pid = 0;
+        ii42_runtime_service->orphan_responses++;
+    }
+    ii42_runtime_service_finish_request_locked(
+        request_id,
+        batch_count,
+        runtime_us,
+        is_error
+    );
+    SpinLockRelease(&ii42_runtime_service->mutex);
+    (void) ii42_runtime_service_signal_backend(response_owner_pid);
 }
 
 static char *
@@ -7116,7 +7499,8 @@ ii42_runtime_service_submit(
 {
     Size text_lengths[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     Size query_len = 0;
-    uint64 request_id = 0;
+    volatile uint64 request_id = 0;
+    uint32 response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     char *result_json = NULL;
     char *error_message = NULL;
 
@@ -7209,9 +7593,12 @@ ii42_runtime_service_submit(
         for (;;)
         {
             bool queue_full;
+            uint32 pending_document_requests;
+            pid_t worker_pid = 0;
             uint32 slot;
 
             CHECK_FOR_INTERRUPTS();
+            ResetLatch(&MyProc->procLatch);
             if (!ii42_runtime_service_worker_is_ready())
             {
                 ereport(
@@ -7225,21 +7612,41 @@ ii42_runtime_service_submit(
                     )
                 );
             }
+            ii42_runtime_service_drop_orphan_responses();
 
             SpinLockAcquire(&ii42_runtime_service->mutex);
+            pending_document_requests =
+                ii42_runtime_service_pending_document_requests_locked();
+            response_slot =
+                ii42_runtime_service_find_response_slot_locked();
             queue_full = ii42_runtime_service->queue_count >=
-                II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+                    II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
+                response_slot ==
+                    II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT ||
+                (
+                    request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+                    pending_document_requests >=
+                        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+                );
             if (!queue_full)
             {
                 ii42_runtime_service->request_id++;
                 request_id = ii42_runtime_service->request_id;
                 ii42_runtime_service->requests++;
                 ii42_runtime_service->last_request_at = GetCurrentTimestamp();
+                ii42_runtime_service_clear_response_locked(response_slot);
+                ii42_runtime_service->responses[response_slot].occupied = true;
+                ii42_runtime_service->responses[response_slot].request_id =
+                    request_id;
+                ii42_runtime_service->responses[response_slot].owner_pid =
+                    MyProcPid;
                 slot = ii42_runtime_service->queue_tail;
                 ii42_runtime_service->queue[slot].occupied = true;
                 ii42_runtime_service->queue[slot].canceled = false;
                 ii42_runtime_service->queue[slot].request_id = request_id;
                 ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
+                ii42_runtime_service->queue[slot].response_slot =
+                    response_slot;
                 ii42_runtime_service->queue[slot].enqueued_ms =
                     ii42_monotonic_ms();
                 ii42_runtime_service->queue[slot].request_kind = request_kind;
@@ -7281,39 +7688,55 @@ ii42_runtime_service_submit(
                     ii42_runtime_service->queue_max_depth =
                         ii42_runtime_service->queue_count;
                 }
+                worker_pid = ii42_runtime_service->worker_pid;
                 SpinLockRelease(&ii42_runtime_service->mutex);
+                (void) ii42_runtime_service_signal_backend(worker_pid);
                 break;
             }
             SpinLockRelease(&ii42_runtime_service->mutex);
-            pg_usleep(1000L);
+            (void) WaitLatch(
+                &MyProc->procLatch,
+                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                10,
+                0
+            );
         }
 
         for (;;)
         {
             bool ready;
             bool is_error;
+            pid_t worker_pid = 0;
             Size result_len = 0;
             char local_error[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
+            ii42_runtime_service_response *response;
 
             CHECK_FOR_INTERRUPTS();
+            ResetLatch(&MyProc->procLatch);
             local_error[0] = '\0';
             SpinLockAcquire(&ii42_runtime_service->mutex);
-            ready = ii42_runtime_service->response_ready &&
-                ii42_runtime_service->completed_request_id == request_id;
+            response = response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
+                ? &ii42_runtime_service->responses[response_slot]
+                : NULL;
+            ready = response != NULL &&
+                response->occupied &&
+                response->ready &&
+                response->request_id == request_id &&
+                response->owner_pid == MyProcPid;
             if (ready)
             {
-                is_error = ii42_runtime_service->response_error;
+                is_error = response->error;
                 if (is_error)
                 {
                     strlcpy(
                         local_error,
-                        ii42_runtime_service->error,
+                        response->error_message,
                         sizeof(local_error)
                     );
                 }
                 else
                 {
-                    result_len = ii42_runtime_service->result_len;
+                    result_len = response->result_len;
                 }
             }
             SpinLockRelease(&ii42_runtime_service->mutex);
@@ -7326,25 +7749,28 @@ ii42_runtime_service_submit(
                 else
                 {
                     result_json = palloc(result_len + 1);
+                    memcpy(
+                        result_json,
+                        ii42_runtime_service->responses[
+                            response_slot].result_json,
+                        result_len
+                    );
+                    result_json[result_len] = '\0';
                 }
                 SpinLockAcquire(&ii42_runtime_service->mutex);
-                if (
-                    ii42_runtime_service->response_ready &&
-                    ii42_runtime_service->completed_request_id == request_id
-                )
+                response =
+                    &ii42_runtime_service->responses[response_slot];
+                if (response->occupied &&
+                    response->ready &&
+                    response->request_id == request_id &&
+                    response->owner_pid == MyProcPid)
                 {
-                    if (!is_error)
-                    {
-                        memcpy(
-                            result_json,
-                            ii42_runtime_service->result_json,
-                            result_len
-                        );
-                        result_json[result_len] = '\0';
-                    }
-                    ii42_runtime_service_clear_response_locked();
-                    request_id = 0;
+                    ii42_runtime_service_clear_response_locked(
+                        response_slot
+                    );
+                    worker_pid = ii42_runtime_service->worker_pid;
                     SpinLockRelease(&ii42_runtime_service->mutex);
+                    (void) ii42_runtime_service_signal_backend(worker_pid);
                     break;
                 }
                 SpinLockRelease(&ii42_runtime_service->mutex);
@@ -7375,7 +7801,12 @@ ii42_runtime_service_submit(
                 );
             }
 
-            pg_usleep(1000L);
+            (void) WaitLatch(
+                &MyProc->procLatch,
+                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                1000,
+                0
+            );
         }
     }
     PG_CATCH();
@@ -7529,6 +7960,8 @@ ii42_runtime_service_document_atoms_batch(PG_FUNCTION_ARGS)
 PGDLLEXPORT void
 ii42_runtime_worker_main(Datum main_arg)
 {
+    pid_t interrupted_owner_pid = 0;
+
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(
         "postgres",
@@ -7548,23 +7981,54 @@ ii42_runtime_worker_main(Datum main_arg)
             ii42_runtime_service->processing_request_id != 0
         )
         {
+            uint32 response_slot =
+                ii42_runtime_service->processing_response_slot;
+
             ii42_runtime_service->request_processing = false;
-            ii42_runtime_service->response_ready = true;
-            ii42_runtime_service->response_error = true;
-            ii42_runtime_service->response_owner_pid =
+            interrupted_owner_pid =
                 ii42_runtime_service->processing_owner_pid;
-            ii42_runtime_service->completed_request_id =
-                ii42_runtime_service->processing_request_id;
+            if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY &&
+                ii42_runtime_service->responses[
+                    response_slot].occupied &&
+                ii42_runtime_service->responses[
+                    response_slot].request_id ==
+                    ii42_runtime_service->processing_request_id)
+            {
+                ii42_runtime_service_response *response =
+                    &ii42_runtime_service->responses[response_slot];
+
+                response->writing = false;
+                response->error = true;
+                response->result_len = 0;
+                response->result_json[0] = '\0';
+                strlcpy(
+                    response->error_message,
+                    "ii42 SAE runtime worker restarted while "
+                    "processing request",
+                    sizeof(response->error_message)
+                );
+                if (response->owner_pid > 0)
+                {
+                    response->ready = true;
+                    ii42_runtime_service->last_completed_request_id =
+                        response->request_id;
+                    ii42_runtime_service->last_response_at =
+                        GetCurrentTimestamp();
+                }
+                else
+                {
+                    ii42_runtime_service_clear_response_locked(
+                        response_slot
+                    );
+                    interrupted_owner_pid = 0;
+                    ii42_runtime_service->orphan_responses++;
+                }
+            }
             ii42_runtime_service->processing_request_id = 0;
             ii42_runtime_service->processing_owner_pid = 0;
+            ii42_runtime_service->processing_response_slot =
+                II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
             ii42_runtime_service->processing_batch_count = 0;
-            ii42_runtime_service->result_len = 0;
-            ii42_runtime_service->result_json[0] = '\0';
-            strlcpy(
-                ii42_runtime_service->error,
-                "ii42 SAE runtime worker restarted while processing request",
-                sizeof(ii42_runtime_service->error)
-            );
             ii42_runtime_service->failures++;
         }
         ii42_runtime_service->worker_started = true;
@@ -7582,6 +8046,7 @@ ii42_runtime_worker_main(Datum main_arg)
             "cpu"
         );
         SpinLockRelease(&ii42_runtime_service->mutex);
+        (void) ii42_runtime_service_signal_backend(interrupted_owner_pid);
     }
 
     for (;;)
@@ -7589,6 +8054,8 @@ ii42_runtime_worker_main(Datum main_arg)
         bool has_request = false;
         uint64 request_id = 0;
         pid_t owner_pid = 0;
+        uint32 response_slot =
+            II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
         uint32 batch_count = 0;
         uint32 request_kind = II42_RUNTIME_REQUEST_QUERY;
         bool batch_response = false;
@@ -7599,27 +8066,32 @@ ii42_runtime_worker_main(Datum main_arg)
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
 #ifdef II42_ENABLE_ONNXRUNTIME
-        bool started_xact = false;
-        bool pushed_snapshot = false;
+        volatile bool started_xact = false;
+        volatile bool pushed_snapshot = false;
 #endif
         double runtime_started_ms = 0.0;
         uint64 runtime_us = 0;
 
         CHECK_FOR_INTERRUPTS();
+        ResetLatch(&MyProc->procLatch);
         if (!ii42_runtime_service_available())
         {
-            pg_usleep(10000L);
+            (void) WaitLatch(
+                &MyProc->procLatch,
+                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                1000,
+                0
+            );
             continue;
         }
-        ii42_runtime_service_drop_orphan_response();
+        ii42_runtime_service_drop_orphan_responses();
 
         error_message[0] = '\0';
         SpinLockAcquire(&ii42_runtime_service->mutex);
         ii42_runtime_service_drop_canceled_queue_heads_locked();
         if (
             ii42_runtime_service->queue_count > 0 &&
-            !ii42_runtime_service->request_processing &&
-            !ii42_runtime_service->response_ready
+            !ii42_runtime_service->request_processing
         )
         {
             uint32 slot = ii42_runtime_service->queue_head;
@@ -7629,6 +8101,8 @@ ii42_runtime_worker_main(Datum main_arg)
             has_request = true;
             request_id = ii42_runtime_service->queue[slot].request_id;
             owner_pid = ii42_runtime_service->queue[slot].caller_pid;
+            response_slot =
+                ii42_runtime_service->queue[slot].response_slot;
             batch_count = ii42_runtime_service->queue[slot].batch_count;
             request_kind = ii42_runtime_service->queue[slot].request_kind;
             batch_response =
@@ -7636,6 +8110,8 @@ ii42_runtime_worker_main(Datum main_arg)
             ii42_runtime_service->processing_request_id = request_id;
             ii42_runtime_service->processing_owner_pid =
                 owner_pid;
+            ii42_runtime_service->processing_response_slot =
+                response_slot;
             ii42_runtime_service->processing_batch_count = batch_count;
             strlcpy(
                 model_path,
@@ -7683,7 +8159,12 @@ ii42_runtime_worker_main(Datum main_arg)
 
         if (!has_request)
         {
-            pg_usleep(1000L);
+            (void) WaitLatch(
+                &MyProc->procLatch,
+                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+                1000,
+                0
+            );
             continue;
         }
 
@@ -7896,7 +8377,7 @@ ii42_runtime_worker_main(Datum main_arg)
 
         ii42_runtime_service_store_response(
             request_id,
-            owner_pid,
+            response_slot,
             batch_count,
             runtime_us,
             result_json,
@@ -8748,6 +9229,7 @@ sae_unified_delta_cache_layout(
     uint32 rank_candidate_count,
     uint32 lexical_head_patch_count,
     uint32 lexical_head_candidate_count,
+    uint32 semantic_addition_count,
     Size *live_documents_offset,
     Size *live_heap_tids_offset,
     Size *tombstone_doc_ords_offset,
@@ -8759,7 +9241,8 @@ sae_unified_delta_cache_layout(
     Size *semantic_postings_offset,
     Size *rank_candidates_offset,
     Size *lexical_head_patches_offset,
-    Size *lexical_head_candidates_offset
+    Size *lexical_head_candidates_offset,
+    Size *semantic_additions_offset
 )
 {
     Size cursor = MAXALIGN(sizeof(SaeUnifiedDeltaCacheHeader));
@@ -8871,6 +9354,15 @@ sae_unified_delta_cache_layout(
             sizeof(SaeUnifiedDeltaLexicalHeadCandidate)
         )
     );
+    cursor = MAXALIGN(cursor);
+    *semantic_additions_offset = cursor;
+    cursor = sae_resident_add_size(
+        cursor,
+        sae_resident_mul_size(
+            (Size) semantic_addition_count,
+            sizeof(SaeUnifiedBaseSemanticAddition)
+        )
+    );
     return MAXALIGN(cursor);
 }
 
@@ -8895,6 +9387,7 @@ sae_unified_delta_cache_view_init(
     Size rank_candidates_offset;
     Size lexical_head_patches_offset;
     Size lexical_head_candidates_offset;
+    Size semantic_additions_offset;
     Size expected_size;
 
     memset(cache, 0, sizeof(*cache));
@@ -8928,6 +9421,7 @@ sae_unified_delta_cache_view_init(
         header->rank_candidate_count,
         header->lexical_head_patch_count,
         header->lexical_head_candidate_count,
+        header->semantic_addition_count,
         &live_documents_offset,
         &live_heap_tids_offset,
         &tombstone_doc_ords_offset,
@@ -8939,7 +9433,8 @@ sae_unified_delta_cache_view_init(
         &semantic_postings_offset,
         &rank_candidates_offset,
         &lexical_head_patches_offset,
-        &lexical_head_candidates_offset
+        &lexical_head_candidates_offset,
+        &semantic_additions_offset
     );
     if (expected_size != block_size ||
         header->live_documents_offset !=
@@ -8964,7 +9459,12 @@ sae_unified_delta_cache_view_init(
         header->lexical_head_patches_offset !=
             (uint64) lexical_head_patches_offset ||
         header->lexical_head_candidates_offset !=
-            (uint64) lexical_head_candidates_offset)
+            (uint64) lexical_head_candidates_offset ||
+        header->semantic_additions_offset !=
+            (uint64) semantic_additions_offset ||
+        header->semantic_head_monotonic > 1u ||
+        (!header->semantic_head_monotonic &&
+         header->semantic_addition_count > 0))
     {
         return false;
     }
@@ -9013,6 +9513,12 @@ sae_unified_delta_cache_view_init(
             ((const char *) block + lexical_head_candidates_offset);
     cache->lexical_head_candidate_count =
         header->lexical_head_candidate_count;
+    cache->semantic_additions =
+        (const SaeUnifiedBaseSemanticAddition *)
+            ((const char *) block + semantic_additions_offset);
+    cache->semantic_addition_count = header->semantic_addition_count;
+    cache->semantic_head_monotonic =
+        header->semantic_head_monotonic != 0;
     cache->max_semantic_rank = header->max_semantic_rank;
     cache->block_size = block_size;
     for (uint32 i = 0; i < cache->lexical_head_patch_count; i++)
@@ -9061,6 +9567,7 @@ sae_unified_delta_cache_expand_lexical_heads(
     Size rank_candidates_offset;
     Size lexical_head_patches_offset;
     Size lexical_head_candidates_offset;
+    Size semantic_additions_offset;
     Size new_size;
 
     if (old_block == NULL || cache->shared_lease >= 0 ||
@@ -9081,6 +9588,7 @@ sae_unified_delta_cache_expand_lexical_heads(
         old_header->rank_candidate_count,
         patch_count,
         candidate_count,
+        old_header->semantic_addition_count,
         &live_documents_offset,
         &live_heap_tids_offset,
         &tombstone_doc_ords_offset,
@@ -9092,7 +9600,8 @@ sae_unified_delta_cache_expand_lexical_heads(
         &semantic_postings_offset,
         &rank_candidates_offset,
         &lexical_head_patches_offset,
-        &lexical_head_candidates_offset
+        &lexical_head_candidates_offset,
+        &semantic_additions_offset
     );
     if (new_size > MaxAllocSize)
     {
@@ -9127,6 +9636,8 @@ sae_unified_delta_cache_expand_lexical_heads(
         (uint64) lexical_head_patches_offset;
     new_header->lexical_head_candidates_offset =
         (uint64) lexical_head_candidates_offset;
+    new_header->semantic_additions_offset =
+        (uint64) semantic_additions_offset;
 
 #define SAE_COPY_DELTA_CACHE_SECTION(destination, source, count, type) \
     do \
@@ -9213,6 +9724,12 @@ sae_unified_delta_cache_expand_lexical_heads(
         candidate_count,
         SaeUnifiedDeltaLexicalHeadCandidate
     );
+    SAE_COPY_DELTA_CACHE_SECTION(
+        semantic_additions_offset,
+        cache->semantic_additions,
+        old_header->semantic_addition_count,
+        SaeUnifiedBaseSemanticAddition
+    );
 #undef SAE_COPY_DELTA_CACHE_SECTION
 
     if (!sae_unified_delta_cache_view_init(
@@ -9264,6 +9781,7 @@ sae_unified_delta_cache_build(
     Size rank_candidates_offset;
     Size lexical_head_patches_offset;
     Size lexical_head_candidates_offset;
+    Size semantic_additions_offset;
     Size block_size;
     uint64 lexical_count = 0;
     uint64 semantic_count = 0;
@@ -9356,6 +9874,7 @@ sae_unified_delta_cache_build(
         (uint32) semantic_count,
         0,
         0,
+        0,
         &live_documents_offset,
         &live_heap_tids_offset,
         &tombstone_doc_ords_offset,
@@ -9367,7 +9886,8 @@ sae_unified_delta_cache_build(
         &semantic_postings_offset,
         &rank_candidates_offset,
         &lexical_head_patches_offset,
-        &lexical_head_candidates_offset
+        &lexical_head_candidates_offset,
+        &semantic_additions_offset
     );
     if (block_size > MaxAllocSize)
     {
@@ -9409,6 +9929,8 @@ sae_unified_delta_cache_build(
         (uint64) lexical_head_patches_offset;
     header->lexical_head_candidates_offset =
         (uint64) lexical_head_candidates_offset;
+    header->semantic_additions_offset =
+        (uint64) semantic_additions_offset;
     if (!sae_unified_delta_cache_view_init(
             block,
             block_size,
@@ -9602,6 +10124,17 @@ sae_unified_delta_cache_build(
             lexical_head_candidate_count
         );
     }
+    sae_unified_delta_cache_selections_build(
+        resident,
+        reader,
+        cache
+    );
+    sae_unified_delta_cache_semantic_metadata_build(
+        &delta->identity,
+        resident,
+        reader,
+        cache
+    );
     if (lexical_head_patches != NULL)
     {
         pfree(lexical_head_patches);
@@ -9639,17 +10172,23 @@ sae_unified_delta_cache_acquire(
     Ii42UnifiedDeltaIdentity *identity_out,
     uint64 *payload_bytes_out,
     SaeUnifiedDeltaCache *cache,
-    SaeCandidateTrace *trace
+    SaeCandidateTrace *trace,
+    bool publisher,
+    bool *admission_failed_out
 )
 {
-    Ii42UnifiedDelta delta;
+    Ii42UnifiedDelta *delta = NULL;
     const void *shared_payload = NULL;
     Size shared_payload_size = 0;
     int shared_lease = -1;
-    bool build_lock_held = false;
+    volatile bool build_lock_held = false;
     bool shared_attached;
 
-    memset(&delta, 0, sizeof(delta));
+    if (admission_failed_out != NULL)
+    {
+        *admission_failed_out = false;
+    }
+    ii42_unified_require_shared_runtime();
     shared_attached = ii42_unified_delta_shared_resolve(
             reader,
             identity_out,
@@ -9682,74 +10221,327 @@ sae_unified_delta_cache_acquire(
         return true;
     }
 
-    if (ii42_unified_delta_shared_available())
+    if (!publisher)
     {
-        ii42_unified_delta_shared_build_lock(index_oid);
-        build_lock_held = true;
-        shared_attached = ii42_unified_delta_shared_resolve(
-            reader,
-            identity_out,
-            payload_bytes_out,
-            &shared_payload,
-            &shared_payload_size,
-            &shared_lease
-        );
-        if (identity_out->delta_record_count == 0)
+        TimestampTz started_at = GetCurrentTimestamp();
+        TimestampTz last_wakeup = 0;
+        volatile bool wait_prepared = false;
+        bool wait_result = false;
+
+        trace->delta_cache_misses++;
+        if (!ii42_unified_delta_shared_prepare_wait(
+                index_oid,
+                identity_out))
         {
-            if (shared_attached)
-            {
-                ii42_unified_delta_shared_release(shared_lease);
-            }
-            ii42_unified_delta_shared_build_unlock(index_oid);
-            return false;
+            ereport(
+                ERROR,
+                (errmsg("ii42 shared delta waiter is unavailable"))
+            );
         }
+        wait_prepared = true;
+        PG_TRY();
+        {
+            for (;;)
+            {
+                TimestampTz now = GetCurrentTimestamp();
+                long elapsed_ms;
+                long remaining_ms;
+                long sleep_ms;
+
+                CHECK_FOR_INTERRUPTS();
+                if (last_wakeup == 0 ||
+                    TimestampDifferenceExceeds(last_wakeup, now, 1000))
+                {
+                    ii42_unified_delta_request_background(index_oid);
+                    last_wakeup = now;
+                }
+                shared_attached = ii42_unified_delta_shared_resolve(
+                    reader,
+                    identity_out,
+                    payload_bytes_out,
+                    &shared_payload,
+                    &shared_payload_size,
+                    &shared_lease
+                );
+                if (identity_out->delta_record_count == 0)
+                {
+                    if (shared_attached)
+                    {
+                        ii42_unified_delta_shared_release(shared_lease);
+                    }
+                    break;
+                }
+                if (shared_attached)
+                {
+                    if (!sae_unified_delta_cache_view_init(
+                            shared_payload,
+                            shared_payload_size,
+                            identity_out,
+                            cache))
+                    {
+                        ii42_unified_delta_shared_release(shared_lease);
+                        sae_payload_error(
+                            "shared unified delta cache is invalid"
+                        );
+                    }
+                    cache->shared_lease = shared_lease;
+                    trace->delta_cache_hits++;
+                    wait_result = true;
+                    break;
+                }
+
+                elapsed_ms = TimestampDifferenceMilliseconds(
+                    started_at,
+                    now
+                );
+                remaining_ms =
+                    (long) ii42_unified_delta_cache_wait_timeout_ms -
+                    elapsed_ms;
+                if (remaining_ms <= 0)
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "timed out waiting for the shared ii42 SAE "
+                                "delta cache"
+                            ),
+                            errdetail(
+                                "Index %u did not publish delta_records=%u "
+                                "within %d ms.",
+                                index_oid,
+                                identity_out->delta_record_count,
+                                ii42_unified_delta_cache_wait_timeout_ms
+                            ),
+                            errhint(
+                                "Commit any writes in the current "
+                                "transaction, check ii42 background workers "
+                                "and shared arena capacity, or compact the "
+                                "index delta."
+                            )
+                        )
+                    );
+                }
+                sleep_ms = Min(
+                    remaining_ms,
+                    (long) II42_UNIFIED_DELTA_WAIT_WATCHDOG_MS
+                );
+                (void) ii42_unified_delta_shared_timed_wait(
+                    index_oid,
+                    identity_out,
+                    sleep_ms
+                );
+            }
+        }
+        PG_CATCH();
+        {
+            if (wait_prepared)
+            {
+                ii42_unified_delta_shared_cancel_wait(true);
+            }
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        ii42_unified_delta_shared_cancel_wait(false);
+        wait_prepared = false;
+        return wait_result;
+    }
+
+    ii42_unified_delta_shared_build_lock(index_oid);
+    build_lock_held = true;
+    shared_attached = ii42_unified_delta_shared_resolve(
+        reader,
+        identity_out,
+        payload_bytes_out,
+        &shared_payload,
+        &shared_payload_size,
+        &shared_lease
+    );
+    if (identity_out->delta_record_count == 0)
+    {
         if (shared_attached)
         {
-            if (!sae_unified_delta_cache_view_init(
+            ii42_unified_delta_shared_release(shared_lease);
+        }
+        ii42_unified_delta_shared_build_unlock(index_oid);
+        return false;
+    }
+    if (shared_attached)
+    {
+        if (!sae_unified_delta_cache_view_init(
+                shared_payload,
+                shared_payload_size,
+                identity_out,
+                cache))
+        {
+            ii42_unified_delta_shared_release(shared_lease);
+            sae_payload_error(
+                "shared unified delta cache is invalid"
+            );
+        }
+        cache->shared_lease = shared_lease;
+        trace->delta_cache_hits++;
+        ii42_unified_delta_shared_build_unlock(index_oid);
+        return true;
+    }
+
+    trace->delta_cache_misses++;
+    delta = palloc0(sizeof(*delta));
+    PG_TRY();
+    {
+        bool published;
+
+        ii42_unified_delta_load(index_oid, delta);
+        *identity_out = delta->identity;
+        if (payload_bytes_out != NULL)
+        {
+            *payload_bytes_out = delta->payload_bytes;
+        }
+        sae_unified_delta_cache_build(
+            delta,
+            resident,
+            reader,
+            cache
+        );
+        trace->overlay_delta_docs_scanned = delta->document_count;
+        trace->delta_cache_builds++;
+        published = ii42_unified_delta_shared_publish(
+            index_oid,
+            &delta->identity,
+            cache->owned_block,
+            cache->block_size
+        );
+        if (!published)
+        {
+            if (admission_failed_out != NULL)
+            {
+                *admission_failed_out = true;
+            }
+            sae_unified_delta_cache_free(cache);
+            ii42_unified_delta_free(delta);
+            ii42_unified_delta_shared_build_unlock(index_oid);
+            build_lock_held = false;
+        }
+        else
+        {
+            sae_unified_delta_cache_free(cache);
+            shared_attached = ii42_unified_delta_shared_resolve(
+                reader,
+                identity_out,
+                payload_bytes_out,
+                &shared_payload,
+                &shared_payload_size,
+                &shared_lease
+            );
+            if (!shared_attached ||
+                !sae_unified_delta_cache_view_init(
                     shared_payload,
                     shared_payload_size,
                     identity_out,
                     cache))
             {
-                ii42_unified_delta_shared_release(shared_lease);
+                if (shared_attached)
+                {
+                    ii42_unified_delta_shared_release(shared_lease);
+                }
                 sae_payload_error(
-                    "shared unified delta cache is invalid"
+                    "published unified delta cache could not be attached"
                 );
             }
             cache->shared_lease = shared_lease;
-            trace->delta_cache_hits++;
+            ii42_unified_delta_free(delta);
             ii42_unified_delta_shared_build_unlock(index_oid);
-            return true;
+            build_lock_held = false;
         }
     }
+    PG_CATCH();
+    {
+        ii42_unified_delta_free(delta);
+        sae_unified_delta_cache_free(cache);
+        if (build_lock_held)
+        {
+            ii42_unified_delta_shared_build_unlock(index_oid);
+        }
+        pfree(delta);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    pfree(delta);
+    return admission_failed_out == NULL || !*admission_failed_out;
+}
 
-    trace->delta_cache_misses++;
-    ii42_unified_delta_load(index_oid, &delta);
-    *identity_out = delta.identity;
-    if (payload_bytes_out != NULL)
+Ii42UnifiedDeltaPreloadResult
+ii42_unified_delta_cache_preload(Oid index_oid)
+{
+    Ii42SemanticReader *volatile reader = NULL;
+    SaeEvidenceResidentPayload resident;
+    Ii42UnifiedDeltaIdentity identity;
+    SaeUnifiedDeltaCache *cache;
+    SaeCandidateTrace trace;
+    uint64 payload_bytes = 0;
+    bool has_delta = false;
+    bool admission_failed = false;
+
+    ii42_unified_require_shared_runtime();
+    memset(&resident, 0, sizeof(resident));
+    memset(&identity, 0, sizeof(identity));
+    cache = palloc0(sizeof(*cache));
+    memset(&trace, 0, sizeof(trace));
+    cache->shared_lease = -1;
+
+    PG_TRY();
     {
-        *payload_bytes_out = delta.payload_bytes;
+        reader = ii42_semantic_reader_open(index_oid);
+        if (!sae_evidence_resident_reader_view_init(
+                ii42_semantic_reader_length(reader),
+                ii42_semantic_reader_copy,
+                reader,
+                &resident))
+        {
+            ereport(
+                ERROR,
+                (errmsg("unsupported ii42 semantic payload"))
+            );
+        }
+        has_delta = sae_unified_delta_cache_acquire(
+            index_oid,
+            reader,
+            &resident,
+            &identity,
+            &payload_bytes,
+            cache,
+            &trace,
+            true,
+            &admission_failed
+        );
+        sae_unified_delta_cache_free(cache);
+        ii42_semantic_reader_close(reader);
+        reader = NULL;
     }
-    sae_unified_delta_cache_build(
-        &delta,
-        resident,
-        reader,
-        cache
-    );
-    trace->overlay_delta_docs_scanned = delta.document_count;
-    trace->delta_cache_builds++;
-    (void) ii42_unified_delta_shared_publish(
-        index_oid,
-        &delta.identity,
-        cache->owned_block,
-        cache->block_size
-    );
-    ii42_unified_delta_free(&delta);
-    if (build_lock_held)
+    PG_CATCH();
     {
-        ii42_unified_delta_shared_build_unlock(index_oid);
+        sae_unified_delta_cache_free(cache);
+        if (reader != NULL)
+        {
+            ii42_semantic_reader_close(reader);
+        }
+        pfree(cache);
+        PG_RE_THROW();
     }
-    return true;
+    PG_END_TRY();
+    pfree(cache);
+
+    if (admission_failed)
+    {
+        return II42_UNIFIED_DELTA_PRELOAD_ADMISSION_FAILED;
+    }
+    if (!has_delta)
+    {
+        return II42_UNIFIED_DELTA_PRELOAD_NONE;
+    }
+    return trace.delta_cache_builds > 0
+        ? II42_UNIFIED_DELTA_PRELOAD_PUBLISHED
+        : II42_UNIFIED_DELTA_PRELOAD_CURRENT;
 }
 
 static uint32
@@ -10562,6 +11354,111 @@ sae_unified_base_semantic_selection_build(
     }
 }
 
+static void
+sae_unified_delta_cache_selections_build(
+    const SaeEvidenceResidentPayload *resident,
+    Ii42SemanticReader *reader,
+    SaeUnifiedDeltaCache *cache
+)
+{
+    SaeUnifiedDeltaCacheHeader *header;
+    SaeUnifiedActiveDelta active;
+    SaeSemanticTidContext tid_context;
+    SaeTidMap tid_map;
+    SaeUnifiedSemanticSelection selection;
+    SaeUnifiedSemanticSelection base_selection;
+    uint64 document_count;
+
+    if (resident == NULL || reader == NULL || cache == NULL ||
+        cache->header == NULL || cache->owned_block == NULL)
+    {
+        sae_payload_error(
+            "unified delta cache semantic selection inputs are invalid"
+        );
+    }
+    document_count =
+        (uint64) resident->doc_count + cache->header->document_count;
+    if (document_count > INT_MAX)
+    {
+        sae_payload_error(
+            "unified delta cache semantic selection is too large"
+        );
+    }
+
+    memset(&tid_context, 0, sizeof(tid_context));
+    memset(&tid_map, 0, sizeof(tid_map));
+    tid_context.reader = reader;
+    tid_context.delta_cache = cache;
+    tid_context.base_doc_count = resident->doc_count;
+    tid_map.count = (int) document_count;
+    tid_map.read = sae_semantic_reader_read_raw_tid;
+    tid_map.read_context = &tid_context;
+
+    sae_unified_active_delta_build(resident, cache, &active);
+    sae_unified_semantic_selection_build(
+        resident,
+        cache,
+        &active,
+        &tid_map,
+        &selection
+    );
+    sae_unified_base_semantic_selection_build(
+        resident,
+        &tid_map,
+        &base_selection
+    );
+    sae_unified_active_delta_free(&active);
+
+    header = (SaeUnifiedDeltaCacheHeader *) cache->owned_block;
+    header->semantic_selection = selection;
+    header->base_semantic_selection = base_selection;
+}
+
+static void
+sae_unified_delta_cache_selections_validate(
+    const SaeEvidenceResidentPayload *resident,
+    const SaeUnifiedDeltaCache *cache,
+    const SaeUnifiedSemanticSelection *selection,
+    const SaeUnifiedSemanticSelection *base_selection
+)
+{
+    uint32 max_rank = Max(
+        resident->semantic_rank_level_count,
+        cache->max_semantic_rank
+    );
+    uint64 document_count =
+        (uint64) resident->doc_count + cache->header->document_count;
+
+    if (selection->base_rank_count > max_rank ||
+        base_selection->base_rank_count >
+            resident->semantic_rank_level_count)
+    {
+        sae_payload_error(
+            "cached unified semantic selection rank is invalid"
+        );
+    }
+    if ((selection->has_cutoff &&
+         (selection->base_rank_count >= max_rank ||
+          !ItemPointerIsValid(&selection->cutoff.heap_tid) ||
+          selection->cutoff.live_doc_ord >= document_count ||
+          selection->cutoff.atom_id < resident->lexical_dims ||
+          selection->cutoff.atom_id >= resident->atom_count ||
+          !isfinite((double) selection->cutoff.impact) ||
+          selection->cutoff.impact <= 0.0f)) ||
+        (base_selection->has_cutoff &&
+         (base_selection->base_rank_count >=
+              resident->semantic_rank_level_count ||
+          !ItemPointerIsValid(&base_selection->cutoff.heap_tid) ||
+          base_selection->cutoff.live_doc_ord >= resident->doc_count ||
+          base_selection->cutoff.atom_id < resident->lexical_dims ||
+          base_selection->cutoff.atom_id >= resident->atom_count ||
+          !isfinite((double) base_selection->cutoff.impact) ||
+          base_selection->cutoff.impact <= 0.0f)))
+    {
+        sae_payload_error("cached unified semantic cutoff is invalid");
+    }
+}
+
 static uint32
 sae_base_rank_selected_prefix(
     const SaeEvidenceResidentPayload *resident,
@@ -10738,6 +11635,162 @@ sae_unified_base_semantic_additions_build(
     }
     *addition_count_out = addition_count;
     return additions;
+}
+
+static void
+sae_unified_delta_cache_semantic_metadata_build(
+    const Ii42UnifiedDeltaIdentity *identity,
+    const SaeEvidenceResidentPayload *resident,
+    Ii42SemanticReader *reader,
+    SaeUnifiedDeltaCache *cache
+)
+{
+    const SaeUnifiedDeltaCacheHeader *old_header;
+    SaeUnifiedDeltaCacheHeader *mutable_header;
+    SaeUnifiedDeltaCacheHeader *new_header;
+    SaeUnifiedDeltaCache expanded;
+    SaeUnifiedActiveDelta active;
+    SaeSemanticTidContext tid_context;
+    SaeTidMap tid_map;
+    SaeUnifiedBaseSemanticAddition *additions = NULL;
+    uint32 addition_count = 0;
+    bool semantic_head_monotonic;
+    void *old_block;
+    void *new_block;
+    Size live_documents_offset;
+    Size live_heap_tids_offset;
+    Size tombstone_doc_ords_offset;
+    Size semantic_rank_counts_offset;
+    Size documents_offset;
+    Size lexical_values_offset;
+    Size semantic_values_offset;
+    Size lexical_postings_offset;
+    Size semantic_postings_offset;
+    Size rank_candidates_offset;
+    Size lexical_head_patches_offset;
+    Size lexical_head_candidates_offset;
+    Size semantic_additions_offset;
+    Size new_size;
+    uint64 document_count;
+
+    if (identity == NULL || resident == NULL || reader == NULL ||
+        cache == NULL || cache->header == NULL ||
+        cache->owned_block == NULL || cache->shared_lease >= 0)
+    {
+        sae_payload_error(
+            "unified delta cache semantic metadata inputs are invalid"
+        );
+    }
+    old_header = cache->header;
+    old_block = cache->owned_block;
+    document_count =
+        (uint64) resident->doc_count + old_header->document_count;
+    if (document_count > INT_MAX)
+    {
+        sae_payload_error(
+            "unified delta cache semantic metadata is too large"
+        );
+    }
+
+    memset(&tid_context, 0, sizeof(tid_context));
+    memset(&tid_map, 0, sizeof(tid_map));
+    tid_context.reader = reader;
+    tid_context.delta_cache = cache;
+    tid_context.base_doc_count = resident->doc_count;
+    tid_map.count = (int) document_count;
+    tid_map.read = sae_semantic_reader_read_raw_tid;
+    tid_map.read_context = &tid_context;
+
+    sae_unified_active_delta_build(resident, cache, &active);
+    semantic_head_monotonic =
+        active.tombstone_count == 0 &&
+        sae_unified_semantic_selection_extends(
+            &old_header->base_semantic_selection,
+            &old_header->semantic_selection
+        );
+    if (semantic_head_monotonic)
+    {
+        additions = sae_unified_base_semantic_additions_build(
+            resident,
+            &active,
+            &tid_map,
+            &old_header->base_semantic_selection,
+            &old_header->semantic_selection,
+            &addition_count
+        );
+    }
+    sae_unified_active_delta_free(&active);
+
+    if (addition_count == 0)
+    {
+        mutable_header = (SaeUnifiedDeltaCacheHeader *) old_block;
+        mutable_header->semantic_head_monotonic =
+            semantic_head_monotonic ? 1u : 0u;
+        cache->semantic_head_monotonic = semantic_head_monotonic;
+        return;
+    }
+
+    new_size = sae_unified_delta_cache_layout(
+        old_header->document_count,
+        old_header->unique_tombstone_count,
+        old_header->max_semantic_rank,
+        old_header->lexical_posting_count,
+        old_header->semantic_posting_count,
+        old_header->rank_candidate_count,
+        old_header->lexical_head_patch_count,
+        old_header->lexical_head_candidate_count,
+        addition_count,
+        &live_documents_offset,
+        &live_heap_tids_offset,
+        &tombstone_doc_ords_offset,
+        &semantic_rank_counts_offset,
+        &documents_offset,
+        &lexical_values_offset,
+        &semantic_values_offset,
+        &lexical_postings_offset,
+        &semantic_postings_offset,
+        &rank_candidates_offset,
+        &lexical_head_patches_offset,
+        &lexical_head_candidates_offset,
+        &semantic_additions_offset
+    );
+    if (new_size > MaxAllocSize ||
+        semantic_additions_offset != cache->block_size)
+    {
+        pfree(additions);
+        sae_payload_error(
+            "unified semantic addition cache layout is invalid"
+        );
+    }
+    new_block = palloc0(new_size);
+    memcpy(new_block, old_block, cache->block_size);
+    new_header = new_block;
+    new_header->total_size = (uint64) new_size;
+    new_header->semantic_addition_count = addition_count;
+    new_header->semantic_head_monotonic = 1u;
+    new_header->semantic_additions_offset =
+        (uint64) semantic_additions_offset;
+    memcpy(
+        (char *) new_block + semantic_additions_offset,
+        additions,
+        (Size) addition_count * sizeof(*additions)
+    );
+    if (!sae_unified_delta_cache_view_init(
+            new_block,
+            new_size,
+            identity,
+            &expanded))
+    {
+        pfree(new_block);
+        pfree(additions);
+        sae_payload_error(
+            "expanded unified semantic metadata cache is invalid"
+        );
+    }
+    expanded.owned_block = new_block;
+    pfree(old_block);
+    pfree(additions);
+    *cache = expanded;
 }
 
 static uint32
@@ -11470,6 +12523,7 @@ sae_unified_lexical_head_patches_build(
     SaeUnifiedDeltaLexicalHeadCandidate *candidates = NULL;
     SaeUnifiedPostingCandidate *fast_head;
     SaeUnifiedPostingCandidate *exact_head;
+    uint32 *tombstone_df_decrements;
     uint32 patch_count = 0;
     uint32 candidate_count = 0;
     uint32 candidate_capacity = 0;
@@ -11500,6 +12554,39 @@ sae_unified_lexical_head_patches_build(
     exact_head = palloc0(
         (Size) resident->impact_head_size * sizeof(*exact_head)
     );
+    tombstone_df_decrements = palloc0(
+        (Size) resident->lexical_dims *
+            sizeof(*tombstone_df_decrements)
+    );
+    for (uint32 i = 0; i < active.tombstone_count; i++)
+    {
+        uint32 doc_ord = active.tombstone_doc_ords[i];
+        uint32 start;
+        uint32 end;
+
+        if (doc_ord >= resident->doc_count)
+        {
+            continue;
+        }
+        start = sae_resident_lexical_start(resident, doc_ord);
+        end = sae_resident_lexical_start(resident, doc_ord + 1u);
+        for (uint32 cursor = start; cursor < end; cursor++)
+        {
+            uint32 atom_id = sae_resident_lexical_atom_id(
+                resident,
+                cursor
+            );
+
+            if (atom_id >= resident->lexical_dims ||
+                tombstone_df_decrements[atom_id] == UINT32_MAX)
+            {
+                sae_payload_error(
+                    "unified lexical tombstone count overflow"
+                );
+            }
+            tombstone_df_decrements[atom_id]++;
+        }
+    }
 
     for (uint32 atom_id = 0;
          atom_id < resident->lexical_dims;
@@ -11534,13 +12621,15 @@ sae_unified_lexical_head_patches_build(
         uint32 document_frequency = base_posting_count;
         uint32 fast_count = 0;
         uint32 exact_count = 0;
+        uint32 tombstone_decrement =
+            tombstone_df_decrements[atom_id];
         double lexical_idf = 0.0;
-        bool directly_affected = delta_start < delta_end;
+        bool directly_affected =
+            delta_start < delta_end || tombstone_decrement > 0;
         bool same;
 
         if (base_posting_count == base_head_count &&
             base_head_count <= resident->impact_head_size &&
-            active.tombstone_count == 0 &&
             !directly_affected)
         {
             continue;
@@ -11555,26 +12644,13 @@ sae_unified_lexical_head_patches_build(
             0,
             (Size) resident->impact_head_size * sizeof(*exact_head)
         );
-        for (uint32 i = 0; i < active.tombstone_count; i++)
+        if (tombstone_decrement > document_frequency)
         {
-            uint32 doc_ord = active.tombstone_doc_ords[i];
-
-            if (doc_ord < resident->doc_count &&
-                sae_base_document_term_frequency(
-                    resident,
-                    doc_ord,
-                    atom_id) > 0)
-            {
-                directly_affected = true;
-                if (document_frequency == 0)
-                {
-                    sae_payload_error(
-                        "unified lexical patch DF underflow"
-                    );
-                }
-                document_frequency--;
-            }
+            sae_payload_error(
+                "unified lexical patch DF underflow"
+            );
         }
+        document_frequency -= tombstone_decrement;
         for (uint32 cursor = delta_start;
              cursor < delta_end;
              cursor++)
@@ -11770,6 +12846,7 @@ sae_unified_lexical_head_patches_build(
     }
     pfree(exact_head);
     pfree(fast_head);
+    pfree(tombstone_df_decrements);
     sae_unified_active_delta_free(&active);
     if (patch_count == 0)
     {
@@ -11947,6 +13024,7 @@ sae_score_unified_base_candidate_semantic(
         const uint8 *pair =
             semantic_data + (Size) local_rank * 8u;
         uint32 atom_id = sae_decode_u32(pair);
+        uint32 semantic_slot;
         uint32 impact_bits = sae_decode_u32(pair + 4u);
         float4 impact;
         float4 query_weight;
@@ -11956,6 +13034,7 @@ sae_score_unified_base_candidate_semantic(
         {
             sae_payload_error("unified base semantic pair is invalid");
         }
+        semantic_slot = atom_id - resident->lexical_dims;
         memcpy(&impact, &impact_bits, sizeof(impact));
         if (!isfinite((double) impact) || impact <= 0.0f)
         {
@@ -11965,9 +13044,9 @@ sae_score_unified_base_candidate_semantic(
 
         trace->rerank_doc_terms++;
         if (query_weight != 0.0f &&
-            semantic_seen[atom_id] != semantic_seen_marker)
+            semantic_seen[semantic_slot] != semantic_seen_marker)
         {
-            semantic_seen[atom_id] = semantic_seen_marker;
+            semantic_seen[semantic_slot] = semantic_seen_marker;
             if (sae_unified_semantic_candidate_selected(
                     selection,
                     &candidate->heap_tid,
@@ -12043,14 +13122,21 @@ sae_score_unified_delta_candidate(
         const SaeUnifiedDeltaSemanticValue *value =
             &cache->semantic_values[document->semantic_start + local_rank];
         uint32 atom_id = value->atom_id;
+        uint32 semantic_slot;
         float4 query_weight = query_weights[atom_id];
         float4 impact = value->impact;
 
+        if (atom_id < resident->lexical_dims ||
+            atom_id >= resident->atom_count)
+        {
+            sae_payload_error("unified delta semantic atom is invalid");
+        }
+        semantic_slot = atom_id - resident->lexical_dims;
         trace->rerank_doc_terms++;
         if (query_weight != 0.0f &&
-            semantic_seen[atom_id] != semantic_seen_marker)
+            semantic_seen[semantic_slot] != semantic_seen_marker)
         {
-            semantic_seen[atom_id] = semantic_seen_marker;
+            semantic_seen[semantic_slot] = semantic_seen_marker;
             if (sae_unified_semantic_candidate_selected(
                     selection,
                     heap_tid,
@@ -12471,8 +13557,8 @@ sae_run_unified_delta_cache_query(
     SaeUnifiedActiveDelta active;
     SaeUnifiedSemanticSelection selection;
     SaeUnifiedSemanticSelection base_selection;
-    SaeUnifiedBaseSemanticAddition *semantic_additions = NULL;
-    uint32 semantic_addition_count = 0;
+    const SaeUnifiedBaseSemanticAddition *semantic_additions;
+    uint32 semantic_addition_count;
     bool semantic_head_monotonic;
     SaeQueryDim *query_dims = NULL;
     uint32 query_dim_count = 0;
@@ -12545,16 +13631,12 @@ sae_run_unified_delta_cache_query(
         query_weights[query_dims[i].global_dim_id] =
             query_dims[i].query_weight;
     }
-    sae_unified_semantic_selection_build(
+    selection = cache->header->semantic_selection;
+    base_selection = cache->header->base_semantic_selection;
+    sae_unified_delta_cache_selections_validate(
         resident,
         cache,
-        &active,
-        structural_tid_map,
-        &selection
-    );
-    sae_unified_base_semantic_selection_build(
-        resident,
-        structural_tid_map,
+        &selection,
         &base_selection
     );
     semantic_head_monotonic =
@@ -12563,18 +13645,14 @@ sae_run_unified_delta_cache_query(
             &base_selection,
             &selection
         );
-    if (semantic_head_monotonic)
+    if (semantic_head_monotonic != cache->semantic_head_monotonic)
     {
-        semantic_additions =
-            sae_unified_base_semantic_additions_build(
-                resident,
-                &active,
-                structural_tid_map,
-                &base_selection,
-                &selection,
-                &semantic_addition_count
-            );
+        sae_payload_error(
+            "cached unified semantic head metadata is inconsistent"
+        );
     }
+    semantic_additions = cache->semantic_additions;
+    semantic_addition_count = cache->semantic_addition_count;
     average_doc_length =
         (double) active.total_doc_length / (double) active.live_count;
     if (average_doc_length <= 0.0)
@@ -12614,12 +13692,12 @@ sae_run_unified_delta_cache_query(
      * atom namespace on every delta-cache query.
      */
     lexical_idfs = palloc(
-        (Size) resident->atom_count * sizeof(*lexical_idfs)
+        (Size) Max(resident->lexical_dims, 1u) * sizeof(*lexical_idfs)
     );
-    head = palloc0(
+    head = palloc(
         (Size) resident->impact_head_size * sizeof(*head)
     );
-    candidates = palloc0(
+    candidates = palloc(
         (Size) candidate_capacity * sizeof(*candidates)
     );
     candidate_slots = palloc(
@@ -12818,9 +13896,12 @@ sae_run_unified_delta_cache_query(
             }
         }
     }
-    scores = palloc0((Size) candidate_count * sizeof(*scores));
+    scores = palloc((Size) candidate_count * sizeof(*scores));
     semantic_seen = palloc0(
-        (Size) resident->atom_count * sizeof(*semantic_seen)
+        (Size) Max(
+            resident->atom_count - resident->lexical_dims,
+            1u
+        ) * sizeof(*semantic_seen)
     );
     for (uint32 candidate_index = 0;
          candidate_index < candidate_count;
@@ -12831,6 +13912,7 @@ sae_run_unified_delta_cache_query(
 
         scores[candidate_index].heap_tid = candidate->heap_tid;
         scores[candidate_index].doc_ord = candidate->doc_ord;
+        scores[candidate_index].score = 0.0;
         if (!candidate->base_document)
         {
             continue;
@@ -12928,10 +14010,6 @@ sae_run_unified_delta_cache_query(
     if (base_semantic_buffer != NULL)
     {
         pfree(base_semantic_buffer);
-    }
-    if (semantic_additions != NULL)
-    {
-        pfree(semantic_additions);
     }
     sae_unified_active_delta_free(&active);
     tid_context->delta_cache = NULL;
@@ -13178,16 +14256,42 @@ sae_unified_overlay_oracle_enabled(void)
         NULL,
         true
     );
+    bool enabled = setting != NULL &&
+        (
+            strcmp(setting, "1") == 0 ||
+            pg_strcasecmp(setting, "on") == 0 ||
+            pg_strcasecmp(setting, "true") == 0
+        );
 
-    return setting != NULL &&
-        (strcmp(setting, "1") == 0 ||
-         pg_strcasecmp(setting, "on") == 0 ||
-         pg_strcasecmp(setting, "true") == 0);
+    if (enabled && !superuser_arg(GetOuterUserId()))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 full-overlay oracle is superuser-only"),
+                errdetail(
+                    "The full-overlay path is a differential-test oracle and "
+                    "is not a product query fallback."
+                )
+            )
+        );
+    }
+    return enabled;
 }
 
 Datum
 ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
 {
+    struct
+    {
+        SaeSemanticTidContext tid_context;
+        Ii42UnifiedDelta delta;
+        SaeUnifiedDeltaCache delta_cache;
+        Ii42SemanticReader *reader;
+        Relation heap_relation;
+        bool delta_snapshot_locked;
+    } *cleanup;
     Oid index_oid;
     Oid heap_oid;
     AclResult acl_result;
@@ -13202,14 +14306,9 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     SaeCandidateResult result;
     SaeTidMap tid_map;
     SaeTidMap structural_tid_map;
-    SaeSemanticTidContext tid_context;
     SaeEvidenceResidentPayload resident_payload;
-    Ii42UnifiedDelta delta;
     Ii42UnifiedDeltaIdentity delta_identity;
-    SaeUnifiedDeltaCache delta_cache;
     SaeCandidateTrace cache_trace;
-    Ii42SemanticReader *reader = NULL;
-    Relation heap_relation = NULL;
     ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
     TupleDesc tupdesc;
     Tuplestorestate *tupstore;
@@ -13286,14 +14385,12 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     dims_array = PG_GETARG_ARRAYTYPE_P(1);
     weights_array = PG_GETARG_ARRAYTYPE_P(2);
     query = sae_query_from_arrays(dims_array, weights_array);
+    cleanup = palloc0(sizeof(*cleanup));
     memset(&tid_map, 0, sizeof(tid_map));
     memset(&structural_tid_map, 0, sizeof(structural_tid_map));
-    memset(&tid_context, 0, sizeof(tid_context));
-    memset(&delta, 0, sizeof(delta));
     memset(&delta_identity, 0, sizeof(delta_identity));
-    memset(&delta_cache, 0, sizeof(delta_cache));
     memset(&cache_trace, 0, sizeof(cache_trace));
-    delta_cache.shared_lease = -1;
+    cleanup->delta_cache.shared_lease = -1;
 
     tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
     tupstore = tuplestore_begin_heap(true, false, work_mem);
@@ -13301,20 +14398,24 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
-    heap_relation = table_open(heap_oid, AccessShareLock);
-    reader = ii42_semantic_reader_open(index_oid);
     PG_TRY();
     {
         const void *ignored_payload = NULL;
         Size ignored_payload_size = 0;
         int ignored_lease = -1;
 
-        doc_count = ii42_semantic_reader_doc_count(reader);
-        memory_bytes = (uint64) ii42_semantic_reader_length(reader);
+        cleanup->heap_relation = table_open(heap_oid, AccessShareLock);
+        cleanup->reader = ii42_semantic_reader_open(index_oid);
+        ii42_unified_delta_snapshot_lock(index_oid);
+        cleanup->delta_snapshot_locked = true;
+        doc_count = ii42_semantic_reader_doc_count(cleanup->reader);
+        memory_bytes = (uint64) ii42_semantic_reader_length(
+            cleanup->reader
+        );
         if (!sae_evidence_resident_reader_view_init(
                 (Size) memory_bytes,
                 ii42_semantic_reader_copy,
-                reader,
+                cleanup->reader,
                 &resident_payload))
         {
             ereport(ERROR, (errmsg("unsupported ii42 semantic payload")));
@@ -13323,7 +14424,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         if (oracle_enabled)
         {
             (void) ii42_unified_delta_shared_resolve(
-                reader,
+                cleanup->reader,
                 &delta_identity,
                 &delta_payload_bytes,
                 &ignored_payload,
@@ -13336,8 +14437,8 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
             }
             if (delta_identity.delta_record_count > 0)
             {
-                ii42_unified_delta_load(index_oid, &delta);
-                delta_document_count = delta.document_count;
+                ii42_unified_delta_load(index_oid, &cleanup->delta);
+                delta_document_count = cleanup->delta.document_count;
                 has_delta_surface = true;
             }
         }
@@ -13345,46 +14446,55 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         {
             has_delta_cache = sae_unified_delta_cache_acquire(
                 index_oid,
-                reader,
+                cleanup->reader,
                 &resident_payload,
                 &delta_identity,
                 &delta_payload_bytes,
-                &delta_cache,
-                &cache_trace
+                &cleanup->delta_cache,
+                &cache_trace,
+                false,
+                NULL
             );
             if (has_delta_cache)
             {
                 delta_document_count =
-                    delta_cache.header->document_count;
+                    cleanup->delta_cache.header->document_count;
                 has_delta_surface = true;
             }
         }
+        ii42_unified_delta_snapshot_unlock(index_oid);
+        cleanup->delta_snapshot_locked = false;
         if (doc_count > UINT32_MAX - delta_document_count)
         {
             ereport(ERROR, (errmsg("ii42 unified document count overflow")));
         }
         if (doc_count > 0 || has_delta_surface)
         {
-            tid_context.reader = reader;
-            tid_context.delta = delta.record_count > 0 ? &delta : NULL;
-            tid_context.base_doc_count = doc_count;
-            tid_context.heap_relation = heap_relation;
-            tid_context.fetch = table_index_fetch_begin(heap_relation);
-            tid_context.slot = MakeSingleTupleTableSlot(
-                RelationGetDescr(heap_relation),
+            cleanup->tid_context.reader = cleanup->reader;
+            cleanup->tid_context.delta =
+                cleanup->delta.record_count > 0
+                ? &cleanup->delta
+                : NULL;
+            cleanup->tid_context.base_doc_count = doc_count;
+            cleanup->tid_context.heap_relation = cleanup->heap_relation;
+            cleanup->tid_context.fetch = table_index_fetch_begin(
+                cleanup->heap_relation
+            );
+            cleanup->tid_context.slot = MakeSingleTupleTableSlot(
+                RelationGetDescr(cleanup->heap_relation),
                 &TTSOpsBufferHeapTuple
             );
-            tid_context.snapshot = GetActiveSnapshot();
+            cleanup->tid_context.snapshot = GetActiveSnapshot();
             if (doc_count + delta_document_count > (uint32) INT_MAX)
             {
                 ereport(ERROR, (errmsg("ii42 unified document count is too large")));
             }
             tid_map.count = (int) (doc_count + delta_document_count);
             tid_map.read = sae_semantic_reader_read_tid;
-            tid_map.read_context = &tid_context;
+            tid_map.read_context = &cleanup->tid_context;
             structural_tid_map.count = tid_map.count;
             structural_tid_map.read = sae_semantic_reader_read_raw_tid;
-            structural_tid_map.read_context = &tid_context;
+            structural_tid_map.read_context = &cleanup->tid_context;
 
             if (has_delta_surface)
             {
@@ -13393,7 +14503,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                     result = sae_run_unified_overlay_query(
                         &resident_payload,
                         &query,
-                        &delta,
+                        &cleanup->delta,
                         &tid_map,
                         (uint32) top_k
                     );
@@ -13403,7 +14513,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                     result = sae_run_unified_delta_cache_query(
                         &resident_payload,
                         &query,
-                        &delta_cache,
+                        &cleanup->delta_cache,
                         &cache_trace,
                         &structural_tid_map,
                         &tid_map,
@@ -13437,22 +14547,33 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        if (tid_context.slot != NULL)
+        if (cleanup->delta_snapshot_locked)
         {
-            ExecDropSingleTupleTableSlot(tid_context.slot);
+            ii42_unified_delta_snapshot_unlock(index_oid);
         }
-        if (tid_context.fetch != NULL)
+        if (cleanup->tid_context.slot != NULL)
         {
-            table_index_fetch_end(tid_context.fetch);
+            ExecDropSingleTupleTableSlot(cleanup->tid_context.slot);
         }
-        if (tid_context.visibility_cache != NULL)
+        if (cleanup->tid_context.fetch != NULL)
         {
-            hash_destroy(tid_context.visibility_cache);
+            table_index_fetch_end(cleanup->tid_context.fetch);
         }
-        ii42_unified_delta_free(&delta);
-        sae_unified_delta_cache_free(&delta_cache);
-        ii42_semantic_reader_close(reader);
-        table_close(heap_relation, AccessShareLock);
+        if (cleanup->tid_context.visibility_cache != NULL)
+        {
+            hash_destroy(cleanup->tid_context.visibility_cache);
+        }
+        ii42_unified_delta_free(&cleanup->delta);
+        sae_unified_delta_cache_free(&cleanup->delta_cache);
+        if (cleanup->reader != NULL)
+        {
+            ii42_semantic_reader_close(cleanup->reader);
+        }
+        if (cleanup->heap_relation != NULL)
+        {
+            table_close(cleanup->heap_relation, AccessShareLock);
+        }
+        pfree(cleanup);
     }
     PG_END_TRY();
 

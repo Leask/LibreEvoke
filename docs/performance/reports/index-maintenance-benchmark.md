@@ -2,6 +2,12 @@
 
 Date: 2026-03-23
 
+> Historical benchmark. Its original follow-up scope was closed by the
+> 2026-07-27 unified-lifecycle qualification in
+> [II-42 Public Release Readiness Plan](../../release-readiness-plan.md).
+> The section below records what remained at the time; it is not the current
+> product planning queue.
+
 ## Scope
 
 This benchmark compares the maintenance variants of the same
@@ -186,11 +192,11 @@ The replication smoke also verifies that a standby can answer canonical
 BM25 queries exactly from replicated deferred insert, update, and delete
 states without forcing a rebuild.
 
-## Remaining Validation Gap
+## Historical Follow-Up Scope
 
-The current unresolved gap is no longer basic durability for the current
-insert/update/delete deferred slice. The remaining future work is
-broader:
+At the time of this benchmark, the unresolved gap was no longer basic
+durability for the insert/update/delete deferred slice. The proposed follow-up
+work was broader:
 
 - richer long-run write/read benchmarking under sustained churn
 - stronger consolidation policies once churn or deferred overlay size

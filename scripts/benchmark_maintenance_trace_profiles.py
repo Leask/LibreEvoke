@@ -10,25 +10,25 @@ from dataclasses import dataclass
 
 import psycopg
 
-from benchmark_v2_churn import BenchmarkConfig
-from benchmark_v2_churn import ModeConfig
-from benchmark_v2_churn import maintenance_policy
-from benchmark_v2_churn import maintenance_state
-from benchmark_v2_churn import make_docs
-from benchmark_v2_churn import make_queries
-from benchmark_v2_churn import measure_query
-from benchmark_v2_churn import parse_rebuild_count
-from benchmark_v2_churn import random_doc
-from benchmark_v2_churn import setup_table
-from benchmark_v2_churn import summarize_mode
-from benchmark_v2_churn import vacuum_table
-from benchmark_v2_policy_matrix import aggregate_repeats
-from benchmark_v2_policy_matrix import database_name
-from benchmark_v2_policy_matrix import normalized_run_id
-from benchmark_v2_policy_matrix import summarize_matrix
-from benchmark_v2_policy_sweep import POLICIES
-from benchmark_v2_policy_sweep import ScenarioConfig
-from benchmark_v2_policy_sweep import summarize_scenario
+from benchmark_maintenance_churn import BenchmarkConfig
+from benchmark_maintenance_churn import ModeConfig
+from benchmark_maintenance_churn import maintenance_policy
+from benchmark_maintenance_churn import maintenance_state
+from benchmark_maintenance_churn import make_docs
+from benchmark_maintenance_churn import make_queries
+from benchmark_maintenance_churn import measure_query
+from benchmark_maintenance_churn import parse_rebuild_count
+from benchmark_maintenance_churn import random_doc
+from benchmark_maintenance_churn import setup_table
+from benchmark_maintenance_churn import summarize_mode
+from benchmark_maintenance_churn import vacuum_table
+from benchmark_maintenance_policy_matrix import aggregate_repeats
+from benchmark_maintenance_policy_matrix import database_name
+from benchmark_maintenance_policy_matrix import normalized_run_id
+from benchmark_maintenance_policy_matrix import summarize_matrix
+from benchmark_maintenance_policy_sweep import POLICIES
+from benchmark_maintenance_policy_sweep import ScenarioConfig
+from benchmark_maintenance_policy_sweep import summarize_scenario
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class TraceProfile:
 TRACE_PROFILES = [
     TraceProfile(
         name='read_heavy_microbatch',
-        db_name='ii42_v2_trace_read_heavy',
+        db_name='ii42_maintenance_trace_read_heavy',
         doc_count=12000,
         query_count=180,
         steps=(
@@ -69,7 +69,7 @@ TRACE_PROFILES = [
     ),
     TraceProfile(
         name='bursty_ingest',
-        db_name='ii42_v2_trace_bursty_ingest',
+        db_name='ii42_maintenance_trace_bursty_ingest',
         doc_count=15000,
         query_count=160,
         steps=(
@@ -101,7 +101,7 @@ TRACE_PROFILES = [
     ),
     TraceProfile(
         name='hotset_mutation',
-        db_name='ii42_v2_trace_hotset',
+        db_name='ii42_maintenance_trace_hotset',
         doc_count=10000,
         query_count=140,
         steps=(
@@ -117,7 +117,7 @@ TRACE_PROFILES = [
     ),
     TraceProfile(
         name='retention_cleanup',
-        db_name='ii42_v2_trace_retention',
+        db_name='ii42_maintenance_trace_retention',
         doc_count=14000,
         query_count=150,
         steps=(
@@ -152,7 +152,7 @@ DEFAULT_SEED_STEP = 97
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run v2 production-shaped churn trace profiles.'
+        description='Run production-shaped maintenance churn profiles.'
     )
     parser.add_argument(
         '--profile',
@@ -433,7 +433,7 @@ def main() -> None:
     }
 
     with tempfile.TemporaryDirectory(
-        prefix='ii42_v2_trace_profiles_'
+        prefix='ii42_maintenance_trace_profiles_'
     ):
         for profile in profiles:
             repeats: list[dict[str, object]] = []

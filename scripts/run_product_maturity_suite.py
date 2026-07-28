@@ -54,7 +54,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument(
         '--skip-benchmark',
@@ -516,7 +516,18 @@ def main() -> int:
                 'scripts/test_extension_schema_smoke.py',
                 'scripts/test_extension_regression_temp_pg.py',
                 'scripts/test_empty_unlogged_lifecycle_smoke.py',
-                'scripts/test_v2_crash_smoke.py',
+                'scripts/test_crash_recovery_smoke.py',
+                'scripts/benchmark_maintenance_churn.py',
+                'scripts/benchmark_maintenance_policy_sweep.py',
+                'scripts/benchmark_maintenance_policy_matrix.py',
+                'scripts/benchmark_maintenance_longrun_profiles.py',
+                'scripts/benchmark_maintenance_trace_profiles.py',
+                'scripts/test_maintenance_concurrency_smoke.py',
+                'scripts/test_maintenance_concurrency_stress.py',
+                'scripts/test_maintenance_concurrency_families.py',
+                'scripts/test_same_index_writer_concurrency_temp_pg.py',
+                'scripts/test_generation_waiter_temp_pg.py',
+                'scripts/benchmark_maintenance_discovery_scale.py',
                 'scripts/test_payload_health_corruption_smoke.py',
                 'scripts/test_p2_mutable_lifecycle_smoke.py',
                 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
@@ -575,9 +586,48 @@ def main() -> int:
             'mutable BM25 crash recovery smoke',
             [
                 sys.executable,
-                'scripts/test_v2_crash_smoke.py',
+                'scripts/test_crash_recovery_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+            ],
+        ),
+        (
+            'same-index writer concurrency smoke',
+            [
+                sys.executable,
+                'scripts/test_same_index_writer_concurrency_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.writer-concurrency.json'
+                ),
+            ],
+        ),
+        (
+            'generation-keyed mutable-cache waiter smoke',
+            [
+                sys.executable,
+                'scripts/test_generation_waiter_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+            ],
+        ),
+        (
+            'maintenance discovery scale benchmark',
+            [
+                sys.executable,
+                'scripts/benchmark_maintenance_discovery_scale.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.maintenance-discovery.json'
+                ),
             ],
         ),
         (
@@ -668,6 +718,12 @@ def main() -> int:
                     '300',
                     '--mixed-soak-cycles',
                     '8',
+                    '--concurrent-crud-cycles',
+                    '6',
+                    '--concurrent-readers',
+                    '4',
+                    '--concurrent-writers',
+                    '2',
                     '--output',
                     args.output.with_name(
                         f'{args.output.stem}.model-lifecycle.json'

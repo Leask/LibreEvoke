@@ -9,15 +9,12 @@ For per-backend workspace limits, connection-pool sizing, and active warmup
 commands, see [Connection Memory and Index Prewarming](connection-memory.md).
 
 The durable source of truth remains the PostgreSQL index relation. Shared
-generation cache entries are volatile acceleration structures. Small indexes
-without the optional shared-preload arena can still use a selected
-backend-local cache path. For large DSM-eligible generations that are required
-to be shared, the extension waits for a publisher or reports a shared-cache
-error instead of silently loading many private copies across a connection pool.
-Small generations still prefer shared-preload when it is configured, but arena
-pressure may fall back to backend-local decoding only after shared attach,
-preload wait, single-flight publication, and eligible pressure eviction have all
-failed.
+generation cache entries are volatile acceleration structures. BM25-only small
+indexes may still use a selected backend-local path, while large BM25
+generations use DSM or shared-preload. SAE has a stricter contract: the model
+runtime and mutable unified-delta cache require a positive postmaster-owned
+shared-preload arena. SAE never falls back to a per-backend model session,
+private unified cache, or full-corpus overlay.
 
 ## Why This Matters For Connection Pools
 
@@ -32,9 +29,9 @@ Without a server-visible generation cache, each backend may independently load
 and decode the same large immutable payload. That wastes memory and makes
 first-query latency expensive under connection churn.
 
-The cache design is tiered so high-performance deployments can opt into a
-stronger PostgreSQL configuration, while smaller deployments still work without
-extra setup.
+The BM25 cache design is tiered so deployments can opt into stronger PostgreSQL
+configuration. SAE deliberately requires the strongest tier to prevent memory
+and model-session amplification under large connection pools.
 
 ## Cache Tiers
 
@@ -48,7 +45,7 @@ Use cases:
 
 - small indexes;
 - development environments;
-- bounded lexical or unified delta caches when no shared arena is configured.
+- bounded BM25 lexical caches when no shared arena is configured.
 
 Properties:
 
@@ -56,7 +53,7 @@ Properties:
 - lowest operational risk;
 - highest repeated memory and first-query cost under many backends.
 
-### Tier 1: DSM V2 Zero-Configuration Cache
+### Tier 1: Dynamic Shared Memory Cache
 
 The DSM path keeps immutable generation blocks in PostgreSQL dynamic shared
 memory. It is automatic and does not require
@@ -72,7 +69,7 @@ This path is the zero-configuration production sharing tier:
   publication itself cannot succeed, the query errors rather than silently
   loading many private copies across a connection pool.
 
-DSM V2 adds:
+The DSM cache adds:
 
 - per-generation single-flight coordination with PostgreSQL advisory locks, so
   many cold backends do not all publish the same generation;
@@ -93,10 +90,11 @@ DSM still has a hard limit: every backend may need to attach/map the DSM
 segment. For very large indexes, that mapping cost can be visible even when
 decode/copy is avoided.
 
-### Tier 2: Optional Shared-Preload Arena
+### Tier 2: Shared-Preload Arena
 
-The strongest path is an optional shared-memory arena initialized by
-`shared_preload_libraries`.
+The strongest path is a shared-memory arena initialized by
+`shared_preload_libraries`. It is optional for BM25-only indexes and mandatory
+for SAE.
 
 Deployment shape:
 
@@ -243,7 +241,7 @@ current generation into its own shared-memory arena.
 
 Properties:
 
-- optional, never required for correctness;
+- optional for BM25-only indexes and required for SAE creation and query;
 - best fit for large indexes and many PostgreSQL backends;
 - requires PostgreSQL configuration and restart;
 - cache size is bounded by configured shared memory;
@@ -253,9 +251,13 @@ Properties:
   fall back to a backend-local decode only when attach/wait/publish plus
   pressure eviction cannot admit them.
 
+For SAE, relation-owned base posting pages remain in PostgreSQL shared buffers;
+the arena holds only runtime state, generation markers, and reconstructible
+mutable unified-delta entries. It is not a private or second durable index.
+
 ## Lookup Order
 
-The intended production lookup order is:
+The BM25 production lookup order is:
 
 1. Try the optional shared-preload arena when it is configured and the
    generation is resident.
@@ -278,6 +280,11 @@ This keeps deployment flexible:
   first-query cost;
 - operators who cannot change config still get DSM-based memory sharing;
 - DSM-eligible large generations avoid silent private-copy amplification.
+
+SAE does not use that fallback ladder. It requires Tier 2 and attaches only the
+exact shared mutable identity. A miss wakes a bounded targeted publisher; the
+query waits up to `ii42.sae_delta_cache_wait_timeout` and fails closed rather
+than accepting an older prefix, building locally, or scanning the corpus.
 
 ## Generation Key
 
@@ -399,8 +406,9 @@ The key production benchmark is not only query QPS. It is also:
 fresh backend first-query latency under connection-pool churn
 ```
 
-That benchmark is required before promoting the optional shared-preload path
-as the recommended deployment for large multi-application services.
+That benchmark remains important for optional BM25 shared-preload deployment.
+For SAE, shared-preload is a correctness and resource-isolation prerequisite,
+and the unified-delta pressure/concurrency benchmark is the promotion gate.
 
 Current shared-preload smoke:
 
@@ -433,8 +441,8 @@ These checks cover:
 
 - deterministic oversized `auto_preload` admission-miss diagnostics;
 - bounded warning logging for marked indexes that cannot fit the arena;
-- foreground pressure eviction into shared-preload instead of ordinary
-  backend-local fallback;
+- foreground pressure eviction into shared-preload before an eligible
+  BM25-only local decode;
 - high-priority marked residents surviving lower-priority foreground churn;
 - active shared-preload references staying pinned during pressure;
 - generation rollout while old pinned residents become obsolete and reusable;

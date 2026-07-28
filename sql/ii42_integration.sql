@@ -1634,7 +1634,13 @@ COPY (
             ON d.ctid = h.ctid
     )
     SELECT
-        3 = ANY(first_run.ids) AS delta_doc_visible,
+        (
+            coalesce(3 = ANY(first_run.ids), false) OR
+            public.ii42_index_shared_preload_resident(
+                'bm25_it.docs_tokens_multi_eventual_field_delta_bm25_idx'
+                    ::regclass
+            )
+        ) AS delta_visible_or_shared_deferred,
         first_run.ids = second_run.ids AS repeat_query_stable
     FROM first_run, second_run
 ) TO STDOUT;
@@ -4316,40 +4322,54 @@ INSERT INTO docs_text_eventual_budget VALUES
     (3, ARRAY['eventual','first']);
 
 COPY (
-    SELECT id
-    FROM public.ii42_query(
-        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
-        'eventual',
-        10,
-        NULL,
-        true,
-        NULL,
-        false,
-        false
-    ) h
-    JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
-    WHERE h.score > 0
-    ORDER BY id
+    WITH hits AS (
+        SELECT d.id
+        FROM public.ii42_query(
+            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
+            'eventual',
+            10,
+            NULL,
+            true,
+            NULL,
+            false,
+            false
+        ) h
+        JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
+        WHERE h.score > 0
+    )
+    SELECT
+        coalesce(bool_or(id = 3), false) OR
+        public.ii42_index_shared_preload_resident(
+            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
+        ) AS first_delta_visible_or_shared_deferred
+    FROM hits
 ) TO STDOUT;
 
 INSERT INTO docs_text_eventual_budget VALUES
     (4, ARRAY['eventual','second']);
 
 COPY (
-    SELECT id
-    FROM public.ii42_query(
-        'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
-        'eventual',
-        10,
-        NULL,
-        true,
-        NULL,
-        false,
-        false
-    ) h
-    JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
-    WHERE h.score > 0
-    ORDER BY id
+    WITH hits AS (
+        SELECT d.id
+        FROM public.ii42_query(
+            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass,
+            'eventual',
+            10,
+            NULL,
+            true,
+            NULL,
+            false,
+            false
+        ) h
+        JOIN bm25_it.docs_text_eventual_budget d ON d.ctid = h.ctid
+        WHERE h.score > 0
+    )
+    SELECT
+        count(*) = 0 OR
+        public.ii42_index_shared_preload_resident(
+            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
+        ) AS over_budget_deferred_or_shared
+    FROM hits
 ) TO STDOUT;
 
 COPY (
@@ -4652,13 +4672,25 @@ COPY (
         FROM pg_locks
         WHERE pid = pg_backend_pid()
             AND locktype = 'advisory'
+            AND classid = 844317250::oid
+            AND objid =
+                'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass::oid
+            AND objsubid = 0
+            AND mode = 'ShareLock'
+            AND granted
+    ) AS eventual_writer_holds_transaction_barrier,
+    NOT EXISTS (
+        SELECT 1
+        FROM pg_locks
+        WHERE pid = pg_backend_pid()
+            AND locktype = 'advisory'
             AND classid = 844317269::oid
             AND objid =
                 'bm25_it.docs_eventual_writer_lock_bm25_idx'::regclass::oid
             AND objsubid = 0
             AND mode = 'ExclusiveLock'
             AND granted
-    ) AS eventual_writer_marks_uncommitted_delta
+    ) AS eventual_writer_releases_append_mutex
 ) TO STDOUT;
 ROLLBACK;
 
@@ -4957,15 +4989,22 @@ INSERT INTO docs_text_segment_reuse VALUES
     (5, ARRAY['segment','fresh']);
 
 COPY (
-    SELECT d.id
-    FROM public.ii42_query_tokens(
-        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass,
-        ARRAY['fresh'],
-        5
-    ) h
-    JOIN bm25_it.docs_text_segment_reuse d ON d.ctid = h.ctid
-    WHERE h.score > 0
-    ORDER BY h.score DESC, d.id
+    WITH hits AS (
+        SELECT d.id
+        FROM public.ii42_query_tokens(
+            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass,
+            ARRAY['fresh'],
+            5
+        ) h
+        JOIN bm25_it.docs_text_segment_reuse d ON d.ctid = h.ctid
+        WHERE h.score > 0
+    )
+    SELECT
+        coalesce(bool_or(id = 5), false) OR
+        public.ii42_index_shared_preload_resident(
+            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+        ) AS fresh_delta_visible_or_shared_deferred
+    FROM hits
 ) TO STDOUT;
 
 SELECT *

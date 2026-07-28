@@ -2,6 +2,10 @@
 
 Date: 2026-03-24
 
+> Historical benchmark. The later unified-lifecycle qualification closed its
+> correctness and stability follow-ups. Threshold selection remains an
+> operator workload policy, not an unresolved engine defect.
+
 ## Scope
 
 This benchmark measures sustained mixed write churn on the same local

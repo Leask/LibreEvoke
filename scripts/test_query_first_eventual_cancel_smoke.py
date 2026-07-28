@@ -151,7 +151,7 @@ def maintenance_state(args: argparse.Namespace) -> str:
     return scalar_sql(
         args,
         (
-            "SELECT format('ii42_maintenance_state(rebuilds=%s, "
+            "SELECT format('maintenance_state(rebuilds=%s, "
             "pending_writes=%s, pending_deletes=%s, delta_records=%s, "
             "delta_bytes=%s, stale=%s)', rebuilds, pending_writes, "
             "pending_deletes, delta_records, delta_bytes, stale) "

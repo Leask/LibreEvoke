@@ -15,10 +15,19 @@ the extension version from `ii42.control` as its release version.
 - Expanded package-bound maturity coverage for schema placement, source-table
   migration, CRUD, restart and crash recovery, physical replication,
   concurrent DDL, model-backed lifecycle, and resource stability.
+- Required the shared runtime worker and a positive shared generation arena
+  for `sae = true`, eliminating per-backend model and mutable unified-cache
+  ownership. Foreground semantic queries attach an exact shared cache, use a
+  bounded targeted publisher when needed, and fail closed at the configured
+  timeout; they never accept a stale prefix, build privately, or full-scan the
+  unified delta locally.
+- Added arena-pressure diagnostics and automatic delta compaction when a
+  mutable unified cache cannot be admitted. The PostgreSQL 18 image now
+  provisions a 64 MB starter arena.
 
 ## [0.2.0] - 2026-07-23
 
-- Added ABI-v2 model-backed indexes with deterministic full-text windows.
+- Added model-backed indexes with deterministic full-text windows.
 - Added one unified mutation delta carrying lexical and semantic postings,
   with one tombstone, compaction, and generation lifecycle.
 - Established the current-only extension catalog. Historical II-42 catalogs

@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Current P2 runtime ABI v2 production model checkout.',
+        help='Current production model checkout.',
     )
     parser.add_argument(
         '--output',

@@ -71,7 +71,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         help=(
-            'Current P2 runtime ABI v2 semantic model checkout. Required '
+            'Current semantic model checkout. Required '
             'unless --skip-semantic is used.'
         ),
     )

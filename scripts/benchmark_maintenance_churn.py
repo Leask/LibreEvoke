@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import psycopg
 
 
-DEFAULT_DB_NAME = 'ii42_v2_churn_bench'
+DEFAULT_DB_NAME = 'ii42_maintenance_churn_bench'
 DEFAULT_DOC_COUNT = 5000
 DEFAULT_DOC_LEN = 24
 DEFAULT_VOCAB_SIZE = 4000
@@ -56,7 +56,7 @@ class BenchmarkConfig:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the v2 mixed-churn maintenance benchmark.'
+        description='Run the mixed-churn index maintenance benchmark.'
     )
     parser.add_argument('--db-name', default=DEFAULT_DB_NAME)
     parser.add_argument('--doc-count', type=int, default=DEFAULT_DOC_COUNT)
@@ -155,7 +155,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'ii42_maintenance_state(rebuilds=%%s, '
+            'maintenance_state(rebuilds=%%s, '
             'pending_writes=%%s, pending_deletes=%%s, delta_records=%%s, '
             'delta_bytes=%%s, stale=%%s)',
             rebuilds,
@@ -176,7 +176,7 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'ii42_maintenance_policy(consistency=%%s, '
+            'maintenance_policy(consistency=%%s, '
             'auto_rebuild_threshold=%%s, auto_rebuild_delta_bytes=%%s, '
             'auto_rebuild_churn_ratio=%%s)',
             consistency,

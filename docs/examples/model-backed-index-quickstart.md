@@ -12,11 +12,15 @@ Set a server default when most indexes use the same checkout:
 
 ```conf
 shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64MB'
 ii42.sae_model_path = '/opt/ii42/models/p2'
 ```
 
 `II42_SAE_MODEL_PATH` is the startup environment fallback. A per-index
-`model_path` takes precedence.
+`model_path` takes precedence. Both `shared_preload_libraries` and the positive
+arena are required for `sae=true`; changing either is a restart-level
+operation. Treat 64 MB as a starter value and size production arenas from
+observed mutable-delta cache bytes.
 
 ## Create And Build
 

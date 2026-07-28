@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, TypeVar
@@ -22,16 +24,12 @@ from ii42_test_support import extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MODEL_PATH = Path(
-    '/Volumes/Betty/Tmp/ii42-p2-model-checkouts/'
-    'ii42_p2_p22_nfcorpus_v2_smoke'
-)
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
 SCORE_PARITY_ABS_TOLERANCE = 1e-4
 SCORE_PARITY_REL_TOLERANCE = 1e-6
 FROZEN_FINGERPRINT_DECIMALS = 4
-P2_SHORT_RUNTIME_BASELINES = {
-    'ii42_p2_p22_nfcorpus_v2_smoke': {
+SHORT_RUNTIME_BASELINES_BY_QUERY_ENCODER_SHA256 = {
+    'd93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3': {
         'short full-text window smoke': (
             'e5cc0d20a9df353505f5e501b1434c8d'
         ),
@@ -59,7 +57,7 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
-    parser.add_argument('--model-path', type=Path, default=DEFAULT_MODEL_PATH)
+    parser.add_argument('--model-path', type=Path, required=True)
     parser.add_argument('--extension-libdir', type=Path)
     parser.add_argument(
         '--extension-control-dir',
@@ -72,6 +70,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--port', type=int, default=55437)
     parser.add_argument('--soak-queries', type=int, default=0)
     parser.add_argument('--mixed-soak-cycles', type=int, default=0)
+    parser.add_argument('--concurrent-crud-cycles', type=int, default=0)
+    parser.add_argument('--concurrent-readers', type=int, default=4)
+    parser.add_argument('--concurrent-writers', type=int, default=2)
     parser.add_argument('--output', type=Path)
     parser.add_argument(
         '--allow-known-failures',
@@ -353,8 +354,11 @@ def p2_full_text_window_audit(
     semantic_runtime = json.loads(runtime_path.read_text(encoding='utf-8'))
     lexical_dims = int(atom_space['lexical']['end_exclusive'])
     max_length = int(semantic_runtime['max_length'])
-    baseline_cases = P2_SHORT_RUNTIME_BASELINES.get(
-        str(manifest['model_id']),
+    query_encoder_sha256 = str(
+        manifest['artifacts']['query_encoder']['sha256']
+    )
+    baseline_cases = SHORT_RUNTIME_BASELINES_BY_QUERY_ENCODER_SHA256.get(
+        query_encoder_sha256,
         {},
     )
     short_results: list[dict[str, Any]] = []
@@ -1047,6 +1051,407 @@ def run_mixed_soak(
         'table_rows': table_rows,
         'posting_records': posting_records(status),
         'query_ready': bool(status['query_ready']),
+    }
+
+
+def summarize_latency_ms(values: list[float]) -> dict[str, float]:
+    if not values:
+        return {
+            'count': 0,
+            'p50': 0.0,
+            'p95': 0.0,
+            'p99': 0.0,
+            'max': 0.0,
+        }
+    ordered = sorted(values)
+
+    def percentile(fraction: float) -> float:
+        index = max(0, math.ceil(len(ordered) * fraction) - 1)
+        return round(ordered[min(index, len(ordered) - 1)], 3)
+
+    return {
+        'count': len(ordered),
+        'p50': percentile(0.50),
+        'p95': percentile(0.95),
+        'p99': percentile(0.99),
+        'max': round(ordered[-1], 3),
+    }
+
+
+def run_concurrent_crud_soak(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+    *,
+    cycles: int,
+    readers: int,
+    writers: int,
+) -> dict[str, Any]:
+    if cycles <= 0 or readers <= 0 or writers <= 0:
+        raise ValueError(
+            'concurrent CRUD cycles, readers, and writers must be positive'
+        )
+
+    runtime_before = fetch_json(
+        connection,
+        'SELECT ii42_runtime_service_status()',
+    )
+    cache_before = cache_state(connection, 'p2_mutable.docs_idx')
+    stop_event = threading.Event()
+    actor_count = readers + writers + 1
+    start_barrier = threading.Barrier(actor_count, timeout=30.0)
+
+    def configure_actor(
+        actor_connection: psycopg.Connection[Any],
+    ) -> None:
+        with actor_connection.cursor() as cursor:
+            cursor.execute("SET statement_timeout = '30s'")
+            cursor.execute("SET lock_timeout = '10s'")
+
+    def probe_visibility(
+        actor_connection: psycopg.Connection[Any],
+        doc_id: str,
+        *,
+        expected: bool,
+        phase: str,
+    ) -> dict[str, Any]:
+        started = time.perf_counter()
+        first_ids: list[str] = []
+        first_status: dict[str, Any] | None = None
+        for attempt in range(1, 51):
+            ids = [item[0] for item in query_hits(actor_connection)]
+            visible = doc_id in ids
+            if attempt == 1:
+                first_ids = ids
+            if visible is expected:
+                return {
+                    'phase': phase,
+                    'doc_id': doc_id,
+                    'expected': expected,
+                    'first_attempt_visible': attempt == 1,
+                    'attempts': attempt,
+                    'latency_ms': round(
+                        (time.perf_counter() - started) * 1000.0,
+                        3,
+                    ),
+                    'first_ids': first_ids,
+                    'first_status': first_status,
+                }
+            if attempt == 1:
+                status = index_status(actor_connection)
+                first_status = {
+                    'query_ready': status.get('query_ready'),
+                    'blocker': status.get('blocker'),
+                    'details': status.get('details'),
+                    'generation': status.get('generation'),
+                }
+            time.sleep(0.01)
+        raise RuntimeError(
+            f'{phase} visibility did not converge for {doc_id}: '
+            f'expected={expected}, first_ids={first_ids}, '
+            f'first_status={first_status}'
+        )
+
+    def reader_actor(reader_id: int) -> dict[str, Any]:
+        latencies: list[float] = []
+        actor_connection: psycopg.Connection[Any] | None = None
+        try:
+            actor_connection = connect(socket_dir, port)
+            configure_actor(actor_connection)
+            if not query_hits(actor_connection):
+                raise RuntimeError('reader warmup returned no rows')
+            start_barrier.wait()
+            while not stop_event.is_set():
+                started = time.perf_counter()
+                hits = query_hits(actor_connection)
+                latencies.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+                if not hits:
+                    raise RuntimeError('concurrent query returned no rows')
+            return {
+                'actor': f'reader-{reader_id}',
+                'ok': True,
+                'latency_ms': summarize_latency_ms(latencies),
+            }
+        except Exception as error:
+            stop_event.set()
+            start_barrier.abort()
+            return {
+                'actor': f'reader-{reader_id}',
+                'ok': False,
+                'error': str(error),
+                'latency_ms': summarize_latency_ms(latencies),
+            }
+        finally:
+            if actor_connection is not None:
+                actor_connection.close()
+
+    def writer_actor(writer_id: int) -> dict[str, Any]:
+        dml_latencies: list[float] = []
+        visibility_latencies: list[float] = []
+        visibility_events: list[dict[str, Any]] = []
+        actor_connection: psycopg.Connection[Any] | None = None
+        operations = 0
+        try:
+            actor_connection = connect(socket_dir, port)
+            configure_actor(actor_connection)
+            start_barrier.wait()
+            for cycle in range(cycles):
+                doc_id = f'concurrent-{writer_id}-{cycle}'
+                insert_text = (
+                    f'{QUERY} concurrent writer {writer_id} cycle {cycle}'
+                )
+                update_text = (
+                    f'{QUERY} updated concurrent writer {writer_id} '
+                    f'cycle {cycle}'
+                )
+                started = time.perf_counter()
+                with actor_connection.cursor() as cursor:
+                    cursor.execute(
+                        '''
+                        INSERT INTO p2_mutable.docs (id, body)
+                        VALUES (%s, %s)
+                        ''',
+                        (doc_id, insert_text),
+                    )
+                dml_latencies.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+                operations += 1
+
+                event = probe_visibility(
+                    actor_connection,
+                    doc_id,
+                    expected=True,
+                    phase='insert',
+                )
+                visibility_events.append(event)
+                visibility_latencies.append(float(event['latency_ms']))
+
+                started = time.perf_counter()
+                with actor_connection.cursor() as cursor:
+                    cursor.execute(
+                        '''
+                        UPDATE p2_mutable.docs
+                        SET body = %s
+                        WHERE id = %s
+                        ''',
+                        (update_text, doc_id),
+                    )
+                dml_latencies.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+                operations += 1
+
+                event = probe_visibility(
+                    actor_connection,
+                    doc_id,
+                    expected=True,
+                    phase='update',
+                )
+                visibility_events.append(event)
+                visibility_latencies.append(float(event['latency_ms']))
+
+                started = time.perf_counter()
+                with actor_connection.cursor() as cursor:
+                    cursor.execute(
+                        'DELETE FROM p2_mutable.docs WHERE id = %s',
+                        (doc_id,),
+                    )
+                dml_latencies.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+                operations += 1
+
+                event = probe_visibility(
+                    actor_connection,
+                    doc_id,
+                    expected=False,
+                    phase='delete',
+                )
+                visibility_events.append(event)
+                visibility_latencies.append(float(event['latency_ms']))
+
+            return {
+                'actor': f'writer-{writer_id}',
+                'ok': True,
+                'operations': operations,
+                'visibility_events': visibility_events,
+                'first_attempt_misses': sum(
+                    not bool(event['first_attempt_visible'])
+                    for event in visibility_events
+                ),
+                'dml_latency_ms': summarize_latency_ms(dml_latencies),
+                'visibility_latency_ms': summarize_latency_ms(
+                    visibility_latencies
+                ),
+            }
+        except Exception as error:
+            stop_event.set()
+            start_barrier.abort()
+            return {
+                'actor': f'writer-{writer_id}',
+                'ok': False,
+                'error': str(error),
+                'operations': operations,
+                'visibility_events': visibility_events,
+                'first_attempt_misses': sum(
+                    not bool(event['first_attempt_visible'])
+                    for event in visibility_events
+                ),
+                'dml_latency_ms': summarize_latency_ms(dml_latencies),
+                'visibility_latency_ms': summarize_latency_ms(
+                    visibility_latencies
+                ),
+            }
+        finally:
+            if actor_connection is not None:
+                actor_connection.close()
+
+    def maintenance_actor() -> dict[str, Any]:
+        latencies: list[float] = []
+        actor_connection: psycopg.Connection[Any] | None = None
+        try:
+            actor_connection = connect(socket_dir, port)
+            configure_actor(actor_connection)
+            start_barrier.wait()
+            while not stop_event.is_set():
+                started = time.perf_counter()
+                with actor_connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT ii42_index_maintain("
+                        "'p2_mutable.docs_idx'::regclass)"
+                    )
+                    cursor.fetchone()
+                latencies.append(
+                    (time.perf_counter() - started) * 1000.0
+                )
+                time.sleep(0.01)
+            return {
+                'actor': 'maintenance',
+                'ok': True,
+                'latency_ms': summarize_latency_ms(latencies),
+            }
+        except Exception as error:
+            stop_event.set()
+            start_barrier.abort()
+            return {
+                'actor': 'maintenance',
+                'ok': False,
+                'error': str(error),
+                'latency_ms': summarize_latency_ms(latencies),
+            }
+        finally:
+            if actor_connection is not None:
+                actor_connection.close()
+
+    worker_count = readers + writers + 1
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=worker_count,
+    ) as executor:
+        reader_futures = [
+            executor.submit(reader_actor, reader_id)
+            for reader_id in range(readers)
+        ]
+        writer_futures = [
+            executor.submit(writer_actor, writer_id)
+            for writer_id in range(writers)
+        ]
+        maintenance_future = executor.submit(maintenance_actor)
+        writer_results = [future.result() for future in writer_futures]
+        stop_event.set()
+        reader_results = [future.result() for future in reader_futures]
+        maintenance_result = maintenance_future.result()
+
+    with connection.cursor() as cursor:
+        cursor.execute('VACUUM p2_mutable.docs')
+        cursor.execute(
+            "SELECT ii42_index_maintain("
+            "'p2_mutable.docs_idx'::regclass)"
+        )
+        final_maintenance = cursor.fetchone()[0]
+        cursor.execute('SELECT count(*) FROM p2_mutable.docs')
+        table_rows = int(cursor.fetchone()[0])
+
+    final_status = index_status(connection)
+    final_cache = cache_state(connection, 'p2_mutable.docs_idx')
+    runtime_after = fetch_json(
+        connection,
+        'SELECT ii42_runtime_service_status()',
+    )
+    actors = reader_results + writer_results + [maintenance_result]
+    expected_operations = cycles * writers * 3
+    observed_operations = sum(
+        int(actor.get('operations', 0))
+        for actor in writer_results
+    )
+    first_attempt_misses = sum(
+        int(actor.get('first_attempt_misses', 0))
+        for actor in writer_results
+    )
+    runtime_counter_delta = {
+        key: int(runtime_after.get(key, 0))
+        - int(runtime_before.get(key, 0))
+        for key in (
+            'requests',
+            'successes',
+            'failures',
+            'busy_rejections',
+            'canceled_requests',
+            'orphan_responses',
+            'worker_recoveries',
+            'queue_waits',
+            'queue_total_wait_ms',
+        )
+    }
+    shared = final_cache['shared_preload']
+    maintenance = final_cache['maintenance']
+    passed = (
+        all(bool(actor.get('ok')) for actor in actors)
+        and observed_operations == expected_operations
+        and first_attempt_misses == 0
+        and sum(
+            int(actor['latency_ms']['count'])
+            for actor in reader_results
+        ) > 0
+        and int(maintenance_result['latency_ms']['count']) > 0
+        and table_rows == 4
+        and unified_generation_ready(final_status, expected_records=4)
+        and runtime_after.get('worker_ready') is True
+        and int(runtime_after.get('queue_depth', -1)) == 0
+        and int(runtime_after.get('processing_batch_count', -1)) == 0
+        and runtime_after.get('request_pending') is False
+        and runtime_after.get('request_processing') is False
+        and runtime_after.get('response_ready') is False
+        and runtime_counter_delta['failures'] == 0
+        and runtime_counter_delta['busy_rejections'] == 0
+        and runtime_counter_delta['canceled_requests'] == 0
+        and runtime_counter_delta['orphan_responses'] == 0
+        and runtime_counter_delta['worker_recoveries'] == 0
+        and shared['loading'] is False
+        and int(shared['refcounted_entries']) == 0
+        and int(maintenance['active_background_workers']) == 0
+        and int(maintenance['active_index_maintenance_workers']) == 0
+    )
+    return {
+        'cycles_per_writer': cycles,
+        'readers': readers,
+        'writers': writers,
+        'actors': actors,
+        'expected_writer_operations': expected_operations,
+        'observed_writer_operations': observed_operations,
+        'first_attempt_visibility_misses': first_attempt_misses,
+        'table_rows': table_rows,
+        'posting_records': posting_records(final_status),
+        'final_maintenance': final_maintenance,
+        'runtime_before': runtime_before,
+        'runtime_after': runtime_after,
+        'runtime_counter_delta': runtime_counter_delta,
+        'cache_before': cache_before,
+        'cache_after': final_cache,
+        'status_after': final_status,
+        'passed': passed,
     }
 
 
@@ -1924,7 +2329,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['eventual_deferred_digest_before_maintain'] = (
                 query_digest(deferred_rows_before)
             )
-            gates['eventual_sae_uses_relation_owned_unified_delta'] = (
+            gates['eventual_sae_publishes_shared_unified_delta_cache'] = (
                 unified_generation_ready(
                     deferred_initial,
                     expected_records=2,
@@ -1942,7 +2347,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and int(
                     deferred_after_preload['details']['delta_bytes']
                 ) > 0
-                and 'shared_delta_published=false'
+                and 'shared_delta_published='
+                in deferred_preload_result
+                and 'shared_unified_delta_cache_current=true'
+                in deferred_preload_result
+                and 'shared_unified_delta_cache_published='
                 in deferred_preload_result
                 and 'shared_lexical_delta_cache_published=false'
                 in deferred_preload_result
@@ -1951,7 +2360,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_hits_before
                 and deferred_hits_before[0] == 'deferred-target'
             )
-            gates['sae_preload_warms_only_unified_generation'] = (
+            gates['sae_preload_warms_unified_pages_and_delta_cache'] = (
                 deferred_cache_after_preload['shared_preload']['resident']
                 is True
                 and deferred_cache_after_preload['shared_preload'][
@@ -1960,6 +2369,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_warm_entries'
                 ] >= 1
+                and deferred_cache_after_preload['shared_preload'][
+                    'unified_delta_cache_entries'
+                ] == 1
+                and deferred_cache_after_preload['shared_preload'][
+                    'unified_delta_cache_current'
+                ] is True
                 and deferred_cache_after_preload['shared_preload'][
                     'base_entries'
                 ] == 0
@@ -2474,6 +2889,19 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     and evidence['mixed_soak']['query_ready']
                 )
 
+            if args.concurrent_crud_cycles > 0:
+                evidence['concurrent_crud_soak'] = run_concurrent_crud_soak(
+                    connection,
+                    socket_dir,
+                    args.port,
+                    cycles=args.concurrent_crud_cycles,
+                    readers=args.concurrent_readers,
+                    writers=args.concurrent_writers,
+                )
+                gates['concurrent_crud_query_and_maintenance_converge'] = (
+                    evidence['concurrent_crud_soak']['passed']
+                )
+
             if args.soak_queries > 0:
                 baseline = query_digest(query_hits(connection, update_query))
                 soak_stable = True
@@ -2638,6 +3066,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
 def main() -> None:
     args = parse_args()
     args.model_path = args.model_path.expanduser().resolve()
+    if args.concurrent_crud_cycles < 0:
+        raise ValueError('--concurrent-crud-cycles cannot be negative')
+    if args.concurrent_readers <= 0:
+        raise ValueError('--concurrent-readers must be positive')
+    if args.concurrent_writers <= 0:
+        raise ValueError('--concurrent-writers must be positive')
     if (args.extension_libdir is None) != (
         args.extension_control_dir is None
     ):

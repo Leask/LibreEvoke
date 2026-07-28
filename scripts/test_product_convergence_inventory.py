@@ -288,6 +288,10 @@ RESEARCH_SCRIPT_RE = re.compile(
     r'(?:^research_|^test_research_|(?:^|_)m[0-9]{2,})',
     re.IGNORECASE,
 )
+VERSIONED_PRODUCT_SCRIPT_RE = re.compile(
+    r'(?:^|[_-])v[0-9]+(?:[_-]|\.py$)',
+    re.IGNORECASE,
+)
 RETIRED_SOURCE_PATHS = {
     Path('scripts/collect_ii42_official_beir15_comparison.py'),
     Path('scripts/benchmark_hybrid_fusion.py'),
@@ -295,8 +299,6 @@ RETIRED_SOURCE_PATHS = {
     Path('scripts/summarize_p2_mteb10_native_matrix.py'),
     Path('scripts/summarize_p2_product_matrix.py'),
     Path('scripts/test_bounded_fast_overlay_smoke.py'),
-    Path('scripts/test_v2_replication_smoke.py'),
-    Path('scripts/test_v2_restart_smoke.py'),
     Path('tests/test_native_query_filters.py'),
 }
 
@@ -722,7 +724,7 @@ def check_c_contract(errors: list[str]) -> None:
 
     if 'ii42_p2_unified_text_atoms_v2' not in semantic_source:
         errors.append(
-            f'{SEMANTIC_SOURCE_PATH.name}: current P2 v2 runtime ABI is missing'
+            f'{SEMANTIC_SOURCE_PATH.name}: current runtime ABI is missing'
         )
     for exact_manifest_contract in (
         "$1->'schema_version' = '1'::jsonb",
@@ -952,7 +954,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_extension_regression_temp_pg.py',
         'scripts/test_extension_schema_smoke.py',
         'source-table BM25S migration smoke',
-        'scripts/test_v2_crash_smoke.py',
+        'scripts/test_crash_recovery_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_replication_lifecycle_smoke.py',
         'scripts/test_payload_health_corruption_smoke.py',
@@ -1398,6 +1400,15 @@ def check_repository_layout(errors: list[str]) -> None:
             errors.append(
                 f'{relative}: historical research script is tracked'
             )
+        if (
+            relative.parts
+            and relative.parts[0] == 'scripts'
+            and VERSIONED_PRODUCT_SCRIPT_RE.search(relative.name)
+        ):
+            errors.append(
+                f'{relative}: product script name encodes a retired '
+                'implementation generation'
+            )
         if relative.parts and relative.parts[0] == 'patches':
             errors.append(
                 f'{relative}: one-off research patch is tracked'
@@ -1414,6 +1425,21 @@ def check_repository_layout(errors: list[str]) -> None:
             encoding='utf-8',
             errors='replace',
         )
+        if (
+            relative.parts
+            and relative.parts[0] == 'scripts'
+            and relative.suffix == '.py'
+            and '--model-path' in text
+            and 'initdb' in text
+            and (
+                'shared_preload_libraries' not in text
+                or 'shared_generation_cache_size' not in text
+            )
+        ):
+            errors.append(
+                f'{relative}: model-backed temporary PostgreSQL setup does '
+                'not declare the required shared runtime and arena'
+            )
         if re.search(
             rf'\b{RETIRED_RUNTIME_NAME}(?:_|\d)',
             text,

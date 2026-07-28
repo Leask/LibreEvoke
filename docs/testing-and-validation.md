@@ -12,6 +12,12 @@ make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config install
 
 The build must complete without compiler warnings introduced by the change.
 
+The SQL regression also runs correctly against both optional BM25 cache modes.
+Eventual assertions accept either a bounded backend-local overlay or a resident
+shared holder that has deferred publication; exact visibility is required after
+explicit convergence. This prevents the installed-server test result from
+depending on whether the postmaster configured the optional BM25 shared arena.
+
 ## Static Product Contract
 
 ```bash
@@ -25,13 +31,17 @@ This gate requires:
   lifecycle;
 - no active sidecar reloptions or scheduler bridge;
 - no product documentation that instructs applications to publish a corpus;
-- one current P2 v2 shared-runtime contract for semantic encoding.
+- one current shared-runtime contract for semantic encoding.
 
 ## Unified Lifecycle Smoke
 
 ```bash
 python3 scripts/test_p2_mutable_lifecycle_smoke.py \
+    --model-path /path/to/model-checkout \
     --mixed-soak-cycles 10 \
+    --concurrent-crud-cycles 8 \
+    --concurrent-readers 4 \
+    --concurrent-writers 2 \
     --soak-queries 100 \
     --output /tmp/ii42-unified-lifecycle.json
 ```
@@ -42,7 +52,10 @@ extension, provide both `--extension-libdir` and
 records the resolved library and control roots in the JSON report.
 
 The smoke starts a fresh PostgreSQL 18 instance with `ii42` preloaded and uses
-a real P2 model checkout. It validates:
+a real model checkout. The concurrent phase runs independent reader, writer,
+and maintenance backends against the same unified index, then requires the
+runtime queue and shared cache to drain before final generation validation. It
+validates:
 
 1. `CREATE INDEX ... WITH (sae = true)` publishes an identity map and one
    merged lexical/model posting section under an atomic generation manifest;
@@ -88,14 +101,16 @@ python3 scripts/test_unified_query_concurrency_smoke.py \
 ## Unified Delta Cache Acceptance
 
 The production delta gate compares every result with the explicit test-only
-full-overlay oracle, then measures the exact shared-cache path:
+full-overlay oracle, then measures the exact shared-cache path. The oracle is
+superuser-only and must never be enabled by an application role:
 
 ```bash
 python3 scripts/benchmark_unified_delta_cache.py \
+    --model-path /path/to/model-checkout \
     --base-docs 4096 \
     --levels 0,1,32,256,1000 \
     --warm-runs 101 \
-    --performance-trials 3 \
+    --performance-trials 5 \
     --concurrency 32 \
     --expect-delta-cache \
     --enforce-performance-gates \
@@ -106,30 +121,35 @@ python3 scripts/benchmark_unified_delta_cache.py \
 This gate requires exact top-k/TID order and `1e-6` score parity, zero base
 full scans with a delta, at most `1.03x` base-only p95, at most `1.15x` p95 for
 delta 1-32, at most `1.30x` at the threshold, and at least `10x` speedup over
-the former full overlay. It also requires one shared build for 32 cold
-backends and exact cold/warm reconstruction after restart.
+the former full overlay. Live and compacted indexes use independent connections
+with alternating paired-trial order. The gate also requires a background
+publisher to restore one exact shared cache before all 32 cold backends attach,
+plus exact cold/warm reconstruction after restart.
 
 Retained query memory is checked independently:
 
 ```bash
 python3 scripts/check_unified_delta_memory_scaling.py \
+    --model-path /path/to/model-checkout \
     --base-docs 256,1024,4096 \
     --delta-docs 32 \
     --warm-runs 25 \
     --output /tmp/ii42-unified-delta-memory.json
 ```
 
-The benchmark's `--without-shared-cache` mode validates the bounded
-backend-local correctness fallback. It is not a connection-pool performance
-claim: without a shared arena, concurrent backends may each build one local
-cache.
+The benchmark always runs SAE with the required shared runtime and arena. It
+asserts zero foreground unified-cache builds and zero overlay full scans. Its
+small-arena pressure case also verifies that an oversized mutable cache records
+a dedicated admission miss, schedules compaction, and remains searchable after
+convergence without leaving an oversized resident entry.
 
 ## Core And Resident Regressions
 
 Run the repository's PostgreSQL regressions against isolated temporary
-instances. The helper runs the core lifecycle with the shared cache disabled,
-then runs exact resident-query parity with the shared cache enabled. This also
-avoids testing a library already resident in a long-lived PostgreSQL server:
+instances. BM25 core coverage includes its zero-configuration cache tiers;
+model-backed coverage uses the required shared runtime tests and exact resident
+query parity. This also avoids testing a library already resident in a
+long-lived PostgreSQL server:
 
 ```bash
 python3 scripts/test_extension_regression_temp_pg.py \

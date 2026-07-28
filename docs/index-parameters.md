@@ -206,7 +206,7 @@ being set to their default values.
 | --- | --- | --- |
 | `consistency` | `'realtime'` | Selects the maintenance consistency model. `'realtime'` preserves strong freshness and may compact in foreground paths. `'eventual'` keeps complete automatic-policy deltas queryable while compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
 | `auto_rebuild_threshold` | `0` for realtime, `50000` for eventual | Valid for `sae=false` realtime/eventual and `sae=true` eventual. It triggers consolidation from pending write/delete counts. Semantic-enabled realtime rejects it because transaction completion publishes immediately. |
-| `auto_rebuild_delta_bytes` | `0` | Valid only for `sae=false` realtime/eventual. Pending BM25 source-payload bytes before consolidation. Semantic-enabled unified-delta bytes remain observable but currently compact by count. |
+| `auto_rebuild_delta_bytes` | `0` | Valid for `sae=false` realtime/eventual and `sae=true` eventual. For semantic eventual indexes, an unset value self-sizes to the smaller of 256 MB and one sixteenth of the shared arena, with a 64 KB floor. The conservative arena fraction accounts for the observed 7x-12x expansion from durable delta bytes to compiled shared-cache bytes. An explicit value overrides the derived threshold; admission failure still forces compaction. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
 
 For `sae=false` realtime, threshold-bounded deferral preserves exact committed
@@ -241,18 +241,21 @@ later compacts that surface into a new generation. Candidate traversal also
 checks current heap visibility, so a committed delete cannot consume a top-k
 slot before VACUUM materializes its tombstone.
 
-The query path derives one exact unified delta cache from those records. The
-cache may be shared or bounded backend-local, but it is not a reloption,
-relation, WAL object, or second maintenance policy. Its identity includes the
-active relation locator, generation, cache epoch, delta extent and counters,
-and semantic runtime contract signature. An identity mismatch rebuilds from
-the relation; it never reuses stale cache bytes or falls back to a base
-full scan.
+The query path derives one exact unified delta cache from those records. For
+`sae=true` the cache must be shared; no product backend-local fallback exists.
+It is not a reloption, relation, WAL object, or second maintenance policy. Its
+identity includes the active relation locator, generation, cache epoch, delta
+extent and counters, and semantic runtime contract signature. Inserts, deletes,
+and updates all require that exact identity. A query waits up to
+`ii42.sae_delta_cache_wait_timeout` for a bounded targeted worker to publish it
+and fails closed at the timeout; it never accepts an older prefix, builds the
+cache privately, or falls back to a base full scan.
 
 ## Shared-Preload Parameters
 
-These parameters only affect optional shared-preload residency. They do not
-change BM25 scoring or consistency semantics.
+`auto_preload` affects optional proactive residency. The shared arena itself
+is mandatory for `sae=true` and optional for BM25-only indexes. Neither changes
+scoring or consistency semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -266,6 +269,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. BM25-only indexes choose standard, compact, then spill. Model-backed indexes use `semantic_stream`, estimated from retained document maps, `work_mem`, and bounded encoder state rather than full posting bytes. If the selected bounded path does not fit, maintenance skips with `reason=memory_budget` instead of forcing swap. `0` disables the guard. |
+| `ii42.sae_delta_cache_wait_timeout` | `30000ms` | Maximum time a semantic query waits for the exact shared mutable-delta cache. The query wakes a targeted bounded publisher and fails closed at the timeout instead of accepting an older identity, building a private cache, or scanning the corpus. |
 
 The shared-preload resident registry is sized automatically from
 `ii42.shared_generation_cache_size`; it is not a separate preload count
@@ -283,7 +287,9 @@ not rewrite or reinterpret an existing index generation.
 `ii42.shared_generation_cache_size` and
 `ii42.onnxruntime_intra_op_threads` are postmaster settings because they size
 shared memory or initialize runtime worker resources; changing either requires
-a PostgreSQL restart. None of these settings is a per-index knob.
+a PostgreSQL restart. A positive shared cache size and
+`shared_preload_libraries = 'ii42'` are required before creating or querying an
+SAE index. None of these settings is a per-index knob.
 
 Example configuration for the recommended shared-preload deployment:
 

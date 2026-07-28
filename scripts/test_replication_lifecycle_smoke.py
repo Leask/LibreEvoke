@@ -80,6 +80,23 @@ def wait_until(
     raise RuntimeError(f'timeout waiting for {description}: {last_error}')
 
 
+def wait_until_timed(
+    summary: dict[str, Any],
+    key: str,
+    description: str,
+    fn: Callable[[], Any],
+    *,
+    started_at: float,
+    timeout_s: float = 45.0,
+) -> Any:
+    value = wait_until(description, fn, timeout_s)
+    summary.setdefault('replay_latency_ms', {})[key] = round(
+        (time.monotonic() - started_at) * 1000.0,
+        3,
+    )
+    return value
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -104,7 +121,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
@@ -478,6 +495,7 @@ def main() -> None:
                 ''',
             )
             conn.commit()
+        initial_replay_started = time.monotonic()
 
         initial_semantic_query = 'alpha semantic replication'
         conversion_query = 'conversion alpha target'
@@ -548,7 +566,13 @@ def main() -> None:
                     'semantic_hits': primary_initial_semantic_hits,
                 }
 
-        initial = wait_until('initial unified generations', initial_replay)
+        initial = wait_until_timed(
+            summary,
+            'initial_generations',
+            'initial unified generations',
+            initial_replay,
+            started_at=initial_replay_started,
+        )
         summary['checks']['initial_replay'] = {
             'bm25_generation': initial['bm25']['generation']['generation_id'],
             'semantic_generation': (
@@ -567,6 +591,7 @@ def main() -> None:
                 "(4, 'new semantic replication row')",
             )
             conn.commit()
+        unified_delta_replay_started = time.monotonic()
         updated_semantic_query = 'new semantic replication'
         with psycopg.connect(primary_dsn) as conn:
             primary_delta_cache_before = generation_cache_state(
@@ -585,7 +610,7 @@ def main() -> None:
             doc_id == 4 for doc_id, _score in primary_updated_semantic_hits
         ):
             raise RuntimeError(
-                'primary semantic delta was not visible before maintenance'
+                'primary unified delta was not visible before maintenance'
             )
 
         def standby_delta_replayed() -> dict[str, Any] | None:
@@ -601,9 +626,12 @@ def main() -> None:
                     return None
                 return generation_cache_state(conn, 'docs_semantic_idx')
 
-        standby_delta_cache_before = wait_until(
-            'standby unified semantic delta replay',
+        standby_delta_cache_before = wait_until_timed(
+            summary,
+            'unified_delta',
+            'standby unified delta replay',
             standby_delta_replayed,
+            started_at=unified_delta_replay_started,
         )
         with psycopg.connect(standby_dsn) as conn:
             standby_delta_cold_hits = semantic_hits(
@@ -629,9 +657,22 @@ def main() -> None:
         standby_warm_shared = (
             standby_delta_cache_after_warm['shared_preload']
         )
+        standby_before_entries = standby_before_shared[
+            'unified_delta_cache_entries'
+        ]
+        standby_before_current = standby_before_shared[
+            'unified_delta_cache_current'
+        ]
         if (
-            standby_before_shared['unified_delta_cache_entries'] != 0
-            or standby_before_shared['unified_delta_cache_current'] is not False
+            standby_before_entries not in (0, 1)
+            or (
+                standby_before_entries == 0
+                and standby_before_current is not False
+            )
+            or (
+                standby_before_entries == 1
+                and standby_before_current is not True
+            )
             or standby_delta_cold_hits != primary_updated_semantic_hits
             or standby_delta_warm_hits != primary_updated_semantic_hits
             or standby_cold_shared['unified_delta_cache_entries'] != 1
@@ -641,7 +682,7 @@ def main() -> None:
             or standby_warm_shared['unified_delta_cache_loading'] is not False
         ):
             raise RuntimeError(
-                'standby did not rebuild one exact local unified delta cache'
+                'standby did not publish one exact shared unified delta cache'
             )
         summary['checks']['eventual_unified_delta_cache_rebuild'] = {
             'primary_before': primary_delta_cache_before,
@@ -666,6 +707,7 @@ def main() -> None:
                 "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
             )
             conn.commit()
+        update_replay_started = time.monotonic()
 
         def update_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
@@ -695,7 +737,13 @@ def main() -> None:
                     'semantic_hits': hits,
                 }
 
-        updated = wait_until('updated unified generations', update_replay)
+        updated = wait_until_timed(
+            summary,
+            'maintained_update_and_insert',
+            'updated unified generations',
+            update_replay,
+            started_at=update_replay_started,
+        )
         summary['checks']['update_and_insert_replay'] = {
             'semantic_hits': updated['semantic_hits'],
         }
@@ -723,6 +771,7 @@ def main() -> None:
                 "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
             )
             conn.commit()
+        delete_update_replay_started = time.monotonic()
 
         final_semantic_query = 'updated semantic replication target'
         with psycopg.connect(primary_dsn) as conn:
@@ -767,9 +816,12 @@ def main() -> None:
                     'semantic_hits': hits,
                 }
 
-        final = wait_until(
+        final = wait_until_timed(
+            summary,
+            'maintained_insert_update_delete',
             'insert, update, and delete replay',
             delete_and_update_replay,
+            started_at=delete_update_replay_started,
         )
         summary['checks']['delete_and_update_replay'] = {
             'bm25_generation': final['bm25']['generation']['generation_id'],
@@ -788,6 +840,7 @@ def main() -> None:
             conn.execute('REINDEX INDEX docs_bm25_idx')
             conn.execute('REINDEX INDEX docs_semantic_idx')
             conn.commit()
+        reindex_replay_started = time.monotonic()
         with psycopg.connect(primary_dsn) as conn:
             primary_reindexed_semantic_hits = semantic_hits(
                 conn,
@@ -824,7 +877,13 @@ def main() -> None:
                     return None
                 return after
 
-        after = wait_until('reindexed unified generations', reindex_replay)
+        after = wait_until_timed(
+            summary,
+            'reindex',
+            'reindexed unified generations',
+            reindex_replay,
+            started_at=reindex_replay_started,
+        )
         summary['checks']['reindex'] = {
             'before': before,
             'after': after,
@@ -846,6 +905,7 @@ def main() -> None:
                 '''
             )
             conn.commit()
+        bm25_to_sae_mismatch_started = time.monotonic()
 
         def conversion_mismatch(
             expected_layout: dict[str, Any],
@@ -876,7 +936,9 @@ def main() -> None:
                     }
                 return None
 
-        bm25_to_sae_pending = wait_until(
+        bm25_to_sae_pending = wait_until_timed(
+            summary,
+            'bm25_to_sae_layout_mismatch',
             'BM25-to-SAE mismatch replay',
             lambda: conversion_mismatch(
                 {
@@ -885,11 +947,13 @@ def main() -> None:
                     'requested': 'bm25s_sae',
                 }
             ),
+            started_at=bm25_to_sae_mismatch_started,
         )
 
         with psycopg.connect(primary_dsn) as conn:
             conn.execute('REINDEX INDEX docs_convert_idx')
             conn.commit()
+        bm25_to_sae_reindex_started = time.monotonic()
         with psycopg.connect(primary_dsn) as conn:
             primary_converted_semantic_hits = text_hits(
                 conn,
@@ -929,9 +993,12 @@ def main() -> None:
                     'status': status,
                 }
 
-        converted_semantic = wait_until(
+        converted_semantic = wait_until_timed(
+            summary,
+            'bm25_to_sae_reindex',
             'BM25-to-SAE reindex replay',
             bm25_to_sae_replay,
+            started_at=bm25_to_sae_reindex_started,
         )
 
         with psycopg.connect(primary_dsn) as conn:
@@ -942,8 +1009,11 @@ def main() -> None:
                 'ALTER INDEX docs_convert_idx SET (sae = false)'
             )
             conn.commit()
+        sae_to_bm25_mismatch_started = time.monotonic()
 
-        sae_to_bm25_pending = wait_until(
+        sae_to_bm25_pending = wait_until_timed(
+            summary,
+            'sae_to_bm25_layout_mismatch',
             'SAE-to-BM25 mismatch replay',
             lambda: conversion_mismatch(
                 {
@@ -952,6 +1022,7 @@ def main() -> None:
                     'requested': 'bm25s',
                 }
             ),
+            started_at=sae_to_bm25_mismatch_started,
         )
 
         conversion_semantic_filenode = int(
@@ -960,6 +1031,7 @@ def main() -> None:
         with psycopg.connect(primary_dsn) as conn:
             conn.execute('REINDEX INDEX docs_convert_idx')
             conn.commit()
+        sae_to_bm25_reindex_started = time.monotonic()
         with psycopg.connect(primary_dsn) as conn:
             primary_converted_bm25_hits = text_hits(
                 conn,
@@ -999,9 +1071,12 @@ def main() -> None:
                     'status': status,
                 }
 
-        converted_bm25 = wait_until(
+        converted_bm25 = wait_until_timed(
+            summary,
+            'sae_to_bm25_reindex',
             'SAE-to-BM25 reindex replay',
             sae_to_bm25_replay,
+            started_at=sae_to_bm25_reindex_started,
         )
         summary['checks']['same_relation_type_conversion_replay'] = {
             'bm25_to_sae': {
@@ -1035,6 +1110,7 @@ def main() -> None:
                 "SELECT ii42_index_drop('docs_convert_idx'::regclass)",
             )
             conn.commit()
+        drop_replay_started = time.monotonic()
 
         def drop_replay() -> bool:
             with psycopg.connect(standby_dsn) as conn:
@@ -1046,7 +1122,13 @@ def main() -> None:
                     'docs_semantic_idx',
                 ) and not relation_exists(conn, 'docs_convert_idx')
 
-        wait_until('unified index drops', drop_replay)
+        wait_until_timed(
+            summary,
+            'drop',
+            'unified index drops',
+            drop_replay,
+            started_at=drop_replay_started,
+        )
         summary['checks']['drop'] = 'ok'
         summary['passed'] = True
         if args.output is not None:

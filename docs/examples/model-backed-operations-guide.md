@@ -38,6 +38,10 @@ WITH (
 The index uses `ii42.sae_model_path` unless `model_path` is supplied. Optional
 `model`, `atom_space`, and `scoring_profile` values are validation overrides;
 they must match the model manifest. They do not select another lifecycle.
+The server must load `ii42` through `shared_preload_libraries` and configure a
+positive `ii42.shared_generation_cache_size`. This is mandatory for SAE:
+model sessions live only in the runtime worker, and mutable compiled delta
+caches live only in the shared arena.
 
 An ordinary `CREATE INDEX` holds PostgreSQL's normal table-level build lock and
 blocks writes while it encodes the corpus. Use it for an offline initial load.
@@ -180,8 +184,9 @@ The primary is the only writer and generation publisher. Physical WAL replays
 the metapage, identity map, unified posting pages, relation-owned mutation
 delta, tombstones, `REINDEX` replacement, and index drop on each standby.
 Maintenance workers do not build a competing generation while a server is in
-recovery. Backend-local and shared-preload caches are derived acceleration
-state, not WAL state; a standby reconstructs them from replayed relation pages.
+recovery. Shared-arena caches are derived acceleration state, not WAL state; a
+standby reconstructs them from replayed relation pages with a preload-only
+worker. Query backends do not construct private SAE caches.
 
 After initial sync, CRUD, maintenance, or `REINDEX`, wait for replay and compare
 both status and representative results:

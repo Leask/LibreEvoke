@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate the provider configured by a current P2 v2 checkout '
+            'Validate the provider configured by a current model checkout '
             'through the shared runtime and native unified index.'
         ),
     )
@@ -36,7 +36,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Current P2 runtime ABI v2 model checkout.',
+        help='Current model checkout.',
     )
     parser.add_argument(
         '--strict',

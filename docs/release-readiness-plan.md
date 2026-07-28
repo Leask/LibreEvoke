@@ -1,6 +1,6 @@
 # II-42 Public Release Readiness Plan
 
-Updated: 2026-07-26
+Updated: 2026-07-27
 
 ## Objective
 
@@ -49,6 +49,65 @@ BM25-only and model-backed indexes.
      actionable memory, bounds, initialization, and nullability findings;
    - bind isolated source-tree smokes to the staged extension library and SQL
      files rather than accepting an already installed system extension.
+7. **High-concurrency qualification**
+   - require latch-driven runtime request/response handoff rather than
+     millisecond busy polling;
+   - keep VACUUM memory proportional to identity/tombstone storage rather than
+     posting payload size;
+   - measure same-index writer serialization, runtime response
+     head-of-line blocking, mutable-cache publication waits, and maintenance
+     discovery cost before changing their shared-memory or lock protocols.
+
+## Concurrency Review Disposition
+
+The line-level lifecycle review separates safe local fixes from changes that
+alter PostgreSQL lock or shared-memory contracts:
+
+| Area | Current finding | Disposition and acceptance |
+| --- | --- | --- |
+| Runtime request handoff | Admitted requests, responses, cancellation, and worker restart are latch-driven. Queue-full callers use interruptible 10 ms `WaitLatch` backpressure before they own a slot, not CPU polling. | Implemented. Runtime restart, privilege, required-service, provider, cancellation, concurrent-query, and 1,000-request retained-memory smokes pass. |
+| VACUUM delete discovery | Exact deletion reads only the TID identity prefix and sorted tombstone IDs; it does not decode posting payloads or allocate a document bitmap. | Implemented. CRUD, VACUUM, crash, and physical-replication gates pass. The remaining O(document count) identity scan is the documented capacity cost. |
+| Same-index writers | Eventual writers hold a transaction-long shared barrier and a short append mutex. Realtime writers and blocking maintenance use the exclusive barrier. Snapshot readers acquire one relation lock followed by the mutation snapshot lock, with no sleep loop. | Implemented. Eight writers and eight readers completed 288/288 CRUD operations while 5,130 maintenance probes ran; savepoint, abort, visibility, and active-writer maintenance barriers passed. |
+| Runtime responses | The 64-entry FIFO uses eight independent 4 MiB response slots and admits at most two queued document batches. | Implemented. Cancellation, owner death, orphan cleanup, worker restart, bounded queue depth, and provider/resource smokes pass under shared ABI version 7. |
+| Exact mutable-cache waits | Exact cache identities use 64 generation-keyed PostgreSQL condition-variable stripes with a one-second watchdog. | Implemented. Sixteen-way stampede, timeout, cancellation, and publisher-death gates pass; foreground queries never build a private cache. |
+| Maintenance discovery | A 4,096-entry shared work-hint ring drives ordinary cycles; a 256-database reconciliation registry and five-minute catalog authority close loss/overflow cases. | Implemented. No hint overflow occurred at 10,000 indexes; catalog scan measured 12.409 ms and the complete worker cycle 453.008 ms. |
+
+These implementations preserve one relation-owned generation, fail-closed
+semantic execution, standby behavior, and the existing public API.
+
+## Current Technical Closure
+
+No unresolved product-design, lifecycle, correctness, concurrency, memory, or
+query-path item remains in this plan. The current implementation has passed:
+
+- the 50-gate mutable CRUD, transaction, maintenance, restart, crash, rebuild,
+  conversion, and drop lifecycle;
+- same-index concurrent writers, readers, maintenance, and runtime requests;
+- exact generation wait, cancellation, timeout, and publisher-death handling;
+- physical replication and corruption fail-closed gates;
+- ORT/no-ORT, normal, ASAN, UBSAN, static-analyzer, and resource-soak checks;
+- exact delta-versus-compacted and delta-versus-full-overlay comparisons;
+- the formal paired latency, memory-scaling, and 10,000-index discovery gates.
+
+The technical planning queue is therefore empty. A newly discovered failing
+test, invariant violation, or measurable regression must create a new scoped
+work item; release mechanics alone do not reopen the architecture.
+
+## External Release Execution Gate
+
+Final release evidence must be generated from an authorized clean commit. It
+must:
+
+1. stage both the II-42 release artifact and the supported `psql_bm25s` source
+   package;
+2. preserve identical staged-package preflight and postflight fingerprints;
+3. pass the PostgreSQL 17 and PostgreSQL 18 package matrix;
+4. pass the PostgreSQL 18 container smoke;
+5. record one matching commit, source ZIP, package, runtime, and checksum set.
+
+The maturity runner deliberately refuses dirty-tree evidence. Do not bypass it
+with an allow-dirty build. Until a commit is explicitly authorized, these are
+external release execution gates, not unresolved product defects.
 
 ## Qualification Matrix
 

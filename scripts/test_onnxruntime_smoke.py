@@ -94,7 +94,8 @@ def smoke_sql() -> str:
                     IS DISTINCT FROM true
                 OR service_status->>'queue_policy' <> 'fifo_bounded'
                 OR service_status->>'queue_timeout_policy' <> 'none'
-                OR (service_status->>'queue_capacity')::int <= 0 THEN
+                OR (service_status->>'queue_capacity')::int <= 0
+                OR (service_status->>'document_queue_limit')::int <> 2 THEN
                 RAISE EXCEPTION
                     'shared runtime worker is not ready: %',
                     service_status;

@@ -118,7 +118,9 @@ participates in the same foreground delta contract as token retrieval. When
 current shared lexical delta cache or tombstone entries are resident, raw
 queries attach them and merge/filter results before returning top-k hits. If
 uncovered BM25 debt is not yet published into the shared holder, the foreground
-query wakes maintenance rather than building a large backend-local delta cache.
+query wakes maintenance. Debt within `query_overlay_max_*` also uses one
+mutation-proportional local lexical mini-index for the current statement;
+larger debt returns the stable base instead of building an unbounded cache.
 
 When a query supplies `weight_mask`, the mask is defined over the leased base
 generation's document ids. Fresh delta documents do not have safe mask entries
@@ -442,23 +444,27 @@ counters: a hot shared holder can have pending tuples that are already covered
 by a current shared delta/tombstone generation.
 The `maintenance.foreground_delta_offload_wakeups` and
 `maintenance.foreground_delta_local_builds` counters distinguish shared-holder
-queries that defer BM25-only delta work from bounded backend-local lexical
-delta caches. Semantic-enabled indexes may build one bounded backend-local
-unified delta cache when no shared arena is configured. That value is derived
-from the same relation delta, is never durable or independently published, and
-does not create another semantic generation.
+publication requests from bounded backend-local lexical delta builds. A single
+BM25 query can increment both when it preserves same-query visibility with a
+bounded local mini-index while requesting a reusable shared cache for later
+queries. Semantic-enabled indexes never build a backend-local unified delta
+cache. They require the shared runtime and arena, attach only an exact shared
+cache, and wait for the targeted publisher on a miss. Diagnostics expose
+`unified_delta_admission_misses`, `unified_delta_admission_miss_bytes`, and
+`last_unified_delta_admission_miss`; admission pressure triggers compaction
+rather than a private-cache or corpus-scan fallback.
 The same contract applies to field-aware multicolumn text indexes: weighted
 field-aware queries attach current shared lexical delta cache and tombstone
-entries, and
-only wake maintenance when the debt is not yet published into the shared holder.
+entries. Unpublished debt wakes maintenance and, only while it remains within
+the explicit query-overlay budget, uses the bounded current-statement fallback.
 Raw phrase/boolean helpers use the same covered-delta decision for scalar
 text/varchar indexes, so phrase matches from the shared lexical delta cache and
-deletions from the shared tombstone entry stay visible without per-backend
-cache rebuilds.
+deletions from the shared tombstone entry stay visible without rebuilding the
+full corpus or creating a persistent backend-owned lifecycle.
 The `int4[]` id/atom retrieval helper follows the same shared lexical-delta
 contract for `ii42_query_ids(...)`: hot shared-holder eventual indexes attach a
-resident shared id-delta mini-index when available and otherwise wake
-maintenance instead of constructing a private backend-local overlay.
+resident shared id-delta mini-index when available. A miss wakes maintenance
+and may use the same bounded current-statement fallback.
 Masked token, field-aware, and raw helpers keep the same tombstone and wakeup
 contract, but they do not invent weights for fresh delta doc ids outside the
 base-sized mask.
@@ -477,7 +483,7 @@ index.
 
 `ii42_generation_cache_state(...)` reports the observable immutable
 generation key and shared-cache state for one index, including DSM descriptor
-state, optional shared-preload arena counters, and whether that specific index
+state, shared-preload arena counters, and whether that specific index
 is resident or currently loading in the shared-preload arena. Use it for
 debugging shared generation reuse and invalidation, not in latency-sensitive
 query paths.
@@ -491,11 +497,12 @@ the exact relfilenode locator, generation, cache epoch, delta page extent and
 counters, and runtime contract signature. These fields are observations of
 volatile acceleration state, not a second index lifecycle.
 
-`ii42_generation_cache_clear()` clears backend-local cache state and
+`ii42_generation_cache_clear()` clears BM25 backend-local cache state and
 best-effort volatile shared-generation descriptors, failure markers,
 interrupted temp descriptors, old lock files, and shared-preload registry
-entries. It does not modify durable index contents; later readers can rebuild
-from the index relation.
+entries. It does not modify durable index contents. SAE queries republish
+required mutable state through the bounded shared publisher; they do not
+rebuild it in an application backend.
 It is restricted to superusers because it affects every ii42 index in the
 current PostgreSQL cluster.
 
@@ -567,9 +574,12 @@ warm their identity and unified posting pages in PostgreSQL shared buffers and
 record a generation marker in the preload arena; they never materialize an
 unused exact-BM25 base cache. When relation-owned unified delta records are
 present, a query or preload path may also publish their reconstructible unified
-delta cache in the same arena. Posting freshness still comes only from the
-relation-owned unified delta and tombstones. The marker and cache are bound to
-the exact base and delta identity and do not create another mutation lifecycle.
+delta cache in the same arena through the bounded publisher. Posting freshness
+still comes only from the relation-owned unified delta and tombstones. The
+marker and cache are bound to the exact base and delta identity and do not
+create another mutation lifecycle. SAE creation and query fail closed unless
+`ii42` was loaded through `shared_preload_libraries` with a positive
+`ii42.shared_generation_cache_size`.
 Manual preload requires ownership of the target index.
 
 Indexes can also set `auto_preload = <priority>` as a reloption. The default
@@ -598,8 +608,8 @@ controlled rebuild.
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.
 See [Shared Generation Cache](shared-generation-cache.md) for cache tiers,
-large connection-pool deployment guidance, and the optional shared-preload
-arena.
+large connection-pool deployment guidance, and the shared-preload arena that is
+mandatory for SAE.
 See [Connection Memory and Index Prewarming](connection-memory.md) for
 workspace retention settings, memory sizing, and active warmup examples.
 See [Index Parameters](index-parameters.md) for the complete

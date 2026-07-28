@@ -59,7 +59,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'ii42_maintenance_state(rebuilds=%%s, '
+            'maintenance_state(rebuilds=%%s, '
             'pending_writes=%%s, pending_deletes=%%s, delta_records=%%s, '
             'delta_bytes=%%s, stale=%%s)',
             rebuilds,
@@ -131,7 +131,7 @@ def main() -> None:
     initdb = bindir / 'initdb'
     pg_ctl = bindir / 'pg_ctl'
 
-    tempdir = Path(tempfile.mkdtemp(prefix='ii42_v2_crash_'))
+    tempdir = Path(tempfile.mkdtemp(prefix='ii42_crash_recovery_'))
     data_dir = tempdir / 'data'
     socket_dir = tempdir / 'socket'
     logfile = tempdir / 'postgres.log'

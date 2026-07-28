@@ -97,6 +97,11 @@ checkouts must be identical on every primary and physical standby, while WAL
 carries relation changes. Restart nodes after replacing a binary loaded
 through `shared_preload_libraries`.
 
+Before creating or querying `sae=true` indexes, every primary and standby must
+load `ii42` through `shared_preload_libraries` and configure a positive
+`ii42.shared_generation_cache_size`. Model sessions and mutable unified-delta
+caches are intentionally unavailable as backend-local fallbacks.
+
 Do not combine a current catalog with an older binary. If validation fails,
 keep traffic disabled and either rebuild the current index with corrected
 configuration or return to the independently retained old index before

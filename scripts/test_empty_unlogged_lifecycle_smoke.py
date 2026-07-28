@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
         '--model-path',
         type=Path,
         required=True,
-        help='Production P2 runtime ABI v2 model checkout.',
+        help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument('--port', type=int, default=55443)
     parser.add_argument('--output', type=Path)
@@ -63,6 +63,7 @@ def configure_cluster(data_dir: Path, socket_dir: Path, port: int) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')

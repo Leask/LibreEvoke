@@ -7,16 +7,16 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from benchmark_v2_policy_sweep import POLICIES
-from benchmark_v2_policy_sweep import ScenarioConfig
-from benchmark_v2_policy_sweep import run_scenario
-from benchmark_v2_policy_sweep import summarize_scenario
+from benchmark_maintenance_policy_sweep import POLICIES
+from benchmark_maintenance_policy_sweep import ScenarioConfig
+from benchmark_maintenance_policy_sweep import run_scenario
+from benchmark_maintenance_policy_sweep import summarize_scenario
 
 
 MATRIX_SCENARIOS = [
     ScenarioConfig(
         name='small_mixed',
-        db_name='ii42_v2_policy_matrix_small_mixed',
+        db_name='ii42_maintenance_policy_matrix_small_mixed',
         doc_count=5000,
         query_count=100,
         cycle_count=6,
@@ -26,7 +26,7 @@ MATRIX_SCENARIOS = [
     ),
     ScenarioConfig(
         name='heavy_mixed',
-        db_name='ii42_v2_policy_matrix_heavy_mixed',
+        db_name='ii42_maintenance_policy_matrix_heavy_mixed',
         doc_count=10000,
         query_count=150,
         cycle_count=8,
@@ -36,7 +36,7 @@ MATRIX_SCENARIOS = [
     ),
     ScenarioConfig(
         name='heavy_insert_skew',
-        db_name='ii42_v2_policy_matrix_heavy_insert_skew',
+        db_name='ii42_maintenance_policy_matrix_heavy_insert_skew',
         doc_count=10000,
         query_count=120,
         cycle_count=8,
@@ -46,7 +46,7 @@ MATRIX_SCENARIOS = [
     ),
     ScenarioConfig(
         name='heavy_update_skew',
-        db_name='ii42_v2_policy_matrix_heavy_update_skew',
+        db_name='ii42_maintenance_policy_matrix_heavy_update_skew',
         doc_count=10000,
         query_count=120,
         cycle_count=8,
@@ -56,7 +56,7 @@ MATRIX_SCENARIOS = [
     ),
     ScenarioConfig(
         name='heavy_delete_skew',
-        db_name='ii42_v2_policy_matrix_heavy_delete_skew',
+        db_name='ii42_maintenance_policy_matrix_heavy_delete_skew',
         doc_count=10000,
         query_count=120,
         cycle_count=8,
@@ -74,7 +74,7 @@ MAX_DB_NAME_LEN = 63
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run a repeatable v2 maintenance policy matrix.'
+        description='Run a repeatable index maintenance policy matrix.'
     )
     parser.add_argument('--repeat-count', type=int, default=1)
     parser.add_argument('--base-seed', type=int, default=DEFAULT_BASE_SEED)
@@ -262,7 +262,7 @@ def main() -> None:
     }
 
     with tempfile.TemporaryDirectory(
-        prefix='ii42_v2_policy_matrix_'
+        prefix='ii42_maintenance_policy_matrix_'
     ) as td:
         tmpdir = Path(td)
         for scenario in scenarios:

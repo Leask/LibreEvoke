@@ -11,9 +11,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MATRIX_STRESS_SCRIPT = (
-    REPO_ROOT / 'scripts' / 'test_v2_concurrent_stability_stress.py'
+    REPO_ROOT / 'scripts' / 'test_maintenance_concurrency_stress.py'
 )
-LONGRUN_SCRIPT = REPO_ROOT / 'scripts' / 'benchmark_v2_longrun_profiles.py'
+LONGRUN_SCRIPT = (
+    REPO_ROOT / 'scripts' / 'benchmark_maintenance_longrun_profiles.py'
+)
 
 
 @dataclass(frozen=True)
@@ -55,7 +57,7 @@ FAMILIES = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run broader concurrent v2 stability families.'
+        description='Run broader concurrent maintenance stability families.'
     )
     parser.add_argument(
         '--family',
@@ -159,7 +161,7 @@ def main() -> None:
     families = selected_families(args.family)
 
     with tempfile.TemporaryDirectory(
-        prefix='ii42_v2_concurrent_families_'
+        prefix='ii42_maintenance_concurrency_families_'
     ):
         for family in families:
             run_family(family)

@@ -617,6 +617,44 @@ AS $$
                             )
                         )[1]::int8
                 ),
+            'unified_delta_admission_misses',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_admission_misses=([0-9]+)'
+                    )
+                )[1]::int8,
+            'unified_delta_admission_miss_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_admission_miss_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'last_unified_delta_admission_miss',
+                jsonb_build_object(
+                    'index_oid',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_unified_delta_admission_miss_index=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_unified_delta_admission_miss_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'age_ms',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_unified_delta_admission_miss_age_ms=(-?[0-9]+)'
+                            )
+                        )[1]::int8
+                ),
             'access_clock',
                 (
                     regexp_match(
@@ -673,6 +711,174 @@ AS $$
                     regexp_match(
                         raw_state,
                         'maintenance_cycle_age_ms=(-?[0-9]+)'
+                    )
+                )[1]::int8,
+            'work_hint_sequence',
+                (
+                    regexp_match(
+                        raw_state,
+                        'work_hint_sequence=([0-9]+)'
+                    )
+                )[1]::int8,
+            'work_hint_overflows',
+                (
+                    regexp_match(
+                        raw_state,
+                        'work_hint_overflows=([0-9]+)'
+                    )
+                )[1]::int8,
+            'work_hints_consumed',
+                (
+                    regexp_match(
+                        raw_state,
+                        'work_hints_consumed=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generation_wait_prepares',
+                (
+                    regexp_match(
+                        raw_state,
+                        'generation_wait_prepares=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generation_wait_sleeps',
+                (
+                    regexp_match(
+                        raw_state,
+                        'generation_wait_sleeps=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generation_wait_timeouts',
+                (
+                    regexp_match(
+                        raw_state,
+                        'generation_wait_timeouts=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generation_wait_interrupts',
+                (
+                    regexp_match(
+                        raw_state,
+                        'generation_wait_interrupts=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generation_wait_broadcasts',
+                (
+                    regexp_match(
+                        raw_state,
+                        'generation_wait_broadcasts=([0-9]+)'
+                    )
+                )[1]::int8,
+            'pending_maintenance_hint_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'pending_maintenance_hint_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'pending_preload_hint_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'pending_preload_hint_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'maintenance_reconcile_age_ms',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_age_ms=(-?[0-9]+)'
+                    )
+                )[1]::int8,
+            'preload_reconcile_age_ms',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_age_ms=(-?[0-9]+)'
+                    )
+                )[1]::int8,
+            'maintenance_reconcile_requested',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_requested=(true|false)'
+                    )
+                )[1]::boolean,
+            'preload_reconcile_requested',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_requested=(true|false)'
+                    )
+                )[1]::boolean,
+            'maintenance_reconcile_running',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_running=(true|false)'
+                    )
+                )[1]::boolean,
+            'preload_reconcile_running',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_running=(true|false)'
+                    )
+                )[1]::boolean,
+            'maintenance_reconcile_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_count=([0-9]+)'
+                    )
+                )[1]::int8,
+            'maintenance_reconcile_last_rows',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_last_rows=([0-9]+)'
+                    )
+                )[1]::int8,
+            'maintenance_reconcile_last_duration_us',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_last_duration_us=([0-9]+)'
+                    )
+                )[1]::int8,
+            'maintenance_reconcile_max_duration_us',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_reconcile_max_duration_us=([0-9]+)'
+                    )
+                )[1]::int8,
+            'preload_reconcile_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_count=([0-9]+)'
+                    )
+                )[1]::int8,
+            'preload_reconcile_last_rows',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_last_rows=([0-9]+)'
+                    )
+                )[1]::int8,
+            'preload_reconcile_last_duration_us',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_last_duration_us=([0-9]+)'
+                    )
+                )[1]::int8,
+            'preload_reconcile_max_duration_us',
+                (
+                    regexp_match(
+                        raw_state,
+                        'preload_reconcile_max_duration_us=([0-9]+)'
                     )
                 )[1]::int8
         ),
@@ -812,12 +1018,8 @@ AS $$
                 ),
             'unified_delta_publish_due',
                 (
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_resident=(true|false)'
-                        )
-                    )[1]::boolean
+                    coverage.sae_enabled
+                    AND coverage.shared_available
                     AND (
                         (regexp_match(
                             raw_state,
@@ -839,12 +1041,24 @@ AS $$
                 ),
             'covered_delta_query_complete',
                 (
-                    coverage.shared_resident
+                    (
+                        (coverage.sae_enabled AND coverage.shared_available)
+                        OR (
+                            NOT coverage.sae_enabled
+                            AND coverage.shared_resident
+                        )
+                    )
                     AND coverage.delta_covered
                 ),
             'covered_delta_fold_due',
                 (
-                    coverage.shared_resident
+                    (
+                        (coverage.sae_enabled AND coverage.shared_available)
+                        OR (
+                            NOT coverage.sae_enabled
+                            AND coverage.shared_resident
+                        )
+                    )
                     AND coverage.pending_total > 0
                     AND coverage.delta_covered
                     AND (
@@ -952,7 +1166,10 @@ AS $$
             'needs_background_convergence',
                 (
                     coverage.shared_available
-                    AND coverage.shared_resident
+                    AND (
+                        coverage.sae_enabled
+                        OR coverage.shared_resident
+                    )
                     AND coverage.pending_total > 0
                     AND NOT coverage.delta_covered
                 )
@@ -1488,12 +1705,26 @@ BEGIN
               OR COALESCE(
                   (
                       cache_state.state_json
+                      #>>'{shared_holder_effective,unified_delta_publish_due}'
+                  )::boolean,
+                  false
+              )
+              OR COALESCE(
+                  (
+                      cache_state.state_json
                       #>>'{shared_holder_effective,covered_delta_fold_due}'
                   )::boolean,
                   false
               )
           )
         ORDER BY
+          COALESCE(
+              (
+                  cache_state.state_json
+                  #>>'{shared_holder_effective,unified_delta_publish_due}'
+              )::boolean,
+              false
+          ) DESC,
           COALESCE(
               (
                   cache_state.state_json
