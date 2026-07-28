@@ -45,6 +45,9 @@ QUERY_HEADER_PATH = REPO_ROOT / 'src/ii42_query.h'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
 )
+CACHE_FAILURE_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_cache_failure_safety_temp_pg.py'
+)
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
@@ -691,9 +694,12 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_semantic_builder_finish(',
         'ii42_am_generation_manifest',
         'ii42_am_publish_replacement_generation(',
-        'ii42_am_try_lock_maintenance(indexRelation)',
+        'II42_AM_APPEND_LOCK_TAG',
+        'II42_AM_GENERATION_BARRIER_LOCK_TAG',
+        'ii42_am_try_lock_generation_barrier(indexRelation)',
         'ii42_am_schedule_background_maintenance(indexRelation)',
         'ii42_semantic_reader_open_delta_snapshot(Oid index_oid)',
+        'ii42_semantic_reader_refresh_delta_snapshot(',
         'must be superuser to clear the ii42 generation cache',
         'ii42.onnxruntime_intra_op_threads',
     )
@@ -701,11 +707,78 @@ def check_c_contract(errors: list[str]) -> None:
         if needle not in source:
             errors.append(f'{AM_SOURCE_PATH.name}: missing {needle!r}')
 
-    if source.count('ii42_am_try_lock_maintenance(indexRelation)') < 2:
+    if source.count(
+        'ii42_am_try_lock_generation_barrier(indexRelation)'
+    ) < 3:
         errors.append(
             f'{AM_SOURCE_PATH.name}: online generation publishers do not both '
-            'use the non-blocking mutation lock'
+            'use the non-blocking generation barrier'
         )
+
+    freeze_start = source.find(
+        '\nstatic uint32\nii42_am_freeze_delta_record_xids('
+    )
+    freeze_end = source.find(
+        '\nstatic void\nii42_am_write_generation_pages_at(',
+        freeze_start,
+    )
+    if freeze_start < 0 or freeze_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: delta XID freeze block not found'
+        )
+    else:
+        freeze_block = source[freeze_start:freeze_end]
+        freeze_order = (
+            'ii42_am_try_lock_generation_barrier(indexRelation)',
+            'ii42_am_lock_append(indexRelation)',
+            'ii42_am_read_meta(indexRelation, &meta)',
+            'ii42_am_unlock_append(indexRelation)',
+            'ii42_am_unlock_generation_barrier(indexRelation)',
+        )
+        freeze_positions = [
+            freeze_block.find(needle) for needle in freeze_order
+        ]
+        if (
+            any(position < 0 for position in freeze_positions)
+            or freeze_positions != sorted(freeze_positions)
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: delta XID freeze no longer uses '
+                'the non-blocking generation-to-append lock order'
+            )
+
+    publisher_start = semantic_source.find(
+        'ii42_unified_delta_shared_build_lock(index_oid);'
+    )
+    publisher_end = semantic_source.find(
+        '\nIi42UnifiedDeltaPreloadResult\n'
+        'ii42_unified_delta_cache_preload(',
+        publisher_start,
+    )
+    if publisher_start < 0 or publisher_end < 0:
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: delta publisher block not found'
+        )
+    else:
+        publisher_block = semantic_source[publisher_start:publisher_end]
+        publisher_order = (
+            'ii42_unified_delta_shared_build_lock(index_oid)',
+            'ii42_unified_delta_append_lock(index_oid)',
+            'ii42_semantic_reader_refresh_delta_snapshot(reader)',
+            'ii42_unified_delta_load_snapshot(reader, delta)',
+            'ii42_unified_delta_shared_publish(',
+        )
+        publisher_positions = [
+            publisher_block.find(needle) for needle in publisher_order
+        ]
+        if (
+            any(position < 0 for position in publisher_positions)
+            or publisher_positions != sorted(publisher_positions)
+        ):
+            errors.append(
+                f'{SEMANTIC_SOURCE_PATH.name}: shared delta publication no '
+                'longer fences one exact append-only prefix'
+            )
 
     reader_start = source.find(
         'ii42_semantic_reader_open_expected_internal('
@@ -1008,7 +1081,10 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'savepoint_commit_is_immediately_visible_via_delta',
         'bulk_dml_uses_bounded_document_batches',
         'failed_subtransactions_release_pending_mutation_memory',
+        'ii42.test_sae_batch_error_after_cleanup',
         'vacuum_tombstone_prevents_tid_reuse_resurrection',
+        'skipped_index_cleanup_preserves_mvcc_results',
+        'vacuum_normalizes_finished_delta_xids',
         'semantic_query_pins_base_and_delta_manifest',
         'nonindexed_hot_update_preserves_generation',
         'bm25_aborted_dml_is_hidden_and_converges',
@@ -1031,6 +1107,30 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
             )
 
 
+def check_cache_failure_smoke(errors: list[str]) -> None:
+    smoke = CACHE_FAILURE_SMOKE_PATH.read_text(encoding='utf-8')
+    required = (
+        'ii42.test_query_operator_error_after_parse',
+        'ii42.test_search_error_after_rank',
+        'ii42.test_payload_error_after_alloc',
+        'ii42.test_generation_fill_error',
+        'ii42.test_generation_dsm_error_after_pin',
+        'ii42.test_generation_dsm_attach_error_after_pin',
+        'ii42.test_generation_dsm_attach_invalid_after_pin',
+        'ii42.test_overlay_error_after_load',
+        'ii42.test_vacuum_error_after_load',
+        'RSS_GROWTH_LIMIT_KIB',
+        'descriptor_files',
+        'dsm_files',
+    )
+    for needle in required:
+        if needle not in smoke:
+            errors.append(
+                f'{CACHE_FAILURE_SMOKE_PATH.name}: '
+                f'missing failure-safety gate {needle!r}'
+            )
+
+
 def check_maturity_suite(errors: list[str]) -> None:
     suite = MATURITY_SUITE_PATH.read_text(encoding='utf-8')
     required = (
@@ -1040,6 +1140,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_crash_recovery_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_transactional_delta_lifecycle.py',
+        'scripts/test_cache_failure_safety_temp_pg.py',
         'scripts/test_replication_lifecycle_smoke.py',
         'scripts/test_payload_health_corruption_smoke.py',
         'scripts/test_onnxruntime_resource_soak.py',
@@ -1543,6 +1644,7 @@ def main() -> int:
     check_active_scripts(errors)
     check_c_contract(errors)
     check_lifecycle_smoke(errors)
+    check_cache_failure_smoke(errors)
     check_maturity_suite(errors)
     check_replication_smoke(errors)
     check_source_migration_smoke(errors)

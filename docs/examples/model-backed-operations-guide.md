@@ -99,9 +99,10 @@ immediate single-text runtime requests.
 
 Transaction callbacks append complete records and debt only; neither
 `PRE_COMMIT` nor `PRE_PREPARE` publishes a replacement generation. A semantic
-reader opens the relation, pins one mutation snapshot, and then acquires the
-matching base manifest and unified delta cache. Online replacement retries
-rather than mixing identities when that snapshot is active.
+reader opens the relation, pins one generation barrier, and then acquires the
+matching base manifest and unified delta cache. It refreshes append-only delta
+identity while retaining that generation. Online replacement retries rather
+than mixing generations when the barrier is active.
 
 Build batching is a throughput/latency deployment choice, not a query API
 change. The runtime worker cannot preempt an in-flight inference batch. An

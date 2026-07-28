@@ -934,30 +934,71 @@ def main() -> None:
                 "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
             )
             conn.commit()
+        with psycopg.connect(primary_dsn) as conn:
+            primary_updated_bm25_status = index_status(
+                conn,
+                'docs_bm25_idx',
+            )
+            primary_updated_semantic_status = index_status(
+                conn,
+                'docs_semantic_idx',
+            )
+        # Generation docs count physical TIDs. UPDATE/DELETE versions remain
+        # until VACUUM supplies exact tombstones, so replication must match the
+        # primary generation rather than the current live heap-row count.
+        primary_updated_bm25_docs = int(
+            primary_updated_bm25_status['generation']['docs']
+        )
+        primary_updated_semantic_docs = int(
+            primary_updated_semantic_status['generation']['docs']
+        )
         update_replay_started = time.monotonic()
 
         def update_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
+                bm25_status = index_status(conn, 'docs_bm25_idx')
+                semantic_status = index_status(conn, 'docs_semantic_idx')
                 bm25 = generation_ready(
                     conn,
                     'docs_bm25_idx',
-                    docs=3,
+                    docs=primary_updated_bm25_docs,
                     semantic=False,
                 )
                 semantic = generation_ready(
                     conn,
                     'docs_semantic_idx',
-                    docs=4,
+                    docs=primary_updated_semantic_docs,
                     semantic=True,
                 )
                 hits = semantic_hits(conn, updated_semantic_query)
+                bm25_top = bm25_top_hit(conn)
                 if (
                     bm25 is None
                     or semantic is None
-                    or bm25_top_hit(conn) != 3
+                    or bm25_top != 3
                     or hits != primary_updated_semantic_hits
                 ):
-                    return None
+                    raise RuntimeError(
+                        'standby update replay is not converged: '
+                        + json.dumps(
+                            {
+                                'bm25_docs': bm25_status.get(
+                                    'generation',
+                                    {},
+                                ).get('docs'),
+                                'bm25_top': bm25_top,
+                                'semantic_docs': semantic_status.get(
+                                    'generation',
+                                    {},
+                                ).get('docs'),
+                                'semantic_hits': hits,
+                                'expected_semantic_hits': (
+                                    primary_updated_semantic_hits
+                                ),
+                            },
+                            sort_keys=True,
+                        )
+                    )
                 return {
                     'bm25': bm25,
                     'semantic': semantic,
@@ -972,6 +1013,8 @@ def main() -> None:
             started_at=update_replay_started,
         )
         summary['checks']['update_and_insert_replay'] = {
+            'bm25_physical_docs': primary_updated_bm25_docs,
+            'semantic_physical_docs': primary_updated_semantic_docs,
             'semantic_hits': updated['semantic_hits'],
         }
 
@@ -1006,6 +1049,20 @@ def main() -> None:
                 conn,
                 final_semantic_query,
             )
+            primary_final_bm25_status = index_status(
+                conn,
+                'docs_bm25_idx',
+            )
+            primary_final_semantic_status = index_status(
+                conn,
+                'docs_semantic_idx',
+            )
+        primary_final_bm25_docs = int(
+            primary_final_bm25_status['generation']['docs']
+        )
+        primary_final_semantic_docs = int(
+            primary_final_semantic_status['generation']['docs']
+        )
         final_semantic_ids = {
             doc_id for doc_id, _score in primary_final_semantic_hits
         }
@@ -1017,26 +1074,49 @@ def main() -> None:
 
         def delete_and_update_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
+                bm25_status = index_status(conn, 'docs_bm25_idx')
+                semantic_status = index_status(conn, 'docs_semantic_idx')
                 bm25 = generation_ready(
                     conn,
                     'docs_bm25_idx',
-                    docs=3,
+                    docs=primary_final_bm25_docs,
                     semantic=False,
                 )
                 semantic = generation_ready(
                     conn,
                     'docs_semantic_idx',
-                    docs=3,
+                    docs=primary_final_semantic_docs,
                     semantic=True,
                 )
                 hits = semantic_hits(conn, final_semantic_query)
+                bm25_top = bm25_top_hit(conn)
                 if (
                     bm25 is None
                     or semantic is None
-                    or bm25_top_hit(conn) != 4
+                    or bm25_top != 4
                     or hits != primary_final_semantic_hits
                 ):
-                    return None
+                    raise RuntimeError(
+                        'standby delete/update replay is not converged: '
+                        + json.dumps(
+                            {
+                                'bm25_docs': bm25_status.get(
+                                    'generation',
+                                    {},
+                                ).get('docs'),
+                                'bm25_top': bm25_top,
+                                'semantic_docs': semantic_status.get(
+                                    'generation',
+                                    {},
+                                ).get('docs'),
+                                'semantic_hits': hits,
+                                'expected_semantic_hits': (
+                                    primary_final_semantic_hits
+                                ),
+                            },
+                            sort_keys=True,
+                        )
+                    )
                 return {
                     'bm25': bm25,
                     'semantic': semantic,
@@ -1052,9 +1132,11 @@ def main() -> None:
         )
         summary['checks']['delete_and_update_replay'] = {
             'bm25_generation': final['bm25']['generation']['generation_id'],
+            'bm25_physical_docs': primary_final_bm25_docs,
             'semantic_generation': (
                 final['semantic']['generation']['generation_id']
             ),
+            'semantic_physical_docs': primary_final_semantic_docs,
             'semantic_hits': final['semantic_hits'],
         }
 

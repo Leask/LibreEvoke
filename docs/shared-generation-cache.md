@@ -352,9 +352,11 @@ Unified delta caches are immutable and single-flight per exact identity. A
 generation or delta change makes an old entry ineligible, while active leases
 keep its memory valid until readers release it. PostgreSQL restart and physical
 replication preserve only relation pages; a primary or standby reconstructs the
-cache on first use. Readers acquire the relation and mutation snapshot before
-reading the base manifest and exact delta identity, then keep that snapshot
-through cache acquisition. Replacement publication uses the same lock order.
+cache on first use. Readers acquire the relation and shared generation barrier
+before reading the base manifest and exact delta identity, then keep that
+barrier through cache acquisition. Append-only identity changes are refreshed
+in place; the single-flight publisher briefly fences appends for one exact
+build. Replacement publication uses the same relation-before-barrier order.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps

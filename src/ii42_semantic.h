@@ -135,6 +135,7 @@ typedef struct Ii42SemanticGenerationInfo
 typedef struct Ii42UnifiedDeltaDocument
 {
     ItemPointerData heap_tid;
+    TransactionId record_xid;
     uint32 doc_ord;
     uint32 doc_length;
     uint32 lexical_atom_count;
@@ -180,6 +181,7 @@ typedef struct Ii42UnifiedDelta
     Ii42UnifiedDeltaDocument *documents;
     uint32 document_count;
     uint32 *tombstone_doc_ords;
+    TransactionId *tombstone_xids;
     uint32 tombstone_count;
     uint32 record_count;
     uint64 payload_bytes;
@@ -200,6 +202,9 @@ Ii42SemanticReader *ii42_semantic_reader_open_expected(
 );
 Ii42SemanticReader *ii42_semantic_reader_open(Oid index_oid);
 Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot(Oid index_oid);
+bool ii42_semantic_reader_refresh_delta_snapshot(
+    Ii42SemanticReader *reader
+);
 void ii42_semantic_reader_release_delta_snapshot(
     Ii42SemanticReader *reader
 );
@@ -262,10 +267,17 @@ void ii42_semantic_document_cursor_close(
 );
 
 void ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out);
+void ii42_unified_delta_load_snapshot(
+    const Ii42SemanticReader *reader,
+    Ii42UnifiedDelta *delta_out
+);
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
+bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
 void ii42_unified_require_shared_runtime(void);
 void ii42_unified_delta_snapshot_lock(Oid index_oid);
 void ii42_unified_delta_snapshot_unlock(Oid index_oid);
+void ii42_unified_delta_append_lock(Oid index_oid);
+void ii42_unified_delta_append_unlock(Oid index_oid);
 bool ii42_unified_delta_current_xact_modified(Oid index_oid);
 Ii42UnifiedDeltaPreloadResult ii42_unified_delta_cache_preload(
     Oid index_oid
@@ -298,6 +310,7 @@ bool ii42_unified_delta_shared_publish(
     const void *payload,
     Size payload_size
 );
+void ii42_unified_delta_shared_invalidate(Oid index_oid);
 void ii42_unified_delta_shared_release(int lease);
 
 extern int ii42_unified_delta_cache_wait_timeout_ms;

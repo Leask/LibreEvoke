@@ -28,7 +28,7 @@ DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate the same-index writer barrier and short mutation mutex.'
+            'Validate writer, generation-barrier, and append-lock concurrency.'
         ),
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
@@ -72,6 +72,8 @@ def configure_cluster(
         handle.write("\nshared_preload_libraries = 'ii42'\n")
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
         handle.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
+        handle.write('log_lock_waits = on\n')
+        handle.write("deadlock_timeout = '100ms'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
@@ -788,16 +790,23 @@ def exercise_model_realtime_concurrency(
     stop_event = threading.Event()
     start_barrier = threading.Barrier(readers + writers + 2, timeout=30.0)
 
-    def configure(connection: psycopg.Connection[Any]) -> None:
+    def configure(
+        connection: psycopg.Connection[Any],
+        application_name: str,
+    ) -> None:
         with connection.cursor() as cursor:
             cursor.execute("SET statement_timeout = '30s'")
             cursor.execute("SET lock_timeout = '10s'")
+            cursor.execute(
+                "SELECT set_config('application_name', %s, false)",
+                (application_name,),
+            )
 
     def reader_actor(reader_id: int) -> dict[str, Any]:
         queries = 0
         try:
             with connect(socket_dir, port, autocommit=True) as connection:
-                configure(connection)
+                configure(connection, f'ii42-reader-{reader_id}')
                 start_barrier.wait()
                 while not stop_event.is_set():
                     if not model_search_ids(
@@ -864,7 +873,7 @@ def exercise_model_realtime_concurrency(
 
         try:
             with connect(socket_dir, port, autocommit=True) as connection:
-                configure(connection)
+                configure(connection, f'ii42-writer-{writer_id}')
                 start_barrier.wait()
                 for cycle in range(cycles):
                     doc_id = f'model-writer-{writer_id}-{cycle}'
@@ -939,7 +948,7 @@ def exercise_model_realtime_concurrency(
         results: dict[str, int] = {}
         try:
             with connect(socket_dir, port, autocommit=True) as connection:
-                configure(connection)
+                configure(connection, 'ii42-maintenance')
                 start_barrier.wait()
                 while not stop_event.is_set():
                     with connection.cursor() as cursor:
@@ -977,7 +986,7 @@ def exercise_model_realtime_concurrency(
         calls = 0
         try:
             with connect(socket_dir, port, autocommit=True) as connection:
-                configure(connection)
+                configure(connection, 'ii42-vacuum')
                 start_barrier.wait()
                 while not stop_event.is_set():
                     with connection.cursor() as cursor:
@@ -1019,7 +1028,7 @@ def exercise_model_realtime_concurrency(
         vacuum_result = vacuum_future.result()
 
     with connect(socket_dir, port, autocommit=True) as connection:
-        configure(connection)
+        configure(connection, 'ii42-finalizer')
         with connection.cursor() as cursor:
             cursor.execute('VACUUM model_docs')
             cursor.execute('SELECT count(*) FROM model_docs')

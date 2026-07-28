@@ -186,13 +186,14 @@ VACUUM, not a latest snapshot, is the only reclamation authority. Query
 overlays still apply their own PostgreSQL snapshot before replacement-chain
 pruning, which preserves old-version visibility for long-running transactions.
 
-An SAE query fixes one coherent base-plus-delta surface in a
-relation-before-mutation order: it opens the index with `AccessShareLock`,
-acquires the shared mutation snapshot, then reads the manifest and exact delta
-identity. The mutation snapshot is held through base/delta cache acquisition
-and released before scoring. Replacement publication uses the same lock order
-and a nonblocking exclusive mutation lock, so it retries instead of mixing an
-old base manifest with a new delta identity.
+An SAE query fixes one coherent generation in relation-before-barrier order: it
+opens the index with `AccessShareLock`, acquires the shared generation barrier,
+then reads the manifest and exact delta identity. Append-only writers use an
+independent mutex, so a waiting query refreshes its delta identity without
+changing the protected base generation. Shared-cache publication briefly
+fences appends for one bounded build. Replacement publication uses the same
+relation-before-generation order and a nonblocking exclusive barrier, so it
+retries instead of mixing generations.
 
 Online eventual rebuilds stage both physical sections together, carry complete
 concurrent delta/tombstone tails, reuse retired front pages when safe, and

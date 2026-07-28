@@ -117,7 +117,7 @@ validates:
     tombstone. An open writer produces `lock_busy`; old snapshots retain their
     old tuple version until snapshot end plus VACUUM; cold restart, crash
     restart, and full `REINDEX` remain exact;
-29. a deterministic semantic-reader pause pins the relation, mutation snapshot,
+29. a deterministic semantic-reader pause pins the relation, generation barrier,
     base manifest, and exact delta identity as one read surface. Concurrent
     online publication returns `lock_busy`, leaves the generation unchanged,
     and produces the same query digest; a later maintenance attempt converges.

@@ -528,6 +528,7 @@ def main() -> int:
                 'scripts/test_same_index_writer_concurrency_temp_pg.py',
                 'scripts/test_transactional_delta_lifecycle.py',
                 'scripts/test_generation_waiter_temp_pg.py',
+                'scripts/test_cache_failure_safety_temp_pg.py',
                 'scripts/benchmark_maintenance_discovery_scale.py',
                 'scripts/test_payload_health_corruption_smoke.py',
                 'scripts/test_p2_mutable_lifecycle_smoke.py',
@@ -631,6 +632,15 @@ def main() -> int:
                 args.pg_bin,
                 '--model-path',
                 args.model_path,
+            ],
+        ),
+        (
+            'cache publication and allocation failure-safety smoke',
+            [
+                sys.executable,
+                'scripts/test_cache_failure_safety_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
             ],
         ),
         (

@@ -148,15 +148,23 @@ def acquire_maintenance_lock(
 ) -> psycopg.Connection[Any]:
     connection = connect(socket_dir, port)
     connection.autocommit = False
-    with connection.cursor() as cursor:
-        cursor.execute(
-            'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
-            (index_name,),
-        )
-        row = cursor.fetchone()
-    if row is None or row[0] is not True:
-        connection.close()
-        raise AssertionError('could not acquire maintenance test gate')
+    deadline = time.monotonic() + 5.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+                (index_name,),
+            )
+            row = cursor.fetchone()
+        if row is not None and row[0] is True:
+            break
+        if time.monotonic() >= deadline:
+            connection.close()
+            raise AssertionError('could not acquire maintenance test gate')
+        time.sleep(0.01)
+    # The C lock is session-scoped. End the acquisition transaction so this
+    # test gate does not become an artificial VACUUM visibility horizon.
+    connection.commit()
     return connection
 
 
@@ -651,8 +659,15 @@ def bm25_generation_ready(
 def query_hits(
     connection: psycopg.Connection[Any],
     query_text: str = QUERY,
+    *,
+    oracle: bool = False,
 ) -> list[tuple[str, float]]:
     with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config("
+            "'ii42.test_unified_overlay_oracle', %s, false)",
+            ('on' if oracle else 'off',),
+        )
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
@@ -668,6 +683,35 @@ def query_hits(
             (query_text,),
         )
         return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def query_trace(
+    connection: psycopg.Connection[Any],
+    query_text: str = QUERY,
+    *,
+    oracle: bool = False,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config("
+            "'ii42.test_unified_overlay_oracle', %s, false)",
+            ('on' if oracle else 'off',),
+        )
+        cursor.execute(
+            """
+            SELECT to_jsonb(hit)
+            FROM ii42_search_semantic_internal(
+                'p2_mutable.docs_idx'::regclass,
+                %s,
+                20
+            ) AS hit
+            ORDER BY hit.rank
+            LIMIT 1
+            """,
+            (query_text,),
+        )
+        row = cursor.fetchone()
+        return {} if row is None else dict(row[0])
 
 
 def query_digest(hits: list[tuple[str, float]]) -> list[tuple[str, float]]:
@@ -714,6 +758,274 @@ def query_matrix_max_score_delta(
         if left_id == right_id
     ]
     return max(deltas) if deltas else None
+
+
+def semantic_mvcc_query_rows(
+    connection: psycopg.Connection[Any],
+) -> list[tuple[str, str, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.ctid::text, hit.score::float8
+            FROM ii42_search(
+                'p2_semantic_mvcc.docs_idx'::regclass,
+                'database semantic retrieval',
+                20
+            ) AS hit
+            JOIN p2_semantic_mvcc.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        return [
+            (str(row[0]), str(row[1]), float(row[2]))
+            for row in cursor.fetchall()
+        ]
+
+
+def semantic_mvcc_target_tid(
+    rows: list[tuple[str, str, float]],
+) -> str | None:
+    for doc_id, heap_tid, _score in rows:
+        if doc_id == 'mvcc-target':
+            return heap_tid
+    return None
+
+
+def run_online_compaction_until_generation_changes(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    previous_status: dict[str, Any],
+    *,
+    max_rounds: int = 4,
+) -> tuple[list[str], dict[str, Any]]:
+    results: list[str] = []
+    status = fetch_json(
+        connection,
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
+    )
+    for _ in range(max_rounds):
+        if generation_identity(status) != generation_identity(previous_status):
+            return results, status
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_try_maintain(%s::regclass)',
+                (index_name,),
+            )
+            results.append(str(cursor.fetchone()[0]))
+        status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        if generation_identity(status) == generation_identity(previous_status):
+            time.sleep(0.01)
+    raise AssertionError(
+        f'{index_name} did not compact after {max_rounds} online rounds: '
+        f'{results}'
+    )
+
+
+def run_semantic_long_snapshot_compaction_audit(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> dict[str, Any]:
+    index_name = 'p2_semantic_mvcc.docs_idx'
+    old_connection: psycopg.Connection[Any] | None = None
+    guard_connection: psycopg.Connection[Any] | None = None
+    evidence: dict[str, Any] = {}
+
+    with connection.cursor() as cursor:
+        cursor.execute('DROP SCHEMA IF EXISTS p2_semantic_mvcc CASCADE')
+        cursor.execute('CREATE SCHEMA p2_semantic_mvcc')
+        cursor.execute(
+            """
+            CREATE TABLE p2_semantic_mvcc.docs (
+                id text PRIMARY KEY,
+                body text NOT NULL
+            )
+            """
+        )
+        cursor.execute(
+            """
+            INSERT INTO p2_semantic_mvcc.docs VALUES
+                (
+                    'mvcc-target',
+                    'database semantic retrieval legacy version'
+                ),
+                (
+                    'mvcc-companion',
+                    'database semantic retrieval stable companion'
+                )
+            """
+        )
+        cursor.execute(
+            'CREATE INDEX docs_idx '
+            'ON p2_semantic_mvcc.docs '
+            'USING ii42 (body) '
+            'WITH ('
+            'sae = true, '
+            f'model_path = {sql_literal(str(model_path))}, '
+            'consistency = eventual, '
+            'auto_rebuild_threshold = 1'
+            ')'
+        )
+        cursor.execute(
+            """
+            SELECT ctid::text
+            FROM p2_semantic_mvcc.docs
+            WHERE id = 'mvcc-target'
+            """
+        )
+        old_tid = str(cursor.fetchone()[0])
+
+    try:
+        initial_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        guard_connection = acquire_maintenance_lock(
+            socket_dir,
+            port,
+            index_name,
+        )
+        old_connection = connect(socket_dir, port)
+        old_connection.autocommit = False
+        with old_connection.cursor() as cursor:
+            cursor.execute(
+                'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+            )
+        old_rows_before = semantic_mvcc_query_rows(old_connection)
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE p2_semantic_mvcc.docs
+                SET body = 'database semantic retrieval fresh version'
+                WHERE id = 'mvcc-target'
+                RETURNING ctid::text
+                """
+            )
+            new_tid = str(cursor.fetchone()[0])
+        pending_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        fresh_rows_before = semantic_mvcc_query_rows(connection)
+        shared_cache_before_old_snapshot = cache_state(
+            connection,
+            index_name,
+        )
+        old_rows_with_delta = semantic_mvcc_query_rows(old_connection)
+        shared_cache_after_old_snapshot = cache_state(
+            connection,
+            index_name,
+        )
+
+        release_maintenance_lock(guard_connection, index_name)
+        guard_connection = None
+        first_maintain, first_compacted_status = (
+            run_online_compaction_until_generation_changes(
+                connection,
+                index_name,
+                initial_status,
+            )
+        )
+        old_rows_after = semantic_mvcc_query_rows(old_connection)
+        fresh_rows_after = semantic_mvcc_query_rows(connection)
+
+        old_connection.commit()
+        old_connection.close()
+        old_connection = None
+        with connection.cursor() as cursor:
+            cursor.execute('VACUUM p2_semantic_mvcc.docs')
+        vacuum_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        second_maintain, final_status = (
+            run_online_compaction_until_generation_changes(
+                connection,
+                index_name,
+                first_compacted_status,
+            )
+        )
+        final_rows = semantic_mvcc_query_rows(connection)
+
+        evidence = {
+            'old_tid': old_tid,
+            'new_tid': new_tid,
+            'initial_status': initial_status,
+            'pending_status': pending_status,
+            'first_maintain': first_maintain,
+            'first_compacted_status': first_compacted_status,
+            'vacuum_status': vacuum_status,
+            'second_maintain': second_maintain,
+            'final_status': final_status,
+            'old_rows_before': old_rows_before,
+            'fresh_rows_before': fresh_rows_before,
+            'old_rows_with_delta': old_rows_with_delta,
+            'shared_cache_before_old_snapshot': (
+                shared_cache_before_old_snapshot
+            ),
+            'shared_cache_after_old_snapshot': (
+                shared_cache_after_old_snapshot
+            ),
+            'old_rows_after': old_rows_after,
+            'fresh_rows_after': fresh_rows_after,
+            'final_rows': final_rows,
+        }
+        evidence['passed'] = (
+            old_tid != new_tid
+            and semantic_mvcc_target_tid(old_rows_before) == old_tid
+            and semantic_mvcc_target_tid(fresh_rows_before) == new_tid
+            and semantic_mvcc_target_tid(old_rows_with_delta) == old_tid
+            and shared_cache_before_old_snapshot['shared_preload'][
+                'unified_delta_cache_current'
+            ] is True
+            and shared_cache_after_old_snapshot['shared_preload'][
+                'unified_delta_cache_current'
+            ] is True
+            and shared_cache_after_old_snapshot['shared_preload'][
+                'unified_delta_cache_entries'
+            ] == shared_cache_before_old_snapshot['shared_preload'][
+                'unified_delta_cache_entries'
+            ]
+            and semantic_mvcc_target_tid(old_rows_after) == old_tid
+            and semantic_mvcc_target_tid(fresh_rows_after) == new_tid
+            and generation_identity(first_compacted_status)
+                != generation_identity(initial_status)
+            and unified_generation_ready(
+                first_compacted_status,
+                expected_records=3,
+            )
+            and int(
+                first_compacted_status['details']['delta_records']
+            ) == 0
+            and int(vacuum_status['details']['pending_deletes']) >= 1
+            and generation_identity(final_status)
+                != generation_identity(first_compacted_status)
+            and unified_generation_ready(final_status, expected_records=2)
+            and int(final_status['details']['delta_records']) == 0
+            and int(final_status['details']['pending_writes']) == 0
+            and int(final_status['details']['pending_deletes']) == 0
+            and semantic_mvcc_target_tid(final_rows) == new_tid
+        )
+        return evidence
+    finally:
+        if old_connection is not None:
+            old_connection.rollback()
+            old_connection.close()
+        if guard_connection is not None:
+            release_maintenance_lock(guard_connection, index_name)
+        with connection.cursor() as cursor:
+            cursor.execute('DROP SCHEMA IF EXISTS p2_semantic_mvcc CASCADE')
 
 
 def eventual_status(
@@ -1254,9 +1566,7 @@ def run_bm25_lightweight_fold_race_audit(
     with connection.cursor() as cursor:
         cursor.execute(ddl)
 
-    guard_held = False
     acquire_bm25_fold_maintenance_guard(connection)
-    guard_held = True
     initial_status = bm25_fold_status(connection)
 
     same_xact_errors: dict[str, str] = {}
@@ -1418,7 +1728,6 @@ def run_bm25_lightweight_fold_race_audit(
         if not actor_started.wait(timeout=10.0):
             raise TimeoutError('BM25 fold maintenance actor did not start')
         release_bm25_fold_maintenance_guard(connection)
-        guard_held = False
         if not actor_guard_acquired.wait(timeout=10.0):
             raise TimeoutError(
                 'BM25 fold maintenance actor did not acquire its guard'
@@ -1436,7 +1745,6 @@ def run_bm25_lightweight_fold_race_audit(
 
     after_race_status = bm25_fold_status(connection)
     acquire_bm25_fold_maintenance_guard(connection)
-    guard_held = True
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1446,7 +1754,6 @@ def run_bm25_lightweight_fold_race_audit(
             retry_result = str(cursor.fetchone()[0])
     finally:
         release_bm25_fold_maintenance_guard(connection)
-        guard_held = False
 
     compacted_status = bm25_fold_status(connection)
     seed_hits = bm25_fold_query_hits(connection, 'foldseedunique')
@@ -1803,6 +2110,54 @@ def run_partial_batch_failure_audit(
         'p2_partial_batch.docs_idx',
         delta_last_block,
     )
+    schedule_error = ''
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SAVEPOINT ii42_batch_cleanup')
+            cursor.execute(
+                """
+                SELECT set_config(
+                    'ii42.test_sae_batch_error_after_cleanup',
+                    'on',
+                    true
+                )
+                """
+            )
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO p2_partial_batch.docs (id, body)
+                    SELECT
+                        'cleanup-rolled-back-' || value,
+                        'batch cleanup fault document ' || value
+                    FROM generate_series(1, 256) AS value
+                    """
+                )
+            except psycopg.Error as error:
+                schedule_error = str(error).splitlines()[0]
+                cursor.execute(
+                    'ROLLBACK TO SAVEPOINT ii42_batch_cleanup'
+                )
+            else:
+                raise AssertionError(
+                    'post-cleanup batch fault unexpectedly succeeded'
+                )
+            cursor.execute('RELEASE SAVEPOINT ii42_batch_cleanup')
+            schedule_memory_after = backend_memory_state(connection)
+            cursor.execute(
+                "SELECT count(*) FROM p2_partial_batch.docs "
+                "WHERE id LIKE 'cleanup-rolled-back-%'"
+            )
+            schedule_leaked_rows = int(cursor.fetchone()[0])
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.autocommit = True
+
+    schedule_status_after = fetch_json(connection, status_query)
     with connection.cursor() as cursor:
         cursor.execute('DROP SCHEMA p2_partial_batch CASCADE')
     return {
@@ -1815,6 +2170,10 @@ def run_partial_batch_failure_audit(
         'status_after': status_after,
         'meta_page_lsn': meta_page_lsn,
         'delta_page_lsn': delta_page_lsn,
+        'schedule_error': schedule_error,
+        'schedule_memory_after': schedule_memory_after,
+        'schedule_leaked_rows': schedule_leaked_rows,
+        'schedule_status_after': schedule_status_after,
         'wal_record_atomic': (
             meta_page_lsn != '0000000000000000'
             and meta_page_lsn == delta_page_lsn
@@ -1832,6 +2191,17 @@ def run_partial_batch_failure_audit(
                 == int(status_before['details']['pending_writes']) + 1
             and meta_page_lsn != '0000000000000000'
             and meta_page_lsn == delta_page_lsn
+            and 'injected ii42 SAE batch cleanup error'
+                in schedule_error
+            and schedule_leaked_rows == 0
+            and schedule_memory_after['pending_contexts'] == 0
+            and schedule_memory_after['pending_context_bytes'] == 0
+            and generation_identity(schedule_status_after)
+                == generation_identity(status_after)
+            and int(schedule_status_after['details']['delta_records'])
+                == int(status_after['details']['delta_records']) + 256
+            and int(schedule_status_after['details']['pending_writes'])
+                == int(status_after['details']['pending_writes']) + 256
         ),
     }
 
@@ -2964,6 +3334,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
         )
         started = False
         connection: psycopg.Connection[Any] | None = None
+        delta_guard_connection: psycopg.Connection[Any] | None = None
         try:
             timed(
                 metrics,
@@ -3031,6 +3402,22 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['bulk_dml_uses_bounded_document_batches'] = (
                 bulk_dml_batch_audit['passed']
             )
+            semantic_long_snapshot_audit = timed(
+                metrics,
+                'semantic_long_snapshot_compaction_audit_ms',
+                lambda: run_semantic_long_snapshot_compaction_audit(
+                    connection,
+                    socket_dir,
+                    args.port,
+                    args.model_path,
+                ),
+            )
+            evidence['semantic_long_snapshot_compaction_audit'] = (
+                semantic_long_snapshot_audit
+            )
+            gates[
+                'semantic_compaction_preserves_long_snapshot_until_vacuum'
+            ] = semantic_long_snapshot_audit['passed']
 
             initial_status = index_status(connection)
             initial_relations = relation_names(connection)
@@ -3244,16 +3631,26 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
             )
 
+            # Keep this section focused on durable delta behavior. Without the
+            # gate, the background worker may legally compact between two
+            # observations and turn a delta assertion into a timing race.
+            delta_guard_connection = acquire_maintenance_lock(
+                socket_dir,
+                args.port,
+                'p2_mutable.docs_idx',
+            )
             rollback_before = index_status(connection)
             rollback_connection = connect(socket_dir, args.port)
             rollback_connection.autocommit = False
+            rollback_tid = ''
             try:
                 with rollback_connection.cursor() as cursor:
                     cursor.execute(
                         'INSERT INTO p2_mutable.docs (id, body) '
-                        'VALUES (%s, %s)',
+                        'VALUES (%s, %s) RETURNING ctid::text',
                         ('rollback-target', QUERY),
                     )
+                    rollback_tid = str(cursor.fetchone()[0])
                 rollback_connection.rollback()
             finally:
                 rollback_connection.close()
@@ -3262,6 +3659,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['rollback_status_before'] = rollback_before
             evidence['rollback_status_after'] = rollback_after
             evidence['rollback_hits'] = rollback_hits
+            evidence['rollback_tid'] = rollback_tid
             gates['aborted_dml_is_hidden_with_reclaimable_delta_debt'] = (
                 generation_identity(rollback_after)
                 == generation_identity(rollback_before)
@@ -3298,14 +3696,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             savepoint_before = index_status(connection)
             savepoint_connection = connect(socket_dir, args.port)
             savepoint_connection.autocommit = False
+            savepoint_tid = ''
             try:
                 with savepoint_connection.cursor() as cursor:
                     cursor.execute('SAVEPOINT ii42_semantic_write')
                     cursor.execute(
                         'INSERT INTO p2_mutable.docs (id, body) '
-                        'VALUES (%s, %s)',
+                        'VALUES (%s, %s) RETURNING ctid::text',
                         ('savepoint-target', QUERY),
                     )
+                    savepoint_tid = str(cursor.fetchone()[0])
                     cursor.execute(
                         'ROLLBACK TO SAVEPOINT ii42_semantic_write'
                     )
@@ -3318,6 +3718,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['savepoint_status_before'] = savepoint_before
             evidence['savepoint_status_after'] = savepoint_after
             evidence['savepoint_hits'] = savepoint_hits
+            evidence['savepoint_tid'] = savepoint_tid
             gates['savepoint_rollback_is_hidden_with_reclaimable_delta_debt'] = (
                 generation_identity(savepoint_after)
                 == generation_identity(savepoint_before)
@@ -3353,14 +3754,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
 
             committed_savepoint_connection = connect(socket_dir, args.port)
             committed_savepoint_connection.autocommit = False
+            insert_tid = ''
             try:
                 with committed_savepoint_connection.cursor() as cursor:
                     cursor.execute('SAVEPOINT ii42_semantic_commit')
                     cursor.execute(
                         'INSERT INTO p2_mutable.docs (id, body) '
-                        'VALUES (%s, %s)',
+                        'VALUES (%s, %s) RETURNING ctid::text',
                         ('insert-target', QUERY),
                     )
+                    insert_tid = str(cursor.fetchone()[0])
                     cursor.execute('RELEASE SAVEPOINT ii42_semantic_commit')
                 committed_savepoint_connection.commit()
             finally:
@@ -3369,6 +3772,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             inserted_hits = query_hits(connection)
             evidence['insert_status'] = inserted_status
             evidence['insert_hits'] = inserted_hits
+            evidence['insert_tid'] = insert_tid
             gates['insert_uses_exact_delta_without_generation_rewrite'] = (
                 generation_identity(inserted_status)
                 == generation_identity(initial_status)
@@ -3397,13 +3801,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     UPDATE p2_mutable.docs
                     SET body = %s
                     WHERE id = 'base-db'
+                    RETURNING ctid::text
                     """,
                     (update_query,),
                 )
+                update_tid = str(cursor.fetchone()[0])
             updated_status = index_status(connection)
             updated_hits = query_hits(connection, update_query)
             evidence['update_status'] = updated_status
             evidence['update_hits'] = updated_hits
+            evidence['update_tid'] = update_tid
             gates['update_uses_exact_delta_without_generation_rewrite'] = (
                 generation_identity(updated_status)
                 == generation_identity(inserted_status)
@@ -3444,6 +3851,33 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and gates['delete_is_immediately_hidden']
             )
 
+            hits_before_skipped_index_cleanup = query_hits(
+                connection,
+                update_query,
+            )
+            status_before_skipped_index_cleanup = index_status(connection)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'VACUUM (INDEX_CLEANUP OFF) p2_mutable.docs'
+                )
+            hits_after_skipped_index_cleanup = query_hits(
+                connection,
+                update_query,
+            )
+            status_after_skipped_index_cleanup = index_status(connection)
+            evidence['skipped_index_cleanup'] = {
+                'before_hits': hits_before_skipped_index_cleanup,
+                'after_hits': hits_after_skipped_index_cleanup,
+                'before_status': status_before_skipped_index_cleanup,
+                'after_status': status_after_skipped_index_cleanup,
+            }
+            gates['skipped_index_cleanup_preserves_mvcc_results'] = (
+                query_digest(hits_after_skipped_index_cleanup)
+                == query_digest(hits_before_skipped_index_cleanup)
+                and generation_identity(status_after_skipped_index_cleanup)
+                == generation_identity(status_before_skipped_index_cleanup)
+            )
+
             with connection.cursor() as cursor:
                 cursor.execute('VACUUM p2_mutable.docs')
             vacuum_status = index_status(connection)
@@ -3459,8 +3893,46 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     > int(pre_vacuum_status['details']['delta_records'])
                 and int(vacuum_status['details']['pending_deletes']) > 0
             )
+            frozen_xid_hits: list[tuple[str, float]] = []
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT ii42_generation_cache_clear()')
+                    cursor.execute(
+                        'SET ii42.test_require_frozen_delta_xids = on'
+                    )
+                frozen_xid_hits = query_hits(connection, update_query)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'RESET ii42.test_require_frozen_delta_xids'
+                    )
+            evidence['frozen_delta_xid_hits'] = frozen_xid_hits
+            gates['vacuum_normalizes_finished_delta_xids'] = (
+                bool(frozen_xid_hits)
+                and frozen_xid_hits[0][0] == 'base-db'
+            )
+            release_maintenance_lock(
+                delta_guard_connection,
+                'p2_mutable.docs_idx',
+            )
+            delta_guard_connection = None
+            hits_before_compaction = query_hits(connection, update_query)
+            trace_before_compaction = query_trace(connection, update_query)
+            oracle_hits_before_compaction = query_hits(
+                connection,
+                update_query,
+                oracle=True,
+            )
+            oracle_trace_before_compaction = query_trace(
+                connection,
+                update_query,
+                oracle=True,
+            )
             digest_before_compaction = query_digest(
-                query_hits(connection, update_query)
+                hits_before_compaction
+            )
+            oracle_digest_before_compaction = query_digest(
+                oracle_hits_before_compaction
             )
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -3479,6 +3951,13 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 compacted_lifecycle_status
             )
             evidence['digest_before_compaction'] = digest_before_compaction
+            evidence['trace_before_compaction'] = trace_before_compaction
+            evidence['oracle_digest_before_compaction'] = (
+                oracle_digest_before_compaction
+            )
+            evidence['oracle_trace_before_compaction'] = (
+                oracle_trace_before_compaction
+            )
             evidence['digest_after_compaction'] = digest_after_compaction
             gates['aborted_savepoint_and_vacuum_debt_is_reclaimed'] = (
                 generation_identity(compacted_lifecycle_status)
@@ -3496,6 +3975,10 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and int(
                     compacted_lifecycle_status['details']['pending_deletes']
                 ) == 0
+                and query_rows_match(
+                    hits_before_compaction,
+                    oracle_hits_before_compaction,
+                )
                 and digest_after_compaction == digest_before_compaction
             )
 
@@ -3718,7 +4201,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 ] >= 1
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_delta_cache_entries'
-                ] == 1
+                ] >= 1
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_delta_cache_current'
                 ] is True
@@ -4574,6 +5057,14 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
             raise
         finally:
+            if delta_guard_connection is not None:
+                try:
+                    release_maintenance_lock(
+                        delta_guard_connection,
+                        'p2_mutable.docs_idx',
+                    )
+                except Exception:
+                    delta_guard_connection.close()
             if connection is not None:
                 connection.close()
             if started:

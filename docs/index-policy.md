@@ -584,17 +584,20 @@ one exact non-published local read-your-writes view because a shared publisher
 cannot see that transaction's uncommitted heap tuple.
 
 Unified delta cache publication is single-flight per exact identity. A bounded
-background publisher builds one shared payload while foreground queries attach
-that exact identity or wait up to `ii42.sae_delta_cache_wait_timeout`. They
-never accept an older prefix, build a private semantic cache, or scan the
-corpus. The accepted 32-backend cold-start gate records zero foreground builds
-and zero overlay full scans.
+background publisher briefly fences append-only writers while it builds one
+shared payload. Foreground queries attach that exact identity; if an append
+advanced their prefix while they were waiting, they refresh the identity under
+the same generation barrier and move to the new waiter. They never accept an
+older prefix, build a private semantic cache, or scan the corpus. The accepted
+32-backend cold-start gate records zero foreground builds and zero overlay full
+scans.
 
-An SAE reader opens the relation, acquires the shared mutation snapshot, and
+An SAE reader opens the relation, acquires the shared generation barrier, and
 only then reads the base manifest and exact delta identity. It retains that
-snapshot through cache acquisition. Online replacement follows the same lock
-order and retries when the mutation lock is busy, so no query can combine an
-old base with a new delta manifest.
+barrier through cache acquisition. Online replacement follows the same lock
+order and retries when the generation barrier is busy, so no query can combine
+an old base with a new delta manifest. VACUUM XID normalization also tries this
+barrier without waiting and safely defers when readers are active.
 
 `REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing
