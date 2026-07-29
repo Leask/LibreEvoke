@@ -577,6 +577,155 @@ def cache_state(
     )
 
 
+def local_delta_cache_stats(
+    connection: psycopg.Connection[Any],
+) -> dict[str, int]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH state AS (
+                SELECT ii42_generation_cache_state(
+                    'p2_mutable.docs_idx'::regclass
+                ) AS value
+            )
+            SELECT
+                ((regexp_match(
+                    value,
+                    'local_delta_cache_entries=([0-9]+)'
+                ))[1])::int8,
+                ((regexp_match(
+                    value,
+                    'local_delta_cache_retained_bytes=([0-9]+)'
+                ))[1])::int8,
+                ((regexp_match(
+                    value,
+                    'local_delta_cache_hits=([0-9]+)'
+                ))[1])::int8,
+                ((regexp_match(
+                    value,
+                    'local_delta_cache_builds=([0-9]+)'
+                ))[1])::int8,
+                ((regexp_match(
+                    value,
+                    'local_delta_cache_evictions=([0-9]+)'
+                ))[1])::int8
+            FROM state
+            """
+        )
+        row = cursor.fetchone()
+    if row is None or any(value is None for value in row):
+        raise AssertionError('local delta cache diagnostics are incomplete')
+    return {
+        'entries': int(row[0]),
+        'retained_bytes': int(row[1]),
+        'hits': int(row[2]),
+        'builds': int(row[3]),
+        'evictions': int(row[4]),
+    }
+
+
+def run_local_delta_cache_audit(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    connection = connect(socket_dir, port)
+    connection.autocommit = False
+    first_rows: list[tuple[str, float]] = []
+    second_rows: list[tuple[str, float]] = []
+    overflow_error: dict[str, str] = {}
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+            )
+            cursor.execute(
+                'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
+                ('local-cache-a', QUERY),
+            )
+        first_rows = query_hits(connection)
+        for _ in range(99):
+            if not query_rows_match(first_rows, query_hits(connection)):
+                raise AssertionError(
+                    'transaction-local cache changed unchanged query rows'
+                )
+        first_stats = local_delta_cache_stats(connection)
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
+                ('local-cache-b', QUERY),
+            )
+        second_rows = query_hits(connection)
+        for _ in range(99):
+            if not query_rows_match(second_rows, query_hits(connection)):
+                raise AssertionError(
+                    'rebuilt transaction-local cache changed query rows'
+                )
+        second_stats = local_delta_cache_stats(connection)
+        connection.rollback()
+        after_rollback_stats = local_delta_cache_stats(connection)
+        connection.rollback()
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+            )
+            cursor.execute(
+                "SET LOCAL ii42.sae_local_delta_cache_max_records = 1"
+            )
+            cursor.execute(
+                'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
+                ('local-cache-overflow', QUERY),
+            )
+        try:
+            query_hits(connection)
+        except psycopg.errors.ProgramLimitExceeded as error:
+            overflow_error = {
+                'sqlstate': str(error.sqlstate),
+                'message': str(error).splitlines()[0],
+            }
+        connection.rollback()
+        after_overflow_stats = local_delta_cache_stats(connection)
+        connection.rollback()
+    finally:
+        connection.close()
+
+    return {
+        'first_stats': first_stats,
+        'second_stats': second_stats,
+        'after_rollback_stats': after_rollback_stats,
+        'after_overflow_stats': after_overflow_stats,
+        'first_rows': query_digest(first_rows),
+        'second_rows': query_digest(second_rows),
+        'overflow_error': overflow_error,
+        'gates': {
+            'unchanged_transaction_reuses_one_local_build': (
+                first_stats['entries'] == 1
+                and first_stats['builds'] == 1
+                and first_stats['hits'] == 99
+                and first_stats['retained_bytes'] > 0
+            ),
+            'intervening_dml_forces_one_exact_rebuild': (
+                second_stats['entries'] == 1
+                and second_stats['builds'] == 2
+                and second_stats['hits'] == 198
+                and second_stats['retained_bytes'] > 0
+            ),
+            'transaction_end_releases_local_cache': (
+                after_rollback_stats['entries'] == 0
+                and after_rollback_stats['retained_bytes'] == 0
+            ),
+            'oversized_local_cache_fails_fast': (
+                overflow_error.get('sqlstate') == '54000'
+                and 'exceeds its configured limit'
+                    in overflow_error.get('message', '')
+                and after_overflow_stats['entries'] == 0
+                and after_overflow_stats['retained_bytes'] == 0
+            ),
+        },
+    }
+
+
 def generation_identity(status: dict[str, Any]) -> str:
     return str(status['generation']['generation_id'])
 
@@ -712,6 +861,64 @@ def query_trace(
         )
         row = cursor.fetchone()
         return {} if row is None else dict(row[0])
+
+
+def stale_query_encoding_audit(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    encoded = fetch_json(
+        connection,
+        """
+        SELECT ii42_encode_text_internal(
+            'p2_mutable.docs_idx'::regclass,
+            %s
+        )
+        """,
+        (QUERY,),
+    )
+    signature = str(encoded.get('runtime_signature') or '')
+    if len(signature) != 32:
+        raise AssertionError(
+            f'query encoding lacks a generation signature: {encoded}'
+        )
+    stale_signature = (
+        ('1' if signature[0] == '0' else '0') + signature[1:]
+    )
+    error: dict[str, str] = {}
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT count(*)
+                FROM ii42_index_semantic_query_internal(
+                    'p2_mutable.docs_idx'::regclass,
+                    %s::int4[],
+                    %s::real[],
+                    20,
+                    %s
+                )
+                """,
+                (
+                    [int(value) for value in encoded['atoms']],
+                    [float(value) for value in encoded['weights']],
+                    stale_signature,
+                ),
+            )
+    except psycopg.Error as caught:
+        error = {
+            'sqlstate': str(caught.sqlstate),
+            'message': str(caught).splitlines()[0],
+        }
+    return {
+        'encoded_signature': signature,
+        'stale_signature': stale_signature,
+        'error': error,
+        'passed': (
+            error.get('sqlstate') == 'XX000'
+            and 'semantic section signature changed'
+                in error.get('message', '')
+        ),
+    }
 
 
 def query_digest(hits: list[tuple[str, float]]) -> list[tuple[str, float]]:
@@ -3429,6 +3636,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     expected_records=4,
                 )
             )
+            stale_encoding_audit = stale_query_encoding_audit(connection)
+            evidence['stale_query_encoding_audit'] = stale_encoding_audit
+            gates['stale_query_encoding_cannot_cross_generation'] = (
+                stale_encoding_audit['passed']
+            )
             exact_bm25_errors: list[str] = []
             with connection.cursor() as cursor:
                 cursor.execute('SET enable_seqscan = off')
@@ -3639,6 +3851,18 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 args.port,
                 'p2_mutable.docs_idx',
             )
+            local_delta_cache_audit = timed(
+                metrics,
+                'local_delta_cache_audit_ms',
+                lambda: run_local_delta_cache_audit(
+                    socket_dir,
+                    args.port,
+                ),
+            )
+            evidence['local_delta_cache_audit'] = (
+                local_delta_cache_audit
+            )
+            gates.update(local_delta_cache_audit['gates'])
             rollback_before = index_status(connection)
             rollback_connection = connect(socket_dir, args.port)
             rollback_connection.autocommit = False
@@ -4195,7 +4419,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 is True
                 and deferred_cache_after_preload['shared_preload'][
                     'candidate_bytes'
-                ] == 1
+                ] == max(
+                    1,
+                    deferred_cache_after_preload['shared_preload'][
+                        'delta_pressure'
+                    ]['estimated_bytes'],
+                )
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_warm_entries'
                 ] >= 1
@@ -4210,6 +4439,27 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 ] == 0
                 and 'tier=postgres_buffer_cache' in deferred_preload_result
                 and 'index_bytes=0' in deferred_preload_result
+            )
+            deferred_shared_preload = deferred_cache_after_preload[
+                'shared_preload'
+            ]
+            deferred_delta_active_bytes = deferred_shared_preload[
+                'delta_pressure'
+            ]['active_bytes']
+            gates['shared_arena_accounts_small_resident_entries'] = (
+                deferred_shared_preload['entries'] == 2
+                and deferred_shared_preload['ready_entries'] == 2
+                and deferred_shared_preload['base_entries'] == 0
+                and deferred_shared_preload[
+                    'lexical_delta_cache_entries'
+                ] == 0
+                and deferred_shared_preload[
+                    'unified_delta_cache_entries'
+                ] == 1
+                and deferred_shared_preload['unified_warm_entries'] == 1
+                and deferred_shared_preload['tombstone_entries'] == 0
+                and deferred_shared_preload['used']
+                    > deferred_delta_active_bytes
             )
             semantic_snapshot_race = timed(
                 metrics,

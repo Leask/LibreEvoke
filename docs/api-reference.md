@@ -380,6 +380,10 @@ including its primary, optional posting, unified mutation delta, tombstone
 state, and build contract signature. `query_ready` is false when the current
 scorer, tokenizer, index type, or model checkout does not match the physical
 generation.
+For SAE indexes, its top-level `delta_pressure` object reports the same
+per-index estimate, aggregate active bytes, projected aggregate bytes,
+watermarks, projected headroom, and pressure state used by automatic
+compaction. BM25-only and unsupported partition-parent statuses return null.
 For SAE indexes, status also performs a deep checkout artifact audit. It emits
 `model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a
 declared model artifact is missing or its SHA-256 digest differs; search then
@@ -442,14 +446,30 @@ has crossed a fold/rebuild threshold and should be converged by background
 maintenance. Use these fields instead of inferring work from raw pending
 counters: a hot shared holder can have pending tuples that are already covered
 by a current shared delta/tombstone generation.
+The nested `shared_preload.delta_pressure` object reports the current index
+estimate, aggregate active unified-delta bytes, estimated missing-tail bytes,
+projected aggregate bytes, high/low watermarks, projected headroom, and the
+resulting pressure state. `shared_preload.registry.oversized_identity_entries`
+reports the bounded exact identities currently remembered for immediate
+SQLSTATE `54000` failure when their compiled payload cannot fit the arena.
 The `maintenance.foreground_delta_offload_wakeups` and
 `maintenance.foreground_delta_local_builds` counters distinguish shared-holder
 publication requests from bounded backend-local lexical delta builds. A single
 BM25 query can increment both when it preserves same-query visibility with a
 bounded local mini-index while requesting a reusable shared cache for later
-queries. Semantic-enabled indexes never build a backend-local unified delta
-cache. They require the shared runtime and arena, attach only an exact shared
-cache, and wait for the targeted publisher on a miss. Diagnostics expose
+queries. Semantic-enabled indexes normally attach only an exact shared unified
+delta cache. There are two exact MVCC exceptions: a transaction reading its own
+uncommitted writes, and a reader whose older snapshot cannot use the current
+shared view. Those readers may retain a bounded transaction-local compiled view
+under `TopTransactionContext`. Reuse requires an exact delta identity and
+visibility fingerprint; local DML or transaction resolution invalidates it,
+and private state is never published to the shared arena. The limits are
+`ii42.sae_local_delta_cache_max_records` and
+`ii42.sae_local_delta_cache_max_bytes`. The cache-state diagnostics expose its
+entry, retained-byte, hit, build, and eviction counters.
+
+All ordinary semantic readers require the shared runtime and arena and wait for
+the targeted publisher on a miss. Diagnostics expose
 `unified_delta_admission_misses`, `unified_delta_admission_miss_bytes`, and
 `last_unified_delta_admission_miss`; admission pressure triggers compaction
 rather than a private-cache or corpus-scan fallback.

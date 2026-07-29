@@ -9,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
 from test_onnxruntime_smoke import REPO_ROOT
 
 
@@ -29,6 +30,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         required=True,
         help='Production model checkout using the current runtime contract.',
+    )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
     )
     return parser.parse_args()
 
@@ -105,12 +115,13 @@ def runtime_required_sql(model_path: Path) -> str:
                 'backend model loading must stay disabled: %',
                 service_status;
         END IF;
-        IF service_status->>'model_owner' <> 'runtime_worker' THEN
+        IF service_status->>'model_owner' <> 'runtime_worker_pool' THEN
             RAISE EXCEPTION
                 'runtime model owner contract changed: %',
                 service_status;
         END IF;
-        IF service_status->>'queue_policy' <> 'fifo_bounded'
+        IF service_status->>'queue_policy'
+            <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
             OR (service_status->>'document_queue_limit')::int <> 2 THEN
             RAISE EXCEPTION
@@ -350,6 +361,25 @@ def main() -> None:
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
+            if args.extension_libdir is not None:
+                libdir = str(
+                    args.extension_libdir.expanduser().resolve()
+                ).replace("'", "''")
+                f.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_root = extension_control_root(
+                    args.extension_control_dir
+                )
+                control_dir = str(control_root).replace("'", "''")
+                f.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
             f.write("listen_addresses = ''\n")
             f.write("max_worker_processes = 8\n")
 

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <float.h>
 #include <math.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,6 +30,8 @@
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
 #include "postmaster/bgworker.h"
+#include "port/atomics.h"
+#include "storage/ipc.h"
 #include "storage/latch.h"
 #include "storage/itemptr.h"
 #include "storage/lwlock.h"
@@ -37,6 +40,7 @@
 #include "storage/shmem.h"
 #include "utils/array.h"
 #include "utils/acl.h"
+#include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
@@ -67,13 +71,26 @@
 #define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 #define II42_UNIFIED_DELTA_WAIT_WATCHDOG_MS 1000
 #define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
-#define SAE_UNIFIED_DELTA_CACHE_VERSION 6u
+#define SAE_UNIFIED_DELTA_CACHE_VERSION 8u
+#define SAE_UNIFIED_LOCAL_DELTA_CACHE_MAX_ENTRIES 4u
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
 extern int ii42_onnxruntime_intra_op_threads;
 int ii42_onnxruntime_intra_op_threads = 0;
+int ii42_runtime_worker_count = 2;
+int ii42_runtime_liveness_timeout_ms = 300000;
+char *ii42_control_database = NULL;
 int ii42_unified_delta_cache_wait_timeout_ms = 30000;
+int ii42_unified_local_delta_cache_max_records = 100000;
+int ii42_unified_local_delta_cache_max_bytes = 256 * 1024 * 1024;
+
+static uint32 ii42_runtime_service_configured_workers(void);
+#ifdef II42_ENABLE_ONNXRUNTIME
+static uint32 ii42_runtime_active_worker_id =
+    II42_RUNTIME_SERVICE_INVALID_WORKER_SLOT;
+static uint64 ii42_runtime_active_request_id = 0;
+#endif
 
 typedef struct Ii42CheckoutArtifactIdentity
 {
@@ -87,11 +104,21 @@ typedef struct Ii42CheckoutArtifactIdentity
     int64 ctime_nsec;
 } Ii42CheckoutArtifactIdentity;
 
-static MemoryContext ii42_checkout_validation_cache_context = NULL;
-static char *ii42_checkout_validated_path = NULL;
-static char *ii42_checkout_validated_manifest = NULL;
-static Ii42CheckoutArtifactIdentity *ii42_checkout_validated_artifacts = NULL;
-static uint64 ii42_checkout_validated_artifact_count = 0;
+#define II42_CHECKOUT_VALIDATION_CACHE_LIMIT 16
+
+typedef struct Ii42CheckoutValidationCacheEntry
+{
+    MemoryContext context;
+    char *model_path;
+    char *canonical_manifest;
+    Ii42CheckoutArtifactIdentity *artifacts;
+    uint64 artifact_count;
+    uint64 access_seq;
+} Ii42CheckoutValidationCacheEntry;
+
+static Ii42CheckoutValidationCacheEntry
+    ii42_checkout_validation_cache[II42_CHECKOUT_VALIDATION_CACHE_LIMIT];
+static uint64 ii42_checkout_validation_cache_access_seq = 0;
 
 typedef struct SaeQueryDim
 {
@@ -308,9 +335,20 @@ typedef struct SaeUnifiedDeltaCacheHeader
     uint16 version;
     uint16 reserved;
     uint64 total_size;
+    uint64 payload_base_bytes;
+    uint64 payload_bytes;
     uint32 record_count;
+    uint32 record_base_count;
+    uint32 segment_record_count;
     uint32 document_count;
+    uint32 document_base_count;
+    uint32 total_document_count;
     uint32 tombstone_count;
+    BlockNumber scan_end_blkno;
+    uint32 scan_end_offset;
+    uint16 segment_count;
+    uint8 exact_head_rebuild;
+    uint8 reserved_flags;
     uint32 lexical_posting_count;
     uint32 semantic_posting_count;
     uint32 rank_candidate_count;
@@ -342,6 +380,9 @@ typedef struct SaeUnifiedDeltaCacheHeader
     uint64 semantic_additions_offset;
 } SaeUnifiedDeltaCacheHeader;
 
+typedef struct SaeUnifiedLocalDeltaCacheEntry
+    SaeUnifiedLocalDeltaCacheEntry;
+
 typedef struct SaeUnifiedDeltaCache
 {
     const SaeUnifiedDeltaCacheHeader *header;
@@ -370,13 +411,44 @@ typedef struct SaeUnifiedDeltaCache
     void *owned_block;
     Size block_size;
     int shared_lease;
+    SaeUnifiedLocalDeltaCacheEntry *local_entry;
+    struct SaeUnifiedDeltaCache *parent;
 } SaeUnifiedDeltaCache;
+
+typedef struct SaeUnifiedLocalSnapshot
+{
+    bool present;
+    SnapshotType snapshot_type;
+    TransactionId xmin;
+    TransactionId xmax;
+    uint32 xcnt;
+    int32 subxcnt;
+    bool suboverflowed;
+    bool taken_during_recovery;
+    TransactionId *xip;
+    TransactionId *subxip;
+} SaeUnifiedLocalSnapshot;
+
+struct SaeUnifiedLocalDeltaCacheEntry
+{
+    Oid index_oid;
+    Ii42UnifiedDeltaIdentity identity;
+    SaeUnifiedLocalSnapshot snapshot;
+    SaeUnifiedDeltaCache cache;
+    MemoryContext context;
+    uint64 retained_bytes;
+    uint32 pins;
+    bool linked;
+    bool invalidated;
+    SaeUnifiedLocalDeltaCacheEntry *newer;
+    SaeUnifiedLocalDeltaCacheEntry *older;
+};
 
 typedef struct SaeUnifiedActiveDelta
 {
-    const bool *live_documents;
-    const ItemPointerData *live_heap_tids;
-    const uint32 *tombstone_doc_ords;
+    bool *live_documents;
+    ItemPointerData *live_heap_tids;
+    uint32 *tombstone_doc_ords;
     uint32 tombstone_count;
     uint32 live_document_count;
     uint32 live_count;
@@ -483,9 +555,32 @@ typedef struct SaeSemanticTidCacheEntry
 } SaeSemanticTidCacheEntry;
 
 static const SaeEvidenceResidentPayload *sae_sort_resident = NULL;
+static SaeUnifiedLocalDeltaCacheEntry *sae_local_delta_cache_newest = NULL;
+static SaeUnifiedLocalDeltaCacheEntry *sae_local_delta_cache_oldest = NULL;
+static uint32 sae_local_delta_cache_entry_count = 0;
+static uint64 sae_local_delta_cache_retained_bytes = 0;
+static uint64 sae_local_delta_cache_hits = 0;
+static uint64 sae_local_delta_cache_builds = 0;
+static uint64 sae_local_delta_cache_evictions = 0;
 
 static bool
 sae_doc_visible(const SaeTidMap *map, uint32 doc_ord);
+
+static void
+sae_unified_delta_cache_free(SaeUnifiedDeltaCache *cache);
+
+static const SaeUnifiedDeltaDocumentMeta *
+sae_unified_delta_document_at(
+    const SaeUnifiedDeltaCache *cache,
+    uint32 delta_index
+);
+
+static const SaeUnifiedDeltaCache *
+sae_unified_delta_document_segment(
+    const SaeUnifiedDeltaCache *cache,
+    uint32 delta_index,
+    uint32 *local_index_out
+);
 
 static void
 sae_unified_lexical_head_patches_build(
@@ -2590,32 +2685,34 @@ ii42_checkout_artifact_identity_equal(
 }
 
 static bool
-ii42_checkout_validated_artifacts_unchanged(void)
+ii42_checkout_validated_artifacts_unchanged(
+    const Ii42CheckoutValidationCacheEntry *entry
+)
 {
-    for (uint64 i = 0; i < ii42_checkout_validated_artifact_count; i++)
+    for (uint64 i = 0; i < entry->artifact_count; i++)
     {
         Ii42CheckoutArtifactIdentity current;
         struct stat st;
 
-        if (stat(ii42_checkout_validated_artifacts[i].path, &st) != 0 ||
+        if (stat(entry->artifacts[i].path, &st) != 0 ||
             !S_ISREG(st.st_mode))
         {
             return false;
         }
         ii42_checkout_artifact_identity_set(
             &current,
-            ii42_checkout_validated_artifacts[i].path,
+            entry->artifacts[i].path,
             &st
         );
         if (!ii42_checkout_artifact_identity_equal(
                 &current,
-                &ii42_checkout_validated_artifacts[i]
+                &entry->artifacts[i]
             ))
         {
             return false;
         }
     }
-    return ii42_checkout_validated_artifact_count > 0;
+    return entry->artifact_count > 0;
 }
 
 static void
@@ -2734,6 +2831,10 @@ ii42_checkout_validate_manifest_artifacts(
     char *canonical_manifest;
     Ii42CheckoutArtifactIdentity *validated_artifacts;
     uint64 validated_artifact_count;
+    int exact_cache_slot = -1;
+    int empty_cache_slot = -1;
+    int lru_cache_slot = -1;
+    int cache_slot;
 
     if (model_path == NULL)
     {
@@ -2743,16 +2844,39 @@ ii42_checkout_validate_manifest_artifacts(
         jsonb_out,
         manifest
     ));
-    if (
-        ii42_checkout_validated_path != NULL &&
-        ii42_checkout_validated_manifest != NULL &&
-        strcmp(ii42_checkout_validated_path, model_path) == 0 &&
-        strcmp(ii42_checkout_validated_manifest, canonical_manifest) == 0 &&
-        ii42_checkout_validated_artifacts_unchanged()
-    )
+    for (int i = 0; i < II42_CHECKOUT_VALIDATION_CACHE_LIMIT; i++)
     {
-        pfree(canonical_manifest);
-        return;
+        Ii42CheckoutValidationCacheEntry *entry =
+            &ii42_checkout_validation_cache[i];
+
+        if (entry->context == NULL)
+        {
+            if (empty_cache_slot < 0)
+            {
+                empty_cache_slot = i;
+            }
+            continue;
+        }
+        if (lru_cache_slot < 0 ||
+            entry->access_seq <
+                ii42_checkout_validation_cache[lru_cache_slot].access_seq)
+        {
+            lru_cache_slot = i;
+        }
+        if (strcmp(entry->model_path, model_path) == 0 &&
+            strcmp(entry->canonical_manifest, canonical_manifest) == 0)
+        {
+            if (ii42_checkout_validated_artifacts_unchanged(entry))
+            {
+                ii42_checkout_validation_cache_access_seq++;
+                entry->access_seq =
+                    ii42_checkout_validation_cache_access_seq;
+                pfree(canonical_manifest);
+                return;
+            }
+            exact_cache_slot = i;
+            break;
+        }
     }
 
     spi_result = SPI_connect();
@@ -2859,37 +2983,57 @@ ii42_checkout_validate_manifest_artifacts(
     }
     SPI_finish();
 
-    if (ii42_checkout_validation_cache_context != NULL)
+    if (exact_cache_slot >= 0)
     {
-        MemoryContextDelete(ii42_checkout_validation_cache_context);
+        cache_slot = exact_cache_slot;
     }
-    ii42_checkout_validation_cache_context = AllocSetContextCreate(
-        TopMemoryContext,
-        "ii42 model validation cache",
-        ALLOCSET_SMALL_SIZES
-    );
-    ii42_checkout_validated_path = MemoryContextStrdup(
-        ii42_checkout_validation_cache_context,
-        model_path
-    );
-    ii42_checkout_validated_manifest = MemoryContextStrdup(
-        ii42_checkout_validation_cache_context,
-        canonical_manifest
-    );
-    ii42_checkout_validated_artifact_count = validated_artifact_count;
-    ii42_checkout_validated_artifacts = MemoryContextAllocZero(
-        ii42_checkout_validation_cache_context,
-        sizeof(*ii42_checkout_validated_artifacts) *
-            ii42_checkout_validated_artifact_count
-    );
-    for (uint64 i = 0; i < ii42_checkout_validated_artifact_count; i++)
+    else if (empty_cache_slot >= 0)
     {
-        ii42_checkout_validated_artifacts[i] = validated_artifacts[i];
-        ii42_checkout_validated_artifacts[i].path = MemoryContextStrdup(
-            ii42_checkout_validation_cache_context,
-            validated_artifacts[i].path
+        cache_slot = empty_cache_slot;
+    }
+    else
+    {
+        Assert(lru_cache_slot >= 0);
+        cache_slot = lru_cache_slot;
+    }
+    {
+        Ii42CheckoutValidationCacheEntry *entry =
+            &ii42_checkout_validation_cache[cache_slot];
+
+        if (entry->context != NULL)
+        {
+            MemoryContextDelete(entry->context);
+        }
+        memset(entry, 0, sizeof(*entry));
+        entry->context = AllocSetContextCreate(
+            TopMemoryContext,
+            "ii42 model validation cache entry",
+            ALLOCSET_SMALL_SIZES
         );
-        pfree(validated_artifacts[i].path);
+        entry->model_path = MemoryContextStrdup(
+            entry->context,
+            model_path
+        );
+        entry->canonical_manifest = MemoryContextStrdup(
+            entry->context,
+            canonical_manifest
+        );
+        entry->artifact_count = validated_artifact_count;
+        entry->artifacts = MemoryContextAllocZero(
+            entry->context,
+            sizeof(*entry->artifacts) * entry->artifact_count
+        );
+        for (uint64 i = 0; i < entry->artifact_count; i++)
+        {
+            entry->artifacts[i] = validated_artifacts[i];
+            entry->artifacts[i].path = MemoryContextStrdup(
+                entry->context,
+                validated_artifacts[i].path
+            );
+            pfree(validated_artifacts[i].path);
+        }
+        ii42_checkout_validation_cache_access_seq++;
+        entry->access_seq = ii42_checkout_validation_cache_access_seq;
     }
     pfree(validated_artifacts);
     pfree(canonical_manifest);
@@ -2898,15 +3042,18 @@ ii42_checkout_validate_manifest_artifacts(
 static void
 ii42_checkout_validation_cache_clear(void)
 {
-    if (ii42_checkout_validation_cache_context != NULL)
+    for (int i = 0; i < II42_CHECKOUT_VALIDATION_CACHE_LIMIT; i++)
     {
-        MemoryContextDelete(ii42_checkout_validation_cache_context);
+        Ii42CheckoutValidationCacheEntry *entry =
+            &ii42_checkout_validation_cache[i];
+
+        if (entry->context != NULL)
+        {
+            MemoryContextDelete(entry->context);
+        }
+        memset(entry, 0, sizeof(*entry));
     }
-    ii42_checkout_validation_cache_context = NULL;
-    ii42_checkout_validated_path = NULL;
-    ii42_checkout_validated_manifest = NULL;
-    ii42_checkout_validated_artifacts = NULL;
-    ii42_checkout_validated_artifact_count = 0;
+    ii42_checkout_validation_cache_access_seq = 0;
 }
 
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -3451,6 +3598,65 @@ ii42_checkout_validate_manifest(
     ii42_checkout_validate_manifest_artifacts(manifest, model_path);
 }
 
+static void
+ii42_checkout_manifest_signature(
+    Datum manifest,
+    char signature_out[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1]
+)
+{
+    char *canonical_manifest;
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    const char *detail;
+    static const char hex_chars[] = "0123456789abcdef";
+
+    if (signature_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 model signature output is required")));
+    }
+
+    canonical_manifest = DatumGetCString(DirectFunctionCall1(
+        jsonb_out,
+        manifest
+    ));
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0 ||
+        pg_cryptohash_update(
+            ctx,
+            (const uint8 *) canonical_manifest,
+            strlen(canonical_manifest)
+        ) < 0 ||
+        pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
+    {
+        detail = ctx == NULL ? NULL : pg_cryptohash_error(ctx);
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        pfree(canonical_manifest);
+        ereport(
+            ERROR,
+            (
+                errmsg("could not identify ii42 model checkout"),
+                errdetail(
+                    "%s",
+                    detail == NULL ? "unknown error" : detail
+                )
+            )
+        );
+    }
+    pg_cryptohash_free(ctx);
+
+    for (int i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
+    {
+        signature_out[i * 2] = hex_chars[digest[i] >> 4];
+        signature_out[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
+    }
+    signature_out[II42_CHECKOUT_SIGNATURE_HEX_LEN] = '\0';
+    pfree(canonical_manifest);
+}
+
 void
 ii42_checkout_signature(
     const char *model_path,
@@ -3459,12 +3665,6 @@ ii42_checkout_signature(
 {
     char *manifest_text;
     Datum manifest;
-    char *canonical_manifest;
-    pg_cryptohash_ctx *ctx;
-    uint8 digest[PG_SHA256_DIGEST_LENGTH];
-    const char *detail;
-    static const char hex_chars[] = "0123456789abcdef";
-    int i;
 
     if (model_path == NULL || model_path[0] == '\0')
     {
@@ -3484,48 +3684,8 @@ ii42_checkout_signature(
      * PostgreSQL backend.
      */
     ii42_checkout_validate_manifest_shape(manifest, NULL, model_path);
-    canonical_manifest = DatumGetCString(DirectFunctionCall1(
-        jsonb_out,
-        manifest
-    ));
-
-    ctx = pg_cryptohash_create(PG_SHA256);
-    if (ctx == NULL ||
-        pg_cryptohash_init(ctx) < 0 ||
-        pg_cryptohash_update(
-            ctx,
-            (const uint8 *) canonical_manifest,
-            strlen(canonical_manifest)
-        ) < 0 ||
-        pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
-    {
-        detail = ctx == NULL ? NULL : pg_cryptohash_error(ctx);
-        if (ctx != NULL)
-        {
-            pg_cryptohash_free(ctx);
-        }
-        pfree(canonical_manifest);
-        pfree(manifest_text);
-        ereport(
-            ERROR,
-            (
-                errmsg("could not identify ii42 model checkout"),
-                errdetail(
-                    "%s",
-                    detail == NULL ? "unknown error" : detail
-                )
-            )
-        );
-    }
-    pg_cryptohash_free(ctx);
-
-    for (i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
-    {
-        signature_out[i * 2] = hex_chars[digest[i] >> 4];
-        signature_out[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
-    }
-    signature_out[II42_CHECKOUT_SIGNATURE_HEX_LEN] = '\0';
-    pfree(canonical_manifest);
+    ii42_checkout_manifest_signature(manifest, signature_out);
+    pfree(DatumGetPointer(manifest));
     pfree(manifest_text);
 }
 
@@ -3591,6 +3751,7 @@ ii42_checkout_unified_contract(
     *lexical_dims_out = (uint32) lexical_dims;
     *total_dims_out = (uint32) (lexical_dims + semantic_dims);
     *semantic_budget_ratio_out = (float4) semantic_budget_ratio;
+    pfree(DatumGetPointer(manifest));
     pfree(manifest_text);
 }
 
@@ -4369,6 +4530,64 @@ ii42_append_json_string(StringInfo out, const char *value)
     appendStringInfoChar(out, '"');
 }
 
+static int
+ii42_runtime_effective_intra_op_threads(void)
+{
+    long processor_count;
+    long thread_count;
+
+    if (ii42_onnxruntime_intra_op_threads > 0)
+    {
+        return ii42_onnxruntime_intra_op_threads;
+    }
+    if (ii42_runtime_worker_count <= 1)
+    {
+        return 0;
+    }
+
+    processor_count = sysconf(_SC_NPROCESSORS_ONLN);
+    if (processor_count <= 0)
+    {
+        return 1;
+    }
+
+    /*
+     * Multiple unrestricted ORT pools oversubscribe the host. Reserve half
+     * of the online CPUs for PostgreSQL and divide the other half between
+     * inference workers. Explicit GUC values always override this policy.
+     */
+    thread_count = processor_count / (2L * ii42_runtime_worker_count);
+    return (int) Min(Max(thread_count, 1L), 16L);
+}
+
+static void
+ii42_runtime_record_worker_termination_locked(
+    ii42_runtime_service_worker *worker
+)
+{
+    uint32 reason;
+
+    if (worker == NULL || worker->terminate_requested)
+    {
+        return;
+    }
+    reason = pg_atomic_read_u32(&worker->termination_reason);
+    if (reason == II42_RUNTIME_TERMINATION_NONE)
+    {
+        return;
+    }
+
+    worker->terminate_requested = true;
+    worker->runtime_terminations++;
+    worker->last_progress_at = GetCurrentTimestamp();
+    ii42_runtime_service->runtime_terminations++;
+    if (reason == II42_RUNTIME_TERMINATION_LIVENESS)
+    {
+        worker->runtime_liveness_timeouts++;
+        ii42_runtime_service->runtime_liveness_timeouts++;
+    }
+}
+
 #ifdef II42_ENABLE_ONNXRUNTIME
 static uint64 ii42_ort_error_count = 0;
 
@@ -4395,6 +4614,272 @@ ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
     );
 }
 
+#define II42_ORT_TERMINATE_GRACE_MS 5000.0
+
+typedef struct Ii42OrtRunMonitor
+{
+    pg_atomic_uint32 done;
+    const OrtApi *ort;
+    OrtRunOptions *run_options;
+    pg_atomic_uint32 *cancel_flag;
+    pg_atomic_uint32 *termination_reason;
+    OrtStatus *terminate_status;
+    int liveness_timeout_ms;
+    bool cancel_requested;
+    bool liveness_timeout;
+    bool proc_die_requested;
+    bool terminate_requested;
+} Ii42OrtRunMonitor;
+
+static double
+ii42_ort_monitor_monotonic_ms(void)
+{
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+    {
+        return 0.0;
+    }
+    return (double) now.tv_sec * 1000.0 +
+        (double) now.tv_nsec / 1000000.0;
+}
+
+static void *
+ii42_ort_run_monitor_main(void *user_data)
+{
+    Ii42OrtRunMonitor *monitor = user_data;
+    double started_ms = ii42_ort_monitor_monotonic_ms();
+    double terminate_started_ms = 0.0;
+    struct timespec pause = {
+        .tv_sec = 0,
+        .tv_nsec = 10000000L
+    };
+
+    while (pg_atomic_read_u32(&monitor->done) == 0)
+    {
+        double now_ms = ii42_ort_monitor_monotonic_ms();
+        bool cancel_requested =
+            monitor->cancel_flag != NULL &&
+            pg_atomic_read_u32(monitor->cancel_flag) != 0;
+        bool liveness_timeout =
+            monitor->liveness_timeout_ms > 0 &&
+            now_ms - started_ms >=
+                (double) monitor->liveness_timeout_ms;
+        bool proc_die_requested = ProcDiePending;
+        uint32 termination_reason = II42_RUNTIME_TERMINATION_NONE;
+
+        if (!monitor->terminate_requested &&
+            (
+                cancel_requested ||
+                liveness_timeout ||
+                proc_die_requested
+            ))
+        {
+            if (cancel_requested)
+            {
+                monitor->cancel_requested = true;
+                termination_reason = II42_RUNTIME_TERMINATION_CANCEL;
+            }
+            else if (liveness_timeout)
+            {
+                monitor->liveness_timeout = true;
+                termination_reason = II42_RUNTIME_TERMINATION_LIVENESS;
+            }
+            else
+            {
+                monitor->proc_die_requested = true;
+                termination_reason = II42_RUNTIME_TERMINATION_PROC_DIE;
+            }
+            if (monitor->termination_reason != NULL)
+            {
+                pg_atomic_write_u32(
+                    monitor->termination_reason,
+                    termination_reason
+                );
+            }
+            monitor->terminate_status =
+                monitor->ort->RunOptionsSetTerminate(
+                    monitor->run_options
+                );
+            monitor->terminate_requested = true;
+            terminate_started_ms = now_ms;
+        }
+        if (monitor->terminate_requested &&
+            now_ms - terminate_started_ms >=
+                II42_ORT_TERMINATE_GRACE_MS)
+        {
+            /*
+             * Exit only this background-worker process. The postmaster
+             * restarts it, while another worker continues serving requests.
+             */
+            _exit(1);
+        }
+        (void) nanosleep(&pause, NULL);
+    }
+    return NULL;
+}
+
+static void
+ii42_runtime_note_termination(void)
+{
+    ii42_runtime_service_worker *worker;
+
+    if (ii42_runtime_active_request_id == 0 ||
+        ii42_runtime_active_worker_id >=
+            II42_RUNTIME_SERVICE_MAX_WORKERS ||
+        ii42_runtime_service == NULL ||
+        ii42_runtime_service_lock == NULL)
+    {
+        return;
+    }
+
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    if (
+        ii42_runtime_active_worker_id <
+            ii42_runtime_service_configured_workers()
+    )
+    {
+        worker = &ii42_runtime_service->workers[
+            ii42_runtime_active_worker_id];
+        if (worker->processing &&
+            worker->processing_request_id ==
+                ii42_runtime_active_request_id)
+        {
+            ii42_runtime_record_worker_termination_locked(worker);
+        }
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_ort_run_interruptible(
+    const OrtApi *ort,
+    OrtSession *session,
+    const char *const *input_names,
+    const OrtValue *const *inputs,
+    size_t input_count,
+    const char *const *output_names,
+    size_t output_count,
+    OrtValue **outputs,
+    const char *step
+)
+{
+    Ii42OrtRunMonitor monitor = {0};
+    OrtRunOptions *run_options = NULL;
+    pthread_t monitor_thread;
+    OrtStatus *status;
+    int thread_status;
+
+    pg_atomic_init_u32(&monitor.done, 0);
+    status = ort->CreateRunOptions(&run_options);
+    ii42_ort_check(ort, status, "CreateRunOptions");
+    monitor.ort = ort;
+    monitor.run_options = run_options;
+    monitor.liveness_timeout_ms = ii42_runtime_liveness_timeout_ms;
+    if (ii42_runtime_active_worker_id <
+            II42_RUNTIME_SERVICE_MAX_WORKERS &&
+        ii42_runtime_service != NULL)
+    {
+        monitor.cancel_flag =
+            &ii42_runtime_service->workers[
+                ii42_runtime_active_worker_id].cancel_requested;
+        monitor.termination_reason =
+            &ii42_runtime_service->workers[
+                ii42_runtime_active_worker_id].termination_reason;
+    }
+    thread_status = pthread_create(
+        &monitor_thread,
+        NULL,
+        ii42_ort_run_monitor_main,
+        &monitor
+    );
+    if (thread_status != 0)
+    {
+        ort->ReleaseRunOptions(run_options);
+        ereport(
+            ERROR,
+            (
+                errmsg("could not start isolated ONNX Runtime execution"),
+                errdetail("pthread_create failed: %s", strerror(thread_status))
+            )
+        );
+    }
+    status = ort->Run(
+        session,
+        run_options,
+        input_names,
+        inputs,
+        input_count,
+        output_names,
+        output_count,
+        outputs
+    );
+    pg_atomic_write_u32(&monitor.done, 1);
+    thread_status = pthread_join(monitor_thread, NULL);
+    ort->ReleaseRunOptions(run_options);
+    if (thread_status != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("could not join isolated ONNX Runtime execution"),
+                errdetail("pthread_join failed: %s", strerror(thread_status))
+            )
+        );
+    }
+    if (monitor.terminate_requested)
+    {
+        ii42_runtime_note_termination();
+    }
+    if (monitor.terminate_status != NULL)
+    {
+        if (status != NULL)
+        {
+            ort->ReleaseStatus(status);
+        }
+        ii42_ort_check(
+            ort,
+            monitor.terminate_status,
+            "RunOptionsSetTerminate"
+        );
+    }
+    if (monitor.cancel_requested)
+    {
+        if (status != NULL)
+        {
+            ort->ReleaseStatus(status);
+        }
+        ereport(ERROR, (errmsg("ii42 runtime request was canceled")));
+    }
+    if (monitor.liveness_timeout)
+    {
+        if (status != NULL)
+        {
+            ort->ReleaseStatus(status);
+        }
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 ONNX Runtime execution exceeded liveness limit"),
+                errdetail(
+                    "limit_ms=%d",
+                    ii42_runtime_liveness_timeout_ms
+                )
+            )
+        );
+    }
+    if (monitor.proc_die_requested)
+    {
+        if (status != NULL)
+        {
+            ort->ReleaseStatus(status);
+        }
+        CHECK_FOR_INTERRUPTS();
+    }
+    ii42_ort_check(ort, status, step);
+    CHECK_FOR_INTERRUPTS();
+}
+
 #define II42_ORT_SESSION_CACHE_LIMIT 16
 
 typedef struct Ii42OrtSessionCacheEntry
@@ -4403,6 +4888,7 @@ typedef struct Ii42OrtSessionCacheEntry
     char *encoder_path;
     char *requested_provider;
     char *active_provider;
+    char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     OrtEnv *env;
     OrtSessionOptions *session_options;
     OrtSession *session;
@@ -5060,6 +5546,7 @@ ii42_ort_cache_session(
     const char *encoder_path,
     const char *requested_provider,
     const char *active_provider,
+    const char *checkout_signature,
     OrtEnv **transient_env,
     OrtSessionOptions **transient_session_options,
     bool *cache_hit,
@@ -5078,8 +5565,19 @@ ii42_ort_cache_session(
     )
     {
         LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
-        runtime_worker_owner =
-            ii42_runtime_service->worker_pid == MyProcPid;
+        for (uint32 i = 0;
+            i < ii42_runtime_service_configured_workers();
+            i++)
+        {
+            if (ii42_runtime_service->workers[i].ready &&
+                ii42_runtime_service->workers[i].pid == MyProcPid &&
+                ii42_runtime_service->workers[i].proc_number ==
+                    MyProcNumber)
+            {
+                runtime_worker_owner = true;
+                break;
+            }
+        }
         LWLockRelease(ii42_runtime_service_lock);
     }
     if (!runtime_worker_owner)
@@ -5090,7 +5588,7 @@ ii42_ort_cache_session(
                 errmsg("ii42 model session requested outside runtime worker"),
                 errdetail(
                     "ONNX Runtime sessions are owned only by the shared "
-                    "ii42 runtime worker."
+                    "ii42 runtime worker pool."
                 )
             )
         );
@@ -5112,7 +5610,11 @@ ii42_ort_cache_session(
             if (strcmp(entry->model_path, model_path) == 0
                 && strcmp(entry->encoder_path, encoder_path) == 0
                 && strcmp(entry->requested_provider, requested_provider) == 0
-                && strcmp(entry->active_provider, active_provider) == 0)
+                && strcmp(entry->active_provider, active_provider) == 0
+                && strcmp(
+                    entry->checkout_signature,
+                    checkout_signature
+                ) == 0)
             {
                 ii42_ort_session_cache.hits++;
                 ii42_ort_session_cache.access_seq++;
@@ -5145,13 +5647,13 @@ ii42_ort_cache_session(
             ort->CreateSessionOptions(&build->session_options),
             "CreateSessionOptions"
         );
-        if (ii42_onnxruntime_intra_op_threads > 0)
+        if (ii42_runtime_effective_intra_op_threads() > 0)
         {
             ii42_ort_check(
                 ort,
                 ort->SetIntraOpNumThreads(
                     build->session_options,
-                    ii42_onnxruntime_intra_op_threads
+                    ii42_runtime_effective_intra_op_threads()
                 ),
                 "SetIntraOpNumThreads"
             );
@@ -5231,6 +5733,11 @@ ii42_ort_cache_session(
     entry->encoder_path = build->encoder_path;
     entry->requested_provider = build->requested_provider;
     entry->active_provider = build->active_provider;
+    strlcpy(
+        entry->checkout_signature,
+        checkout_signature,
+        sizeof(entry->checkout_signature)
+    );
     entry->env = build->env;
     entry->session_options = build->session_options;
     entry->session = build->session;
@@ -5486,18 +5993,15 @@ ii42_p2_run_semantic_windows(
                 ),
                 "CreateTensorWithDataAsOrtValue(P2 window attention_mask)"
             );
-            ii42_ort_check(
+            ii42_ort_run_interruptible(
                 ort,
-                ort->Run(
-                    session,
-                    NULL,
-                    input_names,
-                    (const OrtValue *const *) run_resources->inputs,
-                    2,
-                    output_names,
-                    2,
-                    run_resources->outputs
-                ),
+                session,
+                input_names,
+                (const OrtValue *const *) run_resources->inputs,
+                2,
+                output_names,
+                2,
+                run_resources->outputs,
                 "Run(P2 windows)"
             );
             ii42_ort_check(
@@ -5785,6 +6289,7 @@ ii42_p2_onnxruntime_query_atoms_json(
     double elapsed_ms;
     double load_ms;
     bool cache_hit;
+    char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
 
     tokenizer_vocabulary_relpath = ii42_checkout_manifest_artifact_relpath(
         manifest,
@@ -5974,6 +6479,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         requested_provider,
         semantic_runtime
     );
+    ii42_checkout_manifest_signature(manifest, checkout_signature);
     ii42_ort_record_provider(requested_provider, active_provider);
     resources = palloc0(sizeof(*resources));
     resources->ort = ort;
@@ -5985,6 +6491,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         encoder_path,
         requested_provider,
         active_provider,
+        checkout_signature,
         &resources->owned_env,
         &resources->owned_session_options,
         &cache_hit,
@@ -6001,6 +6508,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         ii42_p2_tokenize_roberta_windows(
             tokenizer_vocabulary_path,
             tokenizer_merges_path,
+            checkout_signature,
             query_text,
             max_length,
             window_stride,
@@ -6021,6 +6529,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         ii42_p2_compile_unified_atoms(
             lexical_vocabulary_path,
             calibration_path,
+            checkout_signature,
             query_text,
             cleanup->semantic[0].ids,
             cleanup->semantic[0].weights,
@@ -6047,6 +6556,12 @@ ii42_p2_onnxruntime_query_atoms_json(
                 )
             );
         }
+        /*
+         * A checkout publisher may replace artifacts while inference is
+         * running. Revalidate the exact manifest used for this response before
+         * exposing its output so an in-place update fails closed.
+         */
+        ii42_checkout_validate_manifest(manifest, NULL, model_path);
         elapsed_ms = ii42_monotonic_ms() - started_ms;
         ii42_ort_session_cache.last_run_ms =
             elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
@@ -6099,6 +6614,8 @@ ii42_p2_onnxruntime_query_atoms_json(
             "],\"runtime\":\"onnxruntime\",\"runtime_abi\":"
         );
         ii42_append_json_string(&json, runtime_abi);
+        appendStringInfoString(&json, ",\"checkout_signature\":");
+        ii42_append_json_string(&json, checkout_signature);
         appendStringInfoString(&json, ",\"runtime_io\":{\"input_ids\":");
         ii42_append_json_string(&json, input_ids_name);
         appendStringInfoString(&json, ",\"attention_mask\":");
@@ -6271,6 +6788,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     size_t total_compiled_atoms = 0;
     uint32 total_window_count = 0;
     bool cache_hit;
+    char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
 
     if (batch_count == 0 ||
         batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
@@ -6488,6 +7006,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         requested_provider,
         semantic_runtime
     );
+    ii42_checkout_manifest_signature(manifest, checkout_signature);
     ii42_ort_record_provider(requested_provider, active_provider);
     tokenized = palloc0(sizeof(*tokenized) * (Size) batch_count);
     compiled = palloc0(sizeof(*compiled) * (Size) batch_count);
@@ -6500,6 +7019,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         encoder_path,
         requested_provider,
         active_provider,
+        checkout_signature,
         &resources->owned_env,
         &resources->owned_session_options,
         &cache_hit,
@@ -6518,6 +7038,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
             ii42_p2_tokenize_roberta_windows(
                 tokenizer_vocabulary_path,
                 tokenizer_merges_path,
+                checkout_signature,
                 texts[i],
                 max_length,
                 window_stride,
@@ -6564,6 +7085,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
                 ii42_p2_compile_unified_atoms(
                     lexical_vocabulary_path,
                     calibration_path,
+                    checkout_signature,
                     texts[i],
                     semantic[i].ids,
                     semantic[i].weights,
@@ -6594,6 +7116,11 @@ ii42_p2_onnxruntime_atoms_batch_json(
             }
             total_compiled_atoms += (size_t) compiled[i].atom_count;
         }
+        /*
+         * Keep a completed batch tied to the exact manifest and artifact
+         * identities that were validated before inference.
+         */
+        ii42_checkout_validate_manifest(manifest, NULL, model_path);
         elapsed_ms = ii42_monotonic_ms() - started_ms;
         ii42_ort_session_cache.last_run_ms =
             elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
@@ -6634,6 +7161,8 @@ ii42_p2_onnxruntime_atoms_batch_json(
             "\"runtime_abi\":"
         );
         ii42_append_json_string(&json, runtime_abi);
+        appendStringInfoString(&json, ",\"checkout_signature\":");
+        ii42_append_json_string(&json, checkout_signature);
         appendStringInfoString(&json, ",\"compiler_role\":");
         ii42_append_json_string(
             &json,
@@ -6849,16 +7378,37 @@ ii42_onnxruntime_atoms_batch_json(
 #endif
 
 static bool
-ii42_runtime_service_signal_backend(pid_t pid)
+ii42_runtime_service_signal_backend(
+    pid_t pid,
+    ProcNumber proc_number
+)
 {
     PGPROC *proc;
 
-    if (pid <= 0)
+    if (pid <= 0 || proc_number == INVALID_PROC_NUMBER)
     {
         return false;
     }
-    proc = BackendPidGetProc((int) pid);
-    if (proc == NULL)
+    proc = ProcNumberGetProc(proc_number);
+    if (proc == NULL || proc->pid != pid)
+    {
+        return false;
+    }
+    SetLatch(&proc->procLatch);
+    return true;
+}
+
+static bool
+ii42_runtime_service_signal_worker(pid_t pid, ProcNumber proc_number)
+{
+    PGPROC *proc;
+
+    if (pid <= 0 || proc_number == INVALID_PROC_NUMBER)
+    {
+        return false;
+    }
+    proc = ProcNumberGetProc(proc_number);
+    if (proc == NULL || proc->pid != pid)
     {
         return false;
     }
@@ -6911,16 +7461,53 @@ ii42_runtime_service_preload_configured(void)
     return configured;
 }
 
-static void
-ii42_runtime_service_init_control(ii42_runtime_service_control *control)
+void
+ii42_runtime_service_initialize_control(ii42_runtime_service_control *control)
 {
+    uint32 configured_workers = (uint32) Max(ii42_runtime_worker_count, 1);
+
     memset(control, 0, sizeof(*control));
     control->magic = II42_RUNTIME_SERVICE_MAGIC;
     control->version = II42_RUNTIME_SERVICE_VERSION;
-    control->processing_response_slot =
-        II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+    control->configured_worker_count = Min(
+        configured_workers,
+        (uint32) II42_RUNTIME_SERVICE_MAX_WORKERS
+    );
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_MAX_WORKERS; i++)
+    {
+        pg_atomic_init_u32(&control->workers[i].cancel_requested, 0);
+        pg_atomic_init_u32(&control->workers[i].termination_reason, 0);
+        control->workers[i].processing_response_slot =
+            II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+        control->workers[i].proc_number = INVALID_PROC_NUMBER;
+        control->workers[i].processing_owner_proc_number =
+            INVALID_PROC_NUMBER;
+        snprintf(
+            control->workers[i].provider,
+            sizeof(control->workers[i].provider),
+            "auto"
+        );
+        snprintf(
+            control->workers[i].active_provider,
+            sizeof(control->workers[i].active_provider),
+            "cpu"
+        );
+    }
     snprintf(control->provider, sizeof(control->provider), "auto");
     snprintf(control->active_provider, sizeof(control->active_provider), "cpu");
+}
+
+static uint32
+ii42_runtime_service_configured_workers(void)
+{
+    if (ii42_runtime_service == NULL)
+    {
+        return 0;
+    }
+    return Min(
+        ii42_runtime_service->configured_worker_count,
+        (uint32) II42_RUNTIME_SERVICE_MAX_WORKERS
+    );
 }
 
 static bool
@@ -6953,13 +7540,38 @@ ii42_runtime_service_attach_if_possible(void)
         MAXALIGN(sizeof(ii42_runtime_service_control)),
         &found
     );
-    if (
-        !found ||
+    if (!found)
+    {
+        ii42_runtime_service_initialize_control(ii42_runtime_service);
+    }
+    else if (
         ii42_runtime_service->magic != II42_RUNTIME_SERVICE_MAGIC ||
         ii42_runtime_service->version != II42_RUNTIME_SERVICE_VERSION
     )
     {
-        ii42_runtime_service_init_control(ii42_runtime_service);
+        uint32 found_magic = ii42_runtime_service->magic;
+        uint32 found_version = ii42_runtime_service->version;
+
+        LWLockRelease(AddinShmemInitLock);
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg("ii42 shared runtime ABI does not match this binary"),
+                errdetail(
+                    "found magic=%08x version=%u, expected magic=%08x "
+                    "version=%u",
+                    found_magic,
+                    found_version,
+                    II42_RUNTIME_SERVICE_MAGIC,
+                    II42_RUNTIME_SERVICE_VERSION
+                ),
+                errhint(
+                    "Restart the PostgreSQL postmaster after installing or "
+                    "upgrading ii42."
+                )
+            )
+        );
     }
     LWLockRelease(AddinShmemInitLock);
 
@@ -6987,7 +7599,7 @@ ii42_unified_require_shared_runtime(void)
                 errmsg("ii42 SAE runtime service is not available"),
                 errdetail(
                     "SAE indexes require shared_preload_libraries='ii42' "
-                    "so one runtime worker owns model sessions."
+                    "so the runtime worker pool owns model sessions."
                 ),
                 errhint(
                     "Add ii42 to shared_preload_libraries and restart "
@@ -7016,46 +7628,233 @@ ii42_unified_require_shared_runtime(void)
     }
 }
 
-static bool
-ii42_runtime_service_worker_is_ready(void)
-{
-    bool worker_ready;
-    pid_t worker_pid;
+static void ii42_runtime_service_clear_response_locked(uint32 response_slot);
 
+static pid_t
+ii42_runtime_service_mark_worker_unavailable_locked(
+    uint32 worker_id,
+    pid_t expected_pid,
+    ProcNumber expected_proc_number,
+    const char *message,
+    ProcNumber *owner_proc_number_out
+)
+{
+    ii42_runtime_service_worker *worker;
+    pid_t owner_pid = 0;
+
+    if (owner_proc_number_out != NULL)
+    {
+        *owner_proc_number_out = INVALID_PROC_NUMBER;
+    }
+    if (worker_id >= ii42_runtime_service_configured_workers())
+    {
+        return 0;
+    }
+    worker = &ii42_runtime_service->workers[worker_id];
+    if ((expected_pid > 0 && worker->pid != expected_pid) ||
+        (expected_proc_number != INVALID_PROC_NUMBER &&
+         worker->proc_number != expected_proc_number))
+    {
+        return 0;
+    }
+
+    if (worker->processing && worker->processing_request_id != 0)
+    {
+        uint32 response_slot = worker->processing_response_slot;
+
+        ii42_runtime_record_worker_termination_locked(worker);
+        owner_pid = worker->processing_owner_pid;
+        if (owner_proc_number_out != NULL)
+        {
+            *owner_proc_number_out =
+                worker->processing_owner_proc_number;
+        }
+        if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+        {
+            ii42_runtime_service_response *response =
+                &ii42_runtime_service->responses[response_slot];
+
+            if (response->occupied &&
+                response->request_id == worker->processing_request_id)
+            {
+                response->writing = false;
+                response->error = true;
+                response->result_len = 0;
+                response->result_json[0] = '\0';
+                strlcpy(
+                    response->error_message,
+                    message,
+                    sizeof(response->error_message)
+                );
+                if (response->owner_pid > 0 &&
+                    response->owner_proc_number != INVALID_PROC_NUMBER)
+                {
+                    response->ready = true;
+                    ii42_runtime_service->last_completed_request_id =
+                        response->request_id;
+                    ii42_runtime_service->last_response_at =
+                        GetCurrentTimestamp();
+                }
+                else
+                {
+                    ii42_runtime_service_clear_response_locked(response_slot);
+                    owner_pid = 0;
+                    if (owner_proc_number_out != NULL)
+                    {
+                        *owner_proc_number_out = INVALID_PROC_NUMBER;
+                    }
+                    ii42_runtime_service->orphan_responses++;
+                }
+            }
+        }
+        worker->failures++;
+        ii42_runtime_service->failures++;
+    }
+
+    worker->ready = false;
+    worker->processing = false;
+    worker->processing_document = false;
+    pg_atomic_write_u32(&worker->cancel_requested, 0);
+    pg_atomic_write_u32(
+        &worker->termination_reason,
+        II42_RUNTIME_TERMINATION_NONE
+    );
+    worker->terminate_requested = false;
+    worker->pid = 0;
+    worker->proc_number = INVALID_PROC_NUMBER;
+    worker->processing_request_id = 0;
+    worker->processing_owner_pid = 0;
+    worker->processing_owner_proc_number = INVALID_PROC_NUMBER;
+    worker->processing_response_slot =
+        II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+    worker->processing_batch_count = 0;
+    worker->processing_started_at = 0;
+    worker->last_progress_at = 0;
+    worker->affinity_model_path[0] = '\0';
+    worker->active_provider[0] = '\0';
+    return owner_pid;
+}
+
+static uint32
+ii42_runtime_service_ready_worker_count(void)
+{
+    pid_t worker_pids[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
+    ProcNumber worker_proc_numbers[II42_RUNTIME_SERVICE_MAX_WORKERS];
+    pid_t interrupted_owners[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
+    ProcNumber interrupted_owner_proc_numbers[
+        II42_RUNTIME_SERVICE_MAX_WORKERS
+    ];
+    uint32 configured_workers;
+    uint32 ready_workers = 0;
+
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_MAX_WORKERS; i++)
+    {
+        worker_proc_numbers[i] = INVALID_PROC_NUMBER;
+        interrupted_owner_proc_numbers[i] = INVALID_PROC_NUMBER;
+    }
     if (!ii42_runtime_service_available())
     {
-        return false;
+        return 0;
     }
 
     LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
-    worker_ready = ii42_runtime_service->worker_ready;
-    worker_pid = ii42_runtime_service->worker_pid;
-    LWLockRelease(ii42_runtime_service_lock);
-
-    if (!worker_ready || worker_pid <= 0)
+    configured_workers = ii42_runtime_service_configured_workers();
+    for (uint32 i = 0; i < configured_workers; i++)
     {
-        return false;
-    }
-    if (IsBackendPid((int) worker_pid))
-    {
-        return true;
-    }
-
-    /*
-     * A SIGTERM'ed background worker leaves shared memory behind until
-     * PostgreSQL launches its replacement. Do not queue work behind that
-     * dead PID during the restart interval.
-     */
-    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-    if (ii42_runtime_service->worker_pid == worker_pid)
-    {
-        ii42_runtime_service->worker_ready = false;
-        ii42_runtime_service->worker_pid = 0;
-        ii42_runtime_service->active_provider[0] = '\0';
+        if (ii42_runtime_service->workers[i].ready)
+        {
+            worker_pids[i] = ii42_runtime_service->workers[i].pid;
+            worker_proc_numbers[i] =
+                ii42_runtime_service->workers[i].proc_number;
+        }
     }
     LWLockRelease(ii42_runtime_service_lock);
 
-    return false;
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        PGPROC *proc = worker_proc_numbers[i] == INVALID_PROC_NUMBER
+            ? NULL
+            : ProcNumberGetProc(worker_proc_numbers[i]);
+
+        if (worker_pids[i] > 0 &&
+            (proc == NULL || proc->pid != worker_pids[i]))
+        {
+            LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+            interrupted_owners[i] =
+                ii42_runtime_service_mark_worker_unavailable_locked(
+                    i,
+                    worker_pids[i],
+                    worker_proc_numbers[i],
+                    "ii42 SAE runtime worker exited while processing request",
+                    &interrupted_owner_proc_numbers[i]
+                );
+            LWLockRelease(ii42_runtime_service_lock);
+        }
+    }
+
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        if (ii42_runtime_service->workers[i].ready &&
+            ii42_runtime_service->workers[i].pid > 0)
+        {
+            ready_workers++;
+        }
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        (void) ii42_runtime_service_signal_backend(
+            interrupted_owners[i],
+            interrupted_owner_proc_numbers[i]
+        );
+    }
+    return ready_workers;
+}
+
+static bool
+ii42_runtime_service_worker_is_ready(void)
+{
+    return ii42_runtime_service_ready_worker_count() > 0;
+}
+
+static void
+ii42_runtime_service_signal_workers(void)
+{
+    pid_t worker_pids[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
+    ProcNumber worker_proc_numbers[II42_RUNTIME_SERVICE_MAX_WORKERS];
+    uint32 configured_workers;
+
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_MAX_WORKERS; i++)
+    {
+        worker_proc_numbers[i] = INVALID_PROC_NUMBER;
+    }
+    if (!ii42_runtime_service_available())
+    {
+        return;
+    }
+
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    configured_workers = ii42_runtime_service_configured_workers();
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        if (ii42_runtime_service->workers[i].ready)
+        {
+            worker_pids[i] = ii42_runtime_service->workers[i].pid;
+            worker_proc_numbers[i] =
+                ii42_runtime_service->workers[i].proc_number;
+        }
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        (void) ii42_runtime_service_signal_worker(
+            worker_pids[i],
+            worker_proc_numbers[i]
+        );
+    }
 }
 
 static void
@@ -7074,6 +7873,8 @@ ii42_runtime_service_clear_response_locked(uint32 response_slot)
     response->error = false;
     response->request_id = 0;
     response->owner_pid = 0;
+    response->owner_proc_number = INVALID_PROC_NUMBER;
+    response->request_kind = 0;
     response->result_len = 0;
     response->result_json[0] = '\0';
     response->error_message[0] = '\0';
@@ -7096,8 +7897,14 @@ static void
 ii42_runtime_service_cancel_request(uint64 request_id)
 {
     bool canceled = false;
-    pid_t worker_pid = 0;
+    pid_t worker_pids[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
+    ProcNumber worker_proc_numbers[II42_RUNTIME_SERVICE_MAX_WORKERS];
+    uint32 configured_workers;
 
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_MAX_WORKERS; i++)
+    {
+        worker_proc_numbers[i] = INVALID_PROC_NUMBER;
+    }
     if (request_id == 0 || !ii42_runtime_service_available())
     {
         return;
@@ -7125,23 +7932,36 @@ ii42_runtime_service_cancel_request(uint64 request_id)
             break;
         }
     }
-    if (
-        ii42_runtime_service->request_processing &&
-        ii42_runtime_service->processing_request_id == request_id
-    )
+    configured_workers = ii42_runtime_service_configured_workers();
+    for (uint32 i = 0; i < configured_workers; i++)
     {
+        ii42_runtime_service_worker *worker =
+            &ii42_runtime_service->workers[i];
+
+        if (!worker->processing ||
+            worker->processing_request_id != request_id)
+        {
+            continue;
+        }
+
         /*
-         * The worker may already be inside ONNX Runtime.  Do not try to stop it
-         * from the caller backend; just make the eventual response ownerless so
-         * the worker can discard it and continue with the FIFO.
+         * A dedicated monitor thread polls this flag while the worker runs
+         * ONNX Runtime and requests cooperative termination.
          */
-        ii42_runtime_service->processing_owner_pid = 0;
-        if (ii42_runtime_service->processing_response_slot <
-                II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+        pg_atomic_write_u32(&worker->cancel_requested, 1);
+        worker->processing_owner_pid = 0;
+        worker->processing_owner_proc_number = INVALID_PROC_NUMBER;
+        if (worker->processing_response_slot <
+            II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
         {
             ii42_runtime_service->responses[
-                ii42_runtime_service->processing_response_slot].owner_pid = 0;
+                worker->processing_response_slot].owner_pid = 0;
+            ii42_runtime_service->responses[
+                worker->processing_response_slot].owner_proc_number =
+                INVALID_PROC_NUMBER;
         }
+        worker_pids[i] = worker->pid;
+        worker_proc_numbers[i] = worker->proc_number;
         canceled = true;
     }
     for (uint32 i = 0; i < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY; i++)
@@ -7154,6 +7974,7 @@ ii42_runtime_service_cancel_request(uint64 request_id)
             continue;
         }
         response->owner_pid = 0;
+        response->owner_proc_number = INVALID_PROC_NUMBER;
         if (response->ready)
         {
             ii42_runtime_service_clear_response_locked(i);
@@ -7164,12 +7985,18 @@ ii42_runtime_service_cancel_request(uint64 request_id)
     if (canceled)
     {
         ii42_runtime_service->canceled_requests++;
-        worker_pid = ii42_runtime_service->worker_pid;
     }
     LWLockRelease(ii42_runtime_service_lock);
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        (void) ii42_runtime_service_signal_worker(
+            worker_pids[i],
+            worker_proc_numbers[i]
+        );
+    }
     if (canceled)
     {
-        (void) ii42_runtime_service_signal_backend(worker_pid);
+        ii42_runtime_service_signal_workers();
     }
 }
 
@@ -7187,16 +8014,23 @@ ii42_runtime_service_drop_orphan_responses(void)
     {
         bool occupied;
         pid_t owner_pid;
+        ProcNumber owner_proc_number;
         uint64 request_id;
+        PGPROC *owner_proc;
 
         LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
         occupied = ii42_runtime_service->responses[slot].occupied;
         owner_pid = ii42_runtime_service->responses[slot].owner_pid;
+        owner_proc_number =
+            ii42_runtime_service->responses[slot].owner_proc_number;
         request_id = ii42_runtime_service->responses[slot].request_id;
         LWLockRelease(ii42_runtime_service_lock);
 
+        owner_proc = owner_proc_number == INVALID_PROC_NUMBER
+            ? NULL
+            : ProcNumberGetProc(owner_proc_number);
         if (!occupied || owner_pid <= 0 ||
-            IsBackendPid((int) owner_pid))
+            (owner_proc != NULL && owner_proc->pid == owner_pid))
         {
             continue;
         }
@@ -7204,14 +8038,35 @@ ii42_runtime_service_drop_orphan_responses(void)
         LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
         if (ii42_runtime_service->responses[slot].occupied &&
             ii42_runtime_service->responses[slot].owner_pid == owner_pid &&
+            ii42_runtime_service->responses[
+                slot].owner_proc_number == owner_proc_number &&
             ii42_runtime_service->responses[slot].request_id == request_id)
         {
-            if ((ii42_runtime_service->request_processing &&
-                 ii42_runtime_service->processing_request_id == request_id) ||
+            bool processing = false;
+
+            for (uint32 i = 0;
+                 i < ii42_runtime_service_configured_workers();
+                 i++)
+            {
+                ii42_runtime_service_worker *worker =
+                    &ii42_runtime_service->workers[i];
+
+                if (worker->processing &&
+                    worker->processing_request_id == request_id)
+                {
+                    worker->processing_owner_pid = 0;
+                    worker->processing_owner_proc_number =
+                        INVALID_PROC_NUMBER;
+                    processing = true;
+                    break;
+                }
+            }
+            if (processing ||
                 ii42_runtime_service->responses[slot].writing)
             {
-                ii42_runtime_service->processing_owner_pid = 0;
                 ii42_runtime_service->responses[slot].owner_pid = 0;
+                ii42_runtime_service->responses[
+                    slot].owner_proc_number = INVALID_PROC_NUMBER;
             }
             else
             {
@@ -7238,20 +8093,22 @@ ii42_runtime_service_drop_orphan_responses(void)
 }
 
 static void
-ii42_runtime_service_drop_canceled_queue_heads_locked(void)
+ii42_runtime_service_drop_canceled_requests_locked(void)
 {
-    while (
-        ii42_runtime_service->queue_count > 0 &&
-        ii42_runtime_service->queue[
-            ii42_runtime_service->queue_head].canceled
-    )
+    for (uint32 slot = 0;
+         slot < II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+         slot++)
     {
-        uint32 slot = ii42_runtime_service->queue_head;
+        ii42_runtime_service_request *request =
+            &ii42_runtime_service->queue[slot];
         uint32 response_slot =
-            ii42_runtime_service->queue[slot].response_slot;
-        uint64 request_id =
-            ii42_runtime_service->queue[slot].request_id;
+            request->response_slot;
+        uint64 request_id = request->request_id;
 
+        if (!request->occupied || !request->canceled)
+        {
+            continue;
+        }
         if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY &&
             ii42_runtime_service->responses[
                 response_slot].request_id == request_id)
@@ -7263,12 +8120,26 @@ ii42_runtime_service_drop_canceled_queue_heads_locked(void)
             0,
             sizeof(ii42_runtime_service->queue[slot])
         );
-        ii42_runtime_service->queue_head =
-            (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
-        ii42_runtime_service->queue_count--;
+        if (ii42_runtime_service->queue_count > 0)
+        {
+            ii42_runtime_service->queue_count--;
+        }
     }
     ii42_runtime_service->request_pending =
         ii42_runtime_service->queue_count > 0;
+}
+
+static uint32
+ii42_runtime_service_find_request_slot_locked(void)
+{
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
+    {
+        if (!ii42_runtime_service->queue[i].occupied)
+        {
+            return i;
+        }
+    }
+    return II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
 }
 
 static uint32
@@ -7293,6 +8164,201 @@ ii42_runtime_service_pending_document_requests_locked(void)
     return pending;
 }
 
+static uint32
+ii42_runtime_service_document_response_slots_locked(void)
+{
+    uint32 occupied = 0;
+
+    for (uint32 i = 0;
+         i < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY;
+         i++)
+    {
+        const ii42_runtime_service_response *response =
+            &ii42_runtime_service->responses[i];
+
+        if (response->occupied &&
+            response->request_kind == II42_RUNTIME_REQUEST_DOCUMENT)
+        {
+            occupied++;
+        }
+    }
+    return occupied;
+}
+
+static uint32
+ii42_runtime_service_active_document_workers_locked(void)
+{
+    uint32 active = 0;
+
+    for (uint32 i = 0;
+         i < ii42_runtime_service_configured_workers();
+         i++)
+    {
+        const ii42_runtime_service_worker *worker =
+            &ii42_runtime_service->workers[i];
+
+        if (worker->ready &&
+            worker->processing &&
+            worker->processing_document)
+        {
+            active++;
+        }
+    }
+    return active;
+}
+
+static uint32
+ii42_runtime_service_max_document_workers_locked(void)
+{
+    uint32 ready_workers = 0;
+
+    for (uint32 i = 0;
+         i < ii42_runtime_service_configured_workers();
+         i++)
+    {
+        if (ii42_runtime_service->workers[i].ready)
+        {
+            ready_workers++;
+        }
+    }
+    return ready_workers > 1 ? ready_workers - 1 : ready_workers;
+}
+
+static bool
+ii42_runtime_service_other_idle_worker_has_affinity_locked(
+    uint32 worker_id,
+    const char *model_path
+)
+{
+    uint32 configured_workers =
+        ii42_runtime_service_configured_workers();
+
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        const ii42_runtime_service_worker *worker =
+            &ii42_runtime_service->workers[i];
+
+        if (i == worker_id ||
+            !worker->ready ||
+            worker->processing ||
+            worker->affinity_model_path[0] == '\0')
+        {
+            continue;
+        }
+        if (strcmp(worker->affinity_model_path, model_path) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+ii42_runtime_service_model_has_additional_request_locked(
+    uint64 request_id,
+    const char *model_path,
+    bool document_capacity
+)
+{
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
+    {
+        const ii42_runtime_service_request *request =
+            &ii42_runtime_service->queue[i];
+
+        if (!request->occupied ||
+            request->canceled ||
+            request->request_id == request_id ||
+            strcmp(request->model_path, model_path) != 0)
+        {
+            continue;
+        }
+        if (request->request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+            !document_capacity)
+        {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+static uint32
+ii42_runtime_service_select_request_locked(uint32 worker_id)
+{
+    const ii42_runtime_service_worker *worker =
+        &ii42_runtime_service->workers[worker_id];
+    uint32 oldest_slot = II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+    uint32 affinity_slot = II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+    uint64 oldest_id = UINT64_MAX;
+    uint64 affinity_id = UINT64_MAX;
+    uint32 max_document_workers;
+    bool document_capacity;
+
+    max_document_workers =
+        ii42_runtime_service_max_document_workers_locked();
+    document_capacity =
+        ii42_runtime_service_active_document_workers_locked() <
+            max_document_workers;
+
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
+    {
+        const ii42_runtime_service_request *request =
+            &ii42_runtime_service->queue[i];
+
+        if (!request->occupied || request->canceled)
+        {
+            continue;
+        }
+        if (request->request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+            !document_capacity)
+        {
+            continue;
+        }
+        if (
+            (worker->affinity_model_path[0] == '\0' ||
+             strcmp(worker->affinity_model_path, request->model_path) != 0) &&
+            ii42_runtime_service_other_idle_worker_has_affinity_locked(
+                worker_id,
+                request->model_path
+            ) &&
+            !ii42_runtime_service_model_has_additional_request_locked(
+                request->request_id,
+                request->model_path,
+                document_capacity
+            )
+        )
+        {
+            continue;
+        }
+        if (request->request_id < oldest_id)
+        {
+            oldest_id = request->request_id;
+            oldest_slot = i;
+        }
+        if (worker->affinity_model_path[0] != '\0' &&
+            strcmp(worker->affinity_model_path, request->model_path) == 0 &&
+            request->request_id < affinity_id)
+        {
+            affinity_id = request->request_id;
+            affinity_slot = i;
+        }
+    }
+
+    if (affinity_slot < II42_RUNTIME_SERVICE_QUEUE_CAPACITY &&
+        affinity_id >= oldest_id &&
+        affinity_id - oldest_id <=
+            II42_RUNTIME_SERVICE_AFFINITY_BYPASS_LIMIT)
+    {
+        ii42_runtime_service->affinity_dispatches++;
+        if (affinity_slot != oldest_slot)
+        {
+            ii42_runtime_service->affinity_bypasses++;
+        }
+        return affinity_slot;
+    }
+    return oldest_slot;
+}
+
 static void
 ii42_runtime_service_copy_status(StringInfoData *json)
 {
@@ -7304,6 +8370,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     bool response_ready = false;
     pid_t worker_pid = 0;
     pid_t processing_owner_pid = 0;
+    uint32 configured_workers = 0;
+    uint32 ready_workers = 0;
+    uint32 busy_workers = 0;
+    uint32 document_workers_busy = 0;
+    uint32 document_worker_limit = 0;
     uint64 request_id = 0;
     uint64 processing_request_id = 0;
     uint64 completed_request_id = 0;
@@ -7322,15 +8393,27 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint64 runtime_max_us = 0;
     uint64 encoded_texts = 0;
     uint64 batch_successes = 0;
+    uint64 runtime_terminations = 0;
+    uint64 runtime_liveness_timeouts = 0;
+    uint64 affinity_dispatches = 0;
+    uint64 affinity_bypasses = 0;
+    uint64 query_dispatches = 0;
+    uint64 document_dispatches = 0;
+    uint64 session_cache_hits = 0;
+    uint64 session_cache_misses = 0;
+    uint64 session_cache_loads = 0;
+    uint64 session_cache_evictions = 0;
     uint32 queue_depth = 0;
     uint32 queue_capacity = II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
     uint32 queue_max_depth = 0;
     uint32 response_slots_in_use = 0;
     uint32 response_slots_ready = 0;
     uint32 response_slots_writing = 0;
+    uint32 document_response_slots_in_use = 0;
     uint32 processing_response_slot =
         II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     uint32 processing_batch_count = 0;
+    uint32 termination_reasons[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
     uint32 last_batch_size = 0;
     uint32 max_observed_batch_size = 0;
     TimestampTz worker_started_at = 0;
@@ -7338,27 +8421,75 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     TimestampTz last_response_at = 0;
     char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    ii42_runtime_service_worker
+        workers[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
 
     provider[0] = '\0';
     active_provider[0] = '\0';
     available = ii42_runtime_service_available();
     if (available)
     {
-        (void) ii42_runtime_service_worker_is_ready();
+        (void) ii42_runtime_service_ready_worker_count();
     }
     if (available)
     {
         LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
-        worker_started = ii42_runtime_service->worker_started;
-        worker_ready = ii42_runtime_service->worker_ready;
         request_pending = ii42_runtime_service->request_pending;
-        request_processing = ii42_runtime_service->request_processing;
-        worker_pid = ii42_runtime_service->worker_pid;
-        processing_owner_pid =
-            ii42_runtime_service->processing_owner_pid;
+        configured_workers = ii42_runtime_service_configured_workers();
+        memcpy(
+            workers,
+            ii42_runtime_service->workers,
+            sizeof(workers)
+        );
+        for (uint32 i = 0; i < configured_workers; i++)
+        {
+            const ii42_runtime_service_worker *worker = &workers[i];
+
+            termination_reasons[i] = pg_atomic_read_u32(
+                &ii42_runtime_service->workers[i].termination_reason
+            );
+            worker_started = worker_started || worker->started;
+            if (worker->ready)
+            {
+                ready_workers++;
+                worker_ready = true;
+                if (worker_pid == 0)
+                {
+                    worker_pid = worker->pid;
+                }
+            }
+            if (worker->processing)
+            {
+                busy_workers++;
+                request_processing = true;
+                if (worker->processing_document)
+                {
+                    document_workers_busy++;
+                }
+                if (processing_request_id == 0)
+                {
+                    processing_owner_pid =
+                        worker->processing_owner_pid;
+                    processing_request_id =
+                        worker->processing_request_id;
+                    processing_response_slot =
+                        worker->processing_response_slot;
+                    processing_batch_count =
+                        worker->processing_batch_count;
+                }
+            }
+            if (worker->started_at > 0 &&
+                (worker_started_at == 0 ||
+                 worker->started_at < worker_started_at))
+            {
+                worker_started_at = worker->started_at;
+            }
+            session_cache_hits += worker->session_cache_hits;
+            session_cache_misses += worker->session_cache_misses;
+            session_cache_loads += worker->session_cache_loads;
+            session_cache_evictions += worker->session_cache_evictions;
+        }
         request_id = ii42_runtime_service->request_id;
-        processing_request_id =
-            ii42_runtime_service->processing_request_id;
         completed_request_id =
             ii42_runtime_service->last_completed_request_id;
         requests = ii42_runtime_service->requests;
@@ -7376,6 +8507,14 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         runtime_max_us = ii42_runtime_service->runtime_max_us;
         encoded_texts = ii42_runtime_service->encoded_texts;
         batch_successes = ii42_runtime_service->batch_successes;
+        runtime_terminations =
+            ii42_runtime_service->runtime_terminations;
+        runtime_liveness_timeouts =
+            ii42_runtime_service->runtime_liveness_timeouts;
+        affinity_dispatches = ii42_runtime_service->affinity_dispatches;
+        affinity_bypasses = ii42_runtime_service->affinity_bypasses;
+        query_dispatches = ii42_runtime_service->query_dispatches;
+        document_dispatches = ii42_runtime_service->document_dispatches;
         queue_depth = ii42_runtime_service->queue_count;
         queue_max_depth = ii42_runtime_service->queue_max_depth;
         for (uint32 i = 0;
@@ -7385,6 +8524,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             if (ii42_runtime_service->responses[i].occupied)
             {
                 response_slots_in_use++;
+                if (ii42_runtime_service->responses[i].request_kind ==
+                    II42_RUNTIME_REQUEST_DOCUMENT)
+                {
+                    document_response_slots_in_use++;
+                }
             }
             if (ii42_runtime_service->responses[i].ready)
             {
@@ -7396,14 +8540,12 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             }
         }
         response_ready = response_slots_ready > 0;
-        processing_batch_count =
-            ii42_runtime_service->processing_batch_count;
-        processing_response_slot =
-            ii42_runtime_service->processing_response_slot;
+        document_worker_limit = ready_workers > 1
+            ? ready_workers - 1
+            : ready_workers;
         last_batch_size = ii42_runtime_service->last_batch_size;
         max_observed_batch_size =
             ii42_runtime_service->max_observed_batch_size;
-        worker_started_at = ii42_runtime_service->worker_started_at;
         last_request_at = ii42_runtime_service->last_request_at;
         last_response_at = ii42_runtime_service->last_response_at;
         strlcpy(provider, ii42_runtime_service->provider, sizeof(provider));
@@ -7434,6 +8576,33 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfo(json, "\"response_ready\":%s,",
         response_ready ? "true" : "false");
     appendStringInfo(json, "\"worker_pid\":%d,", (int) worker_pid);
+    appendStringInfo(
+        json,
+        "\"worker_count_configured\":%u,",
+        configured_workers
+    );
+    appendStringInfo(json, "\"worker_count_ready\":%u,", ready_workers);
+    appendStringInfo(json, "\"worker_count_busy\":%u,", busy_workers);
+    appendStringInfo(
+        json,
+        "\"document_workers_busy\":%u,",
+        document_workers_busy
+    );
+    appendStringInfo(
+        json,
+        "\"document_worker_limit\":%u,",
+        document_worker_limit
+    );
+    appendStringInfo(
+        json,
+        "\"reserved_query_worker_slots\":%u,",
+        ready_workers > 1 ? 1u : 0u
+    );
+    appendStringInfo(
+        json,
+        "\"query_execution_lane_reserved\":%s,",
+        ready_workers > 1 ? "true" : "false"
+    );
     appendStringInfo(
         json,
         "\"processing_owner_pid\":%d,",
@@ -7478,6 +8647,26 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         (unsigned long long) encoded_texts);
     appendStringInfo(json, "\"batch_successes\":%llu,",
         (unsigned long long) batch_successes);
+    appendStringInfo(json, "\"runtime_terminations\":%llu,",
+        (unsigned long long) runtime_terminations);
+    appendStringInfo(json, "\"runtime_liveness_timeouts\":%llu,",
+        (unsigned long long) runtime_liveness_timeouts);
+    appendStringInfo(json, "\"affinity_dispatches\":%llu,",
+        (unsigned long long) affinity_dispatches);
+    appendStringInfo(json, "\"affinity_bypasses\":%llu,",
+        (unsigned long long) affinity_bypasses);
+    appendStringInfo(json, "\"query_dispatches\":%llu,",
+        (unsigned long long) query_dispatches);
+    appendStringInfo(json, "\"document_dispatches\":%llu,",
+        (unsigned long long) document_dispatches);
+    appendStringInfo(json, "\"session_cache_hits\":%llu,",
+        (unsigned long long) session_cache_hits);
+    appendStringInfo(json, "\"session_cache_misses\":%llu,",
+        (unsigned long long) session_cache_misses);
+    appendStringInfo(json, "\"session_cache_loads\":%llu,",
+        (unsigned long long) session_cache_loads);
+    appendStringInfo(json, "\"session_cache_evictions\":%llu,",
+        (unsigned long long) session_cache_evictions);
     appendStringInfo(json, "\"queue_depth\":%u,", queue_depth);
     appendStringInfo(json, "\"queue_capacity\":%u,", queue_capacity);
     appendStringInfo(
@@ -7502,8 +8691,24 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     );
     appendStringInfo(
         json,
+        "\"document_response_slots_in_use\":%u,",
+        document_response_slots_in_use
+    );
+    appendStringInfo(
+        json,
         "\"document_queue_limit\":%u,",
         II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    );
+    appendStringInfo(
+        json,
+        "\"reserved_query_response_slots\":%u,",
+        II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
+    );
+    appendStringInfo(
+        json,
+        "\"document_response_limit\":%u,",
+        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
+            II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
     );
     appendStringInfo(json, "\"queue_max_depth\":%u,", queue_max_depth);
     appendStringInfo(
@@ -7532,7 +8737,15 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         "\"onnxruntime_intra_op_threads\":%d,",
         ii42_onnxruntime_intra_op_threads
     );
-    appendStringInfoString(json, "\"queue_policy\":\"fifo_bounded\",");
+    appendStringInfo(
+        json,
+        "\"onnxruntime_effective_intra_op_threads\":%d,",
+        ii42_runtime_effective_intra_op_threads()
+    );
+    appendStringInfoString(
+        json,
+        "\"queue_policy\":\"bounded_affinity_worker_pool\","
+    );
     appendStringInfoString(json, "\"queue_timeout_policy\":\"none\",");
     appendStringInfo(json, "\"worker_started_at\":%lld,",
         (long long) worker_started_at);
@@ -7547,7 +8760,88 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         json,
         active_provider[0] == '\0' ? "cpu" : active_provider
     );
-    appendStringInfoString(json, ",\"model_owner\":\"runtime_worker\",");
+    appendStringInfoString(
+        json,
+        ",\"model_owner\":\"runtime_worker_pool\","
+    );
+    appendStringInfo(
+        json,
+        "\"runtime_liveness_timeout_ms\":%d,",
+        ii42_runtime_liveness_timeout_ms
+    );
+    appendStringInfoString(json, "\"control_database\":");
+    ii42_append_json_string(
+        json,
+        ii42_control_database == NULL ? "" : ii42_control_database
+    );
+    appendStringInfoString(json, ",\"workers\":[");
+    for (uint32 i = 0; i < configured_workers; i++)
+    {
+        const ii42_runtime_service_worker *worker = &workers[i];
+
+        if (i > 0)
+        {
+            appendStringInfoChar(json, ',');
+        }
+        appendStringInfo(
+            json,
+            "{\"slot\":%u,\"pid\":%d,\"started\":%s,\"ready\":%s,"
+            "\"processing\":%s,\"processing_document\":%s,"
+            "\"processing_request_id\":%llu,\"starts\":%llu,"
+            "\"recoveries\":%llu,\"runtime_runs\":%llu,"
+            "\"successes\":%llu,\"failures\":%llu,"
+            "\"runtime_total_us\":%llu,\"runtime_max_us\":%llu,"
+            "\"encoded_texts\":%llu,\"runtime_terminations\":%llu,"
+            "\"runtime_liveness_timeouts\":%llu,"
+            "\"terminate_requested\":%s,"
+            "\"processing_started_at\":%lld,\"last_progress_at\":%lld,"
+            "\"session_cache_hits\":%llu,"
+            "\"session_cache_misses\":%llu,\"session_cache_loads\":%llu,"
+            "\"session_cache_evictions\":%llu,"
+            "\"affinity_model_loaded\":%s,\"provider\":",
+            i,
+            (int) worker->pid,
+            worker->started ? "true" : "false",
+            worker->ready ? "true" : "false",
+            worker->processing ? "true" : "false",
+            worker->processing_document ? "true" : "false",
+            (unsigned long long) worker->processing_request_id,
+            (unsigned long long) worker->starts,
+            (unsigned long long) worker->recoveries,
+            (unsigned long long) worker->runtime_runs,
+            (unsigned long long) worker->successes,
+            (unsigned long long) worker->failures,
+            (unsigned long long) worker->runtime_total_us,
+            (unsigned long long) worker->runtime_max_us,
+            (unsigned long long) worker->encoded_texts,
+            (unsigned long long) worker->runtime_terminations,
+            (unsigned long long) worker->runtime_liveness_timeouts,
+            (
+                worker->terminate_requested ||
+                termination_reasons[i] != II42_RUNTIME_TERMINATION_NONE
+            ) ? "true" : "false",
+            (long long) worker->processing_started_at,
+            (long long) worker->last_progress_at,
+            (unsigned long long) worker->session_cache_hits,
+            (unsigned long long) worker->session_cache_misses,
+            (unsigned long long) worker->session_cache_loads,
+            (unsigned long long) worker->session_cache_evictions,
+            worker->affinity_model_path[0] != '\0' ? "true" : "false"
+        );
+        ii42_append_json_string(
+            json,
+            worker->provider[0] == '\0' ? "auto" : worker->provider
+        );
+        appendStringInfoString(json, ",\"active_provider\":");
+        ii42_append_json_string(
+            json,
+            worker->active_provider[0] == '\0'
+                ? "cpu"
+                : worker->active_provider
+        );
+        appendStringInfoChar(json, '}');
+    }
+    appendStringInfoString(json, "],");
     appendStringInfoString(json, "\"backend_model_loading_allowed\":false,");
     appendStringInfoString(json, "\"cpu_builtin\":");
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -7581,26 +8875,46 @@ ii42_runtime_service_status(PG_FUNCTION_ARGS)
 
 static void
 ii42_runtime_service_finish_request_locked(
+    uint32 worker_id,
     uint64 request_id,
     uint32 batch_count,
     uint64 runtime_us,
     bool is_error
 )
 {
-    if (
-        !ii42_runtime_service->request_processing ||
-        ii42_runtime_service->processing_request_id != request_id
-    )
+    ii42_runtime_service_worker *worker;
+
+    if (worker_id >= ii42_runtime_service_configured_workers())
+    {
+        return;
+    }
+    worker = &ii42_runtime_service->workers[worker_id];
+    if (!worker->processing ||
+        worker->processing_request_id != request_id)
     {
         return;
     }
 
-    ii42_runtime_service->request_processing = false;
-    ii42_runtime_service->processing_request_id = 0;
-    ii42_runtime_service->processing_owner_pid = 0;
-    ii42_runtime_service->processing_response_slot =
+    worker->processing = false;
+    worker->processing_document = false;
+    pg_atomic_write_u32(&worker->cancel_requested, 0);
+    pg_atomic_write_u32(
+        &worker->termination_reason,
+        II42_RUNTIME_TERMINATION_NONE
+    );
+    worker->terminate_requested = false;
+    worker->processing_request_id = 0;
+    worker->processing_owner_pid = 0;
+    worker->processing_owner_proc_number = INVALID_PROC_NUMBER;
+    worker->processing_response_slot =
         II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-    ii42_runtime_service->processing_batch_count = 0;
+    worker->processing_batch_count = 0;
+    worker->processing_started_at = 0;
+    worker->last_progress_at = GetCurrentTimestamp();
+    worker->runtime_runs++;
+    worker->runtime_total_us += runtime_us;
+    worker->runtime_max_us = Max(worker->runtime_max_us, runtime_us);
+    worker->last_response_at = GetCurrentTimestamp();
     ii42_runtime_service->runtime_runs++;
     ii42_runtime_service->runtime_total_us += runtime_us;
     ii42_runtime_service->runtime_max_us = Max(
@@ -7614,14 +8928,18 @@ ii42_runtime_service_finish_request_locked(
     );
     if (is_error)
     {
+        worker->failures++;
         ii42_runtime_service->failures++;
     }
     else
     {
+        worker->successes++;
+        worker->encoded_texts += batch_count;
         ii42_runtime_service->successes++;
         ii42_runtime_service->encoded_texts += batch_count;
         if (batch_count > 1)
         {
+            worker->batch_successes++;
             ii42_runtime_service->batch_successes++;
         }
     }
@@ -7629,6 +8947,7 @@ ii42_runtime_service_finish_request_locked(
 
 static void
 ii42_runtime_service_store_response(
+    uint32 worker_id,
     uint64 request_id,
     uint32 response_slot,
     uint32 batch_count,
@@ -7642,6 +8961,7 @@ ii42_runtime_service_store_response(
     bool is_error;
     Size result_len = 0;
     pid_t response_owner_pid = 0;
+    ProcNumber response_owner_proc_number = INVALID_PROC_NUMBER;
 
     if (error_message == NULL && result_json == NULL)
     {
@@ -7663,13 +8983,15 @@ ii42_runtime_service_store_response(
         response = &ii42_runtime_service->responses[response_slot];
         if (response->occupied &&
             response->request_id == request_id &&
-            response->owner_pid > 0)
+            response->owner_pid > 0 &&
+            response->owner_proc_number != INVALID_PROC_NUMBER)
         {
             response->ready = false;
             response->writing = true;
             response->error = is_error;
             response->result_len = result_len;
             response_owner_pid = response->owner_pid;
+            response_owner_proc_number = response->owner_proc_number;
             deliver = true;
         }
         else if (response->occupied &&
@@ -7682,6 +9004,7 @@ ii42_runtime_service_store_response(
     if (!deliver)
     {
         ii42_runtime_service_finish_request_locked(
+            worker_id,
             request_id,
             batch_count,
             runtime_us,
@@ -7716,7 +9039,8 @@ ii42_runtime_service_store_response(
     response = &ii42_runtime_service->responses[response_slot];
     if (response->occupied &&
         response->request_id == request_id &&
-        response->owner_pid == response_owner_pid)
+        response->owner_pid == response_owner_pid &&
+        response->owner_proc_number == response_owner_proc_number)
     {
         response->writing = false;
         response->ready = true;
@@ -7727,34 +9051,42 @@ ii42_runtime_service_store_response(
     {
         ii42_runtime_service_clear_response_locked(response_slot);
         response_owner_pid = 0;
+        response_owner_proc_number = INVALID_PROC_NUMBER;
         ii42_runtime_service->orphan_responses++;
     }
     ii42_runtime_service_finish_request_locked(
+        worker_id,
         request_id,
         batch_count,
         runtime_us,
         is_error
     );
     LWLockRelease(ii42_runtime_service_lock);
-    (void) ii42_runtime_service_signal_backend(response_owner_pid);
+    (void) ii42_runtime_service_signal_backend(
+        response_owner_pid,
+        response_owner_proc_number
+    );
 }
 
-static char *
-ii42_runtime_service_submit(
+static void
+ii42_runtime_service_enqueue(
     const char *model_path,
     const char *const *texts,
     uint32 batch_count,
     ii42_runtime_request_kind request_kind,
-    bool batch_response
+    bool batch_response,
+    Ii42RuntimeRequestHandle *handle
 )
 {
     Size text_lengths[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     Size query_len = 0;
-    volatile uint64 request_id = 0;
-    uint32 response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-    char *result_json = NULL;
-    char *error_message = NULL;
 
+    if (handle == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime request handle is missing")));
+    }
+    memset(handle, 0, sizeof(*handle));
+    handle->response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
     if (model_path == NULL || model_path[0] == '\0')
     {
         ereport(ERROR, (errmsg("model path must not be empty")));
@@ -7834,130 +9166,161 @@ ii42_runtime_service_submit(
                 errmsg("ii42 SAE runtime service is not available"),
                 errdetail(
                     "Load ii42 through shared_preload_libraries so the "
-                    "shared runtime worker owns model sessions.")
+                    "shared runtime worker pool owns model sessions.")
             )
         );
+    }
+
+    for (;;)
+    {
+        bool queue_full;
+        uint32 pending_document_requests;
+        uint32 document_response_slots;
+        uint32 slot;
+
+        CHECK_FOR_INTERRUPTS();
+        ResetLatch(&MyProc->procLatch);
+        if (!ii42_runtime_service_worker_is_ready())
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("no ii42 SAE runtime worker is ready"),
+                    errhint(
+                        "Retry after a shared runtime worker has started "
+                        "or restarted."
+                    )
+                )
+            );
+        }
+        ii42_runtime_service_drop_orphan_responses();
+
+        LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+        pending_document_requests =
+            ii42_runtime_service_pending_document_requests_locked();
+        document_response_slots =
+            ii42_runtime_service_document_response_slots_locked();
+        handle->response_slot =
+            ii42_runtime_service_find_response_slot_locked();
+        slot = ii42_runtime_service_find_request_slot_locked();
+        queue_full = ii42_runtime_service->queue_count >=
+                II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
+            slot >= II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
+            handle->response_slot ==
+                II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT ||
+            (
+                request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+                (
+                    pending_document_requests >=
+                        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS ||
+                    document_response_slots >=
+                        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
+                            II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
+                )
+            );
+        if (!queue_full)
+        {
+            ii42_runtime_service->request_id++;
+            handle->request_id = ii42_runtime_service->request_id;
+            ii42_runtime_service->requests++;
+            ii42_runtime_service->last_request_at = GetCurrentTimestamp();
+            ii42_runtime_service_clear_response_locked(
+                handle->response_slot
+            );
+            ii42_runtime_service->responses[
+                handle->response_slot].occupied = true;
+            ii42_runtime_service->responses[
+                handle->response_slot].request_id = handle->request_id;
+            ii42_runtime_service->responses[
+                handle->response_slot].owner_pid =
+                MyProcPid;
+            ii42_runtime_service->responses[
+                handle->response_slot].owner_proc_number =
+                MyProcNumber;
+            ii42_runtime_service->responses[
+                handle->response_slot].request_kind = request_kind;
+            ii42_runtime_service->queue[slot].occupied = true;
+            ii42_runtime_service->queue[slot].canceled = false;
+            ii42_runtime_service->queue[slot].request_id =
+                handle->request_id;
+            ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
+            ii42_runtime_service->queue[slot].caller_proc_number =
+                MyProcNumber;
+            ii42_runtime_service->queue[slot].response_slot =
+                handle->response_slot;
+            ii42_runtime_service->queue[slot].enqueued_ms =
+                ii42_monotonic_ms();
+            ii42_runtime_service->queue[slot].request_kind = request_kind;
+            ii42_runtime_service->queue[slot].batch_response =
+                batch_response;
+            ii42_runtime_service->queue[slot].batch_count = batch_count;
+            strlcpy(
+                ii42_runtime_service->queue[slot].model_path,
+                model_path,
+                sizeof(ii42_runtime_service->queue[slot].model_path)
+            );
+            query_len = 0;
+            for (uint32 i = 0; i < batch_count; i++)
+            {
+                ii42_runtime_service->queue[slot].text_offsets[i] =
+                    (uint32) query_len;
+                memcpy(
+                    ii42_runtime_service->queue[slot].query_text + query_len,
+                    texts[i],
+                    text_lengths[i]
+                );
+                query_len += text_lengths[i];
+                ii42_runtime_service->queue[slot].query_text[query_len++] =
+                    '\0';
+            }
+            ii42_runtime_service->queue[slot].text_offsets[batch_count] =
+                (uint32) query_len;
+            ii42_runtime_service->queue[slot].query_len = query_len;
+            ii42_runtime_service->queue_count++;
+            ii42_runtime_service->request_pending =
+                ii42_runtime_service->queue_count > 0;
+            if (
+                ii42_runtime_service->queue_count >
+                ii42_runtime_service->queue_max_depth
+            )
+            {
+                ii42_runtime_service->queue_max_depth =
+                    ii42_runtime_service->queue_count;
+            }
+            LWLockRelease(ii42_runtime_service_lock);
+            handle->active = true;
+            ii42_runtime_service_signal_workers();
+            return;
+        }
+        LWLockRelease(ii42_runtime_service_lock);
+        (void) WaitLatch(
+            &MyProc->procLatch,
+            WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+            10,
+            0
+        );
+    }
+}
+
+char *
+ii42_runtime_service_wait_async(Ii42RuntimeRequestHandle *handle)
+{
+    char *result_json = NULL;
+    char *error_message = NULL;
+
+    if (handle == NULL || !handle->active ||
+        handle->request_id == 0 ||
+        handle->response_slot >= II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime request handle is not active")));
     }
 
     PG_TRY();
     {
         for (;;)
         {
-            bool queue_full;
-            uint32 pending_document_requests;
-            pid_t worker_pid = 0;
-            uint32 slot;
-
-            CHECK_FOR_INTERRUPTS();
-            ResetLatch(&MyProc->procLatch);
-            if (!ii42_runtime_service_worker_is_ready())
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg("ii42 SAE runtime worker is not ready"),
-                        errhint(
-                            "Retry after the shared runtime worker has "
-                            "restarted."
-                        )
-                    )
-                );
-            }
-            ii42_runtime_service_drop_orphan_responses();
-
-            LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-            pending_document_requests =
-                ii42_runtime_service_pending_document_requests_locked();
-            response_slot =
-                ii42_runtime_service_find_response_slot_locked();
-            queue_full = ii42_runtime_service->queue_count >=
-                    II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
-                response_slot ==
-                    II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT ||
-                (
-                    request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
-                    pending_document_requests >=
-                        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
-                );
-            if (!queue_full)
-            {
-                ii42_runtime_service->request_id++;
-                request_id = ii42_runtime_service->request_id;
-                ii42_runtime_service->requests++;
-                ii42_runtime_service->last_request_at = GetCurrentTimestamp();
-                ii42_runtime_service_clear_response_locked(response_slot);
-                ii42_runtime_service->responses[response_slot].occupied = true;
-                ii42_runtime_service->responses[response_slot].request_id =
-                    request_id;
-                ii42_runtime_service->responses[response_slot].owner_pid =
-                    MyProcPid;
-                slot = ii42_runtime_service->queue_tail;
-                ii42_runtime_service->queue[slot].occupied = true;
-                ii42_runtime_service->queue[slot].canceled = false;
-                ii42_runtime_service->queue[slot].request_id = request_id;
-                ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
-                ii42_runtime_service->queue[slot].response_slot =
-                    response_slot;
-                ii42_runtime_service->queue[slot].enqueued_ms =
-                    ii42_monotonic_ms();
-                ii42_runtime_service->queue[slot].request_kind = request_kind;
-                ii42_runtime_service->queue[slot].batch_response =
-                    batch_response;
-                ii42_runtime_service->queue[slot].batch_count = batch_count;
-                strlcpy(
-                    ii42_runtime_service->queue[slot].model_path,
-                    model_path,
-                    sizeof(ii42_runtime_service->queue[slot].model_path)
-                );
-                query_len = 0;
-                for (uint32 i = 0; i < batch_count; i++)
-                {
-                    ii42_runtime_service->queue[slot].text_offsets[i] =
-                        (uint32) query_len;
-                    memcpy(
-                        ii42_runtime_service->queue[slot].query_text + query_len,
-                        texts[i],
-                        text_lengths[i]
-                    );
-                    query_len += text_lengths[i];
-                    ii42_runtime_service->queue[slot].query_text[query_len++] =
-                        '\0';
-                }
-                ii42_runtime_service->queue[slot].text_offsets[batch_count] =
-                    (uint32) query_len;
-                ii42_runtime_service->queue[slot].query_len = query_len;
-                ii42_runtime_service->queue_tail =
-                    (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
-                ii42_runtime_service->queue_count++;
-                ii42_runtime_service->request_pending =
-                    ii42_runtime_service->queue_count > 0;
-                if (
-                    ii42_runtime_service->queue_count >
-                    ii42_runtime_service->queue_max_depth
-                )
-                {
-                    ii42_runtime_service->queue_max_depth =
-                        ii42_runtime_service->queue_count;
-                }
-                worker_pid = ii42_runtime_service->worker_pid;
-                LWLockRelease(ii42_runtime_service_lock);
-                (void) ii42_runtime_service_signal_backend(worker_pid);
-                break;
-            }
-            LWLockRelease(ii42_runtime_service_lock);
-            (void) WaitLatch(
-                &MyProc->procLatch,
-                WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
-                10,
-                0
-            );
-        }
-
-        for (;;)
-        {
             bool ready;
-            bool is_error;
-            pid_t worker_pid = 0;
+            bool is_error = false;
             Size result_len = 0;
             char local_error[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
             ii42_runtime_service_response *response;
@@ -7966,14 +9329,13 @@ ii42_runtime_service_submit(
             ResetLatch(&MyProc->procLatch);
             local_error[0] = '\0';
             LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
-            response = response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
-                ? &ii42_runtime_service->responses[response_slot]
-                : NULL;
-            ready = response != NULL &&
-                response->occupied &&
+            response = &ii42_runtime_service->responses[
+                handle->response_slot];
+            ready = response->occupied &&
                 response->ready &&
-                response->request_id == request_id &&
-                response->owner_pid == MyProcPid;
+                response->request_id == handle->request_id &&
+                response->owner_pid == MyProcPid &&
+                response->owner_proc_number == MyProcNumber;
             if (ready)
             {
                 is_error = response->error;
@@ -8003,25 +9365,26 @@ ii42_runtime_service_submit(
                     memcpy(
                         result_json,
                         ii42_runtime_service->responses[
-                            response_slot].result_json,
+                            handle->response_slot].result_json,
                         result_len
                     );
                     result_json[result_len] = '\0';
                 }
                 LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-                response =
-                    &ii42_runtime_service->responses[response_slot];
+                response = &ii42_runtime_service->responses[
+                    handle->response_slot];
                 if (response->occupied &&
                     response->ready &&
-                    response->request_id == request_id &&
-                    response->owner_pid == MyProcPid)
+                    response->request_id == handle->request_id &&
+                    response->owner_pid == MyProcPid &&
+                    response->owner_proc_number == MyProcNumber)
                 {
                     ii42_runtime_service_clear_response_locked(
-                        response_slot
+                        handle->response_slot
                     );
-                    worker_pid = ii42_runtime_service->worker_pid;
+                    handle->active = false;
                     LWLockRelease(ii42_runtime_service_lock);
-                    (void) ii42_runtime_service_signal_backend(worker_pid);
+                    ii42_runtime_service_signal_workers();
                     break;
                 }
                 LWLockRelease(ii42_runtime_service_lock);
@@ -8043,9 +9406,9 @@ ii42_runtime_service_submit(
                 ereport(
                     ERROR,
                     (
-                        errmsg("ii42 SAE runtime worker became unavailable"),
+                        errmsg("all ii42 SAE runtime workers became unavailable"),
                         errhint(
-                            "Retry after the shared runtime worker has "
+                            "Retry after a shared runtime worker has "
                             "restarted."
                         )
                     )
@@ -8062,7 +9425,8 @@ ii42_runtime_service_submit(
     }
     PG_CATCH();
     {
-        ii42_runtime_service_cancel_request(request_id);
+        ii42_runtime_service_cancel_request(handle->request_id);
+        handle->active = false;
         PG_RE_THROW();
     }
     PG_END_TRY();
@@ -8078,6 +9442,68 @@ ii42_runtime_service_submit(
         );
     }
 
+    return result_json;
+}
+
+void
+ii42_runtime_service_cancel_async(Ii42RuntimeRequestHandle *handle)
+{
+    if (handle == NULL || !handle->active)
+    {
+        return;
+    }
+    ii42_runtime_service_cancel_request(handle->request_id);
+    handle->active = false;
+}
+
+void
+ii42_runtime_service_submit_document_async(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    ii42_runtime_service_enqueue(
+        model_path,
+        texts,
+        batch_count,
+        II42_RUNTIME_REQUEST_DOCUMENT,
+        true,
+        handle
+    );
+}
+
+static char *
+ii42_runtime_service_submit(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    ii42_runtime_request_kind request_kind,
+    bool batch_response
+)
+{
+    Ii42RuntimeRequestHandle handle = {0};
+    char *result_json = NULL;
+
+    PG_TRY();
+    {
+        ii42_runtime_service_enqueue(
+            model_path,
+            texts,
+            batch_count,
+            request_kind,
+            batch_response,
+            &handle
+        );
+        result_json = ii42_runtime_service_wait_async(&handle);
+    }
+    PG_CATCH();
+    {
+        ii42_runtime_service_cancel_async(&handle);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
     return result_json;
 }
 
@@ -8208,96 +9634,121 @@ ii42_runtime_service_document_atoms_batch(PG_FUNCTION_ARGS)
     );
 }
 
+static void
+ii42_runtime_worker_shmem_exit(int code, Datum arg)
+{
+    uint32 worker_id = DatumGetUInt32(arg);
+    pid_t interrupted_owner_pid = 0;
+    ProcNumber interrupted_owner_proc_number = INVALID_PROC_NUMBER;
+
+    (void) code;
+    if (ii42_runtime_service == NULL ||
+        ii42_runtime_service_lock == NULL ||
+        worker_id >= II42_RUNTIME_SERVICE_MAX_WORKERS)
+    {
+        return;
+    }
+
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    interrupted_owner_pid =
+        ii42_runtime_service_mark_worker_unavailable_locked(
+            worker_id,
+            MyProcPid,
+            MyProcNumber,
+            "ii42 SAE runtime worker exited while processing request",
+            &interrupted_owner_proc_number
+        );
+    LWLockRelease(ii42_runtime_service_lock);
+    (void) ii42_runtime_service_signal_backend(
+        interrupted_owner_pid,
+        interrupted_owner_proc_number
+    );
+}
+
 PGDLLEXPORT void
 ii42_runtime_worker_main(Datum main_arg)
 {
+    uint32 worker_id = DatumGetUInt32(main_arg);
     pid_t interrupted_owner_pid = 0;
+    ProcNumber interrupted_owner_proc_number = INVALID_PROC_NUMBER;
+    ii42_runtime_service_worker *worker;
 
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(
-        "postgres",
+        ii42_control_database,
         NULL,
         BGWORKER_BYPASS_ALLOWCONN | BGWORKER_BYPASS_ROLELOGINCHECK
     );
+    pgstat_report_appname("ii42 runtime service");
 
+    if (worker_id >= II42_RUNTIME_SERVICE_MAX_WORKERS)
+    {
+        ereport(
+            FATAL,
+            (
+                errmsg("ii42 runtime worker slot is invalid"),
+                errdetail("worker_slot=%u", worker_id)
+            )
+        );
+    }
     if (ii42_runtime_service_available())
     {
         LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-        if (ii42_runtime_service->worker_started)
+        if (worker_id >= ii42_runtime_service_configured_workers())
         {
+            LWLockRelease(ii42_runtime_service_lock);
+            ereport(
+                FATAL,
+                (
+                    errmsg("ii42 runtime worker slot is not configured"),
+                    errdetail(
+                        "worker_slot=%u configured_workers=%u",
+                        worker_id,
+                        ii42_runtime_service->configured_worker_count
+                    )
+                )
+            );
+        }
+        worker = &ii42_runtime_service->workers[worker_id];
+        if (worker->started)
+        {
+            worker->recoveries++;
             ii42_runtime_service->worker_recoveries++;
         }
-        if (
-            ii42_runtime_service->request_processing &&
-            ii42_runtime_service->processing_request_id != 0
-        )
-        {
-            uint32 response_slot =
-                ii42_runtime_service->processing_response_slot;
-
-            ii42_runtime_service->request_processing = false;
-            interrupted_owner_pid =
-                ii42_runtime_service->processing_owner_pid;
-            if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY &&
-                ii42_runtime_service->responses[
-                    response_slot].occupied &&
-                ii42_runtime_service->responses[
-                    response_slot].request_id ==
-                    ii42_runtime_service->processing_request_id)
-            {
-                ii42_runtime_service_response *response =
-                    &ii42_runtime_service->responses[response_slot];
-
-                response->writing = false;
-                response->error = true;
-                response->result_len = 0;
-                response->result_json[0] = '\0';
-                strlcpy(
-                    response->error_message,
-                    "ii42 SAE runtime worker restarted while "
-                    "processing request",
-                    sizeof(response->error_message)
-                );
-                if (response->owner_pid > 0)
-                {
-                    response->ready = true;
-                    ii42_runtime_service->last_completed_request_id =
-                        response->request_id;
-                    ii42_runtime_service->last_response_at =
-                        GetCurrentTimestamp();
-                }
-                else
-                {
-                    ii42_runtime_service_clear_response_locked(
-                        response_slot
-                    );
-                    interrupted_owner_pid = 0;
-                    ii42_runtime_service->orphan_responses++;
-                }
-            }
-            ii42_runtime_service->processing_request_id = 0;
-            ii42_runtime_service->processing_owner_pid = 0;
-            ii42_runtime_service->processing_response_slot =
-                II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-            ii42_runtime_service->processing_batch_count = 0;
-            ii42_runtime_service->failures++;
-        }
-        ii42_runtime_service->worker_started = true;
-        ii42_runtime_service->worker_ready = true;
-        ii42_runtime_service->worker_pid = MyProcPid;
-        ii42_runtime_service->worker_started_at = GetCurrentTimestamp();
+        interrupted_owner_pid =
+            ii42_runtime_service_mark_worker_unavailable_locked(
+                worker_id,
+                0,
+                INVALID_PROC_NUMBER,
+                "ii42 SAE runtime worker restarted while processing request",
+                &interrupted_owner_proc_number
+            );
+        worker = &ii42_runtime_service->workers[worker_id];
+        worker->started = true;
+        worker->ready = true;
+        worker->pid = MyProcPid;
+        worker->proc_number = MyProcNumber;
+        worker->starts++;
+        worker->started_at = GetCurrentTimestamp();
         snprintf(
-            ii42_runtime_service->provider,
-            sizeof(ii42_runtime_service->provider),
+            worker->provider,
+            sizeof(worker->provider),
             "auto"
         );
         snprintf(
-            ii42_runtime_service->active_provider,
-            sizeof(ii42_runtime_service->active_provider),
+            worker->active_provider,
+            sizeof(worker->active_provider),
             "cpu"
         );
         LWLockRelease(ii42_runtime_service_lock);
-        (void) ii42_runtime_service_signal_backend(interrupted_owner_pid);
+        before_shmem_exit(
+            ii42_runtime_worker_shmem_exit,
+            UInt32GetDatum(worker_id)
+        );
+        (void) ii42_runtime_service_signal_backend(
+            interrupted_owner_pid,
+            interrupted_owner_proc_number
+        );
     }
 
     for (;;)
@@ -8305,6 +9756,7 @@ ii42_runtime_worker_main(Datum main_arg)
         bool has_request = false;
         uint64 request_id = 0;
         pid_t owner_pid = 0;
+        ProcNumber owner_proc_number = INVALID_PROC_NUMBER;
         uint32 response_slot =
             II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
         uint32 batch_count = 0;
@@ -8317,6 +9769,7 @@ ii42_runtime_worker_main(Datum main_arg)
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
 #ifdef II42_ENABLE_ONNXRUNTIME
+        MemoryContext request_context = NULL;
         volatile bool started_xact = false;
         volatile bool pushed_snapshot = false;
 #endif
@@ -8339,72 +9792,104 @@ ii42_runtime_worker_main(Datum main_arg)
 
         error_message[0] = '\0';
         LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-        ii42_runtime_service_drop_canceled_queue_heads_locked();
-        if (
-            ii42_runtime_service->queue_count > 0 &&
-            !ii42_runtime_service->request_processing
-        )
+        ii42_runtime_service_drop_canceled_requests_locked();
+        worker = &ii42_runtime_service->workers[worker_id];
+        if (ii42_runtime_service->queue_count > 0 &&
+            worker->ready &&
+            !worker->processing)
         {
-            uint32 slot = ii42_runtime_service->queue_head;
-            Size query_len = ii42_runtime_service->queue[slot].query_len;
-            double queued_ms;
+            uint32 slot =
+                ii42_runtime_service_select_request_locked(worker_id);
 
-            has_request = true;
-            request_id = ii42_runtime_service->queue[slot].request_id;
-            owner_pid = ii42_runtime_service->queue[slot].caller_pid;
-            response_slot =
-                ii42_runtime_service->queue[slot].response_slot;
-            batch_count = ii42_runtime_service->queue[slot].batch_count;
-            request_kind = ii42_runtime_service->queue[slot].request_kind;
-            batch_response =
-                ii42_runtime_service->queue[slot].batch_response;
-            ii42_runtime_service->processing_request_id = request_id;
-            ii42_runtime_service->processing_owner_pid =
-                owner_pid;
-            ii42_runtime_service->processing_response_slot =
-                response_slot;
-            ii42_runtime_service->processing_batch_count = batch_count;
-            strlcpy(
-                model_path,
-                ii42_runtime_service->queue[slot].model_path,
-                sizeof(model_path));
-            memcpy(
-                text_data,
-                ii42_runtime_service->queue[slot].query_text,
-                query_len
-            );
-            memcpy(
-                text_offsets,
-                ii42_runtime_service->queue[slot].text_offsets,
-                sizeof(uint32) * (batch_count + 1)
-            );
-            queued_ms = Max(
-                ii42_monotonic_ms() -
-                    ii42_runtime_service->queue[slot].enqueued_ms,
-                0.0
-            );
-            if (queued_ms >= 1.0)
+            if (slot < II42_RUNTIME_SERVICE_QUEUE_CAPACITY)
             {
-                uint64 wait_ms = (uint64) queued_ms;
+                Size query_len =
+                    ii42_runtime_service->queue[slot].query_len;
+                double queued_ms;
 
-                ii42_runtime_service->queue_waits++;
-                ii42_runtime_service->queue_total_wait_ms += wait_ms;
-                if (wait_ms > ii42_runtime_service->queue_max_wait_ms)
+                has_request = true;
+                request_id =
+                    ii42_runtime_service->queue[slot].request_id;
+                owner_pid =
+                    ii42_runtime_service->queue[slot].caller_pid;
+                owner_proc_number =
+                    ii42_runtime_service->queue[
+                        slot].caller_proc_number;
+                response_slot =
+                    ii42_runtime_service->queue[slot].response_slot;
+                batch_count =
+                    ii42_runtime_service->queue[slot].batch_count;
+                request_kind =
+                    ii42_runtime_service->queue[slot].request_kind;
+                batch_response =
+                    ii42_runtime_service->queue[slot].batch_response;
+                worker->processing = true;
+                worker->processing_document =
+                    request_kind == II42_RUNTIME_REQUEST_DOCUMENT;
+                pg_atomic_write_u32(&worker->cancel_requested, 0);
+                pg_atomic_write_u32(
+                    &worker->termination_reason,
+                    II42_RUNTIME_TERMINATION_NONE
+                );
+                worker->terminate_requested = false;
+                worker->processing_request_id = request_id;
+                worker->processing_owner_pid = owner_pid;
+                worker->processing_owner_proc_number =
+                    owner_proc_number;
+                worker->processing_response_slot = response_slot;
+                worker->processing_batch_count = batch_count;
+                worker->processing_started_at = GetCurrentTimestamp();
+                worker->last_progress_at = worker->processing_started_at;
+                worker->last_request_at = worker->processing_started_at;
+                if (worker->processing_document)
                 {
-                    ii42_runtime_service->queue_max_wait_ms = wait_ms;
+                    ii42_runtime_service->document_dispatches++;
                 }
+                else
+                {
+                    ii42_runtime_service->query_dispatches++;
+                }
+                strlcpy(
+                    model_path,
+                    ii42_runtime_service->queue[slot].model_path,
+                    sizeof(model_path)
+                );
+                memcpy(
+                    text_data,
+                    ii42_runtime_service->queue[slot].query_text,
+                    query_len
+                );
+                memcpy(
+                    text_offsets,
+                    ii42_runtime_service->queue[slot].text_offsets,
+                    sizeof(uint32) * (batch_count + 1)
+                );
+                queued_ms = Max(
+                    ii42_monotonic_ms() -
+                        ii42_runtime_service->queue[slot].enqueued_ms,
+                    0.0
+                );
+                if (queued_ms >= 1.0)
+                {
+                    uint64 wait_ms = (uint64) queued_ms;
+
+                    ii42_runtime_service->queue_waits++;
+                    ii42_runtime_service->queue_total_wait_ms += wait_ms;
+                    if (wait_ms >
+                        ii42_runtime_service->queue_max_wait_ms)
+                    {
+                        ii42_runtime_service->queue_max_wait_ms = wait_ms;
+                    }
+                }
+                memset(
+                    &ii42_runtime_service->queue[slot],
+                    0,
+                    sizeof(ii42_runtime_service->queue[slot])
+                );
+                ii42_runtime_service->queue_count--;
+                ii42_runtime_service->request_pending =
+                    ii42_runtime_service->queue_count > 0;
             }
-            memset(
-                &ii42_runtime_service->queue[slot],
-                0,
-                sizeof(ii42_runtime_service->queue[slot])
-            );
-            ii42_runtime_service->queue_head =
-                (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
-            ii42_runtime_service->queue_count--;
-            ii42_runtime_service->request_pending =
-                ii42_runtime_service->queue_count > 0;
-            ii42_runtime_service->request_processing = true;
         }
         LWLockRelease(ii42_runtime_service_lock);
 
@@ -8478,8 +9963,18 @@ ii42_runtime_worker_main(Datum main_arg)
             started_xact = true;
             PushActiveSnapshot(GetTransactionSnapshot());
             pushed_snapshot = true;
+            request_context = AllocSetContextCreate(
+                TopMemoryContext,
+                "ii42 runtime request",
+                ALLOCSET_DEFAULT_SIZES
+            );
+            MemoryContextSwitchTo(request_context);
+            ii42_runtime_active_worker_id = worker_id;
+            ii42_runtime_active_request_id = request_id;
             PG_TRY();
             {
+                char *request_result;
+
                 if (request_kind == II42_RUNTIME_REQUEST_DOCUMENT)
                 {
                     result_json = ii42_onnxruntime_atoms_batch_json(
@@ -8517,7 +10012,8 @@ ii42_runtime_worker_main(Datum main_arg)
                 {
                     ereport(ERROR, (errmsg("runtime returned no result")));
                 }
-                if (strlen(result_json) >=
+                request_result = result_json;
+                if (strlen(request_result) >=
                     II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
                 {
                     snprintf(
@@ -8529,12 +10025,8 @@ ii42_runtime_worker_main(Datum main_arg)
                 }
                 else
                 {
-                    MemoryContext old_context;
-
-                    /* Preserve the response across transaction cleanup. */
-                    old_context = MemoryContextSwitchTo(TopMemoryContext);
-                    result_json = pstrdup(result_json);
-                    MemoryContextSwitchTo(old_context);
+                    MemoryContextSwitchTo(TopMemoryContext);
+                    result_json = pstrdup(request_result);
                 }
                 PopActiveSnapshot();
                 pushed_snapshot = false;
@@ -8546,6 +10038,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 ErrorData *edata;
                 const char *error_detail;
 
+                MemoryContextSwitchTo(TopMemoryContext);
                 edata = CopyErrorData();
                 FlushErrorState();
                 if (pushed_snapshot)
@@ -8588,6 +10081,12 @@ ii42_runtime_worker_main(Datum main_arg)
                 result_json = NULL;
             }
             PG_END_TRY();
+            ii42_runtime_active_request_id = 0;
+            ii42_runtime_active_worker_id =
+                II42_RUNTIME_SERVICE_INVALID_WORKER_SLOT;
+            MemoryContextSwitchTo(TopMemoryContext);
+            MemoryContextDelete(request_context);
+            request_context = NULL;
         }
 #else
         snprintf(
@@ -8605,6 +10104,7 @@ ii42_runtime_worker_main(Datum main_arg)
         if (ii42_runtime_service_available())
         {
             LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+            worker = &ii42_runtime_service->workers[worker_id];
 #ifdef II42_ENABLE_ONNXRUNTIME
             if (ii42_ort_session_cache.last_requested_provider[0] != '\0')
             {
@@ -8612,6 +10112,11 @@ ii42_runtime_worker_main(Datum main_arg)
                     ii42_runtime_service->provider,
                     ii42_ort_session_cache.last_requested_provider,
                     sizeof(ii42_runtime_service->provider)
+                );
+                strlcpy(
+                    worker->provider,
+                    ii42_ort_session_cache.last_requested_provider,
+                    sizeof(worker->provider)
                 );
             }
             if (ii42_ort_session_cache.last_active_provider[0] != '\0')
@@ -8621,12 +10126,36 @@ ii42_runtime_worker_main(Datum main_arg)
                     ii42_ort_session_cache.last_active_provider,
                     sizeof(ii42_runtime_service->active_provider)
                 );
+                strlcpy(
+                    worker->active_provider,
+                    ii42_ort_session_cache.last_active_provider,
+                    sizeof(worker->active_provider)
+                );
+            }
+            worker->session_cache_hits = ii42_ort_session_cache.hits;
+            worker->session_cache_misses = ii42_ort_session_cache.misses;
+            worker->session_cache_loads = ii42_ort_session_cache.loads;
+            worker->session_cache_evictions =
+                ii42_ort_session_cache.evictions;
+            if (error_message[0] == '\0' &&
+                ii42_ort_effective_cache_size() > 0)
+            {
+                strlcpy(
+                    worker->affinity_model_path,
+                    model_path,
+                    sizeof(worker->affinity_model_path)
+                );
+            }
+            else if (ii42_ort_effective_cache_size() == 0)
+            {
+                worker->affinity_model_path[0] = '\0';
             }
 #endif
             LWLockRelease(ii42_runtime_service_lock);
         }
 
         ii42_runtime_service_store_response(
+            worker_id,
             request_id,
             response_slot,
             batch_count,
@@ -8634,6 +10163,7 @@ ii42_runtime_worker_main(Datum main_arg)
             result_json,
             error_message[0] == '\0' ? NULL : error_message
         );
+        ii42_runtime_service_signal_workers();
         if (result_json != NULL)
         {
             pfree(result_json);
@@ -8661,6 +10191,21 @@ ii42_index_checkout_manifest_internal_c(PG_FUNCTION_ARGS)
     /* Artifact bytes are verified by the runtime worker before inference. */
     ii42_checkout_validate_manifest_shape(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
+}
+
+PG_FUNCTION_INFO_V1(ii42_checkout_manifest_signature_internal_c);
+Datum
+ii42_checkout_manifest_signature_internal_c(PG_FUNCTION_ARGS)
+{
+    char signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("ii42 checkout manifest is required")));
+    }
+
+    ii42_checkout_manifest_signature(PG_GETARG_DATUM(0), signature);
+    PG_RETURN_TEXT_P(cstring_to_text(signature));
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_checkout_validate_internal_c);
@@ -8748,13 +10293,21 @@ sae_semantic_reader_read_raw_tid(
     else
     {
         uint32 delta_index = doc_ord - tid_context->base_doc_count;
+        const SaeUnifiedDeltaDocumentMeta *document;
 
         if (tid_context->delta_cache != NULL &&
             delta_index <
-                tid_context->delta_cache->header->document_count)
+                tid_context->delta_cache->header->total_document_count)
         {
-            *destination =
-                tid_context->delta_cache->documents[delta_index].heap_tid;
+            document = sae_unified_delta_document_at(
+                tid_context->delta_cache,
+                delta_index
+            );
+            if (document == NULL)
+            {
+                return false;
+            }
+            *destination = document->heap_tid;
             return ItemPointerIsValid(destination);
         }
         if (tid_context->delta == NULL ||
@@ -8831,13 +10384,21 @@ sae_semantic_reader_read_tid(
     else
     {
         uint32 delta_index = doc_ord - tid_context->base_doc_count;
+        const SaeUnifiedDeltaDocumentMeta *document;
 
         if (tid_context->delta_cache != NULL &&
             delta_index <
-                tid_context->delta_cache->header->document_count)
+                tid_context->delta_cache->header->total_document_count)
         {
-            heap_tid =
-                tid_context->delta_cache->documents[delta_index].heap_tid;
+            document = sae_unified_delta_document_at(
+                tid_context->delta_cache,
+                delta_index
+            );
+            if (document == NULL)
+            {
+                return false;
+            }
+            heap_tid = document->heap_tid;
         }
         else if (tid_context->delta == NULL ||
                  delta_index >= tid_context->delta->document_count)
@@ -9702,7 +11263,7 @@ sae_unified_delta_cache_view_init(
 
     memset(cache, 0, sizeof(*cache));
     cache->shared_lease = -1;
-    if (block == NULL || identity == NULL ||
+    if (block == NULL ||
         block_size < sizeof(SaeUnifiedDeltaCacheHeader))
     {
         return false;
@@ -9711,8 +11272,33 @@ sae_unified_delta_cache_view_init(
     if (header->magic != SAE_UNIFIED_DELTA_CACHE_MAGIC ||
         header->version != SAE_UNIFIED_DELTA_CACHE_VERSION ||
         header->reserved != 0 ||
+        header->reserved_flags != 0 ||
         header->total_size != (uint64) block_size ||
-        header->record_count != identity->delta_record_count ||
+        header->payload_base_bytes > header->payload_bytes ||
+        (identity != NULL &&
+         header->record_count != identity->delta_record_count) ||
+        header->record_base_count > header->record_count ||
+        header->segment_record_count !=
+            header->record_count - header->record_base_count ||
+        header->document_base_count > header->total_document_count ||
+        header->document_count !=
+            header->total_document_count -
+                header->document_base_count ||
+        header->scan_end_offset == 0 ||
+        header->scan_end_offset >
+            BLCKSZ - SizeOfPageHeaderData ||
+        header->segment_count == 0 ||
+        header->segment_count >
+            II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS ||
+        header->exact_head_rebuild > 1u ||
+        (header->segment_count == 1u &&
+         (header->record_base_count != 0 ||
+          header->document_base_count != 0 ||
+          header->payload_base_bytes != 0 ||
+          header->exact_head_rebuild != 0)) ||
+        (header->segment_count > 1u &&
+         (header->record_base_count == 0 ||
+          header->exact_head_rebuild == 0)) ||
         header->rank_candidate_count !=
             header->semantic_posting_count ||
         header->active_document_count > header->document_count ||
@@ -9875,6 +11461,151 @@ sae_unified_delta_cache_view_init(
         }
     }
     return true;
+}
+
+static bool
+sae_unified_delta_cache_shared_view_init(
+    const void *block,
+    Size block_size,
+    const Ii42UnifiedDeltaIdentity *identity,
+    int shared_lease,
+    SaeUnifiedDeltaCache *cache
+)
+{
+    SaeUnifiedDeltaCache *child;
+
+    if (shared_lease < 0 ||
+        !sae_unified_delta_cache_view_init(
+            block,
+            block_size,
+            identity,
+            cache))
+    {
+        return false;
+    }
+    cache->shared_lease = shared_lease;
+    child = cache;
+    while (child->header->segment_count > 1u)
+    {
+        const void *parent_payload = NULL;
+        Size parent_payload_size = 0;
+        int parent_lease = -1;
+        SaeUnifiedDeltaCache *parent;
+
+        if (!ii42_unified_delta_shared_resolve_parent(
+                child->shared_lease,
+                &parent_payload,
+                &parent_payload_size,
+                &parent_lease))
+        {
+            cache->shared_lease = -1;
+            sae_unified_delta_cache_free(cache);
+            return false;
+        }
+        parent = palloc0(sizeof(*parent));
+        if (!sae_unified_delta_cache_view_init(
+                parent_payload,
+                parent_payload_size,
+                NULL,
+                parent))
+        {
+            ii42_unified_delta_shared_release(parent_lease);
+            pfree(parent);
+            cache->shared_lease = -1;
+            sae_unified_delta_cache_free(cache);
+            return false;
+        }
+        parent->shared_lease = parent_lease;
+        if (child->header->record_base_count !=
+                parent->header->record_count ||
+            child->header->payload_base_bytes !=
+                parent->header->payload_bytes ||
+            child->header->document_base_count !=
+                parent->header->total_document_count ||
+            child->header->segment_count !=
+                parent->header->segment_count + 1u)
+        {
+            sae_unified_delta_cache_free(parent);
+            pfree(parent);
+            cache->shared_lease = -1;
+            sae_unified_delta_cache_free(cache);
+            return false;
+        }
+        child->parent = parent;
+        child = parent;
+    }
+    if (child->header->record_base_count != 0 ||
+        child->header->document_base_count != 0 ||
+        child->header->payload_base_bytes != 0)
+    {
+        cache->shared_lease = -1;
+        sae_unified_delta_cache_free(cache);
+        return false;
+    }
+    return true;
+}
+
+static const SaeUnifiedDeltaDocumentMeta *
+sae_unified_delta_document_at(
+    const SaeUnifiedDeltaCache *cache,
+    uint32 delta_index
+)
+{
+    const SaeUnifiedDeltaCache *segment;
+
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        uint32 base = segment->header->document_base_count;
+        uint32 count = segment->header->document_count;
+
+        if (delta_index >= base && delta_index - base < count)
+        {
+            return &segment->documents[delta_index - base];
+        }
+    }
+    return NULL;
+}
+
+static const SaeUnifiedDeltaCache *
+sae_unified_delta_document_segment(
+    const SaeUnifiedDeltaCache *cache,
+    uint32 delta_index,
+    uint32 *local_index_out
+)
+{
+    const SaeUnifiedDeltaCache *segment;
+
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        uint32 base = segment->header->document_base_count;
+        uint32 count = segment->header->document_count;
+
+        if (delta_index >= base && delta_index - base < count)
+        {
+            if (local_index_out != NULL)
+            {
+                *local_index_out = delta_index - base;
+            }
+            return segment;
+        }
+    }
+    return NULL;
+}
+
+static uint32
+sae_unified_delta_max_semantic_rank(
+    const SaeUnifiedDeltaCache *cache
+)
+{
+    uint32 max_rank = 0;
+
+    for (const SaeUnifiedDeltaCache *segment = cache;
+         segment != NULL;
+         segment = segment->parent)
+    {
+        max_rank = Max(max_rank, segment->max_semantic_rank);
+    }
+    return max_rank;
 }
 
 static void
@@ -10100,6 +11831,7 @@ sae_unified_delta_cache_build(
     const SaeEvidenceResidentPayload *resident,
     Ii42SemanticReader *reader,
     Snapshot snapshot,
+    uint16 segment_count,
     SaeUnifiedDeltaCache *cache
 )
 {
@@ -10187,6 +11919,7 @@ sae_unified_delta_cache_build(
             );
             if ((uint64) doc_ord >=
                 (uint64) delta->identity.base_doc_count +
+                    (uint64) delta->document_base_count +
                     (uint64) delta->document_count)
             {
                 pfree(sorted_tombstones);
@@ -10282,9 +12015,29 @@ sae_unified_delta_cache_build(
     header->magic = SAE_UNIFIED_DELTA_CACHE_MAGIC;
     header->version = SAE_UNIFIED_DELTA_CACHE_VERSION;
     header->total_size = (uint64) block_size;
-    header->record_count = delta->record_count;
+    if (segment_count == 0 ||
+        segment_count > II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS ||
+        (delta->record_base_count == 0 && segment_count != 1) ||
+        (delta->record_base_count > 0 && segment_count == 1))
+    {
+        pfree(block);
+        sae_payload_error("unified delta segment count is invalid");
+    }
+    header->payload_base_bytes = delta->payload_base_bytes;
+    header->payload_bytes = delta->identity.delta_bytes_len;
+    header->record_count = delta->identity.delta_record_count;
+    header->record_base_count = delta->record_base_count;
+    header->segment_record_count = delta->record_count;
     header->document_count = delta->document_count;
+    header->document_base_count = delta->document_base_count;
+    header->total_document_count =
+        delta->document_base_count + delta->document_count;
     header->tombstone_count = delta->tombstone_count;
+    header->scan_end_blkno = delta->scan_end_blkno;
+    header->scan_end_offset = delta->scan_end_offset;
+    header->segment_count = segment_count;
+    header->exact_head_rebuild =
+        delta->record_base_count > 0 ? 1u : 0u;
     header->lexical_posting_count = (uint32) lexical_count;
     header->semantic_posting_count = (uint32) semantic_count;
     header->rank_candidate_count = (uint32) semantic_count;
@@ -10410,7 +12163,8 @@ sae_unified_delta_cache_build(
                 &lexical_values[lexical_value_cursor++];
 
             posting->atom_id = document->lexical_atom_ids[i];
-            posting->delta_index = delta_index;
+            posting->delta_index =
+                delta->document_base_count + delta_index;
             posting->term_frequency =
                 document->lexical_term_frequencies[i];
             value->atom_id = document->lexical_atom_ids[i];
@@ -10448,14 +12202,16 @@ sae_unified_delta_cache_build(
 
             posting->heap_tid = document->heap_tid;
             posting->atom_id = row[local_rank].atom_id;
-            posting->delta_index = delta_index;
+            posting->delta_index =
+                delta->document_base_count + delta_index;
             posting->local_rank = local_rank;
             posting->impact = row[local_rank].impact;
             rank->candidate.heap_tid = document->heap_tid;
             rank->candidate.live_doc_ord = document->doc_ord;
             rank->candidate.atom_id = row[local_rank].atom_id;
             rank->candidate.impact = row[local_rank].impact;
-            rank->delta_index = delta_index;
+            rank->delta_index =
+                delta->document_base_count + delta_index;
             rank->local_rank = local_rank;
             semantic_values[semantic_value_cursor].atom_id =
                 row[local_rank].atom_id;
@@ -10504,37 +12260,40 @@ sae_unified_delta_cache_build(
             sae_compare_delta_rank_candidate
         );
     }
-    sae_unified_lexical_head_patches_build(
-        resident,
-        reader,
-        cache,
-        &lexical_head_patches,
-        &lexical_head_patch_count,
-        &lexical_head_candidates,
-        &lexical_head_candidate_count
-    );
-    if (lexical_head_patch_count > 0)
+    if (!header->exact_head_rebuild)
     {
-        sae_unified_delta_cache_expand_lexical_heads(
-            &delta->identity,
+        sae_unified_lexical_head_patches_build(
+            resident,
+            reader,
             cache,
-            lexical_head_patches,
-            lexical_head_patch_count,
-            lexical_head_candidates,
-            lexical_head_candidate_count
+            &lexical_head_patches,
+            &lexical_head_patch_count,
+            &lexical_head_candidates,
+            &lexical_head_candidate_count
+        );
+        if (lexical_head_patch_count > 0)
+        {
+            sae_unified_delta_cache_expand_lexical_heads(
+                &delta->identity,
+                cache,
+                lexical_head_patches,
+                lexical_head_patch_count,
+                lexical_head_candidates,
+                lexical_head_candidate_count
+            );
+        }
+        sae_unified_delta_cache_selections_build(
+            resident,
+            reader,
+            cache
+        );
+        sae_unified_delta_cache_semantic_metadata_build(
+            &delta->identity,
+            resident,
+            reader,
+            cache
         );
     }
-    sae_unified_delta_cache_selections_build(
-        resident,
-        reader,
-        cache
-    );
-    sae_unified_delta_cache_semantic_metadata_build(
-        &delta->identity,
-        resident,
-        reader,
-        cache
-    );
     if (lexical_head_patches != NULL)
     {
         pfree(lexical_head_patches);
@@ -10557,9 +12316,576 @@ sae_unified_delta_cache_build(
     }
 }
 
+static bool
+sae_unified_delta_identity_matches(
+    const Ii42UnifiedDeltaIdentity *left,
+    const Ii42UnifiedDeltaIdentity *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->locator.spcOid == right->locator.spcOid &&
+        left->locator.dbOid == right->locator.dbOid &&
+        left->locator.relNumber == right->locator.relNumber &&
+        left->meta_magic == right->meta_magic &&
+        left->meta_version == right->meta_version &&
+        left->page_kind == right->page_kind &&
+        left->cache_epoch == right->cache_epoch &&
+        left->flags == right->flags &&
+        left->source_type == right->source_type &&
+        left->storage_version == right->storage_version &&
+        left->active_generation == right->active_generation &&
+        left->active_start_blkno == right->active_start_blkno &&
+        left->active_data_pages == right->active_data_pages &&
+        left->base_doc_count == right->base_doc_count &&
+        left->tid_bytes_len == right->tid_bytes_len &&
+        left->index_bytes_len == right->index_bytes_len &&
+        left->semantic_start_blkno == right->semantic_start_blkno &&
+        left->semantic_data_pages == right->semantic_data_pages &&
+        left->semantic_record_count == right->semantic_record_count &&
+        left->semantic_bytes_len == right->semantic_bytes_len &&
+        memcmp(
+            left->semantic_signature,
+            right->semantic_signature,
+            sizeof(left->semantic_signature)
+        ) == 0 &&
+        left->delta_start_blkno == right->delta_start_blkno &&
+        left->delta_data_pages == right->delta_data_pages &&
+        left->delta_record_count == right->delta_record_count &&
+        left->delta_bytes_len == right->delta_bytes_len &&
+        left->pending_write_tuples == right->pending_write_tuples &&
+        left->pending_delete_tuples == right->pending_delete_tuples;
+}
+
+static bool
+sae_unified_local_snapshot_matches(
+    const SaeUnifiedLocalSnapshot *cached,
+    Snapshot current
+)
+{
+    if (cached == NULL || cached->present != (current != NULL))
+    {
+        return false;
+    }
+    if (!cached->present)
+    {
+        return true;
+    }
+    if (cached->snapshot_type != current->snapshot_type ||
+        cached->xmin != current->xmin ||
+        cached->xmax != current->xmax ||
+        cached->xcnt != current->xcnt ||
+        cached->subxcnt != current->subxcnt ||
+        cached->suboverflowed != current->suboverflowed ||
+        cached->taken_during_recovery != current->takenDuringRecovery)
+    {
+        return false;
+    }
+    if (cached->xcnt > 0 &&
+        memcmp(
+            cached->xip,
+            current->xip,
+            (Size) cached->xcnt * sizeof(*cached->xip)
+        ) != 0)
+    {
+        return false;
+    }
+    return cached->subxcnt <= 0 ||
+        memcmp(
+            cached->subxip,
+            current->subxip,
+            (Size) cached->subxcnt * sizeof(*cached->subxip)
+        ) == 0;
+}
+
+static uint64
+sae_unified_local_snapshot_copy(
+    SaeUnifiedLocalSnapshot *destination,
+    Snapshot source
+)
+{
+    Size xip_bytes = 0;
+    Size subxip_bytes = 0;
+
+    memset(destination, 0, sizeof(*destination));
+    destination->present = source != NULL;
+    if (source == NULL)
+    {
+        return 0;
+    }
+    if (source->subxcnt < 0 ||
+        (source->xcnt > 0 && source->xip == NULL) ||
+        (source->subxcnt > 0 && source->subxip == NULL))
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid MVCC snapshot for ii42 local delta cache"))
+        );
+    }
+
+    destination->snapshot_type = source->snapshot_type;
+    destination->xmin = source->xmin;
+    destination->xmax = source->xmax;
+    destination->xcnt = source->xcnt;
+    destination->subxcnt = source->subxcnt;
+    destination->suboverflowed = source->suboverflowed;
+    destination->taken_during_recovery = source->takenDuringRecovery;
+    xip_bytes = sae_resident_mul_size(
+        (Size) source->xcnt,
+        sizeof(*source->xip)
+    );
+    subxip_bytes = sae_resident_mul_size(
+        (Size) source->subxcnt,
+        sizeof(*source->subxip)
+    );
+    if (xip_bytes > 0)
+    {
+        destination->xip = palloc(xip_bytes);
+        memcpy(destination->xip, source->xip, xip_bytes);
+    }
+    if (subxip_bytes > 0)
+    {
+        destination->subxip = palloc(subxip_bytes);
+        memcpy(destination->subxip, source->subxip, subxip_bytes);
+    }
+    return (uint64) xip_bytes + (uint64) subxip_bytes;
+}
+
+static void
+sae_unified_local_delta_cache_unlink(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    if (entry == NULL || !entry->linked)
+    {
+        return;
+    }
+    if (entry->newer != NULL)
+    {
+        entry->newer->older = entry->older;
+    }
+    else
+    {
+        sae_local_delta_cache_newest = entry->older;
+    }
+    if (entry->older != NULL)
+    {
+        entry->older->newer = entry->newer;
+    }
+    else
+    {
+        sae_local_delta_cache_oldest = entry->newer;
+    }
+    entry->newer = NULL;
+    entry->older = NULL;
+    entry->linked = false;
+    Assert(sae_local_delta_cache_entry_count > 0);
+    sae_local_delta_cache_entry_count--;
+    Assert(
+        sae_local_delta_cache_retained_bytes >= entry->retained_bytes
+    );
+    sae_local_delta_cache_retained_bytes -= entry->retained_bytes;
+}
+
+static void
+sae_unified_local_delta_cache_link_newest(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    Assert(entry != NULL);
+    Assert(!entry->linked);
+
+    entry->newer = NULL;
+    entry->older = sae_local_delta_cache_newest;
+    if (sae_local_delta_cache_newest != NULL)
+    {
+        sae_local_delta_cache_newest->newer = entry;
+    }
+    else
+    {
+        sae_local_delta_cache_oldest = entry;
+    }
+    sae_local_delta_cache_newest = entry;
+    entry->linked = true;
+    sae_local_delta_cache_entry_count++;
+    sae_local_delta_cache_retained_bytes += entry->retained_bytes;
+}
+
+static void
+sae_unified_local_delta_cache_touch(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    if (entry == NULL || entry == sae_local_delta_cache_newest)
+    {
+        return;
+    }
+    sae_unified_local_delta_cache_unlink(entry);
+    sae_unified_local_delta_cache_link_newest(entry);
+}
+
+static void
+sae_unified_local_delta_cache_destroy(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    Assert(entry != NULL);
+    Assert(!entry->linked);
+    Assert(entry->pins == 0);
+    if (entry->context != NULL)
+    {
+        MemoryContextDelete(entry->context);
+    }
+    pfree(entry);
+}
+
+static void
+sae_unified_local_delta_cache_retire(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    if (entry == NULL)
+    {
+        return;
+    }
+    sae_unified_local_delta_cache_unlink(entry);
+    entry->invalidated = true;
+    if (entry->pins == 0)
+    {
+        sae_unified_local_delta_cache_destroy(entry);
+    }
+}
+
+static void
+sae_unified_local_delta_cache_release(
+    SaeUnifiedLocalDeltaCacheEntry *entry
+)
+{
+    if (entry == NULL)
+    {
+        return;
+    }
+    Assert(entry->pins > 0);
+    entry->pins--;
+    if (entry->pins == 0 && entry->invalidated)
+    {
+        sae_unified_local_delta_cache_destroy(entry);
+    }
+}
+
+void
+ii42_unified_local_delta_cache_invalidate(Oid index_oid)
+{
+    SaeUnifiedLocalDeltaCacheEntry *entry =
+        sae_local_delta_cache_newest;
+
+    while (entry != NULL)
+    {
+        SaeUnifiedLocalDeltaCacheEntry *older = entry->older;
+
+        if (!OidIsValid(index_oid) || entry->index_oid == index_oid)
+        {
+            sae_unified_local_delta_cache_retire(entry);
+        }
+        entry = older;
+    }
+}
+
+void
+ii42_unified_local_delta_cache_reset(void)
+{
+    ii42_unified_local_delta_cache_invalidate(InvalidOid);
+}
+
+void
+ii42_unified_local_delta_cache_stats(
+    uint32 *entry_count_out,
+    uint64 *retained_bytes_out,
+    uint64 *hits_out,
+    uint64 *builds_out,
+    uint64 *evictions_out
+)
+{
+    if (entry_count_out != NULL)
+    {
+        *entry_count_out = sae_local_delta_cache_entry_count;
+    }
+    if (retained_bytes_out != NULL)
+    {
+        *retained_bytes_out = sae_local_delta_cache_retained_bytes;
+    }
+    if (hits_out != NULL)
+    {
+        *hits_out = sae_local_delta_cache_hits;
+    }
+    if (builds_out != NULL)
+    {
+        *builds_out = sae_local_delta_cache_builds;
+    }
+    if (evictions_out != NULL)
+    {
+        *evictions_out = sae_local_delta_cache_evictions;
+    }
+}
+
+static SaeUnifiedLocalDeltaCacheEntry *
+sae_unified_local_delta_cache_find(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    Snapshot snapshot
+)
+{
+    SaeUnifiedLocalDeltaCacheEntry *entry =
+        sae_local_delta_cache_newest;
+
+    while (entry != NULL)
+    {
+        if (!entry->invalidated &&
+            entry->index_oid == index_oid &&
+            sae_unified_delta_identity_matches(
+                &entry->identity,
+                identity
+            ) &&
+            sae_unified_local_snapshot_matches(
+                &entry->snapshot,
+                snapshot
+            ))
+        {
+            return entry;
+        }
+        entry = entry->older;
+    }
+    return NULL;
+}
+
+static void
+sae_unified_local_delta_cache_pin(
+    SaeUnifiedLocalDeltaCacheEntry *entry,
+    SaeUnifiedDeltaCache *cache
+)
+{
+    Assert(entry != NULL);
+    Assert(entry->linked);
+    Assert(!entry->invalidated);
+    Assert(cache != NULL);
+
+    sae_unified_local_delta_cache_touch(entry);
+    entry->pins++;
+    *cache = entry->cache;
+    cache->owned_block = NULL;
+    cache->shared_lease = -1;
+    cache->local_entry = entry;
+}
+
+static bool
+sae_unified_local_delta_cache_make_room(uint64 retained_bytes)
+{
+    uint64 max_bytes = (uint64) ii42_unified_local_delta_cache_max_bytes;
+
+    while (sae_local_delta_cache_entry_count >=
+               SAE_UNIFIED_LOCAL_DELTA_CACHE_MAX_ENTRIES ||
+           retained_bytes > max_bytes -
+               Min(max_bytes, sae_local_delta_cache_retained_bytes))
+    {
+        SaeUnifiedLocalDeltaCacheEntry *victim =
+            sae_local_delta_cache_oldest;
+
+        while (victim != NULL && victim->pins > 0)
+        {
+            victim = victim->newer;
+        }
+        if (victim == NULL)
+        {
+            return false;
+        }
+        sae_local_delta_cache_evictions++;
+        sae_unified_local_delta_cache_retire(victim);
+    }
+    return true;
+}
+
+static void
+sae_unified_local_delta_cache_limit_error(
+    Oid index_oid,
+    uint32 record_count,
+    uint64 required_bytes
+)
+{
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+            errmsg(
+                "ii42 transaction-local SAE delta cache exceeds its "
+                "configured limit"
+            ),
+            errdetail(
+                "Index %u requires delta_records=%u and at least %llu bytes; "
+                "limits are %d records and %d bytes.",
+                index_oid,
+                record_count,
+                (unsigned long long) required_bytes,
+                ii42_unified_local_delta_cache_max_records,
+                ii42_unified_local_delta_cache_max_bytes
+            ),
+            errhint(
+                "Commit local writes or compact the index delta. For a "
+                "trusted session with sufficient memory, raise "
+                "ii42.sae_local_delta_cache_max_records or "
+                "ii42.sae_local_delta_cache_max_bytes."
+            )
+        )
+    );
+}
+
+static bool
+sae_unified_delta_cache_acquire_local(
+    Oid index_oid,
+    Ii42SemanticReader *reader,
+    const SaeEvidenceResidentPayload *resident,
+    Ii42UnifiedDeltaIdentity *identity_out,
+    uint64 *payload_bytes_out,
+    SaeUnifiedDeltaCache *cache,
+    SaeCandidateTrace *trace,
+    Snapshot visibility_snapshot
+)
+{
+    SaeUnifiedLocalDeltaCacheEntry *entry;
+    MemoryContext build_context;
+    MemoryContext old_context;
+    Ii42UnifiedDelta delta;
+    SaeUnifiedDeltaCache built;
+    uint64 snapshot_bytes = 0;
+    uint64 retained_bytes;
+    uint32 built_record_count = 0;
+
+    entry = sae_unified_local_delta_cache_find(
+        index_oid,
+        identity_out,
+        visibility_snapshot
+    );
+    if (entry != NULL)
+    {
+        sae_unified_local_delta_cache_pin(entry, cache);
+        trace->delta_cache_hits++;
+        sae_local_delta_cache_hits++;
+        return true;
+    }
+
+    trace->delta_cache_misses++;
+    if (identity_out->delta_record_count >
+            (uint32) ii42_unified_local_delta_cache_max_records ||
+        identity_out->delta_bytes_len >
+            (uint64) ii42_unified_local_delta_cache_max_bytes)
+    {
+        sae_unified_local_delta_cache_limit_error(
+            index_oid,
+            identity_out->delta_record_count,
+            identity_out->delta_bytes_len
+        );
+    }
+    if (!IsTransactionState() || TopTransactionContext == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 local delta cache requires a transaction"))
+        );
+    }
+
+    build_context = AllocSetContextCreate(
+        TopTransactionContext,
+        "ii42 transaction-local SAE delta cache",
+        ALLOCSET_DEFAULT_SIZES
+    );
+    entry = MemoryContextAllocZero(
+        TopTransactionContext,
+        sizeof(*entry)
+    );
+    entry->index_oid = index_oid;
+    entry->context = build_context;
+    memset(&delta, 0, sizeof(delta));
+    memset(&built, 0, sizeof(built));
+    built.shared_lease = -1;
+    old_context = MemoryContextSwitchTo(build_context);
+    PG_TRY();
+    {
+        ii42_unified_delta_load_snapshot(reader, &delta);
+        *identity_out = delta.identity;
+        if (payload_bytes_out != NULL)
+        {
+            *payload_bytes_out = delta.payload_bytes;
+        }
+        if (delta.identity.delta_record_count >
+                (uint32) ii42_unified_local_delta_cache_max_records ||
+            delta.payload_bytes >
+                (uint64) ii42_unified_local_delta_cache_max_bytes)
+        {
+            sae_unified_local_delta_cache_limit_error(
+                index_oid,
+                delta.identity.delta_record_count,
+                delta.payload_bytes
+            );
+        }
+        sae_unified_delta_cache_build(
+            &delta,
+            resident,
+            reader,
+            visibility_snapshot,
+            1,
+            &built
+        );
+        snapshot_bytes = sae_unified_local_snapshot_copy(
+            &entry->snapshot,
+            visibility_snapshot
+        );
+        built_record_count = delta.identity.delta_record_count;
+        ii42_unified_delta_free(&delta);
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        MemoryContextDelete(build_context);
+        pfree(entry);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    MemoryContextSwitchTo(old_context);
+
+    retained_bytes = (uint64) sizeof(*entry) +
+        (uint64) built.block_size +
+        snapshot_bytes;
+    if (retained_bytes >
+            (uint64) ii42_unified_local_delta_cache_max_bytes ||
+        !sae_unified_local_delta_cache_make_room(retained_bytes))
+    {
+        MemoryContextDelete(build_context);
+        pfree(entry);
+        sae_unified_local_delta_cache_limit_error(
+            index_oid,
+            built_record_count,
+            retained_bytes
+        );
+    }
+
+    entry->identity = *identity_out;
+    entry->cache = built;
+    entry->retained_bytes = retained_bytes;
+    sae_unified_local_delta_cache_link_newest(entry);
+    sae_unified_local_delta_cache_pin(entry, cache);
+    trace->overlay_delta_docs_scanned = built.header->document_count;
+    trace->delta_cache_builds++;
+    sae_local_delta_cache_builds++;
+    return true;
+}
+
 static void
 sae_unified_delta_cache_free(SaeUnifiedDeltaCache *cache)
 {
+    if (cache->parent != NULL)
+    {
+        sae_unified_delta_cache_free(cache->parent);
+        pfree(cache->parent);
+    }
     if (cache->shared_lease >= 0)
     {
         ii42_unified_delta_shared_release(cache->shared_lease);
@@ -10567,6 +12893,10 @@ sae_unified_delta_cache_free(SaeUnifiedDeltaCache *cache)
     if (cache->owned_block != NULL)
     {
         pfree(cache->owned_block);
+    }
+    if (cache->local_entry != NULL)
+    {
+        sae_unified_local_delta_cache_release(cache->local_entry);
     }
     memset(cache, 0, sizeof(*cache));
     cache->shared_lease = -1;
@@ -10578,38 +12908,49 @@ sae_unified_delta_cache_matches_snapshot(
     Snapshot snapshot
 )
 {
+    const SaeUnifiedDeltaCache *segment;
+
     if (cache == NULL || cache->header == NULL)
     {
         return false;
     }
-    for (uint32 i = 0; i < cache->header->document_count; i++)
+    for (segment = cache; segment != NULL; segment = segment->parent)
     {
-        bool known;
-        bool visible = sae_unified_delta_record_visible(
-            cache->documents[i].record_xid,
-            snapshot,
-            &known
-        );
-
-        if (!known ||
-            visible != (cache->documents[i].record_visible != 0))
+        for (uint32 i = 0;
+             i < segment->header->document_count;
+             i++)
         {
-            return false;
+            bool known;
+            bool visible = sae_unified_delta_record_visible(
+                segment->documents[i].record_xid,
+                snapshot,
+                &known
+            );
+
+            if (!known ||
+                visible !=
+                    (segment->documents[i].record_visible != 0))
+            {
+                return false;
+            }
         }
-    }
-    for (uint32 i = 0; i < cache->header->tombstone_count; i++)
-    {
-        bool known;
-        bool visible = sae_unified_delta_record_visible(
-            cache->tombstone_records[i].record_xid,
-            snapshot,
-            &known
-        );
-
-        if (!known ||
-            visible != (cache->tombstone_records[i].record_visible != 0))
+        for (uint32 i = 0;
+             i < segment->header->tombstone_count;
+             i++)
         {
-            return false;
+            bool known;
+            bool visible = sae_unified_delta_record_visible(
+                segment->tombstone_records[i].record_xid,
+                snapshot,
+                &known
+            );
+
+            if (!known ||
+                visible !=
+                    (segment->tombstone_records[i].record_visible != 0))
+            {
+                return false;
+            }
         }
     }
     return true;
@@ -10634,6 +12975,48 @@ sae_unified_delta_cache_unlock_build(
     }
 }
 
+static void
+sae_unified_delta_fail_if_known_oversized(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity
+)
+{
+    Size required_bytes = 0;
+    Size arena_bytes = 0;
+
+    if (!ii42_unified_delta_shared_known_oversized(
+            index_oid,
+            identity,
+            &required_bytes,
+            &arena_bytes))
+    {
+        return;
+    }
+
+    ii42_unified_delta_request_compaction(index_oid);
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+            errmsg(
+                "ii42 SAE delta cache cannot fit in the shared arena"
+            ),
+            errdetail(
+                "Index %u requires %zu bytes for the current exact delta "
+                "identity, but the shared arena is %zu bytes.",
+                index_oid,
+                (size_t) required_bytes,
+                (size_t) arena_bytes
+            ),
+            errhint(
+                "Allow background incremental compaction to finish, increase "
+                "ii42.shared_generation_cache_size, or lower the index "
+                "auto_rebuild_delta_bytes threshold."
+            )
+        )
+    );
+}
+
 static bool
 sae_unified_delta_cache_acquire(
     Oid index_oid,
@@ -10653,14 +13036,27 @@ sae_unified_delta_cache_acquire(
     const void *shared_payload = NULL;
     Size shared_payload_size = 0;
     int shared_lease = -1;
+    const void *prefix_payload = NULL;
+    Size prefix_payload_size = 0;
+    int prefix_lease = -1;
+    Ii42UnifiedDeltaIdentity prefix_identity;
+    SaeUnifiedDeltaCache prefix_view;
+    bool incremental_build = false;
+    uint16 build_segment_count = 1;
     volatile bool build_lock_held = false;
     volatile bool append_lock_held = false;
+    TimestampTz append_lock_started_at = 0;
+    TimestampTz incremental_started_at = 0;
+    uint64 append_lock_us = 0;
     bool shared_attached;
 
     if (admission_failed_out != NULL)
     {
         *admission_failed_out = false;
     }
+    memset(&prefix_identity, 0, sizeof(prefix_identity));
+    memset(&prefix_view, 0, sizeof(prefix_view));
+    prefix_view.shared_lease = -1;
     ii42_unified_require_shared_runtime();
     shared_attached = ii42_unified_delta_shared_resolve(
             reader,
@@ -10684,50 +13080,29 @@ sae_unified_delta_cache_acquire(
         {
             ii42_unified_delta_shared_release(shared_lease);
         }
-        trace->delta_cache_misses++;
-        delta = palloc0(sizeof(*delta));
-        PG_TRY();
-        {
-            ii42_unified_delta_load_snapshot(reader, delta);
-            *identity_out = delta->identity;
-            if (payload_bytes_out != NULL)
-            {
-                *payload_bytes_out = delta->payload_bytes;
-            }
-            sae_unified_delta_cache_build(
-                delta,
-                resident,
-                reader,
-                visibility_snapshot,
-                cache
-            );
-            trace->overlay_delta_docs_scanned = delta->document_count;
-            trace->delta_cache_builds++;
-            ii42_unified_delta_free(delta);
-        }
-        PG_CATCH();
-        {
-            ii42_unified_delta_free(delta);
-            sae_unified_delta_cache_free(cache);
-            pfree(delta);
-            PG_RE_THROW();
-        }
-        PG_END_TRY();
-        pfree(delta);
-        return true;
+        return sae_unified_delta_cache_acquire_local(
+            index_oid,
+            reader,
+            resident,
+            identity_out,
+            payload_bytes_out,
+            cache,
+            trace,
+            visibility_snapshot
+        );
     }
     if (shared_attached)
     {
-        if (!sae_unified_delta_cache_view_init(
+        if (!sae_unified_delta_cache_shared_view_init(
                 shared_payload,
                 shared_payload_size,
                 identity_out,
+                shared_lease,
                 cache))
         {
             ii42_unified_delta_shared_release(shared_lease);
             sae_payload_error("shared unified delta cache is invalid");
         }
-        cache->shared_lease = shared_lease;
         trace->delta_cache_hits++;
         return true;
     }
@@ -10740,6 +13115,10 @@ sae_unified_delta_cache_acquire(
         bool wait_result = false;
 
         trace->delta_cache_misses++;
+        sae_unified_delta_fail_if_known_oversized(
+            index_oid,
+            identity_out
+        );
         if (!ii42_unified_delta_shared_prepare_wait(
                 index_oid,
                 identity_out))
@@ -10784,10 +13163,11 @@ sae_unified_delta_cache_acquire(
                 }
                 if (shared_attached)
                 {
-                    if (!sae_unified_delta_cache_view_init(
+                    if (!sae_unified_delta_cache_shared_view_init(
                             shared_payload,
                             shared_payload_size,
                             identity_out,
+                            shared_lease,
                             cache))
                     {
                         ii42_unified_delta_shared_release(shared_lease);
@@ -10795,11 +13175,14 @@ sae_unified_delta_cache_acquire(
                             "shared unified delta cache is invalid"
                         );
                     }
-                    cache->shared_lease = shared_lease;
                     trace->delta_cache_hits++;
                     wait_result = true;
                     break;
                 }
+                sae_unified_delta_fail_if_known_oversized(
+                    index_oid,
+                    identity_out
+                );
                 if (ii42_semantic_reader_refresh_delta_snapshot(reader))
                 {
                     /*
@@ -10828,10 +13211,11 @@ sae_unified_delta_cache_acquire(
                     }
                     if (shared_attached)
                     {
-                        if (!sae_unified_delta_cache_view_init(
+                        if (!sae_unified_delta_cache_shared_view_init(
                                 shared_payload,
                                 shared_payload_size,
                                 identity_out,
+                                shared_lease,
                                 cache))
                         {
                             ii42_unified_delta_shared_release(shared_lease);
@@ -10839,11 +13223,14 @@ sae_unified_delta_cache_acquire(
                                 "shared unified delta cache is invalid"
                             );
                         }
-                        cache->shared_lease = shared_lease;
                         trace->delta_cache_hits++;
                         wait_result = true;
                         break;
                     }
+                    sae_unified_delta_fail_if_known_oversized(
+                        index_oid,
+                        identity_out
+                    );
                     if (!ii42_unified_delta_shared_prepare_wait(
                             index_oid,
                             identity_out))
@@ -10921,6 +13308,7 @@ sae_unified_delta_cache_acquire(
     build_lock_held = true;
     ii42_unified_delta_append_lock(index_oid);
     append_lock_held = true;
+    append_lock_started_at = GetCurrentTimestamp();
     PG_TRY();
     {
         (void) ii42_semantic_reader_refresh_delta_snapshot(reader);
@@ -10934,10 +13322,11 @@ sae_unified_delta_cache_acquire(
         );
         if (identity_out->delta_record_count > 0 &&
             shared_attached &&
-            !sae_unified_delta_cache_view_init(
+            !sae_unified_delta_cache_shared_view_init(
                 shared_payload,
                 shared_payload_size,
                 identity_out,
+                shared_lease,
                 cache))
         {
             ii42_unified_delta_shared_release(shared_lease);
@@ -10971,7 +13360,6 @@ sae_unified_delta_cache_acquire(
     }
     if (shared_attached)
     {
-        cache->shared_lease = shared_lease;
         trace->delta_cache_hits++;
         sae_unified_delta_cache_unlock_build(
             index_oid,
@@ -10981,13 +13369,74 @@ sae_unified_delta_cache_acquire(
         return true;
     }
 
+    /*
+     * The refreshed metapage fixes an immutable logical prefix. Later
+     * appends either extend the last page under its buffer lock or move the
+     * segment before adding a page; the loader stops at this captured record
+     * count. Keep single-flight ownership, but do not fence writers while
+     * reading, compiling, publishing, or reattaching that exact prefix.
+     */
+    append_lock_us = (uint64) Max(
+        TimestampDifferenceMicroseconds(
+            append_lock_started_at,
+            GetCurrentTimestamp()
+        ),
+        INT64CONST(0)
+    );
+    ii42_unified_delta_append_unlock(index_oid);
+    append_lock_held = false;
+    incremental_started_at = GetCurrentTimestamp();
+
     trace->delta_cache_misses++;
     delta = palloc0(sizeof(*delta));
     PG_TRY();
     {
         bool published;
 
-        ii42_unified_delta_load_snapshot(reader, delta);
+        if (ii42_unified_delta_shared_resolve_prefix(
+                reader,
+                identity_out,
+                &prefix_identity,
+                &prefix_payload,
+                &prefix_payload_size,
+                &prefix_lease) &&
+            sae_unified_delta_cache_view_init(
+                prefix_payload,
+                prefix_payload_size,
+                &prefix_identity,
+                &prefix_view) &&
+            prefix_view.header->segment_count <
+                II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS &&
+            prefix_view.header->payload_bytes ==
+                prefix_identity.delta_bytes_len &&
+            identity_out->delta_bytes_len >
+                prefix_view.header->payload_bytes &&
+            identity_out->delta_bytes_len -
+                prefix_view.header->payload_bytes <=
+                    II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES)
+        {
+            incremental_build = true;
+            build_segment_count =
+                prefix_view.header->segment_count + 1u;
+            ii42_unified_delta_load_snapshot_range(
+                reader,
+                prefix_view.header->record_count,
+                prefix_view.header->payload_bytes,
+                prefix_view.header->total_document_count,
+                prefix_view.header->scan_end_blkno,
+                prefix_view.header->scan_end_offset,
+                delta
+            );
+        }
+        else
+        {
+            if (prefix_lease >= 0)
+            {
+                ii42_unified_delta_shared_release(prefix_lease);
+                prefix_lease = -1;
+            }
+            ii42_unified_delta_load_snapshot(reader, delta);
+        }
         *identity_out = delta->identity;
         if (payload_bytes_out != NULL)
         {
@@ -10998,6 +13447,7 @@ sae_unified_delta_cache_acquire(
             resident,
             reader,
             NULL,
+            build_segment_count,
             cache
         );
         trace->overlay_delta_docs_scanned = delta->document_count;
@@ -11006,8 +13456,23 @@ sae_unified_delta_cache_acquire(
             index_oid,
             &delta->identity,
             cache->owned_block,
-            cache->block_size
+            cache->block_size,
+            incremental_build ? prefix_lease : -1
         );
+        prefix_lease = -1;
+        if (published && incremental_build)
+        {
+            ii42_unified_delta_shared_note_incremental_timing(
+                (uint64) Max(
+                    TimestampDifferenceMicroseconds(
+                        incremental_started_at,
+                        GetCurrentTimestamp()
+                    ),
+                    INT64CONST(0)
+                ),
+                append_lock_us
+            );
+        }
         if (!published)
         {
             if (admission_failed_out != NULL)
@@ -11034,10 +13499,11 @@ sae_unified_delta_cache_acquire(
                 &shared_lease
             );
             if (!shared_attached ||
-                !sae_unified_delta_cache_view_init(
+                !sae_unified_delta_cache_shared_view_init(
                     shared_payload,
                     shared_payload_size,
                     identity_out,
+                    shared_lease,
                     cache))
             {
                 if (shared_attached)
@@ -11058,7 +13524,6 @@ sae_unified_delta_cache_acquire(
             }
             else
             {
-                cache->shared_lease = shared_lease;
                 ii42_unified_delta_free(delta);
                 sae_unified_delta_cache_unlock_build(
                     index_oid,
@@ -11070,6 +13535,11 @@ sae_unified_delta_cache_acquire(
     }
     PG_CATCH();
     {
+        if (prefix_lease >= 0)
+        {
+            ii42_unified_delta_shared_release(prefix_lease);
+            prefix_lease = -1;
+        }
         ii42_unified_delta_free(delta);
         sae_unified_delta_cache_free(cache);
         sae_unified_delta_cache_unlock_build(
@@ -11109,9 +13579,9 @@ ii42_unified_delta_cache_preload(Oid index_oid)
         /*
          * Open a reader-owned stable snapshot so the semantic base, delta pages,
          * and published identity come from one generation. The single-flight
-         * publisher fences appends only for its bounded build, guaranteeing
-         * that the exact refreshed prefix can be attached before writers
-         * advance it again.
+         * publisher fences appends only while it captures the exact prefix.
+         * Prefix pages are immutable up to that record boundary, so loading,
+         * compilation, and publication do not block later writers.
          */
         reader = ii42_semantic_reader_open_delta_snapshot(index_oid);
         if (!sae_evidence_resident_reader_view_init(
@@ -11295,22 +13765,81 @@ sae_unified_active_delta_build(
     SaeUnifiedActiveDelta *active
 )
 {
+    const SaeUnifiedDeltaCache *segment;
+    uint32 total_document_count;
+    uint32 tombstone_capacity = 0;
+    uint32 tombstone_cursor = 0;
+
     memset(active, 0, sizeof(*active));
+    total_document_count = cache->header->total_document_count;
     if (resident->doc_count >
-        UINT32_MAX - cache->header->active_document_count)
+        UINT32_MAX - total_document_count)
     {
         sae_payload_error("unified active document count overflow");
+    }
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        if (tombstone_capacity >
+            UINT32_MAX - segment->header->unique_tombstone_count)
+        {
+            sae_payload_error("unified tombstone count overflow");
+        }
+        tombstone_capacity +=
+            segment->header->unique_tombstone_count;
+    }
+    active->live_documents = palloc0(
+        (Size) Max(total_document_count, 1u) *
+            sizeof(*active->live_documents)
+    );
+    active->live_heap_tids = palloc0(
+        (Size) Max(total_document_count, 1u) *
+            sizeof(*active->live_heap_tids)
+    );
+    active->tombstone_doc_ords = palloc(
+        (Size) Max(tombstone_capacity, 1u) *
+            sizeof(*active->tombstone_doc_ords)
+    );
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        uint32 count = segment->header->unique_tombstone_count;
+
+        if (count > 0)
+        {
+            memcpy(
+                active->tombstone_doc_ords + tombstone_cursor,
+                segment->tombstone_doc_ords,
+                (Size) count * sizeof(*active->tombstone_doc_ords)
+            );
+            tombstone_cursor += count;
+        }
+    }
+    if (tombstone_cursor > 1)
+    {
+        qsort(
+            active->tombstone_doc_ords,
+            tombstone_cursor,
+            sizeof(*active->tombstone_doc_ords),
+            sae_compare_uint32_value
+        );
+    }
+    for (uint32 i = 0; i < tombstone_cursor; i++)
+    {
+        uint32 doc_ord = active->tombstone_doc_ords[i];
+
+        if (active->tombstone_count == 0 ||
+            active->tombstone_doc_ords[
+                active->tombstone_count - 1u
+            ] != doc_ord)
+        {
+            active->tombstone_doc_ords[
+                active->tombstone_count++
+            ] = doc_ord;
+        }
     }
     active->total_doc_length = resident->total_doc_length;
     active->lexical_pair_count = resident->lexical_pair_count;
     active->semantic_pair_count = resident->semantic_frontier_pair_count;
     active->live_count = resident->doc_count;
-    active->live_documents = cache->live_documents;
-    active->live_heap_tids = cache->live_heap_tids;
-    active->tombstone_doc_ords = cache->tombstone_doc_ords;
-    active->tombstone_count = cache->header->unique_tombstone_count;
-    active->live_document_count =
-        cache->header->active_document_count;
 
     for (uint32 i = 0; i < active->tombstone_count; i++)
     {
@@ -11336,18 +13865,58 @@ sae_unified_active_delta_build(
             sae_resident_semantic_frontier_start(resident, doc_ord + 1u) -
             sae_resident_semantic_frontier_start(resident, doc_ord);
     }
-    active->live_count += cache->header->active_document_count;
-    active->total_doc_length +=
-        cache->header->active_total_doc_length;
-    active->lexical_pair_count +=
-        cache->header->active_lexical_pair_count;
-    active->semantic_pair_count +=
-        cache->header->active_semantic_pair_count;
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        uint32 base = segment->header->document_base_count;
+
+        for (uint32 i = 0;
+             i < segment->header->document_count;
+             i++)
+        {
+            const SaeUnifiedDeltaDocumentMeta *document =
+                &segment->documents[i];
+            uint32 delta_index = base + i;
+
+            if (!document->record_visible ||
+                sae_active_tombstone_contains(
+                    active,
+                    document->doc_ord))
+            {
+                continue;
+            }
+            if (delta_index >= total_document_count ||
+                active->live_documents[delta_index])
+            {
+                sae_payload_error(
+                    "unified delta document range is invalid"
+                );
+            }
+            active->live_documents[delta_index] = true;
+            active->live_heap_tids[delta_index] = document->heap_tid;
+            active->live_document_count++;
+            active->live_count++;
+            active->total_doc_length += document->doc_length;
+            active->lexical_pair_count += document->lexical_count;
+            active->semantic_pair_count += document->semantic_count;
+        }
+    }
 }
 
 static void
 sae_unified_active_delta_free(SaeUnifiedActiveDelta *active)
 {
+    if (active->live_documents != NULL)
+    {
+        pfree(active->live_documents);
+    }
+    if (active->live_heap_tids != NULL)
+    {
+        pfree(active->live_heap_tids);
+    }
+    if (active->tombstone_doc_ords != NULL)
+    {
+        pfree(active->tombstone_doc_ords);
+    }
     memset(active, 0, sizeof(*active));
 }
 
@@ -11655,7 +14224,7 @@ sae_unified_semantic_selection_build(
 {
     uint32 max_rank = Max(
         resident->semantic_rank_level_count,
-        cache->max_semantic_rank
+        sae_unified_delta_max_semantic_rank(cache)
     );
     uint64 *rank_counts;
     uint32 target;
@@ -11702,11 +14271,31 @@ sae_unified_semantic_selection_build(
             rank_counts[rank]--;
         }
     }
-    for (uint32 rank = 0;
-         rank < cache->max_semantic_rank;
-         rank++)
+    for (const SaeUnifiedDeltaCache *segment = cache;
+         segment != NULL;
+         segment = segment->parent)
     {
-        rank_counts[rank] += cache->semantic_rank_counts[rank];
+        uint32 base = segment->header->document_base_count;
+
+        for (uint32 i = 0;
+             i < segment->header->document_count;
+             i++)
+        {
+            const SaeUnifiedDeltaDocumentMeta *document =
+                &segment->documents[i];
+            uint32 delta_index = base + i;
+
+            if (!active->live_documents[delta_index])
+            {
+                continue;
+            }
+            for (uint32 rank = 0;
+                 rank < document->semantic_count;
+                 rank++)
+            {
+                rank_counts[rank]++;
+            }
+        }
     }
     {
         double requested = rint(
@@ -11764,6 +14353,113 @@ sae_unified_semantic_selection_build(
         {
             base_cursor = 0;
             base_end = 0;
+        }
+        if (cache->parent != NULL)
+        {
+            const SaeUnifiedDeltaCache *segments[
+                II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS
+            ];
+            uint32 cursors[II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS];
+            uint32 ends[II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS];
+            bool ready[II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS];
+            SaeUnifiedExtraCandidate candidates[
+                II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS
+            ];
+            uint32 segment_count = 0;
+            bool chain_base_ready = false;
+            SaeUnifiedExtraCandidate chain_base_candidate;
+
+            memset(ready, 0, sizeof(ready));
+            for (const SaeUnifiedDeltaCache *segment = cache;
+                 segment != NULL;
+                 segment = segment->parent)
+            {
+                if (segment_count >=
+                    II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS)
+                {
+                    pfree(rank_counts);
+                    sae_payload_error(
+                        "unified delta segment chain is too deep"
+                    );
+                }
+                segments[segment_count] = segment;
+                cursors[segment_count] =
+                    sae_delta_rank_lower_bound(segment, local_rank);
+                ends[segment_count] =
+                    sae_delta_rank_lower_bound(
+                        segment,
+                        local_rank + 1u
+                    );
+                segment_count++;
+            }
+            for (uint32 picked = 0; picked < remainder; picked++)
+            {
+                int best_segment = -1;
+                bool choose_base = false;
+
+                if (!chain_base_ready)
+                {
+                    chain_base_ready = sae_next_base_rank_candidate(
+                        resident,
+                        active,
+                        tid_map,
+                        local_rank,
+                        base_end,
+                        &base_cursor,
+                        &chain_base_candidate
+                    );
+                }
+                for (uint32 i = 0; i < segment_count; i++)
+                {
+                    if (!ready[i])
+                    {
+                        ready[i] = sae_next_delta_rank_candidate(
+                            segments[i],
+                            active,
+                            local_rank,
+                            ends[i],
+                            &cursors[i],
+                            &candidates[i]
+                        );
+                    }
+                    if (ready[i] &&
+                        (best_segment < 0 ||
+                         sae_compare_unified_extra_candidate(
+                             &candidates[i],
+                             &candidates[best_segment]
+                         ) <= 0))
+                    {
+                        best_segment = (int) i;
+                    }
+                }
+                choose_base = chain_base_ready &&
+                    (best_segment < 0 ||
+                     sae_compare_unified_extra_candidate(
+                         &chain_base_candidate,
+                         &candidates[best_segment]
+                     ) <= 0);
+                if (choose_base)
+                {
+                    selection->cutoff = chain_base_candidate;
+                    chain_base_ready = false;
+                }
+                else if (best_segment >= 0)
+                {
+                    selection->cutoff =
+                        candidates[best_segment];
+                    ready[best_segment] = false;
+                }
+                else
+                {
+                    pfree(rank_counts);
+                    sae_payload_error(
+                        "unified semantic cutoff cannot be satisfied"
+                    );
+                }
+            }
+            selection->has_cutoff = true;
+            pfree(rank_counts);
+            return;
         }
         delta_cursor = sae_delta_rank_lower_bound(cache, local_rank);
         delta_end = sae_delta_rank_lower_bound(cache, local_rank + 1u);
@@ -13735,20 +16431,29 @@ sae_score_unified_delta_candidate(
     SaeCandidateTrace *trace
 )
 {
-    const SaeUnifiedDeltaDocumentMeta *document =
-        &cache->documents[delta_index];
+    uint32 local_index = 0;
+    const SaeUnifiedDeltaCache *segment =
+        sae_unified_delta_document_segment(
+            cache,
+            delta_index,
+            &local_index
+        );
+    const SaeUnifiedDeltaDocumentMeta *document;
     uint32 semantic_limit = selection->base_rank_count +
         (selection->has_cutoff ? 1u : 0u);
-    uint32 semantic_count = Min(
-        document->semantic_count,
-        semantic_limit
-    );
+    uint32 semantic_count;
     double score = 0.0;
 
+    if (segment == NULL)
+    {
+        sae_payload_error("unified delta candidate is out of range");
+    }
+    document = &segment->documents[local_index];
+    semantic_count = Min(document->semantic_count, semantic_limit);
     for (uint32 i = 0; i < document->lexical_count; i++)
     {
         const SaeUnifiedDeltaLexicalValue *value =
-            &cache->lexical_values[document->lexical_start + i];
+            &segment->lexical_values[document->lexical_start + i];
         uint32 atom_id = value->atom_id;
         float4 query_weight = query_weights[atom_id];
 
@@ -13776,7 +16481,9 @@ sae_score_unified_delta_candidate(
          local_rank++)
     {
         const SaeUnifiedDeltaSemanticValue *value =
-            &cache->semantic_values[document->semantic_start + local_rank];
+            &segment->semantic_values[
+                document->semantic_start + local_rank
+            ];
         uint32 atom_id = value->atom_id;
         uint32 semantic_slot;
         float4 query_weight = query_weights[atom_id];
@@ -13838,8 +16545,6 @@ sae_unified_lexical_head_build(
         resident,
         atom_id + 1u
     );
-    uint32 delta_start = sae_delta_lexical_lower_bound(cache, atom_id);
-    uint32 delta_end = sae_delta_lexical_lower_bound(cache, atom_id + 1u);
     uint32 base_posting_count = base_end - base_start;
     uint32 document_frequency = base_posting_count;
     uint32 head_count = 0;
@@ -13865,12 +16570,24 @@ sae_unified_lexical_head_build(
             document_frequency--;
         }
     }
-    for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
+    for (const SaeUnifiedDeltaCache *segment = cache;
+         segment != NULL;
+         segment = segment->parent)
     {
-        if (active->live_documents[
-                cache->lexical_postings[cursor].delta_index])
+        uint32 segment_start =
+            sae_delta_lexical_lower_bound(segment, atom_id);
+        uint32 segment_end =
+            sae_delta_lexical_lower_bound(segment, atom_id + 1u);
+
+        for (uint32 cursor = segment_start;
+             cursor < segment_end;
+             cursor++)
         {
-            document_frequency++;
+            if (active->live_documents[
+                    segment->lexical_postings[cursor].delta_index])
+            {
+                document_frequency++;
+            }
         }
     }
     if (document_frequency > 0)
@@ -13880,6 +16597,114 @@ sae_unified_lexical_head_build(
             (double) document_frequency,
             (double) active->live_count
         );
+    }
+    if (cache->header->exact_head_rebuild)
+    {
+        double average_doc_length =
+            (double) active->total_doc_length /
+                (double) active->live_count;
+
+        if (average_doc_length <= 0.0)
+        {
+            average_doc_length = 1.0;
+        }
+        for (uint32 cursor = base_start;
+             cursor < base_end;
+             cursor++)
+        {
+            SaeUnifiedPostingCandidate candidate;
+            uint32 doc_ord = sae_resident_lexical_atom_doc_ord(
+                resident,
+                cursor
+            );
+
+            trace->generator_decoded_postings++;
+            if (sae_active_tombstone_contains(active, doc_ord))
+            {
+                continue;
+            }
+            ItemPointerSetInvalid(&candidate.heap_tid);
+            candidate.doc_ord = doc_ord;
+            candidate.source_index = doc_ord;
+            candidate.base_document = true;
+            candidate.impact = sae_unified_lexical_impact(
+                resident,
+                sae_resident_doc_length(resident, doc_ord),
+                sae_resident_lexical_atom_term_frequency(
+                    resident,
+                    cursor
+                ),
+                average_doc_length,
+                lexical_idf
+            );
+            if (candidate.impact > 0.0f)
+            {
+                sae_unified_head_insert(
+                    head,
+                    &head_count,
+                    resident->impact_head_size,
+                    &candidate
+                );
+            }
+        }
+        for (const SaeUnifiedDeltaCache *segment = cache;
+             segment != NULL;
+             segment = segment->parent)
+        {
+            uint32 segment_start =
+                sae_delta_lexical_lower_bound(segment, atom_id);
+            uint32 segment_end =
+                sae_delta_lexical_lower_bound(
+                    segment,
+                    atom_id + 1u
+                );
+
+            for (uint32 cursor = segment_start;
+                 cursor < segment_end;
+                 cursor++)
+            {
+                const SaeUnifiedDeltaLexicalPosting *posting =
+                    &segment->lexical_postings[cursor];
+                const SaeUnifiedDeltaDocumentMeta *document =
+                    sae_unified_delta_document_at(
+                        cache,
+                        posting->delta_index
+                    );
+                SaeUnifiedPostingCandidate candidate;
+
+                trace->generator_decoded_postings++;
+                trace->delta_cache_decoded_postings++;
+                if (!active->live_documents[posting->delta_index] ||
+                    document == NULL)
+                {
+                    continue;
+                }
+                candidate.heap_tid =
+                    active->live_heap_tids[posting->delta_index];
+                candidate.doc_ord = document->doc_ord;
+                candidate.source_index = posting->delta_index;
+                candidate.base_document = false;
+                candidate.impact = sae_unified_lexical_impact(
+                    resident,
+                    document->doc_length,
+                    posting->term_frequency,
+                    average_doc_length,
+                    lexical_idf
+                );
+                if (candidate.impact > 0.0f)
+                {
+                    sae_unified_head_insert(
+                        head,
+                        &head_count,
+                        resident->impact_head_size,
+                        &candidate
+                    );
+                }
+            }
+        }
+        *head_count_out = head_count;
+        *lexical_idf_out = lexical_idf;
+        return;
     }
     head_patch = sae_delta_lexical_head_patch(cache, atom_id);
     if (head_patch != NULL)
@@ -13950,47 +16775,62 @@ sae_unified_delta_semantic_head_add(
     SaeCandidateTrace *trace
 )
 {
-    uint32 delta_start = sae_delta_semantic_lower_bound(cache, atom_id);
-    uint32 delta_end = sae_delta_semantic_lower_bound(cache, atom_id + 1u);
-
-    for (uint32 cursor = delta_start; cursor < delta_end; cursor++)
+    for (const SaeUnifiedDeltaCache *segment = cache;
+         segment != NULL;
+         segment = segment->parent)
     {
-        const SaeUnifiedDeltaSemanticPosting *posting =
-            &cache->semantic_postings[cursor];
-        const SaeUnifiedDeltaDocumentMeta *document =
-            &cache->documents[posting->delta_index];
-        SaeUnifiedPostingCandidate candidate;
+        uint32 delta_start =
+            sae_delta_semantic_lower_bound(segment, atom_id);
+        uint32 delta_end =
+            sae_delta_semantic_lower_bound(segment, atom_id + 1u);
 
-        if (posting->local_rank > selection->base_rank_count ||
-            (posting->local_rank == selection->base_rank_count &&
-             !selection->has_cutoff))
+        for (uint32 cursor = delta_start;
+             cursor < delta_end;
+             cursor++)
         {
-            break;
+            const SaeUnifiedDeltaSemanticPosting *posting =
+                &segment->semantic_postings[cursor];
+            const SaeUnifiedDeltaDocumentMeta *document =
+                sae_unified_delta_document_at(
+                    cache,
+                    posting->delta_index
+                );
+            SaeUnifiedPostingCandidate candidate;
+
+            if (posting->local_rank > selection->base_rank_count ||
+                (posting->local_rank ==
+                    selection->base_rank_count &&
+                 !selection->has_cutoff))
+            {
+                break;
+            }
+            trace->generator_decoded_postings++;
+            trace->delta_cache_decoded_postings++;
+            if (document == NULL ||
+                !active->live_documents[posting->delta_index] ||
+                !sae_unified_semantic_candidate_selected(
+                    selection,
+                    &active->live_heap_tids[posting->delta_index],
+                    document->doc_ord,
+                    atom_id,
+                    posting->impact,
+                    posting->local_rank))
+            {
+                continue;
+            }
+            candidate.heap_tid =
+                active->live_heap_tids[posting->delta_index];
+            candidate.doc_ord = document->doc_ord;
+            candidate.source_index = posting->delta_index;
+            candidate.base_document = false;
+            candidate.impact = posting->impact;
+            sae_unified_head_insert(
+                head,
+                head_count,
+                resident->impact_head_size,
+                &candidate
+            );
         }
-        trace->generator_decoded_postings++;
-        trace->delta_cache_decoded_postings++;
-        if (!active->live_documents[posting->delta_index] ||
-            !sae_unified_semantic_candidate_selected(
-                selection,
-                &active->live_heap_tids[posting->delta_index],
-                document->doc_ord,
-                atom_id,
-                posting->impact,
-                posting->local_rank))
-        {
-            continue;
-        }
-        candidate.heap_tid = posting->heap_tid;
-        candidate.doc_ord = document->doc_ord;
-        candidate.source_index = posting->delta_index;
-        candidate.base_document = false;
-        candidate.impact = posting->impact;
-        sae_unified_head_insert(
-            head,
-            head_count,
-            resident->impact_head_size,
-            &candidate
-        );
     }
 }
 
@@ -14287,28 +17127,50 @@ sae_run_unified_delta_cache_query(
         query_weights[query_dims[i].global_dim_id] =
             query_dims[i].query_weight;
     }
-    selection = cache->header->semantic_selection;
-    base_selection = cache->header->base_semantic_selection;
-    sae_unified_delta_cache_selections_validate(
-        resident,
-        cache,
-        &selection,
-        &base_selection
-    );
-    semantic_head_monotonic =
-        active.tombstone_count == 0 &&
-        sae_unified_semantic_selection_extends(
-            &base_selection,
+    if (cache->header->exact_head_rebuild)
+    {
+        sae_unified_base_semantic_selection_build(
+            resident,
+            structural_tid_map,
+            &base_selection
+        );
+        sae_unified_semantic_selection_build(
+            resident,
+            cache,
+            &active,
+            structural_tid_map,
             &selection
         );
-    if (semantic_head_monotonic != cache->semantic_head_monotonic)
-    {
-        sae_payload_error(
-            "cached unified semantic head metadata is inconsistent"
-        );
+        semantic_head_monotonic = false;
+        semantic_additions = NULL;
+        semantic_addition_count = 0;
     }
-    semantic_additions = cache->semantic_additions;
-    semantic_addition_count = cache->semantic_addition_count;
+    else
+    {
+        selection = cache->header->semantic_selection;
+        base_selection = cache->header->base_semantic_selection;
+        sae_unified_delta_cache_selections_validate(
+            resident,
+            cache,
+            &selection,
+            &base_selection
+        );
+        semantic_head_monotonic =
+            active.tombstone_count == 0 &&
+            sae_unified_semantic_selection_extends(
+                &base_selection,
+                &selection
+            );
+        if (semantic_head_monotonic !=
+            cache->semantic_head_monotonic)
+        {
+            sae_payload_error(
+                "cached unified semantic head metadata is inconsistent"
+            );
+        }
+        semantic_additions = cache->semantic_additions;
+        semantic_addition_count = cache->semantic_addition_count;
+    }
     average_doc_length =
         (double) active.total_doc_length / (double) active.live_count;
     if (average_doc_length <= 0.0)
@@ -14969,6 +17831,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     bool row_security_enabled;
     ArrayType *dims_array;
     ArrayType *weights_array;
+    char *expected_signature;
     int32 top_k;
     uint32 doc_count;
     SaeQueryRow query;
@@ -14991,11 +17854,16 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     bool local_delta_cache = false;
 
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
-        PG_ARGISNULL(3))
+        PG_ARGISNULL(3) || PG_ARGISNULL(4))
     {
         ereport(
             ERROR,
-            (errmsg("index, query atoms, query weights, and k are required"))
+            (
+                errmsg(
+                    "index, query atoms, query weights, k, and generation "
+                    "signature are required"
+                )
+            )
         );
     }
     if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo) ||
@@ -15054,6 +17922,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
     }
     dims_array = PG_GETARG_ARRAYTYPE_P(1);
     weights_array = PG_GETARG_ARRAYTYPE_P(2);
+    expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(4));
     query = sae_query_from_arrays(dims_array, weights_array);
     cleanup = palloc0(sizeof(*cleanup));
     memset(&tid_map, 0, sizeof(tid_map));
@@ -15075,7 +17944,11 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         int ignored_lease = -1;
 
         cleanup->heap_relation = table_open(heap_oid, AccessShareLock);
-        cleanup->reader = ii42_semantic_reader_open_delta_snapshot(index_oid);
+        cleanup->reader =
+            ii42_semantic_reader_open_delta_snapshot_expected(
+                index_oid,
+                expected_signature
+            );
         doc_count = ii42_semantic_reader_doc_count(cleanup->reader);
         memory_bytes = (uint64) ii42_semantic_reader_length(
             cleanup->reader
@@ -15147,7 +18020,8 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
                  * snapshots can change record visibility without changing the
                  * physical append identity. Retire a shared view only when it
                  * no longer matches durable transaction state. An older MVCC
-                 * snapshot gets a bounded statement-local view without
+                 * snapshot gets a bounded transaction-local exact view
+                 * keyed by its visibility fingerprint without
                  * evicting the current cache used by ordinary readers.
                  */
                 sae_unified_delta_cache_free(&cleanup->delta_cache);
@@ -15173,7 +18047,7 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
             if (has_delta_cache)
             {
                 delta_document_count =
-                    cleanup->delta_cache.header->document_count;
+                    cleanup->delta_cache.header->total_document_count;
                 has_delta_surface = true;
             }
         }

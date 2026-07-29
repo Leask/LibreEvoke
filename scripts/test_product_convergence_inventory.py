@@ -37,7 +37,9 @@ POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
+P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
 RUNTIME_SERVICE_HEADER_PATH = REPO_ROOT / 'src/ii42_runtime_service.h'
+RELEASE_READINESS_PLAN_PATH = REPO_ROOT / 'docs/release-readiness-plan.md'
 STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
 QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
@@ -409,6 +411,8 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION ii42_index_runtime_plan_internal(',
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_index_checkout_validate_internal(',
+        'REVOKE EXECUTE ON FUNCTION '
+        'ii42_checkout_manifest_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_options_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_runtime_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(',
@@ -423,6 +427,22 @@ def check_sql_contract(errors: list[str]) -> None:
         if needle not in sql:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: unified contract lacks {needle!r}'
+            )
+    sql_checkout_contracts = (
+        'ii42_checkout_manifest_signature_internal(manifest)',
+        "onnx_result->>'checkout_signature'",
+        "'runtime_signature', runtime_signature",
+        "encoded->>'runtime_signature'",
+        "'$1, $2, $3, $4, $5) AS q '",
+        'ii42_index_runtime_signature_internal(index_name)',
+        'ii42 model checkout changed during query encoding',
+        'ii42 model checkout changed during batch encoding',
+    )
+    for contract in sql_checkout_contracts:
+        if contract not in sql:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: checkout encoding guard is '
+                f'missing {contract!r}'
             )
 
     compact = compact_sql(sql)
@@ -682,6 +702,7 @@ def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
+    p2_runtime_source = P2_RUNTIME_SOURCE_PATH.read_text(encoding='utf-8')
     runtime_header = RUNTIME_SERVICE_HEADER_PATH.read_text(
         encoding='utf-8'
     )
@@ -916,6 +937,127 @@ def check_c_contract(errors: list[str]) -> None:
     if 'ii42_runtime_service_worker_is_ready(' not in semantic_source:
         errors.append(
             f'{SEMANTIC_SOURCE_PATH.name}: stale worker PID guard is missing'
+        )
+    runtime_header_admission_contracts = (
+        'uint32 request_kind;',
+        'ProcNumber caller_proc_number;',
+        'ProcNumber owner_proc_number;',
+        'ProcNumber processing_owner_proc_number;',
+    )
+    runtime_source_admission_contracts = (
+        'ii42_runtime_service_document_response_slots_locked(void)',
+        'ii42_runtime_service_max_document_workers_locked(void)',
+        'response->request_kind = 0;',
+        '].request_kind = request_kind;',
+        'ProcNumberGetProc(owner_proc_number);',
+        'response->owner_proc_number == MyProcNumber',
+        'ii42_runtime_service->workers[i].proc_number ==\n'
+        '                    MyProcNumber',
+        'worker->proc_number != expected_proc_number',
+        '\\"document_response_slots_in_use\\":%u,',
+        '\\"query_execution_lane_reserved\\":%s,',
+    )
+    for contract in runtime_header_admission_contracts:
+        if contract not in runtime_header:
+            errors.append(
+                f'ii42 runtime ownership header is missing {contract!r}'
+            )
+    for contract in runtime_source_admission_contracts:
+        if contract not in semantic_source:
+            errors.append(
+                f'ii42 runtime document admission is missing {contract!r}'
+            )
+    am_allocator_contracts = (
+        '#define II42_AM_SHARED_PRELOAD_VERSION 19',
+        'Size allocation_size;',
+        'entry->mapped_size > entry->allocation_size',
+        'entry->allocation_size >= mapped_size',
+        'allocation_size =\n'
+        '            ii42_shared_preload->entries[free_slot].allocation_size;',
+        'ii42_shared_preload->entries[free_slot].allocation_size =\n'
+        '        allocation_size;',
+        '!ii42_am_shared_preload_entry_has_block(shared_entry) &&\n'
+        '            free_slot < 0',
+    )
+    for contract in am_allocator_contracts:
+        if contract not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: shared arena allocator is missing '
+                f'{contract!r}'
+            )
+    session_cache_identity_contracts = (
+        '#define II42_CHECKOUT_VALIDATION_CACHE_LIMIT 16',
+        'ii42_checkout_validation_cache['
+        'II42_CHECKOUT_VALIDATION_CACHE_LIMIT]',
+        'ii42_checkout_validation_cache_access_seq',
+        'char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];',
+        'ii42_checkout_manifest_signature(manifest, checkout_signature);',
+        'entry->checkout_signature,',
+        'sizeof(entry->checkout_signature)',
+        'ii42_checkout_validate_manifest(manifest, NULL, model_path);',
+        '",\\"checkout_signature\\":"',
+    )
+    for contract in session_cache_identity_contracts:
+        if contract not in semantic_source:
+            errors.append(
+                f'{SEMANTIC_SOURCE_PATH.name}: ONNX session cache identity '
+                f'is missing {contract!r}'
+            )
+    compiler_cache_identity_contracts = (
+        'char checkout_signature[II42_P2_CACHE_IDENTITY_BYTES];',
+        'ii42_p2_tokenizer_cache->checkout_signature',
+        'ii42_p2_compiler_cache->checkout_signature',
+        'invalid P2 tokenizer cache identity',
+        'invalid P2 compiler cache identity',
+    )
+    for contract in compiler_cache_identity_contracts:
+        if contract not in p2_runtime_source:
+            errors.append(
+                f'{P2_RUNTIME_SOURCE_PATH.name}: runtime artifact cache '
+                f'identity is missing {contract!r}'
+            )
+    checkout_generation_contracts = (
+        "config->>'checkout_signature'",
+        "config#>>'{index,runtime_signature}'",
+        'ii42_am_semantic_builder_require_current_contract(',
+        '"batch submission"',
+        '"batch completion"',
+        '"generation publication"',
+        'response_checkout_signature',
+        'ii42_semantic_reader_open_delta_snapshot_expected(',
+    )
+    for contract in checkout_generation_contracts:
+        if contract not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: checkout generation guard is '
+                f'missing {contract!r}'
+            )
+    if (
+        'ii42_runtime_service_outstanding_document_requests_locked'
+        in semantic_source
+    ):
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: document admission still uses '
+            'pending/worker state instead of occupied response slots'
+        )
+
+    drain_start = source.find(
+        '\nstatic void\nii42_am_semantic_builder_drain_one('
+    )
+    drain_end = source.find(
+        '\nstatic void\nii42_am_semantic_builder_drain_all(',
+        drain_start,
+    )
+    if drain_start < 0 or drain_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: semantic batch drain block not found'
+        )
+    elif 'SPI_freetuptable(tuple_table);' not in source[
+        drain_start:drain_end
+    ]:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: semantic batch drain retains SPI '
+            'rowsets until the complete index build ends'
         )
     for lock_contract in (
         '#define II42_LWLOCK_TRANCHE_NAME "ii42"',
@@ -1164,6 +1306,7 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'skipped_index_cleanup_preserves_mvcc_results',
         'vacuum_normalizes_finished_delta_xids',
         'semantic_query_pins_base_and_delta_manifest',
+        'shared_arena_accounts_small_resident_entries',
         'nonindexed_hot_update_preserves_generation',
         'bm25_aborted_dml_is_hidden_and_converges',
         'bm25_savepoint_rollback_is_hidden_and_converges',
@@ -1380,6 +1523,27 @@ def check_product_docs(errors: list[str]) -> None:
                 f'{relative}: current product documentation promises a '
                 'retired catalog version'
             )
+
+    runtime_header = RUNTIME_SERVICE_HEADER_PATH.read_text(encoding='utf-8')
+    runtime_version = re.search(
+        r'^#define II42_RUNTIME_SERVICE_VERSION (\d+)$',
+        runtime_header,
+        re.MULTILINE,
+    )
+    release_plan = RELEASE_READINESS_PLAN_PATH.read_text(encoding='utf-8')
+    if runtime_version is None:
+        errors.append(
+            f'{RUNTIME_SERVICE_HEADER_PATH.name}: runtime ABI version is '
+            'missing'
+        )
+    elif (
+        f'shared ABI version {runtime_version.group(1)}'
+        not in release_plan
+    ):
+        errors.append(
+            f'{RELEASE_READINESS_PLAN_PATH.name}: runtime ABI contract does '
+            'not match the current header'
+        )
 
     historical_contracts = (
         (

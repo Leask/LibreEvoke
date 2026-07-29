@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
+import os
+import shutil
+import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 import psycopg
+
+from ii42_test_support import extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +39,23 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         required=True,
         help='Production model checkout using the current runtime contract.',
+    )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
+    parser.add_argument(
+        '--worker-count',
+        type=int,
+        default=2,
+        choices=range(2, 9),
+        metavar='2..8',
+        help='Restart-only runtime worker count for this isolated cluster.',
     )
     return parser.parse_args()
 
@@ -121,7 +146,7 @@ def runtime_identity(model_path: Path) -> tuple[str, str, str]:
     return str(model_id), str(atom_space), str(scoring_profile)
 
 
-def runtime_service_sql(model_path: Path) -> str:
+def runtime_service_sql(model_path: Path, worker_count: int) -> str:
     escaped_path = str(model_path).replace("'", "''")
     model_id, atom_space, scoring_profile = runtime_identity(model_path)
     escaped_model_id = model_id.replace("'", "''")
@@ -162,21 +187,67 @@ def runtime_service_sql(model_path: Path) -> str:
         batch_encoding jsonb;
         hit_count int;
         hit_ids text[];
+        session_cache_context text;
     BEGIN
+        SELECT context
+        INTO session_cache_context
+        FROM pg_settings
+        WHERE name = 'ii42.onnxruntime_session_cache_size';
+        IF session_cache_context <> 'postmaster' THEN
+            RAISE EXCEPTION
+                'runtime session cache must be restart-only: %',
+                session_cache_context;
+        END IF;
+
         service_status := ii42_runtime_service_status();
         IF (service_status->>'shared_memory_available')::boolean
                 IS DISTINCT FROM true
             OR (service_status->>'worker_ready')::boolean
                 IS DISTINCT FROM true
-            OR service_status->>'queue_policy' <> 'fifo_bounded'
+            OR service_status->>'queue_policy'
+                <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'queue_capacity')::int <= 0
+            OR (service_status->>'queue_capacity')::int <> 8
             OR (service_status->>'response_capacity')::int <> 8
+            OR service_status->>'control_database' <> 'template1'
+            OR (service_status->>'runtime_liveness_timeout_ms')::int
+                <> 300000
             OR (service_status->>'response_slots_in_use')::int <> 0
             OR (service_status->>'response_slots_ready')::int <> 0
             OR (service_status->>'response_slots_writing')::int <> 0
-            OR (service_status->>'document_queue_limit')::int <> 2 THEN
+            OR (
+                service_status->>'document_response_slots_in_use'
+            )::int <> 0
+            OR (service_status->>'document_queue_limit')::int <> 2
+            OR (service_status->>'document_worker_limit')::int
+                <> {worker_count - 1}
+            OR (service_status->>'reserved_query_worker_slots')::int <> 1
+            OR (
+                service_status->>'query_execution_lane_reserved'
+            )::boolean IS DISTINCT FROM true
+            OR jsonb_array_length(service_status->'workers')
+                <> {worker_count} THEN
             RAISE EXCEPTION 'runtime service is not ready: %',
+                service_status;
+        END IF;
+        IF EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(service_status->'workers') AS worker
+            WHERE NOT (
+                worker ? 'starts'
+                AND worker ? 'recoveries'
+                AND worker ? 'successes'
+                AND worker ? 'failures'
+                AND worker ? 'runtime_total_us'
+                AND worker ? 'runtime_max_us'
+                AND worker ? 'runtime_terminations'
+                AND worker ? 'runtime_liveness_timeouts'
+                AND worker ? 'terminate_requested'
+                AND worker ? 'processing_started_at'
+                AND worker ? 'last_progress_at'
+            )
+        ) THEN
+            RAISE EXCEPTION 'runtime worker counters are incomplete: %',
                 service_status;
         END IF;
         IF NOT (service_status ? 'canceled_requests')
@@ -185,6 +256,8 @@ def runtime_service_sql(model_path: Path) -> str:
             OR NOT (service_status ? 'runtime_runs')
             OR NOT (service_status ? 'encoded_texts')
             OR NOT (service_status ? 'batch_successes')
+            OR NOT (service_status ? 'runtime_terminations')
+            OR NOT (service_status ? 'runtime_liveness_timeouts')
             OR NOT (service_status ? 'last_batch_size')
             OR NOT (service_status ? 'max_observed_batch_size') THEN
             RAISE EXCEPTION 'runtime recovery counters missing: %',
@@ -283,6 +356,7 @@ def runtime_service_sql(model_path: Path) -> str:
 
 def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
+    client_count = 64
 
     def query_once(worker_id: int) -> int:
         with psycopg.connect(dsn, autocommit=True) as conn:
@@ -306,43 +380,926 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
             raise AssertionError('concurrent query returned no row')
         return int(row[0])
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=client_count,
+    ) as executor:
         futures = [
             executor.submit(query_once, worker_id)
-            for worker_id in range(8)
+            for worker_id in range(client_count)
         ]
         counts = [future.result() for future in futures]
 
-    if counts != [3] * 8:
+    if counts != [3] * client_count:
         raise AssertionError(f'unexpected concurrent row counts: {counts}')
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute('SELECT ii42_runtime_service_status()')
             status = cur.fetchone()[0]
-    if status.get('queue_policy') != 'fifo_bounded':
-        raise AssertionError(f'FIFO queue policy missing: {status}')
+    if status.get('queue_policy') != 'bounded_affinity_worker_pool':
+        raise AssertionError(f'worker-pool queue policy missing: {status}')
     if status.get('queue_timeout_policy') != 'none':
         raise AssertionError(f'queue timeout policy changed: {status}')
-    if int(status.get('queue_capacity', 0)) <= 0:
-        raise AssertionError(f'FIFO queue capacity missing: {status}')
+    if int(status.get('queue_capacity', 0)) != 8:
+        raise AssertionError(f'worker queue capacity mismatch: {status}')
     if int(status.get('response_capacity', 0)) != 8:
         raise AssertionError(f'response slot capacity mismatch: {status}')
+    if int(status.get('queue_capacity', 0)) != int(
+        status.get('response_capacity', -1)
+    ):
+        raise AssertionError(
+            f'queue/response capacity contract diverged: {status}'
+        )
     if int(status.get('response_slots_in_use', -1)) != 0:
         raise AssertionError(f'response slots leaked after queries: {status}')
     if int(status.get('response_slots_ready', -1)) != 0:
         raise AssertionError(f'ready response slots were not consumed: {status}')
     if int(status.get('response_slots_writing', -1)) != 0:
         raise AssertionError(f'writing response slots were not released: {status}')
+    if int(status.get('document_response_slots_in_use', -1)) != 0:
+        raise AssertionError(
+            f'document response slots were not released: {status}'
+        )
     if int(status.get('document_queue_limit', 0)) != 2:
         raise AssertionError(f'document queue limit missing: {status}')
-    for key in ('canceled_requests', 'orphan_responses', 'worker_recoveries'):
+    if int(status.get('document_worker_limit', 0)) <= 0:
+        raise AssertionError(f'document worker limit missing: {status}')
+    if int(status.get('reserved_query_worker_slots', 0)) != 1:
+        raise AssertionError(f'query execution reservation missing: {status}')
+    if status.get('query_execution_lane_reserved') is not True:
+        raise AssertionError(f'query execution lane is not reserved: {status}')
+    if int(status.get('reserved_query_response_slots', 0)) != 1:
+        raise AssertionError(f'query response reservation missing: {status}')
+    if int(status.get('document_response_limit', 0)) != 7:
+        raise AssertionError(f'document response limit mismatch: {status}')
+    for key in (
+        'canceled_requests',
+        'orphan_responses',
+        'worker_recoveries',
+        'runtime_terminations',
+        'runtime_liveness_timeouts',
+    ):
         if key not in status:
             raise AssertionError(f'runtime recovery counter missing: {status}')
-    if int(status.get('requests', 0)) < 8:
+    if int(status.get('requests', 0)) < client_count:
         raise AssertionError(f'concurrent queries did not hit service: {status}')
-    if int(status.get('successes', 0)) < 8:
+    if int(status.get('successes', 0)) < client_count:
         raise AssertionError(f'concurrent queries did not complete: {status}')
+
+
+def run_parallel_worker_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+    worker_count: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    barrier = threading.Barrier(2)
+
+    def encode_batch(worker_id: int) -> bool:
+        texts = [
+            (
+                f'parallel runtime worker {worker_id} row {row} '
+                + ('semantic posting concurrency sentinel ' * 12)
+            )
+            for row in range(32)
+        ]
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            barrier.wait(timeout=10)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_query_atoms_batch(%s, %s)',
+                    (str(model_path), texts),
+                )
+                return cursor.fetchone() is not None
+
+    with psycopg.connect(dsn, autocommit=True) as control:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(encode_batch, worker_id)
+                for worker_id in range(2)
+            ]
+            deadline = time.monotonic() + 20.0
+            observed_parallel = False
+            last_status: dict[str, object] = {}
+            while time.monotonic() < deadline:
+                with control.cursor() as cursor:
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    last_status = dict(cursor.fetchone()[0])
+                if int(last_status.get('worker_count_busy', 0)) >= 2:
+                    observed_parallel = True
+                    break
+                if all(future.done() for future in futures):
+                    break
+                time.sleep(0.002)
+            results = [future.result(timeout=20) for future in futures]
+
+    if results != [True, True]:
+        raise AssertionError(f'parallel runtime requests failed: {results}')
+    if not observed_parallel:
+        raise AssertionError(
+            'runtime requests did not overlap on two workers: '
+            f'{last_status}'
+        )
+    if int(last_status.get('worker_count_configured', 0)) != worker_count:
+        raise AssertionError(f'configured worker count mismatch: {last_status}')
+    if int(last_status.get('worker_count_ready', 0)) != worker_count:
+        raise AssertionError(f'worker pool was not fully ready: {last_status}')
+
+
+def run_model_affinity_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+    scratch_dir: Path,
+) -> None:
+    aliases = [
+        scratch_dir / 'runtime-model-a',
+        scratch_dir / 'runtime-model-b',
+    ]
+    for alias in aliases:
+        alias.symlink_to(model_path, target_is_directory=True)
+
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    barrier = threading.Barrier(2)
+
+    def query_once(alias: Path, round_id: int) -> bool:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            barrier.wait(timeout=10)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                    (
+                        str(alias),
+                        f'model affinity round {round_id} for {alias.name}',
+                    ),
+                )
+                result = cursor.fetchone()[0]
+        return isinstance(result, dict) and bool(result.get('atoms'))
+
+    def query_batch(alias: Path, lane: int) -> bool:
+        texts = [
+            (
+                f'affinity steal lane {lane} row {row} '
+                + ('semantic model affinity backlog sentinel ' * 32)
+            )
+            for row in range(32)
+        ]
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            barrier.wait(timeout=10)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_query_atoms_batch(%s, %s)',
+                    (str(alias), texts),
+                )
+                result = cursor.fetchone()[0]
+        return (
+            isinstance(result, dict)
+            and len(list(result.get('results', []))) == len(texts)
+        )
+
+    with psycopg.connect(dsn, autocommit=True) as control:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            for round_id in range(4):
+                warm_results = [
+                    future.result(timeout=30)
+                    for future in (
+                        executor.submit(query_once, aliases[0], round_id),
+                        executor.submit(query_once, aliases[1], round_id),
+                    )
+                ]
+                if warm_results != [True, True]:
+                    raise AssertionError(
+                        f'model affinity warmup failed: {warm_results}'
+                    )
+
+            with control.cursor() as cursor:
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                before = dict(cursor.fetchone()[0])
+
+            results = []
+            for round_id in range(4, 28):
+                results.extend(
+                    future.result(timeout=30)
+                    for future in (
+                        executor.submit(query_once, aliases[0], round_id),
+                        executor.submit(query_once, aliases[1], round_id),
+                    )
+                )
+
+            steal_futures = [
+                executor.submit(query_batch, aliases[0], lane)
+                for lane in range(2)
+            ]
+            observed_affinity_steal = False
+            steal_deadline = time.monotonic() + 20.0
+            last_steal_status: dict[str, object] = {}
+            while time.monotonic() < steal_deadline:
+                with control.cursor() as cursor:
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    last_steal_status = dict(cursor.fetchone()[0])
+                if int(last_steal_status.get('worker_count_busy', 0)) >= 2:
+                    observed_affinity_steal = True
+                    break
+                if all(future.done() for future in steal_futures):
+                    break
+                time.sleep(0.002)
+            if not all(
+                future.result(timeout=30)
+                for future in steal_futures
+            ):
+                raise AssertionError('model affinity steal batches failed')
+            if not observed_affinity_steal:
+                raise AssertionError(
+                    'same-model backlog did not use an idle non-affinity '
+                    f'worker: {last_steal_status}'
+                )
+
+        with control.cursor() as cursor:
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            after = dict(cursor.fetchone()[0])
+
+    if not all(results):
+        raise AssertionError('model affinity requests returned invalid atoms')
+    load_delta = int(after.get('session_cache_loads', 0)) - int(
+        before.get('session_cache_loads', 0)
+    )
+    if load_delta > 2:
+        raise AssertionError(
+            'model affinity caused repeated session reloads: '
+            f'load_delta={load_delta}, before={before}, after={after}'
+        )
+    if int(after.get('affinity_dispatches', 0)) <= int(
+        before.get('affinity_dispatches', 0)
+    ):
+        raise AssertionError(
+            f'model affinity dispatches did not advance: {after}'
+        )
+
+
+def run_same_path_checkout_reload_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+    scratch_dir: Path,
+) -> None:
+    checkout_path = scratch_dir / 'runtime-model-same-path'
+    checkout_path.mkdir()
+    for child in model_path.iterdir():
+        destination = checkout_path / child.name
+        if child.name == 'manifest.json':
+            destination.write_bytes(child.read_bytes())
+        elif child.name == 'calibration':
+            shutil.copytree(child, destination)
+        else:
+            destination.symlink_to(
+                child,
+                target_is_directory=child.is_dir(),
+            )
+
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+
+    def status(cursor: psycopg.Cursor[object]) -> dict[str, object]:
+        cursor.execute('SELECT ii42_runtime_service_status()')
+        return dict(cursor.fetchone()[0])
+
+    def query(
+        cursor: psycopg.Cursor[object],
+    ) -> tuple[list[object], str, float]:
+        cursor.execute(
+            'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+            (
+                str(checkout_path),
+                'same path checkout cache identity probe',
+            ),
+        )
+        result = cursor.fetchone()[0]
+        atoms = result.get('atoms') if isinstance(result, dict) else None
+        signature = (
+            result.get('checkout_signature')
+            if isinstance(result, dict)
+            else None
+        )
+        compiler = result.get('compiler') if isinstance(result, dict) else None
+        lexical_proxy = (
+            compiler.get('lexical_proxy')
+            if isinstance(compiler, dict)
+            else None
+        )
+        if not isinstance(atoms, list) or not atoms:
+            raise AssertionError(
+                f'same-path checkout returned invalid atoms: {result}'
+            )
+        if (
+            not isinstance(signature, str)
+            or len(signature) != 64
+            or any(character not in '0123456789abcdef'
+                   for character in signature)
+        ):
+            raise AssertionError(
+                'same-path checkout returned an invalid manifest identity: '
+                f'{result}'
+            )
+        if not isinstance(lexical_proxy, (float, int)) or lexical_proxy <= 0:
+            raise AssertionError(
+                'same-path checkout returned invalid compiler diagnostics: '
+                f'{result}'
+            )
+        return atoms, signature, float(lexical_proxy)
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cursor:
+            first_atoms, first_signature, first_lexical_proxy = query(cursor)
+            after_first = status(cursor)
+            (
+                second_atoms,
+                second_signature,
+                second_lexical_proxy,
+            ) = query(cursor)
+            before_update = status(cursor)
+            if (
+                second_atoms != first_atoms
+                or second_signature != first_signature
+                or second_lexical_proxy != first_lexical_proxy
+            ):
+                raise AssertionError(
+                    'unchanged checkout produced an unstable response'
+                )
+            if int(before_update.get('session_cache_loads', 0)) != int(
+                after_first.get('session_cache_loads', 0)
+            ):
+                raise AssertionError(
+                    'unchanged checkout did not reuse its ONNX session: '
+                    f'first={after_first}, second={before_update}'
+                )
+
+            manifest_path = checkout_path / 'manifest.json'
+            updated_manifest = json.loads(
+                manifest_path.read_text(encoding='utf-8')
+            )
+            updated_manifest['session_cache_identity_revision'] = 1
+            replacement_path = checkout_path / 'manifest.json.next'
+            replacement_path.write_text(
+                json.dumps(
+                    updated_manifest,
+                    indent=2,
+                    sort_keys=True,
+                )
+                + '\n',
+                encoding='utf-8',
+            )
+            os.replace(replacement_path, manifest_path)
+
+            (
+                updated_atoms,
+                updated_signature,
+                updated_lexical_proxy,
+            ) = query(cursor)
+            after_update = status(cursor)
+            (
+                cached_atoms,
+                cached_signature,
+                cached_lexical_proxy,
+            ) = query(cursor)
+            after_cached = status(cursor)
+
+            calibration_relpath = updated_manifest[
+                'artifacts'
+            ]['query_calibration_runtime']['path']
+            calibration_path = checkout_path / calibration_relpath
+            calibration = bytearray(calibration_path.read_bytes())
+            lexical_dims = int(
+                updated_manifest['runtime_output']['lexical_dims']
+            )
+            for atom_id in range(lexical_dims):
+                offset = 24 + atom_id * 4
+                value = struct.unpack_from('<f', calibration, offset)[0]
+                struct.pack_into('<f', calibration, offset, value * 1.25)
+            calibration_next = calibration_path.with_suffix('.next')
+            calibration_next.write_bytes(calibration)
+            os.replace(calibration_next, calibration_path)
+            updated_manifest[
+                'artifacts'
+            ]['query_calibration_runtime']['sha256'] = hashlib.sha256(
+                calibration
+            ).hexdigest()
+            updated_manifest['compiler_cache_identity_revision'] = 1
+            replacement_path.write_text(
+                json.dumps(
+                    updated_manifest,
+                    indent=2,
+                    sort_keys=True,
+                )
+                + '\n',
+                encoding='utf-8',
+            )
+            os.replace(replacement_path, manifest_path)
+
+            (
+                calibration_atoms,
+                calibration_signature,
+                calibration_lexical_proxy,
+            ) = query(cursor)
+            after_calibration = status(cursor)
+            (
+                calibration_cached_atoms,
+                calibration_cached_signature,
+                calibration_cached_lexical_proxy,
+            ) = query(cursor)
+            after_calibration_cached = status(cursor)
+
+    if updated_atoms != first_atoms or cached_atoms != first_atoms:
+        raise AssertionError(
+            'manifest-only checkout update changed deterministic atoms'
+        )
+    if (
+        updated_signature == first_signature
+        or cached_signature != updated_signature
+        or updated_lexical_proxy != first_lexical_proxy
+        or cached_lexical_proxy != updated_lexical_proxy
+    ):
+        raise AssertionError(
+            'manifest-only checkout update did not publish a new stable '
+            'worker identity'
+        )
+    if (
+        calibration_signature == updated_signature
+        or calibration_cached_signature != calibration_signature
+        or calibration_atoms != first_atoms
+        or calibration_cached_atoms != calibration_atoms
+        or calibration_lexical_proxy == updated_lexical_proxy
+        or calibration_cached_lexical_proxy != calibration_lexical_proxy
+    ):
+        raise AssertionError(
+            'same-path calibration update did not replace and retain the '
+            'posting compiler cache'
+        )
+    load_delta = int(after_update.get('session_cache_loads', 0)) - int(
+        before_update.get('session_cache_loads', 0)
+    )
+    if load_delta != 1:
+        raise AssertionError(
+            'same-path checkout update did not load one new ONNX session: '
+            f'load_delta={load_delta}, before={before_update}, '
+            f'after={after_update}'
+        )
+    if int(after_cached.get('session_cache_loads', 0)) != int(
+        after_update.get('session_cache_loads', 0)
+    ):
+        raise AssertionError(
+            'updated checkout did not reuse its replacement ONNX session: '
+            f'updated={after_update}, cached={after_cached}'
+        )
+    calibration_load_delta = int(
+        after_calibration.get('session_cache_loads', 0)
+    ) - int(after_cached.get('session_cache_loads', 0))
+    if calibration_load_delta != 1:
+        raise AssertionError(
+            'same-path calibration update did not load one new ONNX session: '
+            f'load_delta={calibration_load_delta}, '
+            f'before={after_cached}, after={after_calibration}'
+        )
+    if int(
+        after_calibration_cached.get('session_cache_loads', 0)
+    ) != int(after_calibration.get('session_cache_loads', 0)):
+        raise AssertionError(
+            'calibration-updated checkout did not reuse its replacement '
+            f'ONNX session: updated={after_calibration}, '
+            f'cached={after_calibration_cached}'
+        )
+
+
+def run_mixed_query_document_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+    worker_count: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    expected_document_workers = worker_count - 1
+    document_request_count = expected_document_workers + 1
+    barrier = threading.Barrier(document_request_count)
+
+    def encode_document_batch(lane: int) -> bool:
+        texts = [
+            (
+                f'document lane {lane} row {row} '
+                + ('long semantic document inference sentinel ' * 36)
+            )
+            for row in range(32)
+        ]
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            barrier.wait(timeout=10)
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_document_atoms_batch(%s, %s)',
+                    (str(model_path), texts),
+                )
+                result = cursor.fetchone()[0]
+        return isinstance(result, dict) and bool(result.get('results'))
+
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=document_request_count
+    ) as executor:
+        document_futures = [
+            executor.submit(encode_document_batch, lane)
+            for lane in range(document_request_count)
+        ]
+        with psycopg.connect(dsn, autocommit=True) as control:
+            deadline = time.monotonic() + 20.0
+            observed_reserved_lane = False
+            last_status: dict[str, object] = {}
+            while time.monotonic() < deadline:
+                with control.cursor() as cursor:
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    last_status = dict(cursor.fetchone()[0])
+                if (
+                    int(last_status.get('document_workers_busy', 0))
+                        == expected_document_workers
+                    and (
+                        int(last_status.get('queue_depth', 0)) >= 1
+                        or int(
+                            last_status.get('response_slots_in_use', 0)
+                        ) >= int(
+                            last_status.get('document_response_limit', 0)
+                        )
+                    )
+                ):
+                    observed_reserved_lane = True
+                    break
+                if all(future.done() for future in document_futures):
+                    break
+                time.sleep(0.002)
+
+            if not observed_reserved_lane:
+                raise AssertionError(
+                    'document work did not preserve one execution lane: '
+                    f'{last_status}'
+                )
+            if int(
+                last_status.get('document_response_slots_in_use', -1)
+            ) > int(last_status.get('document_response_limit', 0)):
+                raise AssertionError(
+                    'document work consumed the reserved query response '
+                    f'slot: {last_status}'
+                )
+
+            with control.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                    (
+                        str(model_path),
+                        'latency-sensitive query lane sentinel',
+                    ),
+                )
+                query_result = cursor.fetchone()[0]
+            query_preempted_waiting_document = not all(
+                future.done()
+                for future in document_futures
+            )
+            document_results = [
+                future.result(timeout=30)
+                for future in document_futures
+            ]
+
+    if not isinstance(query_result, dict) or not query_result.get('atoms'):
+        raise AssertionError(
+            f'reserved query lane returned invalid output: {query_result}'
+        )
+    if not query_preempted_waiting_document:
+        raise AssertionError(
+            'query completed only after all document requests; '
+            'the reserved execution lane was ineffective'
+        )
+    if document_results != [True] * document_request_count:
+        raise AssertionError(
+            f'mixed document batches failed: {document_results}'
+        )
+
+
+def run_completed_response_reservation_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    document_connections = [
+        psycopg.connect(dsn, autocommit=True)
+        for _ in range(8)
+    ]
+    backend_pids: list[int] = []
+    stopped_pids: list[int] = []
+    futures: list[concurrent.futures.Future[bool]] = []
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+    control = psycopg.connect(dsn, autocommit=True)
+
+    def runtime_status() -> dict[str, object]:
+        with control.cursor() as cursor:
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            return dict(cursor.fetchone()[0])
+
+    def encode_document_batch(
+        connection: psycopg.Connection[tuple[object, ...]],
+        lane: int,
+    ) -> bool:
+        texts = [
+            (
+                f'completed response reservation lane {lane} row {row} '
+                + ('semantic document response occupancy sentinel ' * 39)
+            )
+            for row in range(32)
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_runtime_service_document_atoms_batch(%s, %s)',
+                (str(model_path), texts),
+            )
+            result = cursor.fetchone()[0]
+        return isinstance(result, dict) and bool(result.get('results'))
+
+    try:
+        for connection in document_connections:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT pg_backend_pid()')
+                backend_pids.append(int(cursor.fetchone()[0]))
+
+        for lane in range(7):
+            future = executor.submit(
+                encode_document_batch,
+                document_connections[lane],
+                lane,
+            )
+            futures.append(future)
+            deadline = time.monotonic() + 20.0
+            status: dict[str, object] = {}
+            while time.monotonic() < deadline:
+                status = runtime_status()
+                if (
+                    status.get('request_processing') is True
+                    and int(status.get('processing_owner_pid', 0))
+                        == backend_pids[lane]
+                ):
+                    break
+                if future.done():
+                    raise AssertionError(
+                        'document response completed before its owner could '
+                        f'be paused: lane={lane}, status={status}'
+                    )
+                time.sleep(0.001)
+            else:
+                raise AssertionError(
+                    'document response owner never entered processing: '
+                    f'lane={lane}, status={status}'
+                )
+
+            os.kill(backend_pids[lane], signal.SIGSTOP)
+            stopped_pids.append(backend_pids[lane])
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                status = runtime_status()
+                if (
+                    int(status.get('response_slots_ready', 0)) >= lane + 1
+                    and int(
+                        status.get(
+                            'document_response_slots_in_use',
+                            0,
+                        )
+                    ) == lane + 1
+                ):
+                    break
+                time.sleep(0.002)
+            else:
+                raise AssertionError(
+                    'paused document owner did not retain its completed '
+                    f'response: lane={lane}, status={status}'
+                )
+
+        eighth = executor.submit(
+            encode_document_batch,
+            document_connections[7],
+            7,
+        )
+        futures.append(eighth)
+        deadline = time.monotonic() + 1.0
+        status = {}
+        while time.monotonic() < deadline:
+            status = runtime_status()
+            if int(
+                status.get('document_response_slots_in_use', 0)
+            ) > int(status.get('document_response_limit', 0)):
+                raise AssertionError(
+                    'completed document responses consumed the reserved '
+                    f'query slot: {status}'
+                )
+            if eighth.done():
+                raise AssertionError(
+                    'eighth document bypassed the completed-response '
+                    f'admission limit: {status}'
+                )
+            time.sleep(0.005)
+
+        with control.cursor() as cursor:
+            cursor.execute("SET statement_timeout = '15s'")
+            cursor.execute(
+                'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                (
+                    str(model_path),
+                    'query admitted beside seven completed document responses',
+                ),
+            )
+            query_result = cursor.fetchone()[0]
+            cursor.execute('RESET statement_timeout')
+        if (
+            not isinstance(query_result, dict)
+            or not query_result.get('atoms')
+        ):
+            raise AssertionError(
+                f'reserved query response was invalid: {query_result}'
+            )
+        for backend_pid in stopped_pids:
+            os.kill(backend_pid, signal.SIGCONT)
+        stopped_pids.clear()
+        document_results = [
+            future.result(timeout=30)
+            for future in futures
+        ]
+        if document_results != [True] * 8:
+            raise AssertionError(
+                'document responses did not drain after reserved query: '
+                f'{document_results}'
+            )
+    finally:
+        active_error = sys.exc_info()[0] is not None
+        cleanup_error: Exception | None = None
+        for backend_pid in stopped_pids:
+            try:
+                os.kill(backend_pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+        for future in futures:
+            try:
+                future.result(timeout=30)
+            except Exception as exc:
+                if cleanup_error is None:
+                    cleanup_error = exc
+        executor.shutdown(wait=True, cancel_futures=True)
+        for connection in document_connections:
+            connection.close()
+        control.close()
+        if not active_error and cleanup_error is not None:
+            raise cleanup_error
+
+
+def run_single_build_pipeline_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    escaped_model_path = str(model_path).replace("'", "''")
+
+    with psycopg.connect(dsn, autocommit=True) as control:
+        with control.cursor() as cursor:
+            cursor.execute(
+                """
+                CREATE TABLE runtime_pipeline_docs (
+                    id integer PRIMARY KEY,
+                    body text NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                """
+                INSERT INTO runtime_pipeline_docs (id, body)
+                SELECT
+                    value,
+                    'pipeline document ' || value || ' ' ||
+                    repeat(
+                        'semantic lexical posting concurrency sentinel ',
+                        24
+                    )
+                FROM generate_series(1, 512) AS value
+                """
+            )
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            before = dict(cursor.fetchone()[0])
+
+        def build_index(index_name: str) -> None:
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f"""
+                        CREATE INDEX {index_name}
+                        ON runtime_pipeline_docs
+                        USING ii42 (body)
+                        WITH (
+                            sae = true,
+                            model_path = '{escaped_model_path}',
+                            consistency = manual
+                        )
+                        """
+                    )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            build = executor.submit(
+                build_index,
+                'runtime_pipeline_docs_a_idx',
+            )
+            observed_parallel = False
+            last_status: dict[str, object] = {}
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline:
+                with control.cursor() as cursor:
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    last_status = dict(cursor.fetchone()[0])
+                if int(last_status.get('document_workers_busy', 0)) >= 2:
+                    observed_parallel = True
+                    break
+                if build.done():
+                    break
+                time.sleep(0.002)
+            build.result(timeout=120)
+
+        if not observed_parallel:
+            raise AssertionError(
+                'one CREATE INDEX did not keep two document batches in '
+                f'flight: {last_status}'
+            )
+
+        build_index('runtime_pipeline_docs_b_idx')
+        with control.cursor() as cursor:
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            after = dict(cursor.fetchone()[0])
+            cursor.execute(
+                """
+                SELECT
+                    index_name::text,
+                    (ii42_index_status(index_name)->>'query_ready')::boolean,
+                    (
+                        ii42_index_status(index_name)
+                        #>> '{generation,posting,record_count}'
+                    )::integer
+                FROM unnest(
+                    ARRAY[
+                        'runtime_pipeline_docs_a_idx'::regclass,
+                        'runtime_pipeline_docs_b_idx'::regclass
+                    ]
+                ) AS index_name
+                ORDER BY index_name::text
+                """
+            )
+            index_rows = cursor.fetchall()
+
+        if any(
+            ready is not True or int(record_count) != 512
+            for _, ready, record_count in index_rows
+        ):
+            raise AssertionError(
+                f'pipelined index generations are invalid: {index_rows}'
+            )
+        if int(after.get('document_dispatches', 0)) - int(
+            before.get('document_dispatches', 0)
+        ) < 4:
+            raise AssertionError(
+                'pipelined builds did not dispatch multiple document batches: '
+                f'before={before}, after={after}'
+            )
+
+        queries = (
+            'semantic posting concurrency',
+            'lexical pipeline document',
+            'sentinel 417',
+        )
+        for query in queries:
+            rankings: list[list[tuple[int, float]]] = []
+            with control.cursor() as cursor:
+                for index_name in (
+                    'runtime_pipeline_docs_a_idx',
+                    'runtime_pipeline_docs_b_idx',
+                ):
+                    cursor.execute(
+                        """
+                        SELECT source.id, hit.score::float8
+                        FROM ii42_search(%s::regclass, %s, 25) AS hit
+                        JOIN runtime_pipeline_docs AS source
+                            ON source.ctid = hit.ctid
+                        ORDER BY hit.score DESC, source.id
+                        """,
+                        (index_name, query),
+                    )
+                    rankings.append(
+                        [
+                            (int(document_id), float(score))
+                            for document_id, score in cursor.fetchall()
+                        ]
+                    )
+            if rankings[0] != rankings[1]:
+                raise AssertionError(
+                    f'pipelined build ranking is nondeterministic for {query!r}'
+                )
+
+        with control.cursor() as cursor:
+            cursor.execute('DROP TABLE runtime_pipeline_docs CASCADE')
 
 
 def run_runtime_owner_cancellation_probe(
@@ -463,6 +1420,20 @@ def run_runtime_owner_cancellation_probe(
             raise AssertionError(
                 f'orphan response was not discarded: before={before}, '
                 f'after={after}'
+            )
+        if int(after.get('runtime_terminations', 0)) <= int(
+            before.get('runtime_terminations', 0)
+        ):
+            raise AssertionError(
+                'in-flight ONNX execution was not cooperatively terminated: '
+                f'before={before}, after={after}'
+            )
+        if int(after.get('runtime_liveness_timeouts', 0)) != int(
+            before.get('runtime_liveness_timeouts', 0)
+        ):
+            raise AssertionError(
+                'caller cancellation was misclassified as a liveness timeout: '
+                f'before={before}, after={after}'
             )
     finally:
         victim.close()
@@ -1076,27 +2047,41 @@ def run_low_work_mem_semantic_rebuild_probe(
         )
 
 
-def run_database_lifecycle_probe(socket_dir: Path, port: int) -> None:
+def run_database_lifecycle_probe(
+    socket_dir: Path,
+    port: int,
+    worker_count: int,
+) -> None:
     database_name = 'ii42_worker_lifecycle_probe'
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     with psycopg.connect(dsn, autocommit=True) as connection:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT count(*)
+                SELECT application_name, count(*)
                 FROM pg_catalog.pg_stat_activity
                 WHERE datname = 'template1'
                   AND pid <> pg_catalog.pg_backend_pid()
+                GROUP BY application_name
                 """
             )
-            template_sessions = int(cursor.fetchone()[0])
-            if template_sessions != 0:
+            template_sessions = {
+                str(application_name): int(count)
+                for application_name, count in cursor.fetchall()
+            }
+            expected_control_sessions = {
+                'ii42 runtime service': worker_count,
+                'ii42 background supervisor': 1,
+            }
+            if template_sessions != expected_control_sessions:
                 raise AssertionError(
-                    'ii42 background workers block template1: '
-                    f'{template_sessions} sessions'
+                    'ii42 workers did not attach only to the configured '
+                    f'control database: {template_sessions}'
                 )
 
-            cursor.execute(f'CREATE DATABASE {database_name}')
+            cursor.execute(
+                f'CREATE DATABASE {database_name} TEMPLATE template0'
+            )
 
         probe_dsn = (
             f'host={socket_dir} port={port} dbname={database_name}'
@@ -1166,6 +2151,169 @@ def run_database_lifecycle_probe(socket_dir: Path, port: int) -> None:
 
         with connection.cursor() as cursor:
             cursor.execute(f'DROP DATABASE {database_name}')
+
+
+def run_control_database_independence_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    control_dsn = f'host={socket_dir} port={port} dbname=template1'
+    primary_database = 'ii42_application_primary'
+    second_database = 'ii42_application_second'
+    database_names = (primary_database, second_database)
+
+    with psycopg.connect(control_dsn, autocommit=True) as control:
+        with control.cursor() as cursor:
+            cursor.execute(
+                f'ALTER DATABASE postgres RENAME TO {primary_database}'
+            )
+            cursor.execute(
+                f'CREATE DATABASE {second_database} TEMPLATE template0'
+            )
+
+        try:
+            for database_name in database_names:
+                dsn = (
+                    f'host={socket_dir} port={port} '
+                    f'dbname={database_name}'
+                )
+                with psycopg.connect(dsn, autocommit=True) as application:
+                    with application.cursor() as cursor:
+                        if database_name == second_database:
+                            cursor.execute('CREATE EXTENSION ii42')
+                        cursor.execute(
+                            'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                            (
+                                str(model_path),
+                                f'control database probe {database_name}',
+                            ),
+                        )
+                        encoding = cursor.fetchone()[0]
+                        if not isinstance(encoding, dict) or not encoding.get(
+                            'atoms'
+                        ):
+                            raise AssertionError(
+                                'runtime encoding failed without a postgres '
+                                f'database: {database_name}={encoding}'
+                            )
+                        cursor.execute(
+                            """
+                            CREATE TABLE control_database_docs (
+                                id integer PRIMARY KEY,
+                                body text NOT NULL
+                            )
+                            """
+                        )
+                        cursor.execute(
+                            """
+                            INSERT INTO control_database_docs
+                            SELECT
+                                value,
+                                'control database maintenance row ' || value
+                            FROM generate_series(1, 32) AS value
+                            """
+                        )
+                        cursor.execute(
+                            """
+                            CREATE INDEX control_database_docs_idx
+                            ON control_database_docs
+                            USING ii42 (body)
+                            WITH (
+                                sae = false,
+                                consistency = eventual,
+                                auto_rebuild_threshold = 1
+                            )
+                            """
+                        )
+                        cursor.execute(
+                            """
+                            UPDATE control_database_docs
+                            SET body = body || ' changed'
+                            WHERE id <= 4
+                            """
+                        )
+                        cursor.execute(
+                            'SELECT ii42_index_touch_maintenance()'
+                        )
+
+            deadline = time.monotonic() + 20.0
+            last_states: dict[str, tuple[int, int]] = {}
+            while time.monotonic() < deadline:
+                last_states = {}
+                for database_name in database_names:
+                    dsn = (
+                        f'host={socket_dir} port={port} '
+                        f'dbname={database_name}'
+                    )
+                    with psycopg.connect(dsn, autocommit=True) as application:
+                        with application.cursor() as cursor:
+                            cursor.execute(
+                                """
+                                SELECT
+                                    (
+                                        ii42_index_status(
+                                            'control_database_docs_idx'
+                                                ::regclass
+                                        )
+                                        #>> '{details,delta_records}'
+                                    )::integer,
+                                    (
+                                        ii42_index_status(
+                                            'control_database_docs_idx'
+                                                ::regclass
+                                        )
+                                        #>> '{details,pending_writes}'
+                                    )::integer
+                                """
+                            )
+                            delta_records, pending_writes = cursor.fetchone()
+                            last_states[database_name] = (
+                                int(delta_records),
+                                int(pending_writes),
+                            )
+                if all(state == (0, 0) for state in last_states.values()):
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(
+                    'maintenance did not converge across application '
+                    f'databases without postgres: {last_states}'
+                )
+        finally:
+            for database_name in database_names:
+                dsn = (
+                    f'host={socket_dir} port={port} '
+                    f'dbname={database_name}'
+                )
+                try:
+                    with psycopg.connect(
+                        dsn,
+                        autocommit=True,
+                    ) as application:
+                        with application.cursor() as cursor:
+                            cursor.execute(
+                                'DROP TABLE IF EXISTS '
+                                'control_database_docs CASCADE'
+                            )
+                except psycopg.Error:
+                    pass
+            with control.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT pg_terminate_backend(pid)
+                    FROM pg_stat_activity
+                    WHERE datname = %s
+                      AND pid <> pg_backend_pid()
+                    """,
+                    (second_database,),
+                )
+                cursor.execute(
+                    f'DROP DATABASE IF EXISTS {second_database}'
+                )
+                cursor.execute(
+                    f'ALTER DATABASE {primary_database} RENAME TO postgres'
+                )
 
 
 def run_maintenance_lock_contention_probe(
@@ -1317,6 +2465,36 @@ def run_semantic_generation_reuse_probe(
                     """
                 )
                 return int(cursor.fetchone()[0])
+
+        def maintain_until_compacted(index_name: str) -> dict[str, object]:
+            deadline = time.monotonic() + 10.0
+            results: list[str] = []
+            last_status: dict[str, object] = {}
+
+            while time.monotonic() < deadline:
+                with worker_conn.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT ii42_index_maintain(%s::regclass)',
+                        (index_name,),
+                    )
+                    results.append(str(cursor.fetchone()[0]))
+                    cursor.execute(
+                        'SELECT ii42_index_status(%s::regclass)',
+                        (index_name,),
+                    )
+                    last_status = dict(cursor.fetchone()[0])
+                details = dict(last_status.get('details', {}))
+                if (
+                    int(details.get('delta_records', -1)) == 0
+                    and int(details.get('pending_writes', -1)) == 0
+                    and int(details.get('pending_deletes', -1)) == 0
+                ):
+                    return last_status
+                time.sleep(0.05)
+            raise AssertionError(
+                f'index maintenance did not converge: index={index_name}, '
+                f'results={results}, status={last_status}'
+            )
 
         before_initial_build = encoded_texts()
         with worker_conn.cursor() as cursor:
@@ -1810,23 +2988,9 @@ def run_semantic_generation_reuse_probe(
             )
 
         before_realtime_compact = encoded_texts()
-        with worker_conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT ii42_index_maintain(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            cursor.fetchone()
-            cursor.execute(
-                """
-                SELECT ii42_index_status(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            realtime_compacted_status = cursor.fetchone()[0]
+        realtime_compacted_status = maintain_until_compacted(
+            'semantic_realtime_reuse_docs_idx'
+        )
         after_realtime_compact = encoded_texts()
         if (
             after_realtime_compact != before_realtime_compact
@@ -1882,23 +3046,9 @@ def run_semantic_generation_reuse_probe(
             )
 
         before_delete_compaction = encoded_texts()
-        with worker_conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT ii42_index_maintain(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            cursor.fetchone()
-            cursor.execute(
-                """
-                SELECT ii42_index_status(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            delete_compaction_status = cursor.fetchone()[0]
+        delete_compaction_status = maintain_until_compacted(
+            'semantic_realtime_reuse_docs_idx'
+        )
         after_delete_compaction = encoded_texts()
         if (
             after_delete_compaction != before_delete_compaction
@@ -1942,23 +3092,9 @@ def run_semantic_generation_reuse_probe(
             )
 
         before_empty_maintain = encoded_texts()
-        with worker_conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT ii42_index_maintain(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            cursor.fetchone()
-            cursor.execute(
-                """
-                SELECT ii42_index_status(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            empty_compaction_status = cursor.fetchone()[0]
+        empty_compaction_status = maintain_until_compacted(
+            'semantic_realtime_reuse_docs_idx'
+        )
         after_empty_maintain = encoded_texts()
         if (
             after_empty_maintain != before_empty_maintain
@@ -2009,23 +3145,9 @@ def run_semantic_generation_reuse_probe(
             )
 
         before_reinsert_compact = encoded_texts()
-        with worker_conn.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT ii42_index_maintain(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            cursor.fetchone()
-            cursor.execute(
-                """
-                SELECT ii42_index_status(
-                    'semantic_realtime_reuse_docs_idx'::regclass
-                )
-                """
-            )
-            reinsert_compacted_status = cursor.fetchone()[0]
+        reinsert_compacted_status = maintain_until_compacted(
+            'semantic_realtime_reuse_docs_idx'
+        )
         after_reinsert_compact = encoded_texts()
         if (
             after_reinsert_compact != before_reinsert_compact
@@ -2081,6 +3203,19 @@ def run_app_role_product_query(
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     pg_bin = Path(args.pg_bin)
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
@@ -2103,8 +3238,28 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
+            if args.extension_libdir is not None:
+                libdir = str(args.extension_libdir).replace("'", "''")
+                f.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_dir = str(
+                    args.extension_control_dir
+                ).replace("'", "''")
+                f.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
             f.write("ii42.shared_generation_cache_size = '64MB'\n")
             f.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
+            f.write("ii42.control_database = 'template1'\n")
+            f.write(
+                f'ii42.runtime_worker_count = {args.worker_count}\n'
+            )
             f.write("listen_addresses = ''\n")
             f.write('max_worker_processes = 16\n')
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -2124,8 +3279,17 @@ def main() -> None:
             ])
             started = True
             try:
-                run_database_lifecycle_probe(socket_dir, port)
-                psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
+                run_database_lifecycle_probe(
+                    socket_dir,
+                    port,
+                    args.worker_count,
+                )
+                psql(
+                    psql_bin,
+                    socket_dir,
+                    port,
+                    runtime_service_sql(model_path, args.worker_count),
+                )
                 run_batch_request_validation_probe(
                     socket_dir,
                     port,
@@ -2136,12 +3300,53 @@ def main() -> None:
                 run_maintenance_lock_contention_probe(socket_dir, port)
                 run_semantic_generation_reuse_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
+                run_parallel_worker_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                    args.worker_count,
+                )
+                run_model_affinity_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                    root,
+                )
+                run_same_path_checkout_reload_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                    root,
+                )
+                run_mixed_query_document_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                    args.worker_count,
+                )
+                if args.worker_count == 2:
+                    run_completed_response_reservation_probe(
+                        socket_dir,
+                        port,
+                        model_path,
+                    )
+                if args.worker_count >= 3:
+                    run_single_build_pipeline_probe(
+                        socket_dir,
+                        port,
+                        model_path,
+                    )
                 run_runtime_owner_cancellation_probe(
                     socket_dir,
                     port,
                     model_path,
                 )
                 run_app_role_product_query(psql_bin, socket_dir, port)
+                run_control_database_independence_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                )
                 log_text = log_path.read_text(encoding='utf-8')
                 if "you don't own a lock of type ExclusiveLock" in log_text:
                     raise AssertionError(

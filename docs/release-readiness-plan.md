@@ -1,6 +1,6 @@
 # II-42 Public Release Readiness Plan
 
-Updated: 2026-07-28
+Updated: 2026-07-29
 
 ## Objective
 
@@ -56,7 +56,10 @@ BM25-only and model-backed indexes.
      posting payload size;
    - measure same-index writer serialization, runtime response
      head-of-line blocking, mutable-cache publication waits, and maintenance
-     discovery cost before changing their shared-memory or lock protocols.
+     discovery cost before changing their shared-memory or lock protocols;
+   - close `SAE-CAP-1` through `SAE-CAP-5` before claiming that model-backed
+     indexes are qualified for high-concurrency, multi-model, or sustained
+     high-churn production workloads.
 
 ## Concurrency Review Disposition
 
@@ -68,13 +71,208 @@ alter PostgreSQL lock or shared-memory contracts:
 | Runtime request handoff | Admitted requests, responses, cancellation, and worker restart are latch-driven. Queue-full callers use interruptible 10 ms `WaitLatch` backpressure before they own a slot, not CPU polling. | Implemented. Runtime restart, privilege, required-service, provider, cancellation, concurrent-query, and 1,000-request retained-memory smokes pass. |
 | VACUUM delete discovery | Exact deletion reads only the TID identity prefix and sorted tombstone IDs; it does not decode posting payloads or allocate a document bitmap. | Implemented. CRUD, VACUUM, crash, and physical-replication gates pass. The remaining O(document count) identity scan is the documented capacity cost. |
 | Same-index writers | Automatic semantic writers use a transaction-long shared writer barrier and a short append mutex; they never hold the exclusive generation barrier for the complete transaction. BM25-only realtime transactions retain the exclusive writer barrier because exact corpus statistics require one committed writer boundary, but commit callbacks append only delta records and never replace a generation. Post-commit maintenance performs replacement. Snapshot readers hold the generation barrier in shared mode and do not conflict with append-only writers. | Implemented. Eight semantic writers and eight readers completed 864/864 CRUD operations while 9,613 maintenance probes, 16,538 VACUUM calls, and 1,650 reader queries ran. The second semantic writer acquired its path in 0.806 ms, and final normal/oracle results were identical. Transactional BM25 gates prove append-only commit and prepared-transaction visibility. |
-| Runtime responses | The 64-entry FIFO uses eight independent 4 MiB response slots and admits at most two queued document batches. | Implemented. Cancellation, owner death, orphan cleanup, worker restart, bounded queue depth, and provider/resource smokes pass under shared ABI version 8. |
+| Runtime responses | One explicit eight-request admission pool uses eight independent 4 MiB response slots and a bounded pool of two inference workers by default. Document work may occupy at most `N - 1` healthy workers and seven response slots. | Implemented. True concurrent execution, a physical query lane with reserved admission, cancellation, owner death, orphan cleanup, per-worker restart, bounded queue depth, and provider/resource smokes pass under shared ABI version 14. |
 | Shared control synchronization | Runtime queue/result copies and generation-registry scans previously ran while holding process-wide spinlocks. A status call could scan every cache slot, and a response publication could copy MiBs while all backends spun. | Implemented. Two named add-in LWLocks independently protect runtime-service and generation-cache controls. Read-only snapshots use shared mode; mutation, admission, publication, cancellation, and LRU state use exclusive mode. Runtime, cache-waiter, same-index concurrency, mutable lifecycle, and physical-replication gates pass. |
-| Exact mutable-cache waits | Exact cache identities use 64 generation-keyed PostgreSQL condition-variable stripes with a one-second watchdog. | Implemented. Sixteen-way stampede, timeout, cancellation, and publisher-death gates pass; foreground queries never build a private cache. |
+| Exact mutable-cache waits | Exact cache identities use 64 generation-keyed PostgreSQL condition-variable stripes with a one-second watchdog. | Implemented. Sixteen-way stampede, timeout, cancellation, and publisher-death gates pass. A modifying transaction or an older MVCC snapshot uses a bounded, reusable transaction-local exact view qualified by `SAE-CAP-4`. |
 | Maintenance discovery | A 4,096-entry shared work-hint ring drives ordinary cycles; a 256-database reconciliation registry and five-minute catalog authority close loss/overflow cases. | Implemented. No hint overflow occurred at 10,000 indexes; catalog scan measured 12.409 ms and the complete worker cycle 453.008 ms. |
 
 These implementations preserve one relation-owned generation, fail-closed
-semantic execution, standby behavior, and the existing public API.
+semantic execution, standby behavior, and the existing public API. They close
+the known correctness failures, but they do not by themselves qualify the
+capacity envelope recorded below.
+
+## Closed SAE Capacity And Stability Work
+
+The 2026-07-28 review identified five capacity and availability risks beyond
+the existing small- and medium-scale suites. The 2026-07-29 implementation and
+focused qualification close these design risks without reopening the
+single-relation architecture: durable corpus state remains one base
+generation, one unified delta, and one tombstone stream. Final release claims
+still require a clean-commit staged package and the large-corpus matrix below.
+
+| ID | Priority and finding | Proposed closure | Required acceptance |
+| --- | --- | --- | --- |
+| `SAE-CAP-1` | **P1: runtime serialization and head-of-line blocking.** One postmaster worker serialized query and document encoding through one FIFO. A request deadline or queue priority could only bound or reorder saturation; neither created inference capacity. | Replaced by a bounded postmaster-managed inference-worker pool. Each worker owns its ONNX sessions; shared requests carry per-worker ownership, health, cancellation, and recovery. Model affinity preserves hot sessions while bounded stealing prevents serialization. Document work is capped below healthy pool capacity. Worker and session-cache counts are restart-only memory bounds; deployments use measured checkout/provider RSS because ONNX Runtime has no portable expanded-session estimator. | The 1/2/4-worker matrix, mixed query/document work, cancellation, worker death/restart, checkout affinity, ranking parity, and RSS soak pass. Two workers are the accepted default. Four workers remain optional because `1.936x` missed the separate `2x` promotion floor. |
+| `SAE-CAP-2` | **P1: full-delta cache recompilation under append fencing.** Every queried or preloaded exact delta identity can reload and compile the complete durable delta while holding the per-index append mutex. Continuous small commits plus queries can therefore turn one-row changes into O(delta) publication work, repeatedly stall writers, and churn the shared cache before compaction catches up. | Keep the one durable relation delta, but make its volatile compiled cache incremental: an immutable compiled prefix plus bounded append segments keyed by the exact record sequence. Compile only unseen records, publish segments single-flight, merge them in the existing score accumulator, and consolidate volatile segments at count/byte thresholds. Hold the append mutex only to capture and validate identity boundaries; never across full-prefix compilation. Compaction still folds the same durable delta into one replacement generation. | Compare delta sizes 1K/10K/100K while publishing one additional record. Incremental publication latency and append-lock hold time must remain approximately constant: the 100K case may not exceed the 1K case by more than `1.5x`. Normal ranking must exactly match the full-overlay oracle through concurrent append, abort, savepoint, VACUUM, restart, crash, compaction, and physical replication. No second durable relation, WAL stream, scheduler, or public lifecycle may appear. |
+| `SAE-CAP-3` | **P1: global registry lock and linear lookup.** Shared generation resolution takes the process-wide preload `LWLock` in exclusive mode and scans 1,024 to 65,536 metadata slots. At large arena sizes or many indexes, every SAE query can contend on one O(registry capacity) critical section. | Add a shared hash from the complete generation key and kind to a stable slot. Shard lookup/refcount synchronization or use atomic refcounts where PostgreSQL memory-ordering rules permit; keep allocation, eviction, and LRU mutation outside the common lookup path. Preserve the slot array as the arena allocator if replacing it would add unnecessary risk. | Benchmark exact attach/release at 1K/10K/65K registered entries with 1/16/64 clients. The 65K single-client lookup p95 must be no more than `2x` the 1K result, and 64-client throughput must not serialize on one exclusive registry lock. Stampede, eviction, cancellation, stale-generation retirement, cache clear, restart, and lease-leak gates must remain exact. |
+| `SAE-CAP-4` | **P1: unbounded statement-local snapshot cache.** Same-transaction read-your-writes and older MVCC snapshots rebuild the complete durable delta into backend-local memory. The view is freed after the statement, so repeated searches can repeat O(delta) work. The API reference also overstates that SAE never has a local unified cache, while other documents correctly describe the exception. | Document both exceptions consistently. Add explicit local-view record/byte limits and diagnostics. Reuse a transaction-local compiled view when the delta identity and visibility fingerprint are unchanged; invalidate it after local DML, command/snapshot changes that alter visibility, subtransaction end, prepare, abort, or transaction end. If safe reuse cannot be proven, retain statement scope but fail fast above the configured budget instead of risking backend memory amplification. | Repeated same-transaction and `REPEATABLE READ` searches over 1K/10K/100K delta records must remain oracle-exact. One hundred unchanged searches must perform one reusable build when permitted, while intervening DML must force a rebuild. Backend retained RSS must stay within the configured budget, and oversized local views must produce a deterministic actionable error without publishing private state. |
+| `SAE-CAP-5` | **P1: cache-admission and compaction forward-progress gap.** An oversized exact cache triggers compaction, but automatic compaction can independently return `reason=memory_budget`. Queries then wait up to 30 seconds and fail closed on every attempt. This is safe for correctness but can become a persistent availability outage under arena pressure or sustained writes. | Add proactive high/low watermarks based on estimated compiled-cache bytes, not only durable delta bytes. Reserve configurable arena headroom for active unified deltas, start compaction before admission is impossible, and expose projected headroom in `ii42_index_status`. Provide a bounded spill-backed incremental compaction path so an exact base-plus-delta state always has a forward-progress route without corpus re-encoding. When the engine already knows admission is impossible, fail immediately with the blocking estimate instead of consuming the full query wait timeout. | In a forced small-arena and low-memory-budget test, sustained writes must remain queryable or converge through bounded spill compaction without `REINDEX`. The test must prove no repeated 30-second failures, no OOM/swap event, exact ranking before and after compaction, bounded temporary disk use, restart/crash safety, and recovery after pressure is removed. |
+
+The final `SAE-CAP-5` qualification closes the two multi-index boundaries left
+by the initial single-index run. Exact oversized identities now use a bounded
+keyed registry, and proactive pressure accounts for aggregate active
+unified-delta bytes plus the current index's missing tail. Safely evictable
+base generations do not force semantic compaction.
+
+### SAE-CAP-1 Implementation Evidence
+
+The 2026-07-29 current-tree qualification replaces the serial worker with a
+bounded, restart-only postmaster worker pool. This is real inference
+parallelism, not a deadline or queue-priority workaround:
+
+- each worker owns an independent ONNX Runtime session cache;
+- shared requests carry per-worker ownership, cancellation, health, and
+  recovery state;
+- model-affinity dispatch reserves one singleton for a hot worker but permits
+  immediate stealing when the same model has a backlog;
+- with more than one healthy worker, at most `N - 1` workers may run document
+  batches, and document admission may occupy at most seven of eight response
+  slots, preserving both execution and admission for an online query;
+- a failed worker interrupts only its owned request while the remaining pool
+  stays available, and postmaster restarts the failed slot;
+- 64-client admission, parallel batches, mixed query/document work,
+  cancellation, in-flight worker death, two-checkout affinity, and a
+  120-round RSS soak pass.
+
+On the qualified 24-logical-CPU host, two workers increased 64-client
+throughput from 282.73 to 438.21 QPS (`+55.0%`) and reduced request p95 from
+207.74 ms to 129.20 ms. Four workers reached 547.29 QPS and 98.09 ms, or
+`1.936x` single-worker throughput. The original `2x` four-worker promotion
+gate therefore remains failed; four workers are supported as an explicitly
+qualified deployment choice but are not the product default. Explicit two-
+and four-thread ORT variants were slower than the automatic three-thread
+four-worker configuration.
+
+The accepted default is two workers. Its measured aggregate worker RSS for
+the 382 MiB test checkout was 3,216,384 KiB. Worker count and per-worker
+session-cache count are restart-only capacity bounds; no inaccurate automatic
+ONNX expanded-RSS estimator is claimed. See
+`docs/performance/reports/runtime-worker-pool-cap1-2026-07-29.md` and its raw
+JSON evidence.
+
+### SAE-CAP-2 Implementation Evidence
+
+The compiled mutable-delta cache is now an immutable prefix plus bounded
+append segments:
+
+- each generation records the physical durable-delta scan cursor it covers;
+- a publisher reads and compiles only records after the best exact compatible
+  prefix;
+- prefix and append segment identities are validated before publication;
+- the shared chain is bounded to eight entries and then consolidated;
+- append-lock timing covers only cursor capture and identity validation, not
+  full-prefix compilation.
+
+Five sampled one-record appends at 1K, 10K, and 100K prefixes all published a
+one-record segment and matched the full-overlay oracle. Median publication was
+70, 49, and 58 microseconds respectively; median append-lock hold time was one
+microsecond at every level. The 100K/1K median publish ratio is `0.8286`, below
+the `1.5x` gate. Update, delete, VACUUM/tombstone, bounded-chain consolidation,
+and post-consolidation append tests also remain oracle exact.
+
+The final current-tree chain gate additionally proves that every leased parent
+segment contributes to aggregate pressure: chain depth and resident entry
+count both advance from one through eight. The ninth append consolidates to
+one root entry and retires the stale parent chain rather than retaining both
+the old chain and new root. A staged-package same-index race then exposed and
+closed one availability defect: an online compactor may read an older exact
+meta boundary after a concurrent append extends the same physical page. The
+loader now accepts that suffix only when a metapage reread proves the durable
+identity advanced; an unaccounted suffix under a stable identity still fails
+as corruption. Eight writers, eight readers, maintenance, and VACUUM pass with
+normal/oracle parity.
+
+### SAE-CAP-3 Implementation Evidence
+
+Complete generation keys now resolve through a shared open-addressed hash.
+Exact attach takes the registry lock in shared mode, acquires an atomic lease,
+and updates LRU state atomically; allocation, retirement, hash rebuild, and
+eviction remain exclusive lifecycle operations.
+
+The accepted current-tree three-trial matrix used 1,000 queries per client at
+1,024, 10,000, and 65,536 slots. The 65K/1K single-client p95 ratio is
+`1.0855`; 65K 64-client throughput scales `1.2702x` over one client and
+remains `0.9819x` the 1K 64-client QPS. Invalid startup fill is rejected.
+Churn, nine evictions,
+1,024-entry clear, reload, and before/after query fingerprints all pass.
+
+### SAE-CAP-4 Implementation Evidence
+
+The current tree now treats private semantic visibility as a bounded,
+transaction-local exception rather than rebuilding a statement-local view on
+every search:
+
+- a complete durable-delta identity and exact MVCC visibility fingerprint key
+  each reusable entry;
+- local DML invalidates the affected index, while abort, prepare, transaction
+  end, and explicit cache clear release retained state;
+- read-only internal subtransactions do not invalidate an otherwise unchanged
+  parent-transaction view;
+- nested DML safely retires a pinned entry and destroys it after the active
+  reader releases its pin;
+- at most four entries are retained and their aggregate allocation is bounded
+  by `ii42.sae_local_delta_cache_max_bytes`;
+- record and byte admission limits fail with SQLSTATE `54000` before private
+  state can be published.
+
+The focused `REPEATABLE READ` gate performs 100 unchanged product
+`ii42_search(...)` calls with one build and 99 hits. Intervening DML produces
+exactly one additional build followed by 99 additional hits. Rollback releases
+all entries and retained bytes; a one-record test budget fails deterministically
+with no retained entry. The complete mutable lifecycle currently passes 67/67
+gates. The accepted 1K/10K/100K capacity matrix performs one build and 99 hits
+for each unchanged identity, then one rebuild and 99 hits after DML. At 100K,
+the retained view is approximately 344.6 MB and 100 repeated searches add only
+8 KiB of backend memory. Commit releases all entries and retained bytes.
+
+### SAE-CAP-5 Implementation Evidence
+
+Shared-delta admission now uses configurable high/low watermarks with 25
+percent default arena headroom. The pressure calculation sums all active
+unified-delta segments across indexes and adds only the current index's
+estimated missing tail. Exact compiled payloads known to exceed the arena are
+kept in a bounded 256-entry keyed registry and fail immediately with SQLSTATE
+`54000`; alternating indexes cannot overwrite one global last-miss state.
+
+The accepted current-tree two-index, 1 MiB-arena test reached proactive
+pressure with a `713,472` byte current-index estimate below the `786,432` byte
+high watermark because resident parent segments contributed `435,064` bytes
+and projected aggregate use reached `1,148,536` bytes. Both indexes remained
+oracle exact. Two exact oversized identities were retained concurrently; the
+initial failure returned SQLSTATE `54000` in `0.129` seconds and repeated
+lookups returned in `0.006` and `0.019` seconds rather than consuming the
+30-second wait timeout. Incremental spill-backed compaction converged without
+`REINDEX`, final pressure was `none`, temporary-file growth was about 4.6 MB,
+and both fast restart and immediate crash/restart recovered 100 exact results
+from each index.
+
+The combined evidence is recorded in
+`docs/performance/reports/sae-capacity-qualification-2026-07-29.md`.
+
+### Implementation Closure And Final Scale Gate
+
+The first five implementation steps are complete. The final combined scale
+matrix remains a clean-package release qualification gate rather than an open
+design defect.
+
+1. Completed: add baseline counters and reproducible capacity harnesses for
+   queue time,
+   runtime time, session loads, registry-lock time, cache-build records/bytes,
+   append-lock hold time, local-view builds, and admission headroom.
+2. Completed: implement the `SAE-CAP-1` per-worker control ABI and bounded
+   two-worker
+   execution path, then add model-affinity dispatch and adaptive batching only
+   when measurements justify them. In parallel, implement `SAE-CAP-4`
+   documentation, budget, and safe reuse. These do not alter posting layout.
+3. Completed: implement `SAE-CAP-3` shared-registry lookup indexing and rerun
+   every
+   shared-cache lifecycle/failure gate.
+4. Completed: prototype `SAE-CAP-2` incremental volatile segments behind an
+   internal
+   test GUC. Promote it only after full oracle, transaction, and replication
+   parity; remove the old full-prefix publication path after promotion.
+5. Completed: implement `SAE-CAP-5` proactive watermarks and spill-backed
+   forward
+   progress on top of the accepted incremental cache identity.
+6. Pending clean-package qualification: run the combined large-corpus matrix:
+   at least one million documents,
+   64 query clients, sustained single-row and batched writes, two model
+   checkouts, maintenance, VACUUM, restart, immediate crash, and standby replay.
+
+Do not trade exactness for throughput in this work package. If a worker pool,
+incremental cache, or spill compactor cannot preserve native/oracle parity, keep
+the existing fail-closed implementation and explicitly limit the supported
+deployment envelope rather than silently weakening ranking or MVCC behavior.
 
 ## Lifecycle Remediation Closure
 
@@ -88,7 +286,7 @@ local fixes.
 | P0 | `PREPARE TRANSACTION` could publish a replacement generation from the preparing transaction's snapshot. | `PRE_PREPARE` flushes complete mutation records but never publishes a replacement generation. Prepared heap visibility remains PostgreSQL-owned. | `test_transactional_delta_lifecycle.py` passes SAE and BM25 commit-prepared, rollback-prepared, generation, restart, and reclamation gates; physical-replication coverage includes both 2PC outcomes. |
 | P0 | BM25 realtime still published a full replacement generation from `PRE_COMMIT`. Relation page writes are not transactionally undone, so an error in any later pre-commit callback could leave an aborted heap update published in the index. `COMMIT PREPARED` has the inverse failure: it does not run the original backend's publication callback, so a prepared BM25 realtime write had no exact committed representation. | `PRE_COMMIT` and `PRE_PREPARE` now publish only complete append-only BM25/SAE delta records and counter debt. No transaction callback rebuilds or replaces a generation. Heap MVCC controls visibility; the ordinary post-commit maintenance worker later folds committed debt. | The 19/19 transactional delta lifecycle passes deterministic late-pre-commit failure, BM25 and SAE commit-prepared/rollback-prepared, immediate visibility, restart, VACUUM, and zero-debt convergence gates. |
 | P0 | A materialized BM25 overlay is filtered by the current statement snapshot, but its cache identity contains only generation/delta metadata. A query whose snapshot predates a writer commit can therefore cache the correct old view and incorrectly reuse it in a later statement. Replacement-chain pruning also ran before visibility filtering, so an aborted latest TID could hide the prior committed row. | Heap-MVCC-filtered overlays are statement-scoped. Visibility filtering precedes replacement-chain pruning, and an old TID is suppressed only when its replacement is visible to the same snapshot. Snapshot-dependent entries are released on scan completion and reset on abort, subtransaction abort, and prepare. | The transactional suite passes old-snapshot/new-snapshot, late-abort, savepoint-abort, repeated-statement, and heap-visible-oracle parity gates. |
-| P0 | A same-transaction SAE query flushed its queued mutation to the relation-owned delta and then waited for a background shared unified-delta cache. The publisher cannot observe the writer's uncommitted heap version, so read-your-writes timed out instead of using the exact local state. | A transaction that modified an SAE index builds an exact backend-local unified-delta cache from its pinned snapshot and never publishes it. Other backends still require the shared arena, so ordinary query memory remains process-independent. Statement/transaction cleanup releases local and shared state. | Mutable lifecycle passes same-transaction insert, update, delete, savepoint, rollback, MVCC isolation, compaction, restart, and `REINDEX` parity without waiting for a publisher. |
+| P0 | A same-transaction SAE query flushed its queued mutation to the relation-owned delta and then waited for a background shared unified-delta cache. The publisher cannot observe the writer's uncommitted heap version, so read-your-writes timed out instead of using the exact local state. | A transaction that modified an SAE index builds an exact bounded backend-local unified-delta cache from its pinned snapshot and never publishes it. An older MVCC snapshot may use the same bounded exception. Complete delta identity plus visibility fingerprint permits transaction-local reuse; DML and transaction resolution invalidate it. Other backends still require the shared arena, so ordinary query memory remains process-independent. | Mutable lifecycle passes same-transaction insert, update, delete, savepoint, rollback, MVCC isolation, compaction, restart, and `REINDEX` parity without waiting for a publisher. The focused reuse gate proves 100 unchanged searches use one build, DML forces one rebuild, rollback frees retained state, and budget overflow fails with SQLSTATE `54000`. |
 | P0 | PostgreSQL can call `aminsert` with `indexUnchanged=true` for a non-HOT update forced by another index. The old ii42 TID then becomes invisible, but the current automatic paths recorded only counter debt and omitted the unchanged value at its new TID. | Every non-HOT `aminsert` records the indexed value and new heap TID, including `indexUnchanged=true`. Pure HOT updates remain untouched because PostgreSQL does not invoke the index AM for them. | Mutable and transactional lifecycle gates use a second B-tree index and prove immediate visibility, exact compaction, restart, and `REINDEX` parity. |
 | P1 | Realtime counter-only debt can require a heap rebuild when a value cannot fit one delta record. Rebuilding while the current transaction owns the writer barrier would publish an uncommitted snapshot. | A zero-record overlay is accepted only for non-stale debt that heap visibility can represent, such as a NULL transition. Stale or oversized same-transaction state fails closed; rebuilding occurs only after transaction resolution. | NULL-transition and oversized-input gates prove exact representable reads, explicit failure without generation change, and exact committed recovery. |
 | P0 | Delta bytes and metapage counters used separate WAL records. A crash between them could leave an uncounted record before a later committed append. | Delta page bytes and metapage extent/count/bytes/debt are modified by one PostgreSQL Generic WAL action and receive the same LSN. | Mutable lifecycle checkpoints the relation and requires equal nonzero metapage/delta-page LSNs; the current run observed `0/1A0E990` on both pages. Crash, restart, and physical-replication suites remain exact. |
@@ -105,8 +303,8 @@ local fixes.
 | P2 | Existing-index `COPY` and `INSERT ... SELECT` encoded one row per runtime request. | Transaction-scoped mutation queues use bounded 256-row/8-MiB chunks and the checkout batch limit. Successful flushes release copied datums; query encoding remains single-text. | Mutable lifecycle encodes 96-row insert-select in three requests and 64-row COPY in two requests, with rollback/savepoint and compaction parity. |
 | P1 | A failed subtransaction could retain inactive copied mutation payloads in `TopTransactionContext` until the outer transaction ended. Repeated caught errors could therefore bypass the active 8-MiB batch bound. A later-row compiler failure also had to clean rows already appended by that batch, while an error after successful batch cleanup could re-free its temporary pointer. | Every queued mutation owns a child context, tracks accounting independently from physical append state, and restores the caller memory context on error. Subtransaction abort removes every affected mutation and empty batch shell immediately. Temporary batch ownership is cleared before any later error-capable scheduling step. | Mutable lifecycle catches 68 intentional multi-row failures with 64-KiB rows inside one outer transaction, forces an oversized second row after one valid row was appended, and injects a failure after a complete 256-row batch cleanup. All paths leave zero pending contexts or visible rows; the durable aborted appends remain reclaimable delta debt. |
 | P2 | `ii42_index_details()` hid a valid effective `auto_rebuild_delta_bytes` value for BM25 automatic policies even though the scheduler used it. | Status reports the effective byte threshold for every non-manual policy; overlay-only limits remain limited to the policy routes that consume them. | Extension SQL regression and expected API fixtures pass for realtime, eventual, manual, BM25, and SAE combinations. |
-| P0 | A semantic reader could capture the old base manifest, then acquire the generation snapshot after an online swap and combine that old base with the new delta identity. | Query and preload readers now acquire the index relation lock, then the shared generation barrier, then read the manifest. They keep that barrier through base/delta cache acquisition and release it before scoring. Append-only delta identity may refresh under the same generation; replacement publication uses the same relation-before-barrier order and remains nonblocking. | A deterministic pause holds the query after snapshot acquisition while online maintenance reaches publication. Maintenance returns `reason=lock_busy`, generation and query digest remain unchanged, and the next maintenance converges. Mutable lifecycle passes 61/61 gates. |
-| P2 | Lifecycle tests still assumed that realtime commit callbacks or one maintenance call always published a replacement generation. That assumption could reject the deliberate shared-delta-first protocol or accept a current cache without proving eventual compaction. | Runtime tests now permit only a bounded first-round shared-delta publication, then require the intended admission or clean-generation result. SQL regression separately asserts oversized realtime fail-closed debt and explicit post-commit convergence. Empty and UNLOGGED indexes validate exact base-plus-delta counters and query visibility across fast and crash restart instead of fabricating synchronous rebuilds. | Runtime-service smoke, isolated PostgreSQL regression, 7/7 empty/UNLOGGED lifecycle, 61/61 mutable lifecycle, and the bounded same-index convergence gate all pass. |
+| P0 | A semantic reader could capture the old base manifest, then acquire the generation snapshot after an online swap and combine that old base with the new delta identity. | Query and preload readers now acquire the index relation lock, then the shared generation barrier, then read the manifest. They keep that barrier through base/delta cache acquisition and release it before scoring. Append-only delta identity may refresh under the same generation; replacement publication uses the same relation-before-barrier order and remains nonblocking. | A deterministic pause holds the query after snapshot acquisition while online maintenance reaches publication. Maintenance returns `reason=lock_busy`, generation and query digest remain unchanged, and the next maintenance converges. The complete mutable lifecycle passes. |
+| P2 | Lifecycle tests still assumed that realtime commit callbacks or one maintenance call always published a replacement generation. That assumption could reject the deliberate shared-delta-first protocol or accept a current cache without proving eventual compaction. | Runtime tests now permit only a bounded first-round shared-delta publication, then require the intended admission or clean-generation result. SQL regression separately asserts oversized realtime fail-closed debt and explicit post-commit convergence. Empty and UNLOGGED indexes validate exact base-plus-delta counters and query visibility across fast and crash restart instead of fabricating synchronous rebuilds. | Runtime-service smoke, isolated PostgreSQL regression, the complete empty/UNLOGGED and mutable lifecycles, and the bounded same-index convergence gate all pass. |
 | P0 | Durable delta records retained ordinary 32-bit transaction IDs indefinitely. After PostgreSQL truncated their CLOG status, a cold reader could no longer distinguish committed and aborted appends; wraparound also made raw long-lived XIDs unsafe as permanent index state. | Every record carries its creating XID. Index VACUUM opportunistically takes the generation barrier without waiting, then the append mutex, and uses PostgreSQL's CLOG truncation lock to rewrite finished records older than `GetOldestNonRemovableTransactionId()` to permanent markers with Generic WAL. If PostgreSQL skips or defers index cleanup, status-less records remain only possible candidates and heap-TID MVCC is authoritative; a later exact cleanup records dead-TID tombstones before normalizing them. Exact VACUUM tombstones are born committed. | The mutable lifecycle mixes commit, abort, savepoint rollback, update, delete, and tombstone records; proves `INDEX_CLEANUP OFF` preserves MVCC results; then runs index cleanup, clears caches, and rejects any remaining normal XID before proving exact query and later compaction parity. |
 
 Two storage invariants are also explicit release gates:
@@ -152,12 +350,139 @@ The queue was closed in dependency order:
 4. rerun the focused failure suite, mutable and transactional lifecycle,
    replication, corruption, sanitizer, static-analysis, and maturity gates.
 
+## Runtime And Build Architecture Closure
+
+The 2026-07-29 current-tree review found no new split lifecycle or index
+consistency defect. It did reopen the runtime/build capacity boundary. These
+items must be closed in dependency order; a request deadline or larger queue is
+not an acceptable substitute for execution capacity or worker recovery.
+
+| Priority | Finding | Required closure | Acceptance gate |
+| --- | --- | --- | --- |
+| P1 | One `CREATE INDEX` or `REINDEX` submits and waits for one document batch at a time. The worker pool therefore permits concurrent callers but does not parallelize one large build. | Add a bounded multi-flight document pipeline. A builder may keep multiple runtime batches in flight, must consume results in source-row order, must preserve one healthy query lane, and must cancel every outstanding request on `ERROR`. PostgreSQL parallel heap scan support is not required for this closure. | With three or more runtime workers, one build must show two simultaneously active document batches and preserve one healthy query lane. Rebuilding the same corpus must preserve ranking and scores. Cancellation, failed build, restart, and memory bounds must remain within the declared support envelope. |
+| P1 | Caller cancellation makes an in-flight response ownerless but cannot stop an ONNX run. PID-only health checks cannot distinguish a live worker from a permanently hung provider call. | Track per-run progress and cancellation state. Use cooperative ONNX Runtime termination where supported and a supervisor liveness grace that recycles only the affected worker. Ordinary valid requests remain deadline-free. | Deterministically block one runtime run, cancel or terminate its owner, and prove that the affected worker is interrupted or recycled while another worker continues serving. The pool must return to its configured healthy count without postmaster restart or leaked response slots. |
+| P1 | Runtime workers and the maintenance supervisor hard-code a database named `postgres`. Dropping or renaming that database disables cluster-wide model inference and automatic maintenance. | Give both catalog-validating runtime workers and the cluster maintenance supervisor one explicit, restart-only `ii42.control_database` contract. Application-database maintenance remains short-lived and round-robin; no application database is pinned by the long-lived workers. | Configure a non-`postgres` control database, rename `postgres`, and prove runtime encoding plus eventual maintenance across two ordinary application databases. |
+| P1 | Attaching to an existing shared runtime segment with a different magic or ABI version reinitializes the live control block in place. | Initialize only a newly created segment. Any mismatch on an existing segment must fail closed with an actionable postmaster-restart error and must not modify shared state. | A deterministic ABI-mismatch gate proves unchanged control bytes, explicit failure, and successful recovery after a clean postmaster restart. |
+| P2 | The runtime declares 64 request slots but reserves one of only eight 4-MiB response slots before admission, so the effective admitted-request limit is eight. | Make the bounded admission contract explicit and internally consistent. Either decouple queued descriptors from response buffers or declare the response-slot boundary as the actual admission capacity; do not allocate unbounded shared responses. | Status, documentation, and overload tests report the same effective capacity. At 64 clients, memory remains bounded, cancellation releases admission promptly, and query/document fairness remains deterministic. |
+
+### Runtime And Build Implementation Evidence
+
+The current tree closes the five implementation defects without changing
+posting generation, scoring, or the single-relation lifecycle:
+
+- one builder keeps two document batches in flight, consumes them in source
+  order, and cancels every outstanding request on failure;
+- with three workers, the staged runtime smoke observes two simultaneously busy
+  document workers during one 512-document build while the query lane remains
+  reserved; rebuilding the same corpus preserves rankings and scores;
+- every worker publishes its active request, progress timestamps, PostgreSQL
+  process identity, cooperative-termination count, and liveness-timeout count;
+  owner cancellation terminates the ONNX run, releases its response slot, and
+  leaves the remaining pool available;
+- `ii42.runtime_liveness_timeout` is a restart-only execution-liveness guard,
+  not a SQL deadline. A terminated run gets a five-second cooperative grace;
+  only the affected worker exits if the provider ignores termination;
+- `ii42.control_database` is the single restart-only database contract for the
+  runtime pool and maintenance supervisor. A staged gate uses `template1` as
+  control, renames `postgres`, and proves encoding and eventual maintenance in
+  two application databases;
+- existing shared memory is initialized only when newly allocated. Magic,
+  version, size, worker-count, queue-capacity, or response-capacity mismatch
+  fails closed with an explicit clean-postmaster-restart instruction;
+- queue descriptors and response buffers now have the same eight-request
+  capacity. Document admission reserves one response slot for queries, and
+  privileged status reports all three bounds.
+
+The final current-tree qualification used one PostgreSQL 18 staged package and
+the production runtime checkout. ORT and no-ORT builds pass. The staged
+two-worker, three-worker, and eight-worker runtime smokes pass. The
+eight-worker run saturates seven document execution/admission lanes and proves
+that a query uses the reserved worker and response slot before all document
+requests complete. Worker-restart, required-service, privilege, isolated
+extension regression, and shared-preload lifecycle closures also pass. The
+Python suite reports `80 passed`; all scripts compile, the product convergence
+inventory passes, and `git diff --check` is clean. The maturity runner's package
+preflight compares the staged library, control file, extension SQL, and bundled
+runtime against the selected PostgreSQL installation before any smoke runs;
+its postflight requires the same fingerprint. This deliberately tests the
+installed package boundary while proving that it is byte-for-byte bound to the
+staged artifact.
+
+### Post-Closure Product Review
+
+The 2026-07-29 follow-up review found and closed eleven defects not represented by
+the earlier queue-depth and small-build gates:
+
+- document admission counted queued and actively executing work, but not a
+  completed response retained by a caller that had not consumed it. Seven such
+  responses could therefore be present while another document request took the
+  eighth response slot. Shared runtime ABI 14 records each response kind and
+  reserves query admission against every occupied document response, including
+  completed responses;
+- the semantic builder kept one SPI connection open for prepared-plan reuse,
+  but did not release each decoder tuple table. A large `CREATE INDEX` or
+  `REINDEX` could consequently retain every decoded batch rowset until
+  `SPI_finish()`. Each batch now frees its tuple table immediately while
+  retaining only the prepared plan and bounded in-flight input batches;
+- runtime response ownership previously used only an operating-system PID. If
+  an owner exited and that PID was reused before orphan cleanup, a stale slot
+  could be treated as live indefinitely. ABI 14 carries PostgreSQL
+  `ProcNumber` beside every caller/owner PID, validates both before delivery or
+  wakeup, reclaims stale responses by the same identity pair, and prevents a
+  stale health probe from marking a newly restarted worker unavailable;
+- the ONNX session cache keyed a model only by checkout path, encoder path, and
+  provider. An atomic valid checkout update at the same path could therefore
+  pass artifact validation and receive a new generation signature while still
+  using the old loaded session. The canonical manifest signature now forms
+  part of every session-cache key;
+- each worker could cache 16 ONNX sessions but artifact validation remembered
+  only the last checkout. Alternating models therefore rehashed every artifact
+  even when both sessions were hot. Validation now uses a bounded 16-entry LRU;
+  every cache hit still restats every artifact and any identity change forces
+  full SHA-256 validation;
+- worker-local ONNX session ownership was checked by PID alone. The owner now
+  also carries PostgreSQL `ProcNumber`, preventing PID reuse from attaching a
+  replacement worker to the departed worker's session;
+- tokenizer and compiler artifact caches used only checkout path identity.
+  Their keys now include the canonical checkout signature, so a valid
+  same-path replacement cannot retain stale tokenizer or compiler state;
+- a long semantic build validated the checkout at initialization but could
+  publish after an atomic same-path replacement. It now verifies the runtime
+  contract at batch submission, batch completion, payload finalization, and
+  generation publication;
+- query encoding and native scoring did not carry one generation identity
+  through the complete operation. The encoder now returns its runtime
+  signature and the scorer opens only a matching generation under the relation
+  lock and generation barrier;
+- the shared arena treated small payloads as invalid blocks and shrank the
+  physical capacity of reused blocks. Shared preload ABI 19 tracks logical
+  payload and aligned allocation separately, accounts warm markers and
+  tombstones during rewind, and preserves reusable interior capacity;
+- an undersized retired interior block was considered a free metadata slot.
+  Appending a larger payload through that slot replaced its allocation
+  metadata and left the old physical hole untracked. New tail allocations now
+  require a truly empty slot; retired blocks remain tracked until an
+  allocation fits them or arena rewind can reclaim them.
+
+The isolated two-worker runtime smoke pauses seven caller backends after their
+document responses are complete, proves that an eighth document cannot enter,
+and then completes a query through the reserved response and worker lane. The
+same staged run covers low-`work_mem` semantic rebuild, build batching,
+cancellation, control-database switching, ordinary-role search, and result
+parity. It also atomically changes a valid manifest at one checkout path,
+proves exactly one replacement session load, and then proves the new session is
+cached. Runtime restart and privilege smokes pass against runtime ABI 14.
+Shared preload ABI 19 and the complete 67/67 mutable lifecycle include a live
+warm-marker plus unified-delta allocation gate. ORT and no-ORT PostgreSQL 18
+builds, the 80-test Python suite, script compilation, product convergence
+inventory, and `git diff --check` also pass.
+
 ## Current Technical Closure
 
 The current lifecycle gates provide evidence for ordinary CRUD, rebuild,
 restart, corruption, and replication paths:
 
-- the 61/61 mutable CRUD, transaction, maintenance, restart, crash, rebuild,
+- the complete mutable CRUD, transaction, maintenance, restart, crash, rebuild,
   conversion, and drop lifecycle;
 - the 19/19 SAE/BM25 transaction and 2PC lifecycle, plus primary/standby
   prepared-transaction replay;
@@ -169,9 +494,19 @@ restart, corruption, and replication paths:
 - exact delta-versus-compacted and delta-versus-full-overlay comparisons;
 - the formal paired latency, memory-scaling, and 10,000-index discovery gates.
 
-The transaction, maintenance, and failure-safety remediation queues are closed.
-Release readiness still requires the complete source, package, schema,
-migration, and clean-commit matrix below.
+The transaction, maintenance, failure-safety, and `SAE-CAP-1` through
+`SAE-CAP-5` implementation queues are closed with the qualified support
+boundaries above. The measured two-worker default remains intentionally
+conservative; three workers are required to execute two batches from one build
+concurrently while preserving a query execution lane. One of the eight
+response slots is always withheld from document admission. Current staged
+PostgreSQL 18 smokes cover two- and three-worker runtime operation,
+multi-flight build parity, cancellation termination, control-database
+independence, and exact admission reporting. Release readiness still requires
+the complete source,
+package, schema, migration, clean-commit, and applicable capacity matrix below;
+those external gates are qualification work, not an unresolved architecture
+split.
 
 ## External Release Execution Gate
 
@@ -181,9 +516,11 @@ must:
 1. stage both the II-42 release artifact and the supported `psql_bm25s` source
    package;
 2. preserve identical staged-package preflight and postflight fingerprints;
-3. pass the PostgreSQL 17 and PostgreSQL 18 package matrix;
-4. pass the PostgreSQL 18 container smoke;
-5. record one matching commit, source ZIP, package, runtime, and checksum set.
+3. run an isolated mixed-binary ABI-mismatch injection, proving unchanged
+   shared control bytes, explicit failure, and clean-restart recovery;
+4. pass the PostgreSQL 17 and PostgreSQL 18 package matrix;
+5. pass the PostgreSQL 18 container smoke;
+6. record one matching commit, source ZIP, package, runtime, and checksum set.
 
 The maturity runner deliberately refuses dirty-tree evidence. Do not bypass it
 with an allow-dirty build. Until a commit is explicitly authorized, these are
@@ -215,6 +552,9 @@ Release readiness is complete only when:
 
 - no tracked research artifact remains at repository root;
 - documentation contains no retired product API or split-lifecycle guidance;
+- `SAE-CAP-1` through `SAE-CAP-5` have accepted evidence, or the public support
+  statement explicitly excludes high-concurrency, multi-model, and sustained
+  high-churn SAE workloads;
 - current C exports and installed SQL bindings close in both directions;
 - ORT/no-ORT builds, sanitizers, adversarial inputs, and analyzer review have
   no unclassified failure;

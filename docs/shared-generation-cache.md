@@ -111,6 +111,16 @@ processes inherit the mapping from the postmaster, so a fresh backend should
 only need registry lookup and a lightweight local view before querying a
 resident generation.
 
+Each registry entry records both its logical payload length and its aligned
+physical allocation capacity. Arena `used` and rewind decisions use physical
+capacity, including one-byte warm markers and small tombstone sets; pressure
+metrics continue to report logical active payload bytes. Reusing an interior
+retired block for a smaller payload preserves the larger allocation capacity,
+so mixed-size index churn does not leak reusable arena space. An undersized
+retired interior block also retains its own registry slot; only a genuinely
+empty slot may describe a new tail allocation, preventing the old hole from
+becoming untracked.
+
 The resident-generation registry is sized automatically from the configured
 arena. It is not a per-cycle preload drain limit: startup warmup keeps walking
 all marked `auto_preload` indexes until every due resident that fits the arena

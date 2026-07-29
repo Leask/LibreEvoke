@@ -124,12 +124,16 @@ There is no separate corpus-generation lifecycle.
 5. Results use the same `ii42_result_hit` shape in both modes.
 
 The model route does not call pgvector, VectorChord, or another ANN index.
-Query encoding always submits one FIFO runtime request immediately. It never
-waits to form a micro-batch; build batching therefore changes throughput but
-not query output or cancellation semantics. At most two document batches may
-wait in the shared runtime queue. This applies backpressure to concurrent
-builds and write-heavy ingestion before they can occupy all bounded queue slots
-ahead of online queries.
+Query encoding always submits one runtime request immediately. It never waits
+to form a micro-batch; build batching therefore changes throughput but not
+query output or cancellation semantics. A bounded shared worker pool executes
+requests concurrently. Per-worker model affinity avoids unnecessary session
+reloads, while bounded work stealing prevents starvation. While the full pool
+has at least two healthy workers, document work can occupy at most
+`worker_count - 1` workers and at most two additional document batches may
+wait. This preserves actual execution capacity for online queries instead of
+relying on queue deadlines. A one-worker deployment is an explicit serialized
+capacity mode and cannot reserve a physical query-execution lane.
 
 ## Mutation Lifecycle
 
@@ -190,10 +194,27 @@ An SAE query fixes one coherent generation in relation-before-barrier order: it
 opens the index with `AccessShareLock`, acquires the shared generation barrier,
 then reads the manifest and exact delta identity. Append-only writers use an
 independent mutex, so a waiting query refreshes its delta identity without
-changing the protected base generation. Shared-cache publication briefly
-fences appends for one bounded build. Replacement publication uses the same
+changing the protected base generation. A shared-cache publisher fences
+appends only while it refreshes and captures an immutable logical prefix. It
+releases the append mutex before reading, compiling, publishing, or reattaching
+that exact prefix. Replacement publication uses the same
 relation-before-generation order and a nonblocking exclusive barrier, so it
 retries instead of mixing generations.
+
+Query encoding returns the runtime-contract signature used by the worker.
+Scoring passes that signature into the reader and opens only a generation with
+the same signature while holding the relation lock and generation barrier. A
+model checkout or index generation change between encoding and scoring
+therefore fails closed; the caller may retry the complete query but cannot
+score old query atoms against new document postings.
+
+Ordinary semantic readers attach an exact shared compiled delta. A transaction
+that reads its own writes, or an older snapshot that cannot use the current
+shared view, may instead retain a bounded exact transaction-local view. Its key
+contains the complete durable delta identity and the XID visibility
+fingerprint. Local DML invalidates the affected index entry; transaction
+resolution releases all entries. This exception never publishes private
+visibility and remains bounded by explicit record and retained-byte budgets.
 
 Online eventual rebuilds stage both physical sections together, carry complete
 concurrent delta/tombstone tails, reuse retired front pages when safe, and
@@ -219,14 +240,29 @@ because no duplicate BM25 payload exists.
 The model checkout supplies its manifest, runtime ABI, atom namespace, and
 scoring profile. The index uses `model_path` or the server default
 `ii42.sae_model_path`. ONNX sessions are owned by the bounded shared runtime
-service; application backends do not load arbitrary server files. SAE indexes
-therefore require `shared_preload_libraries = 'ii42'` and a positive
+worker pool; application backends do not load arbitrary server files. Each
+worker owns an independent bounded session cache and failure domain. SAE
+indexes therefore require `shared_preload_libraries = 'ii42'` and a positive
 `ii42.shared_generation_cache_size`.
+
+The session-cache key includes the canonical manifest signature that binds all
+runtime artifacts. Replacing a checkout atomically at the same path cannot
+reuse a session loaded for the old manifest. A bounded per-worker validation
+LRU retains stat identities for up to 16 validated checkouts; an unchanged
+identity avoids repeated full-file hashing, while any identity or manifest
+change forces complete checksum validation before inference. The worker
+revalidates the checkout after inference before releasing output, and session
+ownership is matched by PostgreSQL PID and `ProcNumber`, so PID reuse cannot
+attach a new worker to an old process-local session.
 
 The durable base posting pages remain in the index relation and PostgreSQL
 shared buffers. The shared arena is not a second corpus copy: it stores
 volatile warm-state metadata and mutable compiled delta caches. Product
-backends retain only bounded query workspaces.
+backends retain only bounded query workspaces. Arena entries track logical
+payload length separately from aligned physical allocation capacity. Small
+warm markers and tombstones consume real allocation space, and reusing a large
+retired block for a smaller payload preserves the remaining physical capacity
+for later reuse.
 
 The checkout is external executable configuration, not corpus state. It must be
 present for query encoding and rebuilds, while the encoded corpus payload stays

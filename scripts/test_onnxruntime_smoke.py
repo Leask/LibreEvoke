@@ -19,7 +19,7 @@ CLUSTER_ROLE = 'postgres'
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate the current ONNX Runtime loader and shared worker in '
+            'Validate the current ONNX Runtime loader and worker pool in '
             'isolated PostgreSQL.'
         ),
     )
@@ -92,12 +92,32 @@ def smoke_sql() -> str:
                     IS DISTINCT FROM true
                 OR (service_status->>'worker_ready')::boolean
                     IS DISTINCT FROM true
-                OR service_status->>'queue_policy' <> 'fifo_bounded'
+                OR (service_status->>'worker_count_configured')::int <> 2
+                OR (service_status->>'worker_count_ready')::int <> 2
+                OR jsonb_array_length(service_status->'workers') <> 2
+                OR service_status->>'queue_policy'
+                    <> 'bounded_affinity_worker_pool'
                 OR service_status->>'queue_timeout_policy' <> 'none'
                 OR (service_status->>'queue_capacity')::int <= 0
                 OR (service_status->>'document_queue_limit')::int <> 2 THEN
                 RAISE EXCEPTION
-                    'shared runtime worker is not ready: %',
+                    'shared runtime worker pool is not ready: %',
+                    service_status;
+            END IF;
+            IF EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(service_status->'workers') AS worker
+                WHERE NOT (
+                    worker ? 'starts'
+                    AND worker ? 'recoveries'
+                    AND worker ? 'successes'
+                    AND worker ? 'failures'
+                    AND worker ? 'runtime_total_us'
+                    AND worker ? 'runtime_max_us'
+                )
+            ) THEN
+                RAISE EXCEPTION
+                    'runtime worker health counters are incomplete: %',
                     service_status;
             END IF;
         END;

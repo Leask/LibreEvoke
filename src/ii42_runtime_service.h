@@ -3,7 +3,9 @@
 
 #include "postgres.h"
 
+#include "port/atomics.h"
 #include "storage/lwlock.h"
+#include "storage/procnumber.h"
 #include "utils/timestamp.h"
 
 #define II42_LWLOCK_TRANCHE_NAME "ii42"
@@ -11,17 +13,26 @@
 #define II42_RUNTIME_SERVICE_LOCK_INDEX 0
 #define II42_SHARED_PRELOAD_LOCK_INDEX 1
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 8
+#define II42_RUNTIME_SERVICE_VERSION 14
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
 #define II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES 32
-#define II42_RUNTIME_SERVICE_QUEUE_CAPACITY 64
 #define II42_RUNTIME_SERVICE_RESPONSE_CAPACITY 8
+#define II42_RUNTIME_SERVICE_QUEUE_CAPACITY \
+    II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
+#define II42_RUNTIME_SERVICE_MAX_WORKERS 8
 #define II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT UINT32_MAX
+#define II42_RUNTIME_SERVICE_INVALID_WORKER_SLOT UINT32_MAX
 #define II42_RUNTIME_SERVICE_MAX_BATCH_SIZE 32
 #define II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS 2
+#define II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES 1
+#define II42_RUNTIME_SERVICE_AFFINITY_BYPASS_LIMIT 4
 #define II42_RUNTIME_SERVICE_RESTART_SECONDS 5
+#define II42_RUNTIME_TERMINATION_NONE 0
+#define II42_RUNTIME_TERMINATION_CANCEL 1
+#define II42_RUNTIME_TERMINATION_LIVENESS 2
+#define II42_RUNTIME_TERMINATION_PROC_DIE 3
 
 typedef enum ii42_runtime_request_kind
 {
@@ -35,6 +46,7 @@ typedef struct ii42_runtime_service_request
     bool canceled;
     uint64 request_id;
     pid_t caller_pid;
+    ProcNumber caller_proc_number;
     uint32 response_slot;
     double enqueued_ms;
     uint32 request_kind;
@@ -54,25 +66,68 @@ typedef struct ii42_runtime_service_response
     bool error;
     uint64 request_id;
     pid_t owner_pid;
+    ProcNumber owner_proc_number;
+    uint32 request_kind;
     Size result_len;
     char result_json[II42_RUNTIME_SERVICE_RESULT_MAX_BYTES];
     char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
 } ii42_runtime_service_response;
 
+typedef struct Ii42RuntimeRequestHandle
+{
+    uint64 request_id;
+    uint32 response_slot;
+    bool active;
+} Ii42RuntimeRequestHandle;
+
+typedef struct ii42_runtime_service_worker
+{
+    bool started;
+    bool ready;
+    bool processing;
+    bool processing_document;
+    pg_atomic_uint32 cancel_requested;
+    pg_atomic_uint32 termination_reason;
+    bool terminate_requested;
+    pid_t pid;
+    ProcNumber proc_number;
+    pid_t processing_owner_pid;
+    ProcNumber processing_owner_proc_number;
+    uint32 processing_response_slot;
+    uint32 processing_batch_count;
+    uint64 processing_request_id;
+    uint64 starts;
+    uint64 recoveries;
+    uint64 runtime_runs;
+    uint64 successes;
+    uint64 failures;
+    uint64 runtime_total_us;
+    uint64 runtime_max_us;
+    uint64 encoded_texts;
+    uint64 batch_successes;
+    uint64 runtime_terminations;
+    uint64 runtime_liveness_timeouts;
+    uint64 session_cache_hits;
+    uint64 session_cache_misses;
+    uint64 session_cache_loads;
+    uint64 session_cache_evictions;
+    TimestampTz started_at;
+    TimestampTz processing_started_at;
+    TimestampTz last_progress_at;
+    TimestampTz last_request_at;
+    TimestampTz last_response_at;
+    char affinity_model_path[MAXPGPATH];
+    char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+} ii42_runtime_service_worker;
+
 typedef struct ii42_runtime_service_control
 {
     uint32 magic;
     uint32 version;
-    bool worker_started;
-    bool worker_ready;
     bool request_pending;
-    bool request_processing;
-    pid_t worker_pid;
-    pid_t processing_owner_pid;
-    uint32 processing_response_slot;
-    uint32 processing_batch_count;
+    uint32 configured_worker_count;
     uint64 request_id;
-    uint64 processing_request_id;
     uint64 last_completed_request_id;
     uint64 requests;
     uint64 successes;
@@ -89,17 +144,22 @@ typedef struct ii42_runtime_service_control
     uint64 runtime_max_us;
     uint64 encoded_texts;
     uint64 batch_successes;
+    uint64 runtime_terminations;
+    uint64 runtime_liveness_timeouts;
+    uint64 affinity_dispatches;
+    uint64 affinity_bypasses;
+    uint64 query_dispatches;
+    uint64 document_dispatches;
     uint32 last_batch_size;
     uint32 max_observed_batch_size;
-    uint32 queue_head;
-    uint32 queue_tail;
     uint32 queue_count;
     uint32 queue_max_depth;
-    TimestampTz worker_started_at;
     TimestampTz last_request_at;
     TimestampTz last_response_at;
     char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    ii42_runtime_service_worker
+        workers[II42_RUNTIME_SERVICE_MAX_WORKERS];
     ii42_runtime_service_request queue[II42_RUNTIME_SERVICE_QUEUE_CAPACITY];
     ii42_runtime_service_response
         responses[II42_RUNTIME_SERVICE_RESPONSE_CAPACITY];
@@ -107,7 +167,25 @@ typedef struct ii42_runtime_service_control
 
 extern ii42_runtime_service_control *ii42_runtime_service;
 extern LWLock *ii42_runtime_service_lock;
+extern int ii42_runtime_worker_count;
+extern int ii42_runtime_liveness_timeout_ms;
+extern char *ii42_control_database;
 
+extern void ii42_runtime_service_initialize_control(
+    ii42_runtime_service_control *control
+);
+extern void ii42_runtime_service_submit_document_async(
+    const char *model_path,
+    const char *const *texts,
+    uint32 batch_count,
+    Ii42RuntimeRequestHandle *handle
+);
+extern char *ii42_runtime_service_wait_async(
+    Ii42RuntimeRequestHandle *handle
+);
+extern void ii42_runtime_service_cancel_async(
+    Ii42RuntimeRequestHandle *handle
+);
 extern PGDLLEXPORT void ii42_runtime_worker_main(Datum main_arg);
 
 #endif

@@ -18,7 +18,10 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from ii42_test_support import create_short_socket_root
+from ii42_test_support import (
+    create_short_socket_root,
+    extension_control_root,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +40,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--model-writers', type=int, default=8)
     parser.add_argument('--model-readers', type=int, default=8)
     parser.add_argument('--model-cycles', type=int, default=12)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument('--extension-control-dir', type=Path)
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -67,9 +72,25 @@ def configure_cluster(
     data_dir: Path,
     socket_dir: Path,
     port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
 ) -> None:
     with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
         handle.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
         handle.write('log_lock_waits = on\n')
@@ -1112,6 +1133,18 @@ def exercise_model_realtime_concurrency(
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.expanduser().resolve()
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir.expanduser().resolve()
+        )
     pg_bin = args.pg_bin.expanduser().resolve()
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
@@ -1141,7 +1174,13 @@ def main() -> None:
                         'postgres',
                     ]
                 )
-                configure_cluster(data_dir, socket_dir, port)
+                configure_cluster(
+                    data_dir,
+                    socket_dir,
+                    port,
+                    args.extension_libdir,
+                    args.extension_control_dir,
+                )
                 run(
                     [
                         str(pg_ctl),

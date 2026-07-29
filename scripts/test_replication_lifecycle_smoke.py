@@ -20,6 +20,7 @@ from ii42_test_support import (
     REPO_ROOT,
     create_short_socket_root,
     ensure_temp_root,
+    extension_control_root,
 )
 
 
@@ -124,6 +125,15 @@ def parse_args() -> argparse.Namespace:
         help='Production model checkout using the current runtime contract.',
     )
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -265,23 +275,47 @@ def text_hits(
     return [(int(row[0]), float(row[1])) for row in rows]
 
 
-def write_cluster_config(data_dir: Path) -> None:
+def write_cluster_config(
+    data_dir: Path,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
+) -> None:
+    lines = [
+        "shared_preload_libraries = 'ii42'",
+        'max_worker_processes = 16',
+        "wal_level = 'replica'",
+        'max_wal_senders = 5',
+        'max_prepared_transactions = 10',
+        'hot_standby = on',
+        "ii42.shared_generation_cache_size = '64MB'",
+    ]
+    if extension_libdir is not None:
+        libdir = str(extension_libdir).replace("'", "''")
+        lines.append(f"dynamic_library_path = '{libdir}:$libdir'")
+    if extension_control_dir is not None:
+        control_dir = str(extension_control_dir).replace("'", "''")
+        lines.append(f"extension_control_path = '{control_dir}:$system'")
     append_lines(
         data_dir / 'postgresql.conf',
-        [
-            "shared_preload_libraries = 'ii42'",
-            'max_worker_processes = 16',
-            "wal_level = 'replica'",
-            'max_wal_senders = 5',
-            'max_prepared_transactions = 10',
-            'hot_standby = on',
-            "ii42.shared_generation_cache_size = '64MB'",
-        ],
+        lines,
     )
 
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     pg_bin = args.pg_bin
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
@@ -358,7 +392,11 @@ def main() -> None:
                 'host all all 127.0.0.1/32 trust',
             ],
         )
-        write_cluster_config(primary_data)
+        write_cluster_config(
+            primary_data,
+            args.extension_libdir,
+            args.extension_control_dir,
+        )
         run(
             [
                 str(pg_ctl),

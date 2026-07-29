@@ -182,7 +182,8 @@ def query_diagnostics_sql(
                 FROM encoded,
                      jsonb_array_elements_text(encoded.value->'weights')
                          AS weight(value)
-            ) AS weights
+            ) AS weights,
+            encoded.value->>'runtime_signature' AS runtime_signature
     ),
     raw AS MATERIALIZED (
         SELECT candidate.*
@@ -191,7 +192,8 @@ def query_diagnostics_sql(
                  'medium.docs_body_idx'::regclass,
                  atoms.dims,
                  atoms.weights,
-                 20
+                 20,
+                 atoms.runtime_signature
              ) AS candidate
     )
     SELECT jsonb_build_object(

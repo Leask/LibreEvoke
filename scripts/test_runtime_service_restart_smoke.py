@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
 from test_onnxruntime_smoke import REPO_ROOT
 from test_runtime_service_temp_pg import runtime_service_sql, run
 
@@ -47,6 +49,15 @@ def parse_args() -> argparse.Namespace:
             'after its five-second restart interval.'
         ),
     )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -66,6 +77,8 @@ def setup_runtime_cluster(
     port: int,
     log_path: Path,
     model_path: Path,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
 ) -> None:
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
@@ -74,8 +87,24 @@ def setup_runtime_cluster(
     escaped_model_path = str(model_path).replace("'", "''")
     with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
         handle.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
+        handle.write("ii42.control_database = 'template1'\n")
+        handle.write('ii42.runtime_worker_count = 2\n')
         handle.write("listen_addresses = ''\n")
         handle.write('max_worker_processes = 16\n')
         handle.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -104,6 +133,7 @@ def terminate_worker(conn: psycopg.Connection[Any], worker_pid: int) -> bool:
 
 def wait_for_restarted_worker(
     conn: psycopg.Connection[Any],
+    worker_slot: int,
     old_pid: int,
     wait_seconds: float,
 ) -> dict[str, Any]:
@@ -112,11 +142,22 @@ def wait_for_restarted_worker(
     while time.monotonic() < deadline:
         time.sleep(1.0)
         last_status = fetch_status(conn)
-        new_pid = int(last_status.get('worker_pid', 0))
+        workers = list(last_status.get('workers', []))
+        worker = next(
+            (
+                item
+                for item in workers
+                if int(item.get('slot', -1)) == worker_slot
+            ),
+            None,
+        )
+        new_pid = int(worker.get('pid', 0)) if worker is not None else 0
         if (
             new_pid > 0
             and new_pid != old_pid
-            and last_status.get('worker_ready') is True
+            and worker is not None
+            and worker.get('ready') is True
+            and int(last_status.get('worker_count_ready', 0)) == 2
             and last_status.get('ready_for_text_encoding') is True
         ):
             return last_status
@@ -126,7 +167,7 @@ def wait_for_restarted_worker(
     )
 
 
-def wait_for_unavailable_worker(
+def wait_for_degraded_pool(
     conn: psycopg.Connection[Any],
     old_pid: int,
 ) -> dict[str, Any]:
@@ -135,13 +176,19 @@ def wait_for_unavailable_worker(
     while time.monotonic() < deadline:
         time.sleep(0.1)
         last_status = fetch_status(conn)
+        worker_pids = {
+            int(item.get('pid', 0))
+            for item in list(last_status.get('workers', []))
+            if item.get('ready') is True
+        }
         if (
-            int(last_status.get('worker_pid', 0)) == 0
-            and last_status.get('worker_ready') is False
+            old_pid not in worker_pids
+            and int(last_status.get('worker_count_ready', 0)) == 1
+            and last_status.get('worker_ready') is True
         ):
             return last_status
     raise AssertionError(
-        'terminated runtime worker remained ready: '
+        'terminated runtime worker did not leave a healthy degraded pool: '
         f'old_pid={old_pid}, last_status={last_status}',
     )
 
@@ -166,8 +213,61 @@ def product_query_rows(
     return actual
 
 
+def run_long_runtime_batch(dsn: str, model_path: Path) -> None:
+    texts = [
+        (
+            f'worker failure isolation row {row} '
+            + ('long semantic runtime document sentinel ' * 46)
+        )
+        for row in range(32)
+    ]
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                'SELECT ii42_runtime_service_document_atoms_batch(%s, %s)',
+                (str(model_path), texts),
+            )
+            cur.fetchone()
+
+
+def wait_for_processing_worker(
+    conn: psycopg.Connection[Any],
+    future: concurrent.futures.Future[None],
+) -> dict[str, Any]:
+    deadline = time.monotonic() + 5.0
+    last_status: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        last_status = fetch_status(conn)
+        for worker in list(last_status.get('workers', [])):
+            if (
+                worker.get('processing') is True
+                and worker.get('processing_document') is True
+            ):
+                return worker
+        if future.done():
+            break
+        time.sleep(0.002)
+    raise AssertionError(
+        'long runtime batch did not expose an in-flight worker: '
+        f'last_status={last_status}'
+    )
+
+
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     pg_bin = Path(args.pg_bin)
     pg_ctl = pg_bin / 'pg_ctl'
 
@@ -204,6 +304,8 @@ def main() -> None:
                 args.port,
                 log_path,
                 model_path,
+                args.extension_libdir,
+                args.extension_control_dir,
             )
             started = True
             dsn = (
@@ -211,13 +313,16 @@ def main() -> None:
             )
             with psycopg.connect(dsn, autocommit=True) as conn:
                 with conn.cursor() as cur:
-                    cur.execute(runtime_service_sql(model_path))
+                    cur.execute(runtime_service_sql(model_path, 2))
 
                 before = fetch_status(conn)
-                old_pid = int(before.get('worker_pid', 0))
-                if old_pid <= 0:
+                workers_before = list(before.get('workers', []))
+                if (
+                    int(before.get('worker_count_ready', 0)) != 2
+                    or len(workers_before) != 2
+                ):
                     raise AssertionError(
-                        f'runtime worker pid missing before restart: {before}',
+                        f'runtime worker pool is incomplete: {before}',
                     )
                 query_rows_before = product_query_rows(conn)
                 if len(query_rows_before) != 3:
@@ -225,27 +330,45 @@ def main() -> None:
                         'product query returned an incomplete baseline: '
                         f'{query_rows_before}'
                     )
-                if not terminate_worker(conn, old_pid):
-                    raise AssertionError(
-                        f'pg_terminate_backend({old_pid}) returned false',
+                with concurrent.futures.ThreadPoolExecutor(
+                    max_workers=1,
+                ) as executor:
+                    interrupted = executor.submit(
+                        run_long_runtime_batch,
+                        dsn,
+                        model_path,
                     )
-                unavailable = wait_for_unavailable_worker(conn, old_pid)
-                try:
-                    product_query_rows(conn)
-                except psycopg.Error as exc:
-                    if 'runtime worker is not ready' not in str(exc):
+                    old_worker = wait_for_processing_worker(conn, interrupted)
+                    old_pid = int(old_worker.get('pid', 0))
+                    old_slot = int(old_worker.get('slot', -1))
+                    if old_pid <= 0 or old_slot < 0:
                         raise AssertionError(
-                            'unavailable worker returned an unexpected '
-                            f'query error: {exc}'
-                        ) from exc
-                else:
-                    raise AssertionError(
-                        'query succeeded while runtime worker was unavailable: '
-                        f'{unavailable}'
-                    )
+                            f'runtime worker identity is invalid: {old_worker}',
+                        )
+                    if not terminate_worker(conn, old_pid):
+                        raise AssertionError(
+                            f'pg_terminate_backend({old_pid}) returned false',
+                        )
+                    degraded = wait_for_degraded_pool(conn, old_pid)
+                    degraded_query_rows = product_query_rows(conn)
+                    if degraded_query_rows != query_rows_before:
+                        raise AssertionError(
+                            'product query changed while one worker was down: '
+                            f'before={query_rows_before}, '
+                            f'degraded={degraded_query_rows}, status={degraded}'
+                        )
+                    try:
+                        interrupted.result(timeout=10)
+                    except psycopg.Error:
+                        pass
+                    else:
+                        raise AssertionError(
+                            'request owned by terminated worker did not fail'
+                        )
 
                 after_restart = wait_for_restarted_worker(
                     conn,
+                    old_slot,
                     old_pid,
                     args.restart_wait_seconds,
                 )
@@ -291,7 +414,12 @@ def main() -> None:
 
     print(json.dumps({
         'old_worker_pid': old_pid,
-        'new_worker_pid': int(after_restart['worker_pid']),
+        'new_worker_pid': int(next(
+            item['pid']
+            for item in after_restart['workers']
+            if int(item['slot']) == old_slot
+        )),
+        'degraded_query_rows': degraded_query_rows,
         'query_rows': query_rows,
         'result': 'runtime service restart smoke passed',
     }, indent=2, sort_keys=True))

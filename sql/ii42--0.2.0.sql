@@ -390,6 +390,103 @@ AS $$
                         'shared_preload_candidate_bytes=([0-9]+)'
                     )
                 )[1]::int8,
+            'delta_pressure',
+                jsonb_build_object(
+                    'estimated_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_estimated_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'active_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_active_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'additional_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_additional_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'projected_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_projected_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'headroom_percent',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_headroom_percent=([0-9]+)'
+                            )
+                        )[1]::int4,
+                    'low_watermark_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_low_watermark_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'high_watermark_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_high_watermark_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'projected_headroom_bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_projected_headroom_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'state',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_pressure_state=([^,]+)'
+                            )
+                        )[1]
+                ),
+            'registry',
+                jsonb_build_object(
+                    'entry_capacity',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_entry_capacity=([0-9]+)'
+                            )
+                        )[1]::int4,
+                    'hash_capacity',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_hash_capacity=([0-9]+)'
+                            )
+                        )[1]::int4,
+                    'test_fill',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_test_registry_fill=([0-9]+)'
+                            )
+                        )[1]::int4,
+                    'oversized_identity_entries',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_oversized_identity_entries=([0-9]+)'
+                            )
+                        )[1]::int4
+                ),
             'candidate_fits_empty',
                 (
                     regexp_match(
@@ -629,6 +726,100 @@ AS $$
                     regexp_match(
                         raw_state,
                         'shared_preload_unified_delta_admission_miss_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'unified_delta_full_publishes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_full_publishes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'unified_delta_incremental',
+                jsonb_build_object(
+                    'publishes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_publishes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'records',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_records=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'timing_samples',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_timing_samples=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'last_publish_us',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_last_publish_us=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'max_publish_us',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_max_publish_us=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'last_append_lock_us',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_last_append_lock_us=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'max_append_lock_us',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_unified_delta_incremental_max_append_lock_us=([0-9]+)'
+                            )
+                        )[1]::int8
+                ),
+            'unified_delta_max_chain_depth',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_max_chain_depth=([0-9]+)'
+                    )
+                )[1]::int4,
+            'unified_delta_current_chain_depth',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_current_chain_depth=([0-9]+)'
+                    )
+                )[1]::int4,
+            'unified_delta_current_segment_records',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_current_segment_records=([0-9]+)'
+                    )
+                )[1]::int8,
+            'unified_delta_current_segment_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_unified_delta_current_segment_bytes=([0-9]+)'
                     )
                 )[1]::int8,
             'last_unified_delta_admission_miss',
@@ -3663,6 +3854,16 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_index_checkout_manifest_internal(text) IS
 'Internal manifest reader for the checkout owned by a semantic-enabled ii42 index.';
 
+CREATE FUNCTION ii42_checkout_manifest_signature_internal(
+    manifest jsonb
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_checkout_manifest_signature_internal_c'
+LANGUAGE C IMMUTABLE PARALLEL SAFE STRICT;
+
+COMMENT ON FUNCTION ii42_checkout_manifest_signature_internal(jsonb) IS
+'Internal canonical SHA-256 identity for one validated checkout manifest.';
+
 CREATE FUNCTION ii42_index_checkout_validate_internal(
     checkout_path text
 )
@@ -3691,6 +3892,7 @@ DECLARE
     runtime_parameters jsonb;
     runtime_error text;
     runtime_service jsonb;
+    checkout_signature text;
 BEGIN
     IF NULLIF(checkout_path, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 checkout path must not be empty';
@@ -3701,6 +3903,8 @@ BEGIN
     END IF;
 
     manifest := ii42_index_checkout_manifest_internal(checkout_path);
+    checkout_signature :=
+        ii42_checkout_manifest_signature_internal(manifest);
     IF manifest ? 'runtime_parameters'
         AND jsonb_typeof(manifest->'runtime_parameters') <> 'object' THEN
         RAISE EXCEPTION 'ii42 runtime_parameters must be a JSON object';
@@ -3751,6 +3955,7 @@ BEGIN
         'model_id', manifest->>'model_id',
         'model_path', checkout_path,
         'manifest', manifest,
+        'checkout_signature', checkout_signature,
         'runtime', runtime,
         'runtime_abi', manifest->>'runtime_abi',
         'model_format', manifest->>'model_format',
@@ -4121,6 +4326,7 @@ DECLARE
     manifest jsonb;
     runtime text;
     runtime_signature text;
+    checkout_signature text;
     generation_signature text;
     onnx_result jsonb;
     atom_ids int4[];
@@ -4142,6 +4348,7 @@ BEGIN
     manifest := runtime_config->'manifest';
     runtime := runtime_config->>'runtime';
     runtime_signature := runtime_config#>>'{index,runtime_signature}';
+    checkout_signature := runtime_config->>'checkout_signature';
     generation_signature :=
         ii42_index_generation_signature_internal(index_name);
     IF generation_signature IS NOT NULL
@@ -4188,6 +4395,30 @@ BEGIN
             runtime_config->>'model_path',
             input_text
         );
+        IF onnx_result->>'checkout_signature'
+            IS DISTINCT FROM checkout_signature THEN
+            RAISE EXCEPTION
+                'ii42 model checkout changed during query encoding'
+                USING DETAIL = format(
+                    'expected checkout signature %s, worker used %s',
+                    COALESCE(checkout_signature, '<missing>'),
+                    COALESCE(
+                        onnx_result->>'checkout_signature',
+                        '<missing>'
+                    )
+                ),
+                HINT =
+                    'Publish model checkouts atomically, then retry. REINDEX '
+                    || 'the ii42 index before querying a new checkout.';
+        END IF;
+        IF ii42_index_runtime_signature_internal(index_name)
+            IS DISTINCT FROM runtime_signature THEN
+            RAISE EXCEPTION
+                'ii42 model contract changed during query encoding'
+                USING HINT =
+                    'Retry after the checkout update completes, then REINDEX '
+                    || 'the ii42 index before querying the new model.';
+        END IF;
         IF jsonb_typeof(onnx_result->'atoms') <> 'array' THEN
             RAISE EXCEPTION 'ONNX runtime atoms must be an array';
         END IF;
@@ -4220,6 +4451,7 @@ BEGIN
         'atoms', to_jsonb(atom_ids),
         'weights', to_jsonb(atom_weights),
         'runtime', runtime,
+        'runtime_signature', runtime_signature,
         'model_id', runtime_config#>>'{manifest,model_id}',
         'input_length', length(input_text),
         'runtime_result', onnx_result
@@ -4247,6 +4479,7 @@ DECLARE
     manifest jsonb;
     runtime text;
     runtime_signature text;
+    checkout_signature text;
     generation_signature text;
     onnx_result jsonb;
     result_item jsonb;
@@ -4311,6 +4544,7 @@ BEGIN
     manifest := runtime_config->'manifest';
     runtime := runtime_config->>'runtime';
     runtime_signature := runtime_config#>>'{index,runtime_signature}';
+    checkout_signature := runtime_config->>'checkout_signature';
     generation_signature :=
         ii42_index_generation_signature_internal(index_name);
     IF generation_signature IS NOT NULL
@@ -4361,6 +4595,30 @@ BEGIN
             runtime_config->>'model_path',
             input_texts[chunk_start:chunk_end]
         );
+        IF onnx_result->>'checkout_signature'
+            IS DISTINCT FROM checkout_signature THEN
+            RAISE EXCEPTION
+                'ii42 model checkout changed during batch encoding'
+                USING DETAIL = format(
+                    'expected checkout signature %s, worker used %s',
+                    COALESCE(checkout_signature, '<missing>'),
+                    COALESCE(
+                        onnx_result->>'checkout_signature',
+                        '<missing>'
+                    )
+                ),
+                HINT =
+                    'Publish model checkouts atomically, then retry. REINDEX '
+                    || 'the ii42 index before using a new checkout.';
+        END IF;
+        IF ii42_index_runtime_signature_internal(index_name)
+            IS DISTINCT FROM runtime_signature THEN
+            RAISE EXCEPTION
+                'ii42 model contract changed during batch encoding'
+                USING HINT =
+                    'Retry after the checkout update completes, then REINDEX '
+                    || 'the ii42 index before using the new model.';
+        END IF;
         IF jsonb_typeof(onnx_result->'results') <> 'array'
             OR jsonb_array_length(onnx_result->'results') <> chunk_count THEN
             RAISE EXCEPTION
@@ -4404,7 +4662,8 @@ CREATE FUNCTION ii42_index_semantic_query_internal(
     index_name regclass,
     query_atoms int4[],
     query_weights real[],
-    k int4
+    k int4,
+    expected_generation_signature text
 )
 RETURNS TABLE(
     rank int4,
@@ -4437,9 +4696,10 @@ COMMENT ON FUNCTION ii42_index_semantic_query_internal(
     regclass,
     int4[],
     real[],
-    int4
+    int4,
+    text
 ) IS
-'Internal scorer over the unified posting payload owned by the active ii42 index generation.';
+'Internal scorer over the unified posting payload, pinned to the generation signature used to encode the query.';
 
 CREATE FUNCTION ii42_search_semantic_internal(
     index_name regclass,
@@ -4477,6 +4737,7 @@ DECLARE
     encoded jsonb;
     query_atoms int4[];
     query_weights real[];
+    expected_generation_signature text;
     source_table regclass;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
@@ -4494,6 +4755,11 @@ BEGIN
     INTO query_weights
     FROM jsonb_array_elements_text(encoded->'weights')
         WITH ORDINALITY AS weight(value, ordinality);
+    expected_generation_signature := encoded->>'runtime_signature';
+    IF NULLIF(expected_generation_signature, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 query encoder did not return a generation signature';
+    END IF;
 
     SELECT indrelid::regclass
     INTO source_table
@@ -4516,11 +4782,17 @@ BEGIN
         || 'q.overlay_delta_docs_scanned, q.delta_cache_builds, '
         || 'q.delta_cache_hits, q.delta_cache_misses, '
         || 'q.delta_cache_decoded_postings '
-        || 'FROM ii42_index_semantic_query_internal($1, $2, $3, $4) AS q '
+        || 'FROM ii42_index_semantic_query_internal('
+        || '$1, $2, $3, $4, $5) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
         source_table
-    ) USING index_name, query_atoms, query_weights, k;
+    ) USING
+        index_name,
+        query_atoms,
+        query_weights,
+        k,
+        expected_generation_signature;
 END;
 $$;
 
@@ -4545,6 +4817,7 @@ DECLARE
     options jsonb;
     details jsonb;
     generation jsonb;
+    cache_state jsonb;
     caller_name name;
     relation_kind "char";
     access_method name;
@@ -4663,6 +4936,7 @@ BEGIN
                 'child_indexes', partition_children
             ),
             'generation', NULL,
+            'delta_pressure', NULL,
             'runtime_signature', NULL,
             'runtime_signature_matches', false,
             'status_error',
@@ -4704,6 +4978,13 @@ BEGIN
     EXCEPTION WHEN others THEN
         generation := jsonb_build_object('error', SQLERRM);
     END;
+    IF COALESCE((options->>'sae_enabled')::boolean, false) THEN
+        BEGIN
+            cache_state := ii42_generation_cache_state_json(index_name);
+        EXCEPTION WHEN others THEN
+            cache_state := NULL;
+        END;
+    END IF;
 
     runtime_signature := options->>'runtime_signature';
     runtime_signature_error := options->>'semantic_configuration_error';
@@ -4781,6 +5062,8 @@ BEGIN
         'options', options,
         'details', details,
         'generation', generation,
+        'delta_pressure',
+            cache_state#>'{shared_preload,delta_pressure}',
         'runtime_signature', runtime_signature,
         'runtime_signature_matches', signature_matches,
         'model_artifacts_valid', CASE
@@ -5079,6 +5362,8 @@ FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_loader_status() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_checkout_manifest_internal(text)
 FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_checkout_manifest_signature_internal(jsonb)
+FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_checkout_validate_internal(text)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_runtime_plan_internal(text, jsonb)
@@ -5099,7 +5384,7 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
     regclass, text[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(
-    regclass, int4[], real[], int4
+    regclass, int4[], real[], int4, text
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
     regclass, text, int4

@@ -40,7 +40,7 @@ The index uses `ii42.sae_model_path` unless `model_path` is supplied. Optional
 they must match the model manifest. They do not select another lifecycle.
 The server must load `ii42` through `shared_preload_libraries` and configure a
 positive `ii42.shared_generation_cache_size`. This is mandatory for SAE:
-model sessions live only in the runtime worker, and mutable compiled delta
+model sessions live only in the runtime worker pool, and mutable compiled delta
 caches live only in the shared arena.
 
 An ordinary `CREATE INDEX` holds PostgreSQL's normal table-level build lock and
@@ -94,7 +94,9 @@ application or deployment monitor.
 complete unified records. Committed changes are exact through shared
 base-plus-delta reads; background maintenance later compacts the relation
 without re-encoding unchanged documents. Full builds and explicit `REINDEX`
-use checkout-bounded encoder batches; individual application queries remain
+use checkout-bounded encoder batches. One builder keeps at most two requests in
+flight and applies completed results in source-row order; an error cancels both
+before PostgreSQL unwinds the build. Individual application queries remain
 immediate single-text runtime requests.
 
 Transaction callbacks append complete records and debt only; neither
@@ -105,12 +107,19 @@ identity while retaining that generation. Online replacement retries rather
 than mixing generations when the barrier is active.
 
 Build batching is a throughput/latency deployment choice, not a query API
-change. The runtime worker cannot preempt an in-flight inference batch. An
-offline build can therefore use the throughput-optimal checkout, while an
-online `CREATE INDEX CONCURRENTLY` should use a checkout whose
+change. A healthy inference batch is not preempted merely because a query
+arrives; cancellation and the liveness guard are failure recovery, not queue
+priority. An offline build can therefore use the throughput-optimal checkout,
+while an online `CREATE INDEX CONCURRENTLY` should use a checkout whose
 `runtime_parameters.max_batch_size` keeps the measured inference window within
-the application's latency budget. The model artifacts and scoring contract may
-be identical across these checkouts; only the immutable runtime profile differs.
+the application's latency budget. The pool reserves one healthy worker from
+document work and one response slot from document admission, so queries can
+execute concurrently rather than waiting behind every build batch. With the
+default two workers, one document batch executes and the second in-flight
+request waits. Three workers are the minimum for both build batches to execute
+concurrently while preserving the query lane. The
+model artifacts and scoring contract may be identical across these checkouts;
+only the immutable runtime profile differs.
 
 `eventual` writes one relation-owned mutation record containing the complete
 lexical and semantic posting map for an SAE row. It does not create separate
@@ -176,6 +185,12 @@ Send traffic only when `query_ready` is true. Useful fields include:
 - `model_artifacts_valid`: whether every checkout artifact passes its declared
   SHA-256 digest audit;
 - `blocker` and `status_error`.
+
+Privileged runtime diagnostics additionally report the exact eight-request
+queue/response capacity, configured control database, liveness limit, busy
+document workers, per-worker processing timestamps, cooperative terminations,
+and liveness timeouts. These are operational evidence; applications still use
+only `ii42_search(...)` and index-bound status.
 
 Artifact corruption is a hard readiness failure. Status reports
 `model_artifact_invalid`, and search fails closed until the exact valid checkout

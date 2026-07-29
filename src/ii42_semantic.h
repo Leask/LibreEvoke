@@ -5,6 +5,9 @@
 
 #define II42_CHECKOUT_SIGNATURE_HEX_LEN 64
 #define II42_AM_SEMANTIC_SIGNATURE_LEN 32
+#define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS 8u
+#define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES \
+    (16u * 1024u * 1024u)
 
 /*
  * The persisted checkout manifest still uses the ii42_model_v1 format label.
@@ -178,6 +181,11 @@ typedef struct Ii42UnifiedDeltaIdentity
 typedef struct Ii42UnifiedDelta
 {
     Ii42UnifiedDeltaIdentity identity;
+    uint32 record_base_count;
+    uint32 document_base_count;
+    uint64 payload_base_bytes;
+    BlockNumber scan_end_blkno;
+    uint32 scan_end_offset;
     Ii42UnifiedDeltaDocument *documents;
     uint32 document_count;
     uint32 *tombstone_doc_ords;
@@ -202,6 +210,10 @@ Ii42SemanticReader *ii42_semantic_reader_open_expected(
 );
 Ii42SemanticReader *ii42_semantic_reader_open(Oid index_oid);
 Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot(Oid index_oid);
+Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot_expected(
+    Oid index_oid,
+    const char *expected_signature
+);
 bool ii42_semantic_reader_refresh_delta_snapshot(
     Ii42SemanticReader *reader
 );
@@ -271,6 +283,15 @@ void ii42_unified_delta_load_snapshot(
     const Ii42SemanticReader *reader,
     Ii42UnifiedDelta *delta_out
 );
+void ii42_unified_delta_load_snapshot_range(
+    const Ii42SemanticReader *reader,
+    uint32 record_base_count,
+    uint64 payload_base_bytes,
+    uint32 document_base_count,
+    BlockNumber scan_start_blkno,
+    uint32 scan_start_offset,
+    Ii42UnifiedDelta *delta_out
+);
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
 bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
 void ii42_unified_require_shared_runtime(void);
@@ -284,6 +305,13 @@ Ii42UnifiedDeltaPreloadResult ii42_unified_delta_cache_preload(
 );
 bool ii42_unified_delta_shared_available(void);
 void ii42_unified_delta_request_background(Oid index_oid);
+void ii42_unified_delta_request_compaction(Oid index_oid);
+bool ii42_unified_delta_shared_known_oversized(
+    Oid index_oid,
+    const Ii42UnifiedDeltaIdentity *identity,
+    Size *required_bytes_out,
+    Size *arena_bytes_out
+);
 bool ii42_unified_delta_shared_prepare_wait(
     Oid index_oid,
     const Ii42UnifiedDeltaIdentity *identity
@@ -304,15 +332,46 @@ bool ii42_unified_delta_shared_resolve(
     Size *payload_size_out,
     int *lease_out
 );
+bool ii42_unified_delta_shared_resolve_prefix(
+    const Ii42SemanticReader *reader,
+    const Ii42UnifiedDeltaIdentity *identity,
+    Ii42UnifiedDeltaIdentity *prefix_identity_out,
+    const void **payload_out,
+    Size *payload_size_out,
+    int *lease_out
+);
+bool ii42_unified_delta_shared_resolve_parent(
+    int child_lease,
+    const void **payload_out,
+    Size *payload_size_out,
+    int *parent_lease_out
+);
 bool ii42_unified_delta_shared_publish(
     Oid index_oid,
     const Ii42UnifiedDeltaIdentity *identity,
     const void *payload,
-    Size payload_size
+    Size payload_size,
+    int parent_lease
+);
+void ii42_unified_delta_shared_note_incremental_timing(
+    uint64 publish_us,
+    uint64 append_lock_us
 );
 void ii42_unified_delta_shared_invalidate(Oid index_oid);
+void ii42_unified_delta_shared_advance(Oid index_oid);
 void ii42_unified_delta_shared_release(int lease);
+void ii42_unified_local_delta_cache_invalidate(Oid index_oid);
+void ii42_unified_local_delta_cache_reset(void);
+void ii42_unified_local_delta_cache_stats(
+    uint32 *entry_count_out,
+    uint64 *retained_bytes_out,
+    uint64 *hits_out,
+    uint64 *builds_out,
+    uint64 *evictions_out
+);
 
 extern int ii42_unified_delta_cache_wait_timeout_ms;
+extern int ii42_unified_local_delta_cache_max_records;
+extern int ii42_unified_local_delta_cache_max_bytes;
 
 #endif

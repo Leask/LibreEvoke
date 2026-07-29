@@ -34,6 +34,7 @@ typedef struct Ii42P2CompiledAtoms
 void ii42_p2_tokenize_roberta(
     const char *vocabulary_path,
     const char *merges_path,
+    const char *checkout_signature,
     const char *query_text,
     int32 max_length,
     Ii42P2TokenizedInput *output
@@ -42,6 +43,7 @@ void ii42_p2_tokenize_roberta(
 void ii42_p2_tokenize_roberta_windows(
     const char *vocabulary_path,
     const char *merges_path,
+    const char *checkout_signature,
     const char *query_text,
     int32 max_length,
     int32 window_stride,
@@ -56,6 +58,7 @@ void ii42_p2_tokenizer_cache_clear(void);
 void ii42_p2_compile_unified_atoms(
     const char *lexical_vocabulary_path,
     const char *calibration_path,
+    const char *checkout_signature,
     const char *query_text,
     const int64 *semantic_ids,
     const float *semantic_weights,
@@ -81,6 +84,7 @@ void ii42_p2_compile_document_semantic_atoms(
 bool ii42_p2_lookup_lexical_atom_id(
     const char *lexical_vocabulary_path,
     const char *calibration_path,
+    const char *checkout_signature,
     int32 lexical_dims,
     int32 total_dims,
     const char *token,

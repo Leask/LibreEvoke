@@ -185,7 +185,8 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'runtime service is not ready: %',
                 service_status;
         END IF;
-        IF service_status->>'queue_policy' <> 'fifo_bounded'
+        IF service_status->>'queue_policy'
+            <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
             OR (service_status->>'document_queue_limit')::int <> 2 THEN
             RAISE EXCEPTION
@@ -354,7 +355,8 @@ def privilege_sql(model_path: Path) -> str:
             'docs_body_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],
-            1
+            1,
+            repeat('0', 32)
         );
         RAISE EXCEPTION
             'direct semantic scorer should require source table SELECT';
@@ -406,7 +408,8 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_generation_status_internal(regclass)',
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
-            'ii42_index_semantic_query_internal(regclass,integer[],real[],integer)',
+            'ii42_index_semantic_query_internal('
+                || 'regclass,integer[],real[],integer,text)',
             'ii42_search_semantic_internal(regclass,text,integer)',
             'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
             'ii42_query_ids(regclass,integer[],integer,real[])',
@@ -681,7 +684,8 @@ def privilege_sql(model_path: Path) -> str:
             'rls_model_docs_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],
-            10
+            10,
+            repeat('0', 32)
         );
         RAISE EXCEPTION
             'application role should not use the internal semantic scorer';

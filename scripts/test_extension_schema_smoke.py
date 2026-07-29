@@ -210,7 +210,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'ext.ii42_encode_text_internal(regclass,text)',
             'ext.ii42_encode_document_batch_internal(regclass,text[])',
             'ext.ii42_index_semantic_query_internal('
-                || 'regclass,integer[],real[],integer)',
+                || 'regclass,integer[],real[],integer,text)',
             'ext.ii42_search_semantic_internal(regclass,text,integer)'
         ]
         LOOP

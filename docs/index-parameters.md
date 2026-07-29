@@ -60,12 +60,25 @@ publishers should benchmark the intended deployment and set
 accepts `--max-batch-size`; the supported range is 1 through 32. This setting
 does not change the latency-sensitive single-query path.
 
-A larger batch is not automatically the best online-build profile. The runtime
-worker processes one batch as one non-preemptible inference request, so a large
-build batch can increase query queue latency while an index is being built.
-Use the largest batch only for an offline bulk build. For an online concurrent
-build, select a batch that bounds the measured inference window on the target
-CPU or accelerator, and verify single-query latency while the build is active.
+Same-transaction read-your-writes and older MVCC snapshots can require an
+exact transaction-local compiled delta view because such private visibility
+cannot be published to other backends. This is not an index reloption or a
+second index lifecycle. The session budgets
+`ii42.sae_local_delta_cache_max_records` and
+`ii42.sae_local_delta_cache_max_bytes` bound the exception; unchanged
+identity/snapshot pairs are reused within the transaction and local DML
+invalidates them.
+
+A larger batch is not automatically the best online-build profile. Each
+runtime worker processes one healthy batch to completion; query arrival does
+not preempt it. Cancellation and the liveness guard may terminate a failed
+request, but are not a scheduling policy. A large build batch can therefore
+increase query latency while an index is being built. The worker pool reserves
+one healthy execution lane and one response slot from document work, but that
+is not a substitute for a bounded batch window. Use the largest batch only for
+an offline bulk build. For an online concurrent build, select a batch that
+bounds the measured inference window on the target CPU or accelerator, and
+verify single-query latency while the build is active.
 
 ## Partitioned tables
 
@@ -280,6 +293,9 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | `ii42.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. BM25-only indexes choose standard, compact, then spill. Model-backed indexes use `semantic_stream`, estimated from retained document maps, `work_mem`, and bounded encoder state rather than full posting bytes. If the selected bounded path does not fit, maintenance skips with `reason=memory_budget` instead of forcing swap. `0` disables the guard. |
 | `ii42.sae_delta_cache_wait_timeout` | `30000ms` | Maximum time a semantic query waits for the exact shared mutable-delta cache. The query wakes a targeted bounded publisher and fails closed at the timeout instead of accepting an older identity, building a private cache, or scanning the corpus. |
+| `ii42.sae_delta_cache_headroom_percent` | `25` | Percentage of the shared arena reserved before aggregate active unified-delta bytes plus the current missing-tail estimate trigger incremental compaction. Values range from 10 through 45. |
+| `ii42.control_database` | `postgres` | Stable database used by the shared runtime pool and cluster maintenance supervisor. This is restart-only. Use a dedicated non-template database if `postgres` may be renamed or removed. |
+| `ii42.runtime_liveness_timeout` | `5min` | Maximum wall-clock duration of one ONNX Runtime execution. Cancellation or expiry cooperatively terminates the run; a provider that ignores termination is isolated by worker-process restart after a five-second grace. `0` disables the guard. This is restart-only and does not impose a normal SQL request deadline. |
 
 The shared-preload resident registry is sized automatically from
 `ii42.shared_generation_cache_size`; it is not a separate preload count
@@ -294,10 +310,16 @@ The maintenance, preload timer, and rebuild-budget settings are global
 `SIGHUP` GUCs and take effect after a configuration reload.
 `ii42.sae_model_path` is also a `SIGHUP` deployment default; reloading it does
 not rewrite or reinterpret an existing index generation.
-`ii42.shared_generation_cache_size` and
+`ii42.shared_generation_cache_size`, `ii42.runtime_worker_count`,
+`ii42.runtime_liveness_timeout`, `ii42.control_database`,
+`ii42.onnxruntime_session_cache_size`, and
 `ii42.onnxruntime_intra_op_threads` are postmaster settings because they size
-shared memory or initialize runtime worker resources; changing either requires
-a PostgreSQL restart. A positive shared cache size and
+shared memory or initialize runtime worker resources; changing any of them
+requires a PostgreSQL restart. `runtime_worker_count` controls true concurrent
+inference and also multiplies the number of independently retained model
+sessions. Three workers are the minimum for one build to execute two document
+batches concurrently while retaining the query lane. A positive shared cache
+size and
 `shared_preload_libraries = 'ii42'` are required before creating or querying an
 SAE index. None of these settings is a per-index knob.
 
@@ -306,10 +328,14 @@ Example configuration for the recommended shared-preload deployment:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '64GB'
+ii42.control_database = 'ii42_control'
+ii42.runtime_worker_count = 2
+ii42.runtime_liveness_timeout = '5min'
 ii42.maintenance_worker_limit = 1
 ii42.preload_timer_interval_ms = 1000
 ii42.maintenance_timer_interval_ms = 60000
 ii42.maintenance_rebuild_memory_budget = '32768MB'
+ii42.sae_delta_cache_headroom_percent = 25
 ```
 
 Mark hot indexes for proactive startup residency with:

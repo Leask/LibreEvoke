@@ -499,7 +499,8 @@ def query_once(
                     %s::regclass,
                     %s::int4[],
                     %s::real[],
-                    %s
+                    %s,
+                    ii42_index_generation_signature_internal(%s::regclass)
                 )
             ),
             rows AS (
@@ -563,7 +564,7 @@ def query_once(
             )
             '''
             ).format(sql.Identifier(schema_name)),
-            (index_name, atoms, weights, top_k),
+            (index_name, atoms, weights, top_k, index_name),
         )
         payload = cursor.fetchone()[0]
     elapsed_ms = (time.perf_counter() - started) * 1000.0

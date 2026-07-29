@@ -13,6 +13,8 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RSS_GROWTH_LIMIT_KIB = 32 * 1024
@@ -32,6 +34,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--iterations', type=int, default=32)
     parser.add_argument('--keep', action='store_true')
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -62,10 +73,29 @@ def run(
     return result
 
 
-def configure_cluster(data_dir: Path, port: int) -> None:
+def configure_cluster(
+    data_dir: Path,
+    port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
+) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = ''\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("dynamic_shared_memory_type = 'mmap'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{data_dir}'\n")
@@ -545,6 +575,19 @@ def run_failure_matrix(
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     workdir = Path(tempfile.mkdtemp(prefix='ii42_cache_failure_', dir='/tmp'))
     data_dir = workdir / 'pgdata'
     port = free_port()
@@ -560,7 +603,12 @@ def main() -> None:
             '-U',
             os.environ.get('USER', 'postgres'),
         ])
-        configure_cluster(data_dir, port)
+        configure_cluster(
+            data_dir,
+            port,
+            args.extension_libdir,
+            args.extension_control_dir,
+        )
         run([
             str(pg_ctl),
             '-D',

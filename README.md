@@ -222,7 +222,7 @@ The planned GHCR target is `ghcr.io/intelligent-internet/ii42`; it is not a
 published distribution surface until the public repository is provisioned.
 
 The PostgreSQL 18 image includes the official ONNX Runtime CPU C library
-and enables both the `ii42` shared runtime worker and a 64 MB shared arena at
+and enables both the `ii42` shared runtime worker pool and a 64 MB shared arena at
 cluster initialization. Semantic indexes require both services so ONNX
 sessions and mutable compiled posting caches are never duplicated across
 application backends. They still require a compatible model checkout mounted
@@ -387,10 +387,10 @@ SELECT ii42_index_status('docs_body_ii42_idx'::regclass);
 configure one default checkout with `ii42.sae_model_path`; a particular index
 may override `model_path` and advanced scoring/generation parameters.
 PostgreSQL must load `ii42` through `shared_preload_libraries` and configure a
-positive `ii42.shared_generation_cache_size`. The shared runtime worker owns
-all product ONNX sessions, while the arena owns mutable compiled unified-delta
-caches. Query backends hold only bounded scratch state and lightweight shared
-leases.
+positive `ii42.shared_generation_cache_size`. The bounded shared runtime worker
+pool owns all product ONNX sessions, while the arena owns mutable compiled
+unified-delta caches. Query backends hold only bounded scratch state and
+lightweight shared leases.
 BM25-only query overrides are rejected for semantic-enabled indexes; model
 normalization and weighting belong to the registered manifest and scoring
 profile. No model- or SAE-prefixed lifecycle API is installed.

@@ -15,6 +15,8 @@ from typing import Any, Callable
 import psycopg
 from psycopg import sql
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
@@ -39,6 +41,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--delta-docs', type=int, default=512)
     parser.add_argument('--concurrency', type=int, default=16)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -59,10 +70,30 @@ def run(command: list[str], *, check: bool = True) -> subprocess.CompletedProces
     return result
 
 
-def configure_cluster(data_dir: Path, socket_dir: Path, port: int) -> None:
+def configure_cluster(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
+) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
@@ -187,7 +218,10 @@ def query_once(
                 'waiter_test.docs_idx'::regclass,
                 %s::int4[],
                 %s::real[],
-                20
+                20,
+                ii42_index_generation_signature_internal(
+                    'waiter_test.docs_idx'::regclass
+                )
             ) AS result
             JOIN waiter_test.docs AS source
                 ON source.ctid = result.ctid
@@ -677,6 +711,19 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         raise FileNotFoundError(args.model_path)
     if args.concurrency < 2:
         raise ValueError('concurrency must be at least 2')
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
 
     with tempfile.TemporaryDirectory(
         prefix='ii42_generation_waiter_',
@@ -697,7 +744,13 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             'postgres',
             '--no-locale',
         ])
-        configure_cluster(data_dir, socket_dir, args.port)
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            args.port,
+            args.extension_libdir,
+            args.extension_control_dir,
+        )
         run([
             str(args.pg_bin / 'pg_ctl'),
             '-D',

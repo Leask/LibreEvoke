@@ -24,6 +24,7 @@
 #define II42_P2_MAX_WINDOWS 256
 #define II42_P2_RMS_HEADER_BYTES 24
 #define II42_P2_RMS_MAGIC "II42P2R1"
+#define II42_P2_CACHE_IDENTITY_BYTES 65
 #define II42_P2_BPE_PATTERN \
     "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+|" \
     " ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)|\\s+"
@@ -66,6 +67,7 @@ typedef struct Ii42P2TokenizerCache
     MemoryContext context;
     char vocabulary_path[MAXPGPATH];
     char merges_path[MAXPGPATH];
+    char checkout_signature[II42_P2_CACHE_IDENTITY_BYTES];
     HTAB *vocabulary;
     HTAB *merges;
     URegularExpression *pattern;
@@ -82,6 +84,7 @@ typedef struct Ii42P2CompilerCache
     MemoryContext context;
     char vocabulary_path[MAXPGPATH];
     char calibration_path[MAXPGPATH];
+    char checkout_signature[II42_P2_CACHE_IDENTITY_BYTES];
     HTAB *vocabulary;
     URegularExpression *term_pattern;
     float4 *rms;
@@ -360,7 +363,11 @@ ii42_p2_tokenizer_cache_clear(void)
 }
 
 static Ii42P2TokenizerCache *
-ii42_p2_get_tokenizer(const char *vocabulary_path, const char *merges_path)
+ii42_p2_get_tokenizer(
+    const char *vocabulary_path,
+    const char *merges_path,
+    const char *checkout_signature
+)
 {
     Ii42P2TokenizerCache *volatile candidate = NULL;
     MemoryContext context;
@@ -373,7 +380,11 @@ ii42_p2_get_tokenizer(const char *vocabulary_path, const char *merges_path)
             ii42_p2_tokenizer_cache->vocabulary_path,
             vocabulary_path
         ) == 0 &&
-        strcmp(ii42_p2_tokenizer_cache->merges_path, merges_path) == 0
+        strcmp(ii42_p2_tokenizer_cache->merges_path, merges_path) == 0 &&
+        strcmp(
+            ii42_p2_tokenizer_cache->checkout_signature,
+            checkout_signature
+        ) == 0
     )
     {
         return ii42_p2_tokenizer_cache;
@@ -398,6 +409,11 @@ ii42_p2_get_tokenizer(const char *vocabulary_path, const char *merges_path)
             candidate->merges_path,
             merges_path,
             sizeof(candidate->merges_path)
+        );
+        strlcpy(
+            candidate->checkout_signature,
+            checkout_signature,
+            sizeof(candidate->checkout_signature)
         );
         candidate->vocabulary = ii42_p2_create_vocabulary_hash(context);
         candidate->merges = ii42_p2_create_merge_hash(context);
@@ -731,6 +747,7 @@ void
 ii42_p2_tokenize_roberta_windows(
     const char *vocabulary_path,
     const char *merges_path,
+    const char *checkout_signature,
     const char *query_text,
     int32 max_length,
     int32 window_stride,
@@ -761,6 +778,11 @@ ii42_p2_tokenize_roberta_windows(
     {
         ereport(ERROR, (errmsg("invalid P2 tokenizer max_windows")));
     }
+    if (checkout_signature == NULL ||
+        strlen(checkout_signature) != II42_P2_CACHE_IDENTITY_BYTES - 1)
+    {
+        ereport(ERROR, (errmsg("invalid P2 tokenizer cache identity")));
+    }
     if (window_stride >
         (PG_INT32_MAX - window_content_capacity) / Max(max_windows - 1, 1))
     {
@@ -771,7 +793,11 @@ ii42_p2_tokenize_roberta_windows(
     memset(output, 0, sizeof(*output));
     memset(&builder, 0, sizeof(builder));
     builder.limit = content_limit;
-    cache = ii42_p2_get_tokenizer(vocabulary_path, merges_path);
+    cache = ii42_p2_get_tokenizer(
+        vocabulary_path,
+        merges_path,
+        checkout_signature
+    );
     query_utf16 = ii42_p2_utf8_to_utf16(query_text, &query_utf16_length);
 
     uregex_setText(
@@ -893,6 +919,7 @@ void
 ii42_p2_tokenize_roberta(
     const char *vocabulary_path,
     const char *merges_path,
+    const char *checkout_signature,
     const char *query_text,
     int32 max_length,
     Ii42P2TokenizedInput *output
@@ -903,6 +930,7 @@ ii42_p2_tokenize_roberta(
     ii42_p2_tokenize_roberta_windows(
         vocabulary_path,
         merges_path,
+        checkout_signature,
         query_text,
         max_length,
         max_length - 2,
@@ -1113,6 +1141,7 @@ static Ii42P2CompilerCache *
 ii42_p2_get_compiler(
     const char *vocabulary_path,
     const char *calibration_path,
+    const char *checkout_signature,
     int32 lexical_dims,
     int32 total_dims
 )
@@ -1131,6 +1160,10 @@ ii42_p2_get_compiler(
         strcmp(
             ii42_p2_compiler_cache->calibration_path,
             calibration_path
+        ) == 0 &&
+        strcmp(
+            ii42_p2_compiler_cache->checkout_signature,
+            checkout_signature
         ) == 0 &&
         ii42_p2_compiler_cache->lexical_dims == lexical_dims &&
         ii42_p2_compiler_cache->total_dims == total_dims
@@ -1160,6 +1193,11 @@ ii42_p2_get_compiler(
             candidate->calibration_path,
             calibration_path,
             sizeof(candidate->calibration_path)
+        );
+        strlcpy(
+            candidate->checkout_signature,
+            checkout_signature,
+            sizeof(candidate->checkout_signature)
         );
         candidate->vocabulary = ii42_p2_create_lexical_hash(
             context,
@@ -1205,6 +1243,7 @@ bool
 ii42_p2_lookup_lexical_atom_id(
     const char *lexical_vocabulary_path,
     const char *calibration_path,
+    const char *checkout_signature,
     int32 lexical_dims,
     int32 total_dims,
     const char *token,
@@ -1219,9 +1258,15 @@ ii42_p2_lookup_lexical_atom_id(
     {
         return false;
     }
+    if (checkout_signature == NULL ||
+        strlen(checkout_signature) != II42_P2_CACHE_IDENTITY_BYTES - 1)
+    {
+        ereport(ERROR, (errmsg("invalid P2 compiler cache identity")));
+    }
     cache = ii42_p2_get_compiler(
         lexical_vocabulary_path,
         calibration_path,
+        checkout_signature,
         lexical_dims,
         total_dims
     );
@@ -1384,6 +1429,7 @@ void
 ii42_p2_compile_unified_atoms(
     const char *lexical_vocabulary_path,
     const char *calibration_path,
+    const char *checkout_signature,
     const char *query_text,
     const int64 *semantic_ids,
     const float *semantic_weights,
@@ -1418,9 +1464,15 @@ ii42_p2_compile_unified_atoms(
     {
         ereport(ERROR, (errmsg("invalid P2 compiler calibration")));
     }
+    if (checkout_signature == NULL ||
+        strlen(checkout_signature) != II42_P2_CACHE_IDENTITY_BYTES - 1)
+    {
+        ereport(ERROR, (errmsg("invalid P2 compiler cache identity")));
+    }
     cache = ii42_p2_get_compiler(
         lexical_vocabulary_path,
         calibration_path,
+        checkout_signature,
         lexical_dims,
         total_dims
     );
