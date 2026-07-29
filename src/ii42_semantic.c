@@ -47,6 +47,7 @@
 #include "utils/syscache.h"
 #include "utils/timestamp.h"
 #include "utils/tuplestore.h"
+#include "utils/varlena.h"
 
 #include "ii42_semantic.h"
 #include "ii42_core.h"
@@ -5076,10 +5077,10 @@ ii42_ort_cache_session(
         ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION
     )
     {
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
         runtime_worker_owner =
             ii42_runtime_service->worker_pid == MyProcPid;
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
     }
     if (!runtime_worker_owner)
     {
@@ -6869,13 +6870,45 @@ static bool
 ii42_runtime_service_preload_configured(void)
 {
     const char *preload;
+    char *raw_preload;
+    List *libraries = NIL;
+    ListCell *cell;
+    bool configured = false;
 
     preload = GetConfigOptionByName(
         "shared_preload_libraries",
         NULL,
         true
     );
-    return preload != NULL && strstr(preload, "ii42") != NULL;
+    if (preload == NULL || preload[0] == '\0')
+    {
+        return false;
+    }
+
+    raw_preload = pstrdup(preload);
+    if (!SplitDirectoriesString(raw_preload, ',', &libraries))
+    {
+        list_free(libraries);
+        pfree(raw_preload);
+        return false;
+    }
+
+    foreach (cell, libraries)
+    {
+        const char *library = lfirst(cell);
+        const char *basename = last_dir_separator(library);
+
+        basename = basename == NULL ? library : basename + 1;
+        if (strcmp(basename, "ii42") == 0)
+        {
+            configured = true;
+            break;
+        }
+    }
+
+    list_free(libraries);
+    pfree(raw_preload);
+    return configured;
 }
 
 static void
@@ -6886,7 +6919,6 @@ ii42_runtime_service_init_control(ii42_runtime_service_control *control)
     control->version = II42_RUNTIME_SERVICE_VERSION;
     control->processing_response_slot =
         II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-    SpinLockInit(&control->mutex);
     snprintf(control->provider, sizeof(control->provider), "auto");
     snprintf(control->active_provider, sizeof(control->active_provider), "cpu");
 }
@@ -6907,6 +6939,14 @@ ii42_runtime_service_attach_if_possible(void)
         return false;
     }
 
+    if (ii42_runtime_service_lock == NULL)
+    {
+        LWLockPadded *locks =
+            GetNamedLWLockTranche(II42_LWLOCK_TRANCHE_NAME);
+
+        ii42_runtime_service_lock =
+            &locks[II42_RUNTIME_SERVICE_LOCK_INDEX].lock;
+    }
     LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
     ii42_runtime_service = ShmemInitStruct(
         "ii42 runtime service",
@@ -6987,10 +7027,10 @@ ii42_runtime_service_worker_is_ready(void)
         return false;
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
     worker_ready = ii42_runtime_service->worker_ready;
     worker_pid = ii42_runtime_service->worker_pid;
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    LWLockRelease(ii42_runtime_service_lock);
 
     if (!worker_ready || worker_pid <= 0)
     {
@@ -7006,14 +7046,14 @@ ii42_runtime_service_worker_is_ready(void)
      * PostgreSQL launches its replacement. Do not queue work behind that
      * dead PID during the restart interval.
      */
-    SpinLockAcquire(&ii42_runtime_service->mutex);
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
     if (ii42_runtime_service->worker_pid == worker_pid)
     {
         ii42_runtime_service->worker_ready = false;
         ii42_runtime_service->worker_pid = 0;
         ii42_runtime_service->active_provider[0] = '\0';
     }
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    LWLockRelease(ii42_runtime_service_lock);
 
     return false;
 }
@@ -7063,7 +7103,7 @@ ii42_runtime_service_cancel_request(uint64 request_id)
         return;
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
     for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
     {
         ii42_runtime_service_request *request =
@@ -7126,7 +7166,7 @@ ii42_runtime_service_cancel_request(uint64 request_id)
         ii42_runtime_service->canceled_requests++;
         worker_pid = ii42_runtime_service->worker_pid;
     }
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    LWLockRelease(ii42_runtime_service_lock);
     if (canceled)
     {
         (void) ii42_runtime_service_signal_backend(worker_pid);
@@ -7149,11 +7189,11 @@ ii42_runtime_service_drop_orphan_responses(void)
         pid_t owner_pid;
         uint64 request_id;
 
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
         occupied = ii42_runtime_service->responses[slot].occupied;
         owner_pid = ii42_runtime_service->responses[slot].owner_pid;
         request_id = ii42_runtime_service->responses[slot].request_id;
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
 
         if (!occupied || owner_pid <= 0 ||
             IsBackendPid((int) owner_pid))
@@ -7161,7 +7201,7 @@ ii42_runtime_service_drop_orphan_responses(void)
             continue;
         }
 
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
         if (ii42_runtime_service->responses[slot].occupied &&
             ii42_runtime_service->responses[slot].owner_pid == owner_pid &&
             ii42_runtime_service->responses[slot].request_id == request_id)
@@ -7193,7 +7233,7 @@ ii42_runtime_service_drop_orphan_responses(void)
                 ii42_runtime_service->orphan_responses++;
             }
         }
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
     }
 }
 
@@ -7308,7 +7348,7 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     }
     if (available)
     {
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
         worker_started = ii42_runtime_service->worker_started;
         worker_ready = ii42_runtime_service->worker_ready;
         request_pending = ii42_runtime_service->request_pending;
@@ -7372,7 +7412,7 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             ii42_runtime_service->active_provider,
             sizeof(active_provider)
         );
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
     }
 
     initStringInfo(json);
@@ -7617,7 +7657,7 @@ ii42_runtime_service_store_response(
         }
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
     if (response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY)
     {
         response = &ii42_runtime_service->responses[response_slot];
@@ -7648,7 +7688,7 @@ ii42_runtime_service_store_response(
             is_error
         );
     }
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    LWLockRelease(ii42_runtime_service_lock);
 
     if (!deliver)
     {
@@ -7672,7 +7712,7 @@ ii42_runtime_service_store_response(
         response->result_json[result_len] = '\0';
     }
 
-    SpinLockAcquire(&ii42_runtime_service->mutex);
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
     response = &ii42_runtime_service->responses[response_slot];
     if (response->occupied &&
         response->request_id == request_id &&
@@ -7695,7 +7735,7 @@ ii42_runtime_service_store_response(
         runtime_us,
         is_error
     );
-    SpinLockRelease(&ii42_runtime_service->mutex);
+    LWLockRelease(ii42_runtime_service_lock);
     (void) ii42_runtime_service_signal_backend(response_owner_pid);
 }
 
@@ -7825,7 +7865,7 @@ ii42_runtime_service_submit(
             }
             ii42_runtime_service_drop_orphan_responses();
 
-            SpinLockAcquire(&ii42_runtime_service->mutex);
+            LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
             pending_document_requests =
                 ii42_runtime_service_pending_document_requests_locked();
             response_slot =
@@ -7900,11 +7940,11 @@ ii42_runtime_service_submit(
                         ii42_runtime_service->queue_count;
                 }
                 worker_pid = ii42_runtime_service->worker_pid;
-                SpinLockRelease(&ii42_runtime_service->mutex);
+                LWLockRelease(ii42_runtime_service_lock);
                 (void) ii42_runtime_service_signal_backend(worker_pid);
                 break;
             }
-            SpinLockRelease(&ii42_runtime_service->mutex);
+            LWLockRelease(ii42_runtime_service_lock);
             (void) WaitLatch(
                 &MyProc->procLatch,
                 WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
@@ -7925,7 +7965,7 @@ ii42_runtime_service_submit(
             CHECK_FOR_INTERRUPTS();
             ResetLatch(&MyProc->procLatch);
             local_error[0] = '\0';
-            SpinLockAcquire(&ii42_runtime_service->mutex);
+            LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
             response = response_slot < II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
                 ? &ii42_runtime_service->responses[response_slot]
                 : NULL;
@@ -7950,7 +7990,7 @@ ii42_runtime_service_submit(
                     result_len = response->result_len;
                 }
             }
-            SpinLockRelease(&ii42_runtime_service->mutex);
+            LWLockRelease(ii42_runtime_service_lock);
             if (ready)
             {
                 if (is_error)
@@ -7968,7 +8008,7 @@ ii42_runtime_service_submit(
                     );
                     result_json[result_len] = '\0';
                 }
-                SpinLockAcquire(&ii42_runtime_service->mutex);
+                LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
                 response =
                     &ii42_runtime_service->responses[response_slot];
                 if (response->occupied &&
@@ -7980,11 +8020,11 @@ ii42_runtime_service_submit(
                         response_slot
                     );
                     worker_pid = ii42_runtime_service->worker_pid;
-                    SpinLockRelease(&ii42_runtime_service->mutex);
+                    LWLockRelease(ii42_runtime_service_lock);
                     (void) ii42_runtime_service_signal_backend(worker_pid);
                     break;
                 }
-                SpinLockRelease(&ii42_runtime_service->mutex);
+                LWLockRelease(ii42_runtime_service_lock);
                 if (result_json != NULL)
                 {
                     pfree(result_json);
@@ -8182,7 +8222,7 @@ ii42_runtime_worker_main(Datum main_arg)
 
     if (ii42_runtime_service_available())
     {
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
         if (ii42_runtime_service->worker_started)
         {
             ii42_runtime_service->worker_recoveries++;
@@ -8256,7 +8296,7 @@ ii42_runtime_worker_main(Datum main_arg)
             sizeof(ii42_runtime_service->active_provider),
             "cpu"
         );
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
         (void) ii42_runtime_service_signal_backend(interrupted_owner_pid);
     }
 
@@ -8298,7 +8338,7 @@ ii42_runtime_worker_main(Datum main_arg)
         ii42_runtime_service_drop_orphan_responses();
 
         error_message[0] = '\0';
-        SpinLockAcquire(&ii42_runtime_service->mutex);
+        LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
         ii42_runtime_service_drop_canceled_queue_heads_locked();
         if (
             ii42_runtime_service->queue_count > 0 &&
@@ -8366,7 +8406,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 ii42_runtime_service->queue_count > 0;
             ii42_runtime_service->request_processing = true;
         }
-        SpinLockRelease(&ii42_runtime_service->mutex);
+        LWLockRelease(ii42_runtime_service_lock);
 
         if (!has_request)
         {
@@ -8564,7 +8604,7 @@ ii42_runtime_worker_main(Datum main_arg)
 
         if (ii42_runtime_service_available())
         {
-            SpinLockAcquire(&ii42_runtime_service->mutex);
+            LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
 #ifdef II42_ENABLE_ONNXRUNTIME
             if (ii42_ort_session_cache.last_requested_provider[0] != '\0')
             {
@@ -8583,7 +8623,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 );
             }
 #endif
-            SpinLockRelease(&ii42_runtime_service->mutex);
+            LWLockRelease(ii42_runtime_service_lock);
         }
 
         ii42_runtime_service_store_response(

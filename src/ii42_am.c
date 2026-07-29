@@ -57,7 +57,6 @@
 #include "storage/lwlock.h"
 #include "storage/procarray.h"
 #include "storage/shmem.h"
-#include "storage/spin.h"
 #include "storage/proc.h"
 #include "utils/acl.h"
 #include "utils/array.h"
@@ -145,7 +144,7 @@
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 12
+#define II42_AM_SHARED_PRELOAD_VERSION 13
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -879,7 +878,6 @@ typedef struct ii42_am_shared_preload_control
 {
     uint32 magic;
     uint32 version;
-    slock_t mutex;
     Size arena_size;
     Size used;
     uint32 active_background_workers;
@@ -1818,6 +1816,8 @@ static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
 ii42_runtime_service_control *ii42_runtime_service = NULL;
+LWLock *ii42_runtime_service_lock = NULL;
+static LWLock *ii42_shared_preload_lock = NULL;
 
 static const relopt_enum_elt_def ii42_method_members[] = {
     {"robertson", II42_METHOD_ROBERTSON},
@@ -5072,12 +5072,12 @@ ii42_am_shared_preload_retire_obsolete(
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_am_shared_preload_retire_obsolete_locked(
         indexRelation,
         meta
     );
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -5092,7 +5092,7 @@ ii42_am_shared_preload_release_ref(int slot)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = &ii42_shared_preload->entries[slot];
     if (entry->refcount > 0)
     {
@@ -5105,7 +5105,7 @@ ii42_am_shared_preload_release_ref(int slot)
         entry->obsolete = false;
     }
     ii42_am_shared_preload_try_rewind_locked();
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static bool
@@ -5310,7 +5310,7 @@ ii42_am_generation_attach_shared_kind(
         return false;
     }
 
-    SpinLockAcquire(&shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
@@ -5334,7 +5334,7 @@ ii42_am_generation_attach_shared_kind(
             break;
         }
     }
-    SpinLockRelease(&shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (mapped_size == 0)
     {
@@ -5416,7 +5416,7 @@ ii42_am_shared_preload_index_state(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
@@ -5439,7 +5439,7 @@ ii42_am_shared_preload_index_state(
         }
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (resident_out != NULL)
     {
@@ -5477,7 +5477,7 @@ ii42_am_shared_unified_warm_state(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *entry =
@@ -5495,7 +5495,7 @@ ii42_am_shared_unified_warm_state(
         loading = !entry->ready;
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (resident_out != NULL)
     {
@@ -5533,7 +5533,7 @@ ii42_am_shared_lexical_delta_cache_state(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
@@ -5557,7 +5557,7 @@ ii42_am_shared_lexical_delta_cache_state(
         }
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (resident_out != NULL)
     {
@@ -5595,7 +5595,7 @@ ii42_am_shared_unified_delta_cache_state(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *entry =
@@ -5613,7 +5613,7 @@ ii42_am_shared_unified_delta_cache_state(
         loading = !entry->ready;
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (resident_out != NULL)
     {
@@ -5651,7 +5651,7 @@ ii42_am_shared_tombstone_state(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
@@ -5675,7 +5675,7 @@ ii42_am_shared_tombstone_state(
         }
         break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (resident_out != NULL)
     {
@@ -5714,7 +5714,7 @@ ii42_am_attach_shared_tombstone_delta(
         return false;
     }
 
-    SpinLockAcquire(&shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
     {
         ii42_am_shared_preload_entry *shared_entry;
@@ -5739,7 +5739,7 @@ ii42_am_attach_shared_tombstone_delta(
         slot = (int) i;
         break;
     }
-    SpinLockRelease(&shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (mapped_size == 0)
     {
@@ -5769,12 +5769,12 @@ ii42_am_shared_preload_note_delta_offload(void)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     if (ii42_shared_preload->foreground_delta_offload_wakeups < UINT64_MAX)
     {
         ii42_shared_preload->foreground_delta_offload_wakeups++;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -5785,12 +5785,12 @@ ii42_am_shared_preload_note_delta_local_build(void)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     if (ii42_shared_preload->foreground_delta_local_builds < UINT64_MAX)
     {
         ii42_shared_preload->foreground_delta_local_builds++;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -5815,7 +5815,7 @@ ii42_am_shared_preload_note_admission_miss(
     }
 
     now = GetCurrentTimestamp();
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     arena_size = ii42_shared_preload->arena_size;
     used = ii42_shared_preload->used;
     if (ii42_shared_preload->preload_admission_misses < UINT64_MAX)
@@ -5849,7 +5849,7 @@ ii42_am_shared_preload_note_admission_miss(
         ii42_shared_preload->last_preload_warning_time = now;
         warn = true;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (warn)
     {
@@ -5900,7 +5900,7 @@ ii42_am_shared_preload_note_unified_delta_admission_miss(
     }
 
     now = GetCurrentTimestamp();
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     arena_size = ii42_shared_preload->arena_size;
     used = ii42_shared_preload->used;
     if (ii42_shared_preload->unified_delta_admission_misses < UINT64_MAX)
@@ -5934,7 +5934,7 @@ ii42_am_shared_preload_note_unified_delta_admission_miss(
         ii42_shared_preload->last_unified_delta_warning_time = now;
         warn = true;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (warn)
     {
@@ -5985,7 +5985,7 @@ ii42_am_shared_preload_should_load(
         return false;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_am_shared_preload_retire_obsolete_locked(
         indexRelation,
         meta
@@ -6002,7 +6002,7 @@ ii42_am_shared_preload_should_load(
                 indexRelation,
                 meta))
         {
-            SpinLockRelease(&ii42_shared_preload->mutex);
+            LWLockRelease(ii42_shared_preload_lock);
             return false;
         }
         if (!shared_entry->in_use)
@@ -6022,7 +6022,7 @@ ii42_am_shared_preload_should_load(
             (Size) meta->index_bytes_len,
             allow_preload_eviction
         );
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (!free_slot && !evictable_relation)
     {
@@ -6082,7 +6082,7 @@ ii42_am_shared_preload_reserve_entry(
     allow_preload_eviction = !ii42_am_preload_publisher_active;
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
 retry_allocate:
     free_slot = -1;
     reusable_slot = -1;
@@ -6117,7 +6117,7 @@ retry_allocate:
                  */
                 *existing_loading_out = true;
             }
-            SpinLockRelease(&ii42_shared_preload->mutex);
+            LWLockRelease(ii42_shared_preload_lock);
             return true;
         }
         if (!shared_entry->in_use && free_slot < 0)
@@ -6158,14 +6158,14 @@ retry_allocate:
                 eviction_attempts++;
                 goto retry_allocate;
             }
-            SpinLockRelease(&ii42_shared_preload->mutex);
+            LWLockRelease(ii42_shared_preload_lock);
             return false;
         }
         ii42_shared_preload->used = MAXALIGN(end);
     }
     if (free_slot < 0)
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
 
@@ -6194,7 +6194,7 @@ retry_allocate:
     *offset_out = offset;
     *slot_out = free_slot;
     *reserved_new_out = true;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return true;
 }
 
@@ -6217,7 +6217,7 @@ ii42_am_generation_wait_note(ii42_am_generation_wait_event event)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     switch (event)
     {
         case II42_AM_GENERATION_WAIT_PREPARE:
@@ -6236,7 +6236,7 @@ ii42_am_generation_wait_note(ii42_am_generation_wait_event event)
             ii42_shared_preload->generation_wait_broadcasts++;
             break;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static uint32
@@ -6394,7 +6394,7 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = &ii42_shared_preload->entries[slot];
     if (entry->in_use)
     {
@@ -6416,7 +6416,7 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
         ii42_am_shared_preload_retire_entry_locked(entry);
         ii42_am_shared_preload_try_rewind_locked();
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     if (waiter != NULL)
     {
         ConditionVariableBroadcast(waiter);
@@ -6440,7 +6440,7 @@ ii42_unified_delta_shared_invalidate(Oid index_oid)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     for (uint32 i = 0;
          i < ii42_am_shared_preload_entry_capacity();
          i++)
@@ -6470,7 +6470,7 @@ ii42_unified_delta_shared_invalidate(Oid index_oid)
     {
         ii42_am_shared_preload_try_rewind_locked();
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (retired)
     {
@@ -6630,7 +6630,7 @@ ii42_unified_delta_shared_resolve(
     }
     if (ii42_am_shared_preload_available())
     {
-        SpinLockAcquire(&ii42_shared_preload->mutex);
+        LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
         for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
         {
             ii42_am_shared_preload_entry *entry =
@@ -6652,7 +6652,7 @@ ii42_unified_delta_shared_resolve(
             slot = (int) i;
             break;
         }
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
     }
 
     if (slot < 0 || mapped_size == 0)
@@ -8292,7 +8292,7 @@ ii42_am_flush_pending_sae_batch_relation(
     ii42_am_pending_sae_batch *batch
 )
 {
-    ii42_am_pending_sae_mutation **mutations;
+    ii42_am_pending_sae_mutation **volatile mutations;
     ListCell *cell;
     size_t mutation_count = 0;
     size_t cursor = 0;
@@ -9125,7 +9125,7 @@ ii42_am_claim_maintenance_cycle(void)
     }
 
     now = GetCurrentTimestamp();
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     last = ii42_shared_preload->last_maintenance_cycle;
     if (last == 0 ||
         TimestampDifferenceExceeds(
@@ -9134,10 +9134,10 @@ ii42_am_claim_maintenance_cycle(void)
             ii42_am_maintenance_timer_interval()))
     {
         ii42_shared_preload->last_maintenance_cycle = now;
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return true;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return false;
 }
 
@@ -9155,7 +9155,7 @@ ii42_am_work_hint_mark(Oid index_oid, uint8 flags)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     sequence = ii42_shared_preload->work_hint_sequence;
     sequence = sequence == UINT64_MAX ? 1 : sequence + 1;
     ii42_shared_preload->work_hint_sequence = sequence;
@@ -9179,7 +9179,7 @@ ii42_am_work_hint_mark(Oid index_oid, uint8 flags)
         hint->flags = flags;
     }
     hint->sequence = sequence;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static Oid *
@@ -9206,7 +9206,7 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
     }
 
     oids = palloc(sizeof(*oids) * II42_AM_WORK_HINT_CAPACITY);
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
     {
         ii42_am_work_hint *hint = &ii42_shared_preload->work_hints[i];
@@ -9227,7 +9227,7 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
         }
         ii42_shared_preload->work_hints_consumed++;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 
     if (count == 0)
     {
@@ -9335,16 +9335,16 @@ ii42_am_claim_catalog_reconcile(uint8 flag)
     }
 
     now = GetCurrentTimestamp();
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = ii42_am_reconcile_db_locked(true);
     if (entry == NULL)
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return true;
     }
     if ((entry->running_flags & flag) != 0)
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
     completed_at = flag == II42_AM_WORK_HINT_MAINTENANCE
@@ -9357,13 +9357,13 @@ ii42_am_claim_catalog_reconcile(uint8 flag)
             now,
             II42_AM_CATALOG_RECONCILE_INTERVAL_MS))
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
     entry->requested_flags &= (uint8) ~flag;
     entry->running_flags |= flag;
     ii42_am_reconcile_db_touch_locked(entry);
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return true;
 }
 
@@ -9384,14 +9384,14 @@ ii42_am_request_catalog_reconcile(uint8 flags)
         ereport(ERROR, (errmsg("invalid ii42 reconciliation class")));
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = ii42_am_reconcile_db_locked(true);
     if (entry != NULL)
     {
         entry->requested_flags |= flags;
         ii42_am_reconcile_db_touch_locked(entry);
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -9413,7 +9413,7 @@ ii42_am_complete_catalog_reconcile(
         ereport(ERROR, (errmsg("invalid ii42 reconciliation class")));
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = ii42_am_reconcile_db_locked(false);
     if (entry != NULL)
     {
@@ -9442,7 +9442,7 @@ ii42_am_complete_catalog_reconcile(
         }
         ii42_am_reconcile_db_touch_locked(entry);
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -9460,7 +9460,7 @@ ii42_am_release_catalog_reconcile(uint8 flag)
         ereport(ERROR, (errmsg("invalid ii42 reconciliation class")));
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     entry = ii42_am_reconcile_db_locked(false);
     if (entry != NULL)
     {
@@ -9468,7 +9468,7 @@ ii42_am_release_catalog_reconcile(uint8 flag)
         entry->requested_flags |= flag;
         ii42_am_reconcile_db_touch_locked(entry);
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static bool
@@ -10351,6 +10351,10 @@ ii42_am_shmem_request(void)
         RequestAddinShmemSpace(shmem_size);
     }
     RequestAddinShmemSpace(ii42_am_runtime_service_shmem_size());
+    RequestNamedLWLockTranche(
+        II42_LWLOCK_TRANCHE_NAME,
+        II42_LWLOCK_TRANCHE_COUNT
+    );
 }
 
 static void
@@ -10358,6 +10362,7 @@ ii42_am_shmem_startup(void)
 {
     Size shmem_size;
     Size arena_size;
+    LWLockPadded *locks;
     uint32 i;
     bool found;
 
@@ -10371,6 +10376,12 @@ ii42_am_shmem_startup(void)
     {
         return;
     }
+
+    locks = GetNamedLWLockTranche(II42_LWLOCK_TRANCHE_NAME);
+    ii42_runtime_service_lock =
+        &locks[II42_RUNTIME_SERVICE_LOCK_INDEX].lock;
+    ii42_shared_preload_lock =
+        &locks[II42_SHARED_PRELOAD_LOCK_INDEX].lock;
 
     LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
     ii42_runtime_service = ShmemInitStruct(
@@ -10389,7 +10400,6 @@ ii42_am_shmem_startup(void)
         ii42_runtime_service->version = II42_RUNTIME_SERVICE_VERSION;
         ii42_runtime_service->processing_response_slot =
             II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-        SpinLockInit(&ii42_runtime_service->mutex);
         snprintf(ii42_runtime_service->provider, sizeof(
             ii42_runtime_service->provider), "auto");
         snprintf(ii42_runtime_service->active_provider, sizeof(
@@ -10409,7 +10419,6 @@ ii42_am_shmem_startup(void)
             II42_AM_SHARED_PRELOAD_MAGIC;
         ii42_shared_preload->version =
             II42_AM_SHARED_PRELOAD_VERSION;
-        SpinLockInit(&ii42_shared_preload->mutex);
         ii42_shared_preload->arena_size = arena_size;
         ii42_shared_preload->entry_capacity =
             ii42_am_shared_preload_entry_capacity_for_arena(arena_size);
@@ -16919,17 +16928,20 @@ ii42_am_reindex_relation(
     bool force_full_rebuild
 )
 {
+    struct ii42_am_reindex_cleanup
+    {
+        ii42_am_replacement replacement;
+        bool replacement_valid;
+    } *cleanup;
     Relation volatile heapRelation = NULL;
     IndexBuildResult *result;
     ii42_am_meta_page meta;
     ii42_am_meta_page current_meta;
     ii42_am_payload_health_state health;
-    ii42_am_replacement replacement;
     bool incremental_compaction = false;
-    bool replacement_valid = false;
     volatile bool maintenance_locked = false;
 
-    memset(&replacement, 0, sizeof(replacement));
+    cleanup = palloc0(sizeof(*cleanup));
     ii42_am_lock_generation_barrier(indexRelation);
     maintenance_locked = true;
     PG_TRY();
@@ -16957,13 +16969,13 @@ ii42_am_reindex_relation(
                 heapRelation,
                 indexRelation,
                 &meta,
-                &replacement
+                &cleanup->replacement
             );
-            replacement_valid = true;
+            cleanup->replacement_valid = true;
             cache_epoch = ii42_am_next_cache_epoch(indexRelation);
             ii42_am_write_replacement_relation(
                 indexRelation,
-                &replacement,
+                &cleanup->replacement,
                 cache_epoch,
                 0
             );
@@ -16988,17 +17000,17 @@ ii42_am_reindex_relation(
         }
         table_close(heapRelation, AccessShareLock);
         heapRelation = NULL;
-        if (replacement_valid)
+        if (cleanup->replacement_valid)
         {
-            ii42_am_replacement_free(&replacement);
-            replacement_valid = false;
+            ii42_am_replacement_free(&cleanup->replacement);
+            cleanup->replacement_valid = false;
         }
     }
     PG_FINALLY();
     {
-        if (replacement_valid)
+        if (cleanup->replacement_valid)
         {
-            ii42_am_replacement_free(&replacement);
+            ii42_am_replacement_free(&cleanup->replacement);
         }
         if (heapRelation != NULL)
         {
@@ -17008,6 +17020,7 @@ ii42_am_reindex_relation(
         {
             ii42_am_unlock_generation_barrier(indexRelation);
         }
+        pfree(cleanup);
     }
     PG_END_TRY();
 }
@@ -21400,7 +21413,7 @@ ii42_am_mark_snapshot_invisible_docs(
     Snapshot snapshot
 )
 {
-    ii42_am_visibility_ctx visibility = {0};
+    ii42_am_visibility_ctx *visibility;
     Relation heap_relation;
     Oid heap_oid;
     size_t i;
@@ -21417,13 +21430,18 @@ ii42_am_mark_snapshot_invisible_docs(
     }
 
     heap_oid = IndexGetRelation(RelationGetRelid(indexRelation), false);
+    visibility = palloc0(sizeof(*visibility));
     heap_relation = table_open(heap_oid, AccessShareLock);
     PG_TRY();
     {
         ii42_am_visibility_begin_with_snapshot(
             heap_relation,
             snapshot,
-            &visibility
+            visibility
+        );
+        ii42_am_test_error_if_enabled(
+            "ii42.test_overlay_error_after_visibility_begin",
+            "overlay visibility cleanup"
         );
         for (i = 0; i < total_docs; i++)
         {
@@ -21441,19 +21459,17 @@ ii42_am_mark_snapshot_invisible_docs(
             {
                 tid = &delta_tids->tids[i - payload->meta.num_docs];
             }
-            if (!ii42_am_tid_visible_as(&visibility, tid, NULL))
+            if (!ii42_am_tid_visible_as(visibility, tid, NULL))
             {
                 deleted_docs[i] = true;
             }
         }
-        ii42_am_visibility_end(&visibility);
-        table_close(heap_relation, AccessShareLock);
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        ii42_am_visibility_end(&visibility);
+        ii42_am_visibility_end(visibility);
         table_close(heap_relation, AccessShareLock);
-        PG_RE_THROW();
+        pfree(visibility);
     }
     PG_END_TRY();
 }
@@ -27164,9 +27180,9 @@ ii42_am_compile_pending_sae_batch(
         size_t input_count;
         char *schema_name;
         char *query;
+        ii42_am_semantic_builder contract;
     } *cleanup;
     MemoryContext caller_context = CurrentMemoryContext;
-    ii42_am_semantic_builder contract;
     Oid argtypes[2] = {OIDOID, TEXTARRAYOID};
     Datum args[2];
     char nulls[2] = {' ', ' '};
@@ -27198,9 +27214,8 @@ ii42_am_compile_pending_sae_batch(
     cleanup->input_to_mutation = palloc(
         sizeof(*cleanup->input_to_mutation) * mutation_count
     );
-    memset(&contract, 0, sizeof(contract));
-    contract.memory_context = caller_context;
-    contract.index_oid = RelationGetRelid(indexRelation);
+    cleanup->contract.memory_context = caller_context;
+    cleanup->contract.index_oid = RelationGetRelid(indexRelation);
 
     PG_TRY();
     {
@@ -27243,7 +27258,7 @@ ii42_am_compile_pending_sae_batch(
             cleanup->schema_name = pstrdup(schema_name_value);
         }
         ii42_am_semantic_builder_load_contract(
-            &contract,
+            &cleanup->contract,
             cleanup->schema_name
         );
         MemoryContextSwitchTo(caller_context);
@@ -27261,7 +27276,7 @@ ii42_am_compile_pending_sae_batch(
                 indexRelation,
                 mutation->values,
                 mutation->isnull,
-                &contract,
+                &cleanup->contract,
                 &cleanup->lexical_parts[i]
             );
             if (mutation->input_text != NULL &&
@@ -27400,8 +27415,8 @@ ii42_am_compile_pending_sae_batch(
                 cleanup->lexical_parts[i].doc_length,
                 cleanup->semantic_atoms[i],
                 cleanup->semantic_weights[i],
-                contract.lexical_dims,
-                contract.total_dims,
+                cleanup->contract.lexical_dims,
+                cleanup->contract.total_dims,
                 &payload_len
             );
             ii42_am_note_delta_record(
@@ -27440,13 +27455,13 @@ ii42_am_compile_pending_sae_batch(
         {
             pfree(cleanup->schema_name);
         }
-        if (contract.lexical_vocabulary_path != NULL)
+        if (cleanup->contract.lexical_vocabulary_path != NULL)
         {
-            pfree(contract.lexical_vocabulary_path);
+            pfree(cleanup->contract.lexical_vocabulary_path);
         }
-        if (contract.calibration_path != NULL)
+        if (cleanup->contract.calibration_path != NULL)
         {
-            pfree(contract.calibration_path);
+            pfree(cleanup->contract.calibration_path);
         }
         for (size_t i = 0; i < mutation_count; i++)
         {
@@ -27489,13 +27504,13 @@ ii42_am_compile_pending_sae_batch(
     {
         pfree(cleanup->schema_name);
     }
-    if (contract.lexical_vocabulary_path != NULL)
+    if (cleanup->contract.lexical_vocabulary_path != NULL)
     {
-        pfree(contract.lexical_vocabulary_path);
+        pfree(cleanup->contract.lexical_vocabulary_path);
     }
-    if (contract.calibration_path != NULL)
+    if (cleanup->contract.calibration_path != NULL)
     {
-        pfree(contract.calibration_path);
+        pfree(cleanup->contract.calibration_path);
     }
     for (size_t i = 0; i < mutation_count; i++)
     {
@@ -39332,6 +39347,52 @@ ii42_am_scan_init_query_match_ordered(
     ii42_am_scan_init_cleanup_destroy(cleanup);
 }
 
+typedef struct ii42_am_query_operator_cleanup
+{
+    char **doc_tokens;
+    size_t doc_len;
+    bool *marks;
+    char *start_tag;
+    char *end_tag;
+    ii42_query query;
+} ii42_am_query_operator_cleanup;
+
+static ii42_am_query_operator_cleanup *
+ii42_am_query_operator_cleanup_create(void)
+{
+    ii42_am_query_operator_cleanup *cleanup;
+
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_query_init(&cleanup->query);
+    return cleanup;
+}
+
+static void
+ii42_am_query_operator_cleanup_destroy(
+    ii42_am_query_operator_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->end_tag != NULL)
+    {
+        pfree(cleanup->end_tag);
+    }
+    if (cleanup->start_tag != NULL)
+    {
+        pfree(cleanup->start_tag);
+    }
+    if (cleanup->marks != NULL)
+    {
+        pfree(cleanup->marks);
+    }
+    ii42_am_free_query_tokens(cleanup->doc_tokens, cleanup->doc_len);
+    ii42_query_free(&cleanup->query);
+    pfree(cleanup);
+}
+
 PG_FUNCTION_INFO_V1(ii42_score_ids_op);
 Datum
 ii42_score_ids_op(PG_FUNCTION_ARGS)
@@ -39358,38 +39419,33 @@ ii42_match_query_tokens_op(PG_FUNCTION_ARGS)
 {
     ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
     text *query_text = PG_GETARG_TEXT_PP(1);
-    char **doc_tokens;
-    size_t doc_len = 0;
-    ii42_query query;
+    ii42_am_query_operator_cleanup *cleanup;
     bool matched;
 
-    doc_tokens = NULL;
-    ii42_query_init(&query);
+    cleanup = ii42_am_query_operator_cleanup_create();
     PG_TRY();
     {
-        doc_tokens = ii42_array_read_doc_tokens(doc_array, &doc_len);
-        ii42_am_parse_raw_query(query_text, &query);
+        cleanup->doc_tokens = ii42_array_read_doc_tokens(
+            doc_array,
+            &cleanup->doc_len
+        );
+        ii42_am_parse_raw_query(query_text, &cleanup->query);
         ii42_am_test_error_if_enabled(
             "ii42.test_query_operator_error_after_parse",
             "query operator after parse"
         );
         matched = ii42_am_doc_matches_query(
-            doc_tokens,
-            doc_len,
-            &query,
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            &cleanup->query,
             NULL
         );
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        ii42_am_free_query_tokens(doc_tokens, doc_len);
-        ii42_query_free(&query);
-        PG_RE_THROW();
+        ii42_am_query_operator_cleanup_destroy(cleanup);
     }
     PG_END_TRY();
-
-    ii42_am_free_query_tokens(doc_tokens, doc_len);
-    ii42_query_free(&query);
 
     PG_RETURN_BOOL(matched);
 }
@@ -39400,42 +39456,37 @@ ii42_match_prepared_query_op(PG_FUNCTION_ARGS)
 {
     ArrayType *doc_array = PG_GETARG_ARRAYTYPE_P(0);
     Datum prepared_datum = PG_GETARG_DATUM(1);
-    char **doc_tokens;
-    size_t doc_len = 0;
-    ii42_query query;
+    ii42_am_query_operator_cleanup *cleanup;
     bool matched;
 
-    doc_tokens = NULL;
-    ii42_query_init(&query);
+    cleanup = ii42_am_query_operator_cleanup_create();
     PG_TRY();
     {
-        doc_tokens = ii42_array_read_doc_tokens(doc_array, &doc_len);
+        cleanup->doc_tokens = ii42_array_read_doc_tokens(
+            doc_array,
+            &cleanup->doc_len
+        );
         ii42_am_parse_prepared_query_datum(
             prepared_datum,
             InvalidOid,
-            &query
+            &cleanup->query
         );
         ii42_am_test_error_if_enabled(
             "ii42.test_query_operator_error_after_parse",
             "query operator after parse"
         );
         matched = ii42_am_doc_matches_query(
-            doc_tokens,
-            doc_len,
-            &query,
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            &cleanup->query,
             NULL
         );
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        ii42_am_free_query_tokens(doc_tokens, doc_len);
-        ii42_query_free(&query);
-        PG_RE_THROW();
+        ii42_am_query_operator_cleanup_destroy(cleanup);
     }
     PG_END_TRY();
-
-    ii42_am_free_query_tokens(doc_tokens, doc_len);
-    ii42_query_free(&query);
 
     PG_RETURN_BOOL(matched);
 }
@@ -39452,12 +39503,7 @@ ii42_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     bool stem_english;
     bool fold_diacritics;
     ArrayType *stopwords_array;
-    char **doc_tokens;
-    size_t doc_len = 0;
-    bool *marks;
-    char *start_tag;
-    char *end_tag;
-    ii42_query query;
+    ii42_am_query_operator_cleanup *cleanup;
     text *result;
 
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
@@ -39475,65 +39521,51 @@ ii42_highlight_tokens_cfg(PG_FUNCTION_ARGS)
     stem_english = PG_ARGISNULL(6) ? false : PG_GETARG_BOOL(6);
     fold_diacritics = PG_ARGISNULL(7) ? false : PG_GETARG_BOOL(7);
 
-    doc_tokens = NULL;
-    marks = NULL;
-    start_tag = NULL;
-    end_tag = NULL;
-    ii42_query_init(&query);
+    cleanup = ii42_am_query_operator_cleanup_create();
     PG_TRY();
     {
-        doc_tokens = ii42_array_read_doc_tokens(doc_array, &doc_len);
-        marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
-        start_tag = text_to_cstring(start_tag_text);
-        end_tag = text_to_cstring(end_tag_text);
+        cleanup->doc_tokens = ii42_array_read_doc_tokens(
+            doc_array,
+            &cleanup->doc_len
+        );
+        cleanup->marks = palloc0(
+            sizeof(*cleanup->marks) * Max(cleanup->doc_len, 1)
+        );
+        cleanup->start_tag = text_to_cstring(start_tag_text);
+        cleanup->end_tag = text_to_cstring(end_tag_text);
         ii42_am_parse_raw_query_pg_options(
             query_text,
             lowercase,
             stem_english,
             fold_diacritics,
             stopwords_array,
-            &query
+            &cleanup->query
         );
         ii42_am_test_error_if_enabled(
             "ii42.test_query_operator_error_after_parse",
             "query operator after parse"
         );
-        ii42_am_mark_query_matches(doc_tokens, doc_len, &query, marks);
+        ii42_am_mark_query_matches(
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            &cleanup->query,
+            cleanup->marks
+        );
         result = ii42_am_render_highlighted_tokens(
-            doc_tokens,
-            doc_len,
-            marks,
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            cleanup->marks,
             0,
-            doc_len,
-            start_tag,
-            end_tag
+            cleanup->doc_len,
+            cleanup->start_tag,
+            cleanup->end_tag
         );
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        if (end_tag != NULL)
-        {
-            pfree(end_tag);
-        }
-        if (start_tag != NULL)
-        {
-            pfree(start_tag);
-        }
-        if (marks != NULL)
-        {
-            pfree(marks);
-        }
-        ii42_am_free_query_tokens(doc_tokens, doc_len);
-        ii42_query_free(&query);
-        PG_RE_THROW();
+        ii42_am_query_operator_cleanup_destroy(cleanup);
     }
     PG_END_TRY();
-
-    pfree(start_tag);
-    pfree(end_tag);
-    pfree(marks);
-    ii42_am_free_query_tokens(doc_tokens, doc_len);
-    ii42_query_free(&query);
 
     PG_RETURN_TEXT_P(result);
 }
@@ -39551,12 +39583,7 @@ ii42_snippet_tokens_cfg(PG_FUNCTION_ARGS)
     bool stem_english;
     bool fold_diacritics;
     ArrayType *stopwords_array;
-    char **doc_tokens;
-    size_t doc_len = 0;
-    bool *marks;
-    char *start_tag;
-    char *end_tag;
-    ii42_query query;
+    ii42_am_query_operator_cleanup *cleanup;
     size_t start = 0;
     size_t end = 0;
     text *result;
@@ -39582,72 +39609,58 @@ ii42_snippet_tokens_cfg(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("max_tokens must be positive")));
     }
 
-    doc_tokens = NULL;
-    marks = NULL;
-    start_tag = NULL;
-    end_tag = NULL;
-    ii42_query_init(&query);
+    cleanup = ii42_am_query_operator_cleanup_create();
     PG_TRY();
     {
-        doc_tokens = ii42_array_read_doc_tokens(doc_array, &doc_len);
-        marks = palloc0(sizeof(*marks) * Max(doc_len, 1));
-        start_tag = text_to_cstring(start_tag_text);
-        end_tag = text_to_cstring(end_tag_text);
+        cleanup->doc_tokens = ii42_array_read_doc_tokens(
+            doc_array,
+            &cleanup->doc_len
+        );
+        cleanup->marks = palloc0(
+            sizeof(*cleanup->marks) * Max(cleanup->doc_len, 1)
+        );
+        cleanup->start_tag = text_to_cstring(start_tag_text);
+        cleanup->end_tag = text_to_cstring(end_tag_text);
         ii42_am_parse_raw_query_pg_options(
             query_text,
             lowercase,
             stem_english,
             fold_diacritics,
             stopwords_array,
-            &query
+            &cleanup->query
         );
         ii42_am_test_error_if_enabled(
             "ii42.test_query_operator_error_after_parse",
             "query operator after parse"
         );
-        ii42_am_mark_query_matches(doc_tokens, doc_len, &query, marks);
+        ii42_am_mark_query_matches(
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            &cleanup->query,
+            cleanup->marks
+        );
         ii42_am_choose_snippet_window(
-            marks,
-            doc_len,
+            cleanup->marks,
+            cleanup->doc_len,
             (size_t) max_tokens,
             &start,
             &end
         );
         result = ii42_am_render_highlighted_tokens(
-            doc_tokens,
-            doc_len,
-            marks,
+            cleanup->doc_tokens,
+            cleanup->doc_len,
+            cleanup->marks,
             start,
             end,
-            start_tag,
-            end_tag
+            cleanup->start_tag,
+            cleanup->end_tag
         );
     }
-    PG_CATCH();
+    PG_FINALLY();
     {
-        if (end_tag != NULL)
-        {
-            pfree(end_tag);
-        }
-        if (start_tag != NULL)
-        {
-            pfree(start_tag);
-        }
-        if (marks != NULL)
-        {
-            pfree(marks);
-        }
-        ii42_am_free_query_tokens(doc_tokens, doc_len);
-        ii42_query_free(&query);
-        PG_RE_THROW();
+        ii42_am_query_operator_cleanup_destroy(cleanup);
     }
     PG_END_TRY();
-
-    pfree(start_tag);
-    pfree(end_tag);
-    pfree(marks);
-    ii42_am_free_query_tokens(doc_tokens, doc_len);
-    ii42_query_free(&query);
 
     PG_RETURN_TEXT_P(result);
 }
@@ -39823,7 +39836,7 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
     {
         uint32 i;
 
-        SpinLockAcquire(&ii42_shared_preload->mutex);
+        LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
         for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
         {
             if (ii42_shared_preload->entries[i].in_use)
@@ -39835,7 +39848,7 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
             }
         }
         ii42_am_shared_preload_try_rewind_locked();
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         ii42_am_shared_preload_broadcast_all();
         ii42_am_request_catalog_reconcile(
             II42_AM_WORK_HINT_MAINTENANCE |
@@ -40147,7 +40160,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 &shared_tombstone_loading
             );
         }
-        SpinLockAcquire(&ii42_shared_preload->mutex);
+        LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
         shared_preload_arena_size = ii42_shared_preload->arena_size;
         shared_preload_used = ii42_shared_preload->used;
         if (shared_preload_arena_size > shared_preload_used)
@@ -40396,7 +40409,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 shared_preload_candidate_bytes,
                 true
             );
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
     }
     if (!shared_preload_available)
     {
@@ -42922,13 +42935,13 @@ ii42_am_note_background_worker_phase(
 
     if (ii42_am_shared_preload_available())
     {
-        SpinLockAcquire(&ii42_shared_preload->mutex);
+        LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
         ii42_am_adjust_background_worker_phase_locked(
             ii42_am_current_worker_phase,
             -1
         );
         ii42_am_adjust_background_worker_phase_locked(phase, 1);
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
     }
 
     ii42_am_current_worker_phase = phase;
@@ -42944,12 +42957,12 @@ ii42_am_note_maintenance_worker_started(void)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     if (ii42_shared_preload->active_background_workers < UINT32_MAX)
     {
         ii42_shared_preload->active_background_workers++;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     ii42_am_maintenance_worker_counted_active = true;
 }
 
@@ -42970,12 +42983,12 @@ ii42_am_note_maintenance_worker_finished(void)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     if (ii42_shared_preload->active_background_workers > 0)
     {
         ii42_shared_preload->active_background_workers--;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     ii42_am_maintenance_worker_counted_active = false;
 }
 
@@ -43019,9 +43032,9 @@ ii42_am_active_background_workers(void)
         return 0;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     active = ii42_shared_preload->active_background_workers;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return active;
 }
 
@@ -43060,25 +43073,25 @@ ii42_am_try_reserve_maintenance_worker_launch(void)
 
     limit = ii42_am_effective_maintenance_worker_limit();
     now = GetCurrentTimestamp();
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_am_prune_maintenance_worker_launches_locked(now);
     active = ii42_shared_preload->active_background_workers;
     pending = ii42_shared_preload->pending_maintenance_worker_launches;
     if ((uint64) active + (uint64) pending >= (uint64) limit)
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
     if (ii42_shared_preload->pending_maintenance_worker_launches >=
         UINT32_MAX)
     {
-        SpinLockRelease(&ii42_shared_preload->mutex);
+        LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
 
     ii42_shared_preload->pending_maintenance_worker_launches++;
     ii42_shared_preload->last_maintenance_worker_launch = now;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return true;
 }
 
@@ -43090,7 +43103,7 @@ ii42_am_release_maintenance_worker_launch(void)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     if (ii42_shared_preload->pending_maintenance_worker_launches > 0)
     {
         ii42_shared_preload->pending_maintenance_worker_launches--;
@@ -43099,7 +43112,7 @@ ii42_am_release_maintenance_worker_launch(void)
     {
         ii42_shared_preload->last_maintenance_worker_launch = 0;
     }
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -43151,9 +43164,9 @@ ii42_am_last_maintenance_db_oid(void)
         return InvalidOid;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
     db_oid = ii42_shared_preload->last_maintenance_db_oid;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
     return db_oid;
 }
 
@@ -43165,9 +43178,9 @@ ii42_am_set_last_maintenance_db_oid(Oid db_oid)
         return;
     }
 
-    SpinLockAcquire(&ii42_shared_preload->mutex);
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_shared_preload->last_maintenance_db_oid = db_oid;
-    SpinLockRelease(&ii42_shared_preload->mutex);
+    LWLockRelease(ii42_shared_preload_lock);
 }
 
 PGDLLEXPORT void

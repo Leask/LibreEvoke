@@ -1585,10 +1585,12 @@ def run_semantic_generation_reuse_probe(
         if (
             'ii42_access_index' not in update_maintain_result
             or after_update_maintain != before_update_maintain
-            or int(updated_status['generation']['docs']) != 12
+            # The pre-VACUUM generation retains both UPDATE TIDs so an older
+            # snapshot can still resolve the prior tuple version.
+            or int(updated_status['generation']['docs']) != 13
             or int(
                 updated_status['generation']['posting']['record_count']
-            ) != 12
+            ) != 13
             or int(updated_status['details']['delta_records']) != 0
         ):
             raise AssertionError(
@@ -1830,7 +1832,8 @@ def run_semantic_generation_reuse_probe(
             after_realtime_compact != before_realtime_compact
             or realtime_compacted_status['generation']['generation_id']
             == realtime_base_generation
-            or int(realtime_compacted_status['generation']['docs']) != 5
+            # UPDATE compaction retains both tuple versions until VACUUM.
+            or int(realtime_compacted_status['generation']['docs']) != 6
             or int(
                 realtime_compacted_status['details']['delta_records']
             ) != 0
@@ -1867,7 +1870,7 @@ def run_semantic_generation_reuse_probe(
             after_realtime_delete != before_realtime_delete
             or realtime_delete_status['generation']['generation_id']
             != realtime_live_generation
-            or int(realtime_delete_status['generation']['docs']) != 5
+            or int(realtime_delete_status['generation']['docs']) != 6
             or int(realtime_delete_status['details']['delta_records']) < 1
             or int(realtime_delete_status['details']['pending_deletes']) < 1
         ):

@@ -475,6 +475,12 @@ def run_failure_matrix(
             FROM generate_series(5001, 5020) AS value
             '''
         )
+        cursor.execute(
+            '''
+            ALTER INDEX failure_test.docs_idx
+            SET (consistency = 'realtime')
+            '''
+        )
 
     clear_cache(connection)
     for _ in range(iterations):
@@ -482,6 +488,12 @@ def run_failure_matrix(
             connection,
             'ii42.test_overlay_error_after_load',
             'injected ii42 overlay construction error',
+        )
+        clear_cache(connection)
+        expect_fault(
+            connection,
+            'ii42.test_overlay_error_after_visibility_begin',
+            'injected ii42 overlay visibility cleanup error',
         )
         clear_cache(connection)
 

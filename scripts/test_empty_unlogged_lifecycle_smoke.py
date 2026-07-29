@@ -178,6 +178,32 @@ def generation_ready(
     )
 
 
+def pending_insert_ready(
+    status: dict[str, Any],
+    *,
+    expected_base_docs: int,
+    sae: bool,
+) -> bool:
+    generation = status.get('generation')
+    details = status.get('details')
+    if not isinstance(generation, dict) or not isinstance(details, dict):
+        return False
+    delta = generation.get('delta')
+    if not isinstance(delta, dict):
+        return False
+    return (
+        generation_ready(
+            status,
+            expected_docs=expected_base_docs,
+            sae=sae,
+        )
+        and int(delta.get('records', -1)) == 1
+        and int(details.get('delta_records', -1)) == 1
+        and int(details.get('pending_writes', -1)) == 1
+        and int(details.get('pending_deletes', -1)) == 0
+    )
+
+
 def search_count(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -359,15 +385,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 )
             after_first_insert = collect_statuses(connection)
             evidence['after_first_insert'] = after_first_insert
-            gates['first_insert_advances_empty_indexes'] = (
-                generation_ready(
+            gates['first_insert_is_visible_via_unified_delta'] = (
+                pending_insert_ready(
                     after_first_insert['empty_bm25'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=False,
                 )
-                and generation_ready(
+                and pending_insert_ready(
                     after_first_insert['empty_sae'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=True,
                 )
                 and search_count(connection, 'lifecycle.empty_bm25_idx') == 1
@@ -383,15 +409,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection = connect(socket_dir, args.port)
             after_restart = collect_statuses(connection)
             evidence['after_fast_restart'] = after_restart
-            gates['fast_restart_preserves_all_generations'] = (
-                generation_ready(
+            gates['fast_restart_preserves_base_and_delta'] = (
+                pending_insert_ready(
                     after_restart['empty_bm25'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=False,
                 )
-                and generation_ready(
+                and pending_insert_ready(
                     after_restart['empty_sae'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=True,
                 )
                 and generation_ready(
@@ -404,6 +430,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     expected_docs=2,
                     sae=True,
                 )
+                and search_count(
+                    connection,
+                    'lifecycle.empty_bm25_idx',
+                ) == 1
+                and search_count(
+                    connection,
+                    'lifecycle.empty_sae_idx',
+                ) == 1
+                and search_count(
+                    connection,
+                    'lifecycle.unlogged_bm25_idx',
+                ) > 0
+                and search_count(
+                    connection,
+                    'lifecycle.unlogged_sae_idx',
+                ) > 0
             )
 
             connection.close()
@@ -453,15 +495,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 )
             after_crash_insert = collect_statuses(connection)
             evidence['after_crash_insert'] = after_crash_insert
-            gates['first_insert_after_crash_rebuilds_both_routes'] = (
-                generation_ready(
+            gates['first_insert_after_crash_uses_unified_delta'] = (
+                pending_insert_ready(
                     after_crash_insert['unlogged_bm25'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=False,
                 )
-                and generation_ready(
+                and pending_insert_ready(
                     after_crash_insert['unlogged_sae'],
-                    expected_docs=1,
+                    expected_base_docs=0,
                     sae=True,
                 )
                 and search_count(

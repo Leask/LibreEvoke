@@ -3,11 +3,15 @@
 
 #include "postgres.h"
 
-#include "storage/spin.h"
+#include "storage/lwlock.h"
 #include "utils/timestamp.h"
 
+#define II42_LWLOCK_TRANCHE_NAME "ii42"
+#define II42_LWLOCK_TRANCHE_COUNT 2
+#define II42_RUNTIME_SERVICE_LOCK_INDEX 0
+#define II42_SHARED_PRELOAD_LOCK_INDEX 1
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 7
+#define II42_RUNTIME_SERVICE_VERSION 8
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
@@ -59,7 +63,6 @@ typedef struct ii42_runtime_service_control
 {
     uint32 magic;
     uint32 version;
-    slock_t mutex;
     bool worker_started;
     bool worker_ready;
     bool request_pending;
@@ -103,6 +106,7 @@ typedef struct ii42_runtime_service_control
 } ii42_runtime_service_control;
 
 extern ii42_runtime_service_control *ii42_runtime_service;
+extern LWLock *ii42_runtime_service_lock;
 
 extern PGDLLEXPORT void ii42_runtime_worker_main(Datum main_arg);
 

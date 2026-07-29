@@ -707,6 +707,50 @@ def check_c_contract(errors: list[str]) -> None:
         if needle not in source:
             errors.append(f'{AM_SOURCE_PATH.name}: missing {needle!r}')
 
+    longjmp_ownership_required = (
+        'ii42_am_pending_sae_mutation **volatile mutations;',
+        'struct ii42_am_reindex_cleanup',
+        'ii42_am_query_operator_cleanup_create(void)',
+        'ii42_am_visibility_ctx *visibility;',
+        'ii42_am_semantic_builder contract;',
+    )
+    for needle in longjmp_ownership_required:
+        if needle not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: longjmp-safe cleanup ownership is '
+                f'missing {needle!r}'
+            )
+    operator_start = source.find(
+        'PG_FUNCTION_INFO_V1(ii42_match_query_tokens_op)'
+    )
+    operator_end = source.find(
+        'PG_FUNCTION_INFO_V1(ii42_normalize_tokens_sql)',
+        operator_start,
+    )
+    if operator_start < 0 or operator_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: query operator cleanup block not found'
+        )
+    else:
+        operator_block = source[operator_start:operator_end]
+        for stack_state in (
+            'ii42_query query;',
+            'char **doc_tokens;',
+            'ii42_am_visibility_ctx visibility = {0};',
+        ):
+            if stack_state in operator_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: query operator keeps '
+                    f'longjmp-unsafe stack state {stack_state!r}'
+                )
+        if operator_block.count(
+            'cleanup = ii42_am_query_operator_cleanup_create();'
+        ) != 4:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: not every query operator uses the '
+                'stable cleanup owner'
+            )
+
     if source.count(
         'ii42_am_try_lock_generation_barrier(indexRelation)'
     ) < 3:
@@ -873,6 +917,40 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(
             f'{SEMANTIC_SOURCE_PATH.name}: stale worker PID guard is missing'
         )
+    for lock_contract in (
+        '#define II42_LWLOCK_TRANCHE_NAME "ii42"',
+        '#define II42_LWLOCK_TRANCHE_COUNT 2',
+        'extern LWLock *ii42_runtime_service_lock;',
+    ):
+        if lock_contract not in runtime_header:
+            errors.append(
+                f'{RUNTIME_SERVICE_HEADER_PATH.name}: missing shared-control '
+                f'lock contract {lock_contract!r}'
+            )
+    if 'RequestNamedLWLockTranche(' not in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: add-in LWLock tranche is not requested'
+        )
+    if 'SplitDirectoriesString(raw_preload' not in semantic_source:
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: shared preload membership is not '
+            'parsed as a PostgreSQL library list'
+        )
+    if 'strstr(preload, "ii42")' in semantic_source:
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: shared preload membership still '
+            'uses substring matching'
+        )
+    for control_source, path in (
+        (source, AM_SOURCE_PATH),
+        (semantic_source, SEMANTIC_SOURCE_PATH),
+        (runtime_header, RUNTIME_SERVICE_HEADER_PATH),
+    ):
+        if 'SpinLock' in control_source or 'slock_t' in control_source:
+            errors.append(
+                f'{path.name}: long-lived shared control still uses a '
+                'spinlock'
+            )
 
     if 'ii42_p2_unified_text_atoms_v2' not in semantic_source:
         errors.append(
@@ -1118,6 +1196,7 @@ def check_cache_failure_smoke(errors: list[str]) -> None:
         'ii42.test_generation_dsm_attach_error_after_pin',
         'ii42.test_generation_dsm_attach_invalid_after_pin',
         'ii42.test_overlay_error_after_load',
+        'ii42.test_overlay_error_after_visibility_begin',
         'ii42.test_vacuum_error_after_load',
         'RSS_GROWTH_LIMIT_KIB',
         'descriptor_files',
