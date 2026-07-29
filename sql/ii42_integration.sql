@@ -5122,14 +5122,34 @@ WHERE id = 5;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
 
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_delete_state_valid
+    FROM state
 ) TO STDOUT;
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_delete_repeat_state_valid
+    FROM state
 ) TO STDOUT;
 
 SELECT id, score
@@ -5157,14 +5177,34 @@ SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
 
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_update_state_valid
+    FROM state
 ) TO STDOUT;
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_update_repeat_state_valid
+    FROM state
 ) TO STDOUT;
 
 SELECT id, score

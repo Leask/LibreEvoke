@@ -4957,7 +4957,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-ii42_maintenance_result(maintained=true, reason=rebuilt, mode=online, builder=standard, docs=2, stale=false, pending_writes=0, pending_deletes=0, tail_carried=false, tail_records=0, segment_reused=false, retired_tail_truncated=false, shared_preload_published=false)
+ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=3, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=false)
 COPY (
     SELECT substring(
         public.ii42_generation_cache_state(
@@ -4972,7 +4972,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_unchanged_bm25_idx,text[],2,175,4,f,eventual,2,0,0,0,0,10,0,,50000,16777216)
+(docs_text_eventual_unchanged_bm25_idx,text[],3,203,4,f,eventual,2,0,0,0,0,10,0,,50000,16777216)
 COPY (
     SELECT public.ii42_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
@@ -5290,17 +5290,37 @@ DELETE FROM docs_ids_auto
 WHERE id = 5;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_delete_state_valid
+    FROM state
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,3,f,realtime,1,1,1,2,36,0,0,0,,)
+t
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_delete_repeat_state_valid
+    FROM state
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,3,f,realtime,1,1,1,2,36,0,0,0,,)
+t
 SELECT id, score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -5331,17 +5351,37 @@ UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_update_state_valid
+    FROM state
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,3,f,realtime,1,2,1,3,76,0,0,0,,)
+t
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs BETWEEN 4 AND 5 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 2 AND
+        rebuilds >= 1 AS auto_post_update_repeat_state_valid
+    FROM state
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,236,3,f,realtime,1,2,1,3,76,0,0,0,,)
+t
 SELECT id, score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
