@@ -392,25 +392,57 @@ def exercise_online_tail_handoff(
 ) -> dict[str, Any]:
     observer = connect(socket_dir, port, autocommit=True)
     maintenance_ready = threading.Event()
+    maintenance_run = threading.Event()
     maintenance_pid: list[int] = []
 
     def maintenance_actor() -> str:
         with connect(socket_dir, port, autocommit=True) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SET ii42.test_online_maintenance_pause_ms = '1000'"
-                )
-                cursor.execute('SELECT pg_backend_pid()')
-                maintenance_pid.append(int(cursor.fetchone()[0]))
-                maintenance_ready.set()
-                cursor.execute(
-                    "SELECT ii42_index_try_maintain("
-                    "'model_docs_body_idx'::regclass)"
-                )
-                row = cursor.fetchone()
-        if row is None:
-            raise AssertionError('tail-handoff maintenance returned no row')
-        return str(row[0])
+            lock_held = False
+            results: list[str] = []
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SET ii42.test_online_maintenance_pause_ms = '1000'"
+                    )
+                    cursor.execute('SELECT pg_backend_pid()')
+                    maintenance_pid.append(int(cursor.fetchone()[0]))
+                    cursor.execute(
+                        "SELECT ii42_index_try_maintenance_lock("
+                        "'model_docs_body_idx'::regclass)"
+                    )
+                    lock_row = cursor.fetchone()
+                    if lock_row is None or lock_row[0] is not True:
+                        raise AssertionError(
+                            'tail-handoff actor could not acquire its '
+                            'maintenance lock'
+                        )
+                    lock_held = True
+                    maintenance_ready.set()
+                    if not maintenance_run.wait(timeout=15.0):
+                        raise TimeoutError(
+                            'tail-handoff actor was not released to run'
+                        )
+                    for _ in range(2):
+                        cursor.execute(
+                            "SELECT ii42_index_try_maintain("
+                            "'model_docs_body_idx'::regclass)"
+                        )
+                        row = cursor.fetchone()
+                        if row is None:
+                            raise AssertionError(
+                                'tail-handoff maintenance returned no row'
+                            )
+                        results.append(str(row[0]))
+                        if 'reason=shared_unified_delta' not in results[-1]:
+                            break
+            finally:
+                if lock_held:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT ii42_index_maintenance_unlock("
+                            "'model_docs_body_idx'::regclass)"
+                        )
+        return ' -> '.join(results)
 
     def wait_for_test_pause(
         pid: int,
@@ -445,39 +477,39 @@ def exercise_online_tail_handoff(
             time.sleep(0.002)
 
     try:
-        with observer.cursor() as cursor:
-            cursor.execute(
-                'INSERT INTO model_docs VALUES (%s, %s)',
-                (
-                    'tail-seed',
-                    'seedhandoffunique maintenance snapshot delta',
-                ),
-            )
-        baseline = fetch_json(
-            observer,
-            "SELECT ii42_index_status("
-            "'model_docs_body_idx'::regclass)",
-        )
-        if int(
-            baseline.get(
-                'generation',
-                {},
-            ).get('primary', {}).get('start_block', -1)
-        ) != 1:
-            raise AssertionError(
-                'tail-handoff audit requires a first-generation layout: '
-                f'{baseline}'
-            )
-        with observer.cursor() as cursor:
-            cursor.execute(
-                'ALTER INDEX model_docs_body_idx '
-                'SET (auto_rebuild_threshold = 1)'
-            )
-
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             maintenance_future = executor.submit(maintenance_actor)
             if not maintenance_ready.wait(timeout=10.0):
                 raise TimeoutError('tail-handoff maintenance did not start')
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO model_docs VALUES (%s, %s)',
+                    (
+                        'tail-seed',
+                        'seedhandoffunique maintenance snapshot delta',
+                    ),
+                )
+            baseline = fetch_json(
+                observer,
+                "SELECT ii42_index_status("
+                "'model_docs_body_idx'::regclass)",
+            )
+            if int(
+                baseline.get(
+                    'generation',
+                    {},
+                ).get('primary', {}).get('start_block', -1)
+            ) != 1:
+                raise AssertionError(
+                    'tail-handoff audit requires a first-generation layout: '
+                    f'{baseline}'
+                )
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    'ALTER INDEX model_docs_body_idx '
+                    'SET (auto_rebuild_threshold = 1)'
+                )
+            maintenance_run.set()
             wait_for_test_pause(
                 maintenance_pid[0],
                 maintenance_future,
@@ -532,6 +564,7 @@ def exercise_online_tail_handoff(
             )
         return evidence
     finally:
+        maintenance_run.set()
         observer.close()
 
 
