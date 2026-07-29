@@ -86,7 +86,9 @@ def configure_cluster(
                 "'\n"
             )
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
-        handle.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
+        # Per-index locks below isolate hint-driven workers. Keep unrelated
+        # periodic scans outside this test's execution window as well.
+        handle.write("ii42.maintenance_timer_interval_ms = '1h'\n")
         handle.write('max_prepared_transactions = 10\n')
         handle.write('max_worker_processes = 16\n')
         handle.write("listen_addresses = ''\n")
@@ -188,7 +190,7 @@ def acquire_maintenance_lock(
     port: int,
     index_name: str = 'docs_body_idx',
 ) -> psycopg.Connection[Any]:
-    connection = connect(socket_dir, port, autocommit=False)
+    connection = connect(socket_dir, port)
     with connection.cursor() as cursor:
         cursor.execute(
             sql.SQL(
@@ -553,24 +555,23 @@ def main() -> None:
                     and committed_ids[0] == 'commit-prepared'
                 )
 
+                maintain_results, maintain_statuses = (
+                    maintain_until_converged(
+                        lock_connection,
+                        'docs_body_idx',
+                    )
+                )
+                compacted_status = index_status(lock_connection)
+                compacted_commit_ids = query_ids(
+                    lock_connection,
+                    'commit prepared unique semantic sentinel',
+                )
+                compacted_rollback_ids = query_ids(
+                    lock_connection,
+                    'rollback prepared unique semantic sentinel',
+                )
                 release_maintenance_lock(lock_connection)
                 lock_connection = None
-                with connect(socket_dir, port) as observer:
-                    maintain_results, maintain_statuses = (
-                        maintain_until_converged(
-                            observer,
-                            'docs_body_idx',
-                        )
-                    )
-                    compacted_status = index_status(observer)
-                    compacted_commit_ids = query_ids(
-                        observer,
-                        'commit prepared unique semantic sentinel',
-                    )
-                    compacted_rollback_ids = query_ids(
-                        observer,
-                        'rollback prepared unique semantic sentinel',
-                    )
                 evidence['maintain_results'] = maintain_results
                 evidence['maintain_statuses'] = maintain_statuses
                 evidence['compacted_status'] = compacted_status
@@ -802,36 +803,30 @@ def main() -> None:
                             observer,
                             'mvcc_docs_body_idx',
                         )
-                    release_maintenance_lock(
+                    mvcc_fold_results = maintain_until(
+                        lock_connection,
+                        'mvcc_docs_body_idx',
+                        'lightweight_delta_fold',
+                    )
+                    mvcc_fold_result = mvcc_fold_results[-1]
+                    mvcc_after_fold = index_status(
                         lock_connection,
                         'mvcc_docs_body_idx',
                     )
-                    lock_connection = None
-                    with connect(socket_dir, port) as maintainer:
-                        mvcc_fold_results = maintain_until(
-                            maintainer,
-                            'mvcc_docs_body_idx',
-                            'lightweight_delta_fold',
-                        )
-                        mvcc_fold_result = mvcc_fold_results[-1]
-                        mvcc_after_fold = index_status(
-                            maintainer,
-                            'mvcc_docs_body_idx',
-                        )
-                        mvcc_fresh_old_after_fold = query_ids(
-                            maintainer,
-                            'mvccoldtoken',
-                            index_name='mvcc_docs_body_idx',
-                            table_name='mvcc_docs',
-                            positive_only=True,
-                        )
-                        mvcc_fresh_new_after_fold = query_ids(
-                            maintainer,
-                            'mvccnewtoken',
-                            index_name='mvcc_docs_body_idx',
-                            table_name='mvcc_docs',
-                            positive_only=True,
-                        )
+                    mvcc_fresh_old_after_fold = query_ids(
+                        lock_connection,
+                        'mvccoldtoken',
+                        index_name='mvcc_docs_body_idx',
+                        table_name='mvcc_docs',
+                        positive_only=True,
+                    )
+                    mvcc_fresh_new_after_fold = query_ids(
+                        lock_connection,
+                        'mvccnewtoken',
+                        index_name='mvcc_docs_body_idx',
+                        table_name='mvcc_docs',
+                        positive_only=True,
+                    )
                     mvcc_old_after_fold = query_ids(
                         snapshot_reader,
                         'mvccoldtoken',
@@ -893,48 +888,48 @@ def main() -> None:
                     with connection.cursor() as cursor:
                         cursor.execute('VACUUM mvcc_docs')
                     mvcc_after_vacuum = index_status(
-                        connection,
+                        lock_connection,
                         'mvcc_docs_body_idx',
                     )
                     mvcc_reclaim_results = maintain_until(
-                        connection,
+                        lock_connection,
                         'mvcc_docs_body_idx',
                         'lightweight_delta_fold',
                     )
                     mvcc_reclaim_result = mvcc_reclaim_results[-1]
                     mvcc_after_reclaim = index_status(
-                        connection,
+                        lock_connection,
                         'mvcc_docs_body_idx',
                     )
                     mvcc_old_after_reclaim = query_ids(
-                        connection,
+                        lock_connection,
                         'mvccoldtoken',
                         index_name='mvcc_docs_body_idx',
                         table_name='mvcc_docs',
                         positive_only=True,
                     )
                     mvcc_new_after_reclaim = query_ids(
-                        connection,
+                        lock_connection,
                         'mvccnewtoken',
                         index_name='mvcc_docs_body_idx',
                         table_name='mvcc_docs',
                         positive_only=True,
                     )
-                    with connection.cursor() as cursor:
+                    with lock_connection.cursor() as cursor:
                         cursor.execute('REINDEX INDEX mvcc_docs_body_idx')
                     mvcc_after_reindex = index_status(
-                        connection,
+                        lock_connection,
                         'mvcc_docs_body_idx',
                     )
                     mvcc_old_after_reindex = query_ids(
-                        connection,
+                        lock_connection,
                         'mvccoldtoken',
                         index_name='mvcc_docs_body_idx',
                         table_name='mvcc_docs',
                         positive_only=True,
                     )
                     mvcc_new_after_reindex = query_ids(
-                        connection,
+                        lock_connection,
                         'mvccnewtoken',
                         index_name='mvcc_docs_body_idx',
                         table_name='mvcc_docs',
@@ -968,6 +963,11 @@ def main() -> None:
                     and not mvcc_old_after_reindex
                     and mvcc_new_after_reindex == ['mvcc-row']
                 )
+                release_maintenance_lock(
+                    lock_connection,
+                    'mvcc_docs_body_idx',
+                )
+                lock_connection = None
 
                 with connect(socket_dir, port) as connection:
                     with connection.cursor() as cursor:
@@ -989,6 +989,11 @@ def main() -> None:
                         'null_docs_body_idx',
                     )
                 null_initial_generation = generation_id(null_initial)
+                lock_connection = acquire_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'null_docs_body_idx',
+                )
                 null_writer = connect(
                     socket_dir,
                     port,
@@ -1017,41 +1022,40 @@ def main() -> None:
                     null_writer.commit()
                 finally:
                     null_writer.close()
-                with connect(socket_dir, port) as connection:
-                    null_after_commit = index_status(
-                        connection,
-                        'null_docs_body_idx',
+                null_after_commit = index_status(
+                    lock_connection,
+                    'null_docs_body_idx',
+                )
+                null_after_commit_ids = query_ids(
+                    lock_connection,
+                    'nulltransitiontoken',
+                    index_name='null_docs_body_idx',
+                    table_name='null_docs',
+                    positive_only=True,
+                )
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT ii42_index_try_maintain("
+                        "'null_docs_body_idx'::regclass)"
                     )
-                    null_after_commit_ids = query_ids(
-                        connection,
-                        'nulltransitiontoken',
-                        index_name='null_docs_body_idx',
-                        table_name='null_docs',
-                        positive_only=True,
-                    )
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT ii42_index_try_maintain("
-                            "'null_docs_body_idx'::regclass)"
-                        )
-                        null_maintain_result = str(cursor.fetchone()[0])
-                    null_after_maintain = index_status(
-                        connection,
-                        'null_docs_body_idx',
-                    )
-                    with connection.cursor() as cursor:
-                        cursor.execute('REINDEX INDEX null_docs_body_idx')
-                    null_after_reindex = index_status(
-                        connection,
-                        'null_docs_body_idx',
-                    )
-                    null_after_reindex_ids = query_ids(
-                        connection,
-                        'nulltransitiontoken',
-                        index_name='null_docs_body_idx',
-                        table_name='null_docs',
-                        positive_only=True,
-                    )
+                    null_maintain_result = str(cursor.fetchone()[0])
+                null_after_maintain = index_status(
+                    lock_connection,
+                    'null_docs_body_idx',
+                )
+                with lock_connection.cursor() as cursor:
+                    cursor.execute('REINDEX INDEX null_docs_body_idx')
+                null_after_reindex = index_status(
+                    lock_connection,
+                    'null_docs_body_idx',
+                )
+                null_after_reindex_ids = query_ids(
+                    lock_connection,
+                    'nulltransitiontoken',
+                    index_name='null_docs_body_idx',
+                    table_name='null_docs',
+                    positive_only=True,
+                )
                 evidence['null_initial'] = null_initial
                 evidence['null_in_xact_status'] = null_in_xact_status
                 evidence['null_in_xact_ids'] = null_in_xact_ids
@@ -1091,6 +1095,11 @@ def main() -> None:
                     and int(null_after_reindex['generation']['docs']) == 0
                     and not null_after_reindex_ids
                 )
+                release_maintenance_lock(
+                    lock_connection,
+                    'null_docs_body_idx',
+                )
+                lock_connection = None
 
                 oversized_body = ' '.join(
                     f'oversizedrecoverabletoken{ordinal:04d}'
@@ -1117,6 +1126,11 @@ def main() -> None:
                     )
                 oversized_initial_generation = generation_id(
                     oversized_initial
+                )
+                lock_connection = acquire_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'oversized_docs_body_idx',
                 )
                 oversized_query_error = ''
                 oversized_writer = connect(
@@ -1168,43 +1182,42 @@ def main() -> None:
                     oversized_writer.commit()
                 finally:
                     oversized_writer.close()
-                with connect(socket_dir, port) as connection:
-                    oversized_after_commit = index_status(
-                        connection,
-                        'oversized_docs_body_idx',
+                oversized_after_commit = index_status(
+                    lock_connection,
+                    'oversized_docs_body_idx',
+                )
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT ii42_index_try_maintain("
+                        "'oversized_docs_body_idx'::regclass)"
                     )
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT ii42_index_try_maintain("
-                            "'oversized_docs_body_idx'::regclass)"
-                        )
-                        oversized_maintain_result = str(cursor.fetchone()[0])
-                    oversized_after_maintain = index_status(
-                        connection,
-                        'oversized_docs_body_idx',
+                    oversized_maintain_result = str(cursor.fetchone()[0])
+                oversized_after_maintain = index_status(
+                    lock_connection,
+                    'oversized_docs_body_idx',
+                )
+                oversized_after_maintain_ids = query_ids(
+                    lock_connection,
+                    'oversizedrecoverabletoken0000',
+                    index_name='oversized_docs_body_idx',
+                    table_name='oversized_docs',
+                    positive_only=True,
+                )
+                with lock_connection.cursor() as cursor:
+                    cursor.execute(
+                        'REINDEX INDEX oversized_docs_body_idx'
                     )
-                    oversized_after_maintain_ids = query_ids(
-                        connection,
-                        'oversizedrecoverabletoken0000',
-                        index_name='oversized_docs_body_idx',
-                        table_name='oversized_docs',
-                        positive_only=True,
-                    )
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            'REINDEX INDEX oversized_docs_body_idx'
-                        )
-                    oversized_after_reindex = index_status(
-                        connection,
-                        'oversized_docs_body_idx',
-                    )
-                    oversized_after_reindex_ids = query_ids(
-                        connection,
-                        'oversizedrecoverabletoken0000',
-                        index_name='oversized_docs_body_idx',
-                        table_name='oversized_docs',
-                        positive_only=True,
-                    )
+                oversized_after_reindex = index_status(
+                    lock_connection,
+                    'oversized_docs_body_idx',
+                )
+                oversized_after_reindex_ids = query_ids(
+                    lock_connection,
+                    'oversizedrecoverabletoken0000',
+                    index_name='oversized_docs_body_idx',
+                    table_name='oversized_docs',
+                    positive_only=True,
+                )
                 evidence['oversized_body_bytes'] = len(
                     oversized_body.encode('utf-8')
                 )
@@ -1266,6 +1279,11 @@ def main() -> None:
                     and oversized_after_maintain_ids == ['oversized-row']
                     and oversized_after_reindex_ids == ['oversized-row']
                 )
+                release_maintenance_lock(
+                    lock_connection,
+                    'oversized_docs_body_idx',
+                )
+                lock_connection = None
 
                 lock_connection = acquire_maintenance_lock(
                     socket_dir,
