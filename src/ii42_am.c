@@ -1861,7 +1861,9 @@ static void ii42_am_load_delta_state(
     ii42_doc_ids_builder *id_docs_out,
     ii42_doc_tokens_builder *token_docs_out,
     ii42_tid_builder *tids_out,
-    ii42_docid_builder *deleted_doc_ids_out
+    ii42_docid_builder *deleted_doc_ids_out,
+    TransactionId *document_xids_out,
+    TransactionId *tombstone_xids_out
 );
 static ii42_am_cache_entry *ii42_am_get_delta_overlay_entry(
     ii42_am_cache_entry *entry,
@@ -20940,6 +20942,8 @@ ii42_am_collect_delta_tail(
         NULL,
         NULL,
         &all_delta_tids,
+        NULL,
+        NULL,
         NULL
     );
     replacement_tid_to_doc_id = ii42_am_build_tid_doc_id_hash(
@@ -22817,7 +22821,9 @@ ii42_am_load_delta_state(
     ii42_doc_ids_builder *id_docs_out,
     ii42_doc_tokens_builder *token_docs_out,
     ii42_tid_builder *tids_out,
-    ii42_docid_builder *deleted_doc_ids_out
+    ii42_docid_builder *deleted_doc_ids_out,
+    TransactionId *document_xids_out,
+    TransactionId *tombstone_xids_out
 )
 {
     BlockNumber blkno;
@@ -22833,6 +22839,12 @@ ii42_am_load_delta_state(
     ii42_am_meta_page meta;
     uint32 record_index = 0;
     uint32 record_limit;
+
+    if ((document_xids_out != NULL && tids_out == NULL) ||
+        (tombstone_xids_out != NULL && deleted_doc_ids_out == NULL))
+    {
+        ereport(ERROR, (errmsg("ii42 delta XID output is invalid")));
+    }
 
     delta_uses_fused_array =
         ii42_am_is_multicol_index(indexRelation) &&
@@ -22984,6 +22996,11 @@ ii42_am_load_delta_state(
             value_ptr = page_data + offset + record_header_size;
             if (ItemPointerIsValid(&record_header.heap_tid))
             {
+                if (document_xids_out != NULL)
+                {
+                    document_xids_out[tids_out->len] =
+                        record_header.record_xid;
+                }
                 if (source_type == INT4ARRAYOID ||
                     ii42_am_source_type_is_text_array(source_type) ||
                     delta_uses_fused_array)
@@ -23061,6 +23078,11 @@ ii42_am_load_delta_state(
                 if (deleted_doc_ids_out != NULL &&
                     !ii42_am_semantic_frontier_is_checkpoint(&frontier))
                 {
+                    if (tombstone_xids_out != NULL)
+                    {
+                        tombstone_xids_out[deleted_doc_ids_out->len] =
+                            record_header.record_xid;
+                    }
                     ii42_am_append_docid(
                         deleted_doc_ids_out,
                         deleted_doc_id
@@ -24892,7 +24914,9 @@ ii42_am_get_delta_overlay_entry(
             delta_id_docs,
             delta_docs,
             delta_tids,
-            deleted_doc_ids
+            deleted_doc_ids,
+            NULL,
+            NULL
         );
         ii42_am_test_error_if_enabled(
             "ii42.test_overlay_error_after_load",
@@ -25027,7 +25051,9 @@ ii42_am_try_publish_shared_lexical_delta_cache(
         &delta_id_docs,
         &delta_docs,
         &delta_tids,
-        &deleted_doc_ids
+        &deleted_doc_ids,
+        NULL,
+        NULL
     );
     if (delta_tids.len + deleted_doc_ids.len != meta->delta_record_count)
     {
@@ -25161,7 +25187,9 @@ ii42_am_try_publish_shared_tombstone_delta(
         NULL,
         NULL,
         &delta_tids,
-        &deleted_doc_ids
+        &deleted_doc_ids,
+        NULL,
+        NULL
     );
     if (delta_tids.len + deleted_doc_ids.len != meta->delta_record_count)
     {
@@ -25377,6 +25405,106 @@ ii42_am_mark_snapshot_invisible_docs(
     PG_END_TRY();
 }
 
+static void
+ii42_am_apply_physical_delta_xid_visibility(
+    const ii42_am_payload *payload,
+    const ii42_tid_builder *delta_tids,
+    const TransactionId *delta_xids,
+    const ii42_docid_builder *deleted_doc_ids,
+    const TransactionId *tombstone_xids,
+    bool *deleted_docs,
+    size_t total_docs
+)
+{
+    ii42_am_delta_xid_state *states;
+    size_t state_capacity;
+    size_t i;
+
+    if (payload == NULL || delta_tids == NULL ||
+        deleted_doc_ids == NULL ||
+        (delta_tids->len > 0 && delta_xids == NULL) ||
+        (deleted_doc_ids->len > 0 && tombstone_xids == NULL))
+    {
+        ereport(ERROR, (errmsg("ii42 physical delta XID state is invalid")));
+    }
+    if (payload->meta.num_docs > total_docs ||
+        delta_tids->len > total_docs - payload->meta.num_docs)
+    {
+        ereport(ERROR, (errmsg("ii42 physical delta size mismatch")));
+    }
+
+    state_capacity = Max(delta_tids->len, deleted_doc_ids->len);
+    if (state_capacity == 0)
+    {
+        return;
+    }
+    states = palloc(sizeof(*states) * state_capacity);
+
+    if (delta_tids->len > 0)
+    {
+        ii42_am_delta_record_states(
+            delta_xids,
+            states,
+            (uint32) delta_tids->len
+        );
+        for (i = 0; i < delta_tids->len; i++)
+        {
+            if (states[i] == II42_AM_DELTA_XID_ABORTED)
+            {
+                deleted_docs[payload->meta.num_docs + i] = true;
+            }
+            else if (states[i] == II42_AM_DELTA_XID_UNRESOLVED)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "ii42 physical fold encountered an unresolved "
+                            "document transaction"
+                        )
+                    )
+                );
+            }
+        }
+    }
+
+    if (deleted_doc_ids->len > 0)
+    {
+        ii42_am_delta_record_states(
+            tombstone_xids,
+            states,
+            (uint32) deleted_doc_ids->len
+        );
+        for (i = 0; i < deleted_doc_ids->len; i++)
+        {
+            uint32 doc_id = deleted_doc_ids->doc_ids[i];
+
+            if ((size_t) doc_id >= total_docs)
+            {
+                ereport(ERROR, (errmsg("ii42 tombstone doc id out of range")));
+            }
+            if (states[i] == II42_AM_DELTA_XID_COMMITTED)
+            {
+                deleted_docs[doc_id] = true;
+            }
+            else if (states[i] == II42_AM_DELTA_XID_UNRESOLVED)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "ii42 physical fold encountered an unresolved "
+                            "tombstone transaction"
+                        )
+                    )
+                );
+            }
+        }
+    }
+
+    pfree(states);
+}
+
 typedef struct ii42_am_overlay_cleanup
 {
     ii42_am_payload payload;
@@ -25391,6 +25519,8 @@ typedef struct ii42_am_overlay_cleanup
     ii42_tid_builder delta_tids;
     ii42_tid_builder overlay_tids;
     ii42_docid_builder deleted_doc_ids;
+    TransactionId *delta_xids;
+    TransactionId *tombstone_xids;
     bool *deleted_docs;
 } ii42_am_overlay_cleanup;
 
@@ -25413,6 +25543,16 @@ ii42_am_overlay_cleanup_free(ii42_am_overlay_cleanup *cleanup)
     ii42_builder_tokens_free(&cleanup->delta_token_docs);
     ii42_builder_tokens_free(&cleanup->overlay_token_docs);
     ii42_am_payload_free(&cleanup->payload);
+    if (cleanup->delta_xids != NULL)
+    {
+        pfree(cleanup->delta_xids);
+        cleanup->delta_xids = NULL;
+    }
+    if (cleanup->tombstone_xids != NULL)
+    {
+        pfree(cleanup->tombstone_xids);
+        cleanup->tombstone_xids = NULL;
+    }
     if (cleanup->deleted_docs != NULL)
     {
         pfree(cleanup->deleted_docs);
@@ -25450,6 +25590,8 @@ ii42_am_cache_load_overlay(
 #define delta_tids cleanup->delta_tids
 #define overlay_tids cleanup->overlay_tids
 #define deleted_doc_ids cleanup->deleted_doc_ids
+#define delta_xids cleanup->delta_xids
+#define tombstone_xids cleanup->tombstone_xids
 #define deleted_docs cleanup->deleted_docs
 
     PG_TRY();
@@ -25472,16 +25614,27 @@ ii42_am_cache_load_overlay(
                                    ii42_strerror(status))));
         }
 
-    ii42_am_load_delta_state(
-        indexRelation,
-        meta,
-        meta->source_type,
-        meta->delta_record_count,
-        &delta_id_docs,
-        &delta_token_docs,
-        &delta_tids,
-        &deleted_doc_ids
-    );
+        if (visibility_snapshot == NULL && meta->delta_record_count > 0)
+        {
+            delta_xids = palloc(
+                sizeof(*delta_xids) * (Size) meta->delta_record_count
+            );
+            tombstone_xids = palloc(
+                sizeof(*tombstone_xids) * (Size) meta->delta_record_count
+            );
+        }
+        ii42_am_load_delta_state(
+            indexRelation,
+            meta,
+            meta->source_type,
+            meta->delta_record_count,
+            &delta_id_docs,
+            &delta_token_docs,
+            &delta_tids,
+            &deleted_doc_ids,
+            delta_xids,
+            tombstone_xids
+        );
     ii42_am_test_error_if_enabled(
         "ii42.test_overlay_error_after_load",
         "overlay construction"
@@ -25497,40 +25650,59 @@ ii42_am_cache_load_overlay(
             sizeof(*deleted_docs) * (payload.meta.num_docs + delta_tids.len)
         );
     }
-    for (i = 0; i < deleted_doc_ids.len; i++)
-    {
-        if ((size_t) deleted_doc_ids.doc_ids[i] >= payload.meta.num_docs + delta_tids.len)
+        if (visibility_snapshot == NULL)
         {
-            ereport(ERROR, (errmsg("ii42 tombstone doc id out of range")));
+            ii42_am_apply_physical_delta_xid_visibility(
+                &payload,
+                &delta_tids,
+                delta_xids,
+                &deleted_doc_ids,
+                tombstone_xids,
+                deleted_docs,
+                payload.meta.num_docs + delta_tids.len
+            );
         }
-        deleted_docs[deleted_doc_ids.doc_ids[i]] = true;
-    }
+        else
+        {
+            for (i = 0; i < deleted_doc_ids.len; i++)
+            {
+                if ((size_t) deleted_doc_ids.doc_ids[i] >=
+                    payload.meta.num_docs + delta_tids.len)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 tombstone doc id out of range"))
+                    );
+                }
+                deleted_docs[deleted_doc_ids.doc_ids[i]] = true;
+            }
+        }
 
-    if (deleted_docs != NULL && visibility_snapshot != NULL)
-    {
-        ii42_am_mark_snapshot_invisible_docs(
-            indexRelation,
-            &payload,
-            &delta_tids,
-            deleted_docs,
-            payload.meta.num_docs + delta_tids.len,
-            visibility_snapshot
-        );
-        /*
-         * Snapshot visibility must be known before following update chains.
-         * An aborted or not-yet-visible latest TID must not suppress the prior
-         * committed tuple for this statement's snapshot. A NULL snapshot is
-         * the physical-compaction mode: preserve every untombstoned TID,
-         * including versions that an older PostgreSQL snapshot can still see.
-         */
-        ii42_am_mark_replaced_docs(
-            indexRelation,
-            &payload,
-            &delta_tids,
-            deleted_docs,
-            payload.meta.num_docs + delta_tids.len
-        );
-    }
+        if (deleted_docs != NULL && visibility_snapshot != NULL)
+        {
+            ii42_am_mark_snapshot_invisible_docs(
+                indexRelation,
+                &payload,
+                &delta_tids,
+                deleted_docs,
+                payload.meta.num_docs + delta_tids.len,
+                visibility_snapshot
+            );
+            /*
+             * Snapshot visibility must be known before following update chains.
+             * An aborted or not-yet-visible latest TID must not suppress the
+             * prior committed tuple for this statement's snapshot. Physical
+             * compaction instead keeps every committed, untombstoned TID so an
+             * older PostgreSQL snapshot can still resolve its tuple version.
+             */
+            ii42_am_mark_replaced_docs(
+                indexRelation,
+                &payload,
+                &delta_tids,
+                deleted_docs,
+                payload.meta.num_docs + delta_tids.len
+            );
+        }
 
     if (meta->source_type == INT4ARRAYOID)
     {
@@ -25703,6 +25875,8 @@ ii42_am_cache_load_overlay(
 #undef delta_tids
 #undef overlay_tids
 #undef deleted_doc_ids
+#undef delta_xids
+#undef tombstone_xids
 #undef deleted_docs
 
     pfree(cleanup);
@@ -34790,7 +34964,9 @@ ii42_am_record_exact_deletes(
             NULL,
             NULL,
             &delta_tids,
-            &deleted_doc_ids
+            &deleted_doc_ids,
+            NULL,
+            NULL
         );
         ii42_am_test_error_if_enabled(
             "ii42.test_vacuum_error_after_load",

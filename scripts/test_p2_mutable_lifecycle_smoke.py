@@ -2379,7 +2379,10 @@ def run_bm25_lightweight_fold_race_audit(
         and int(after_race_status['details']['delta_records']) == 5
         and int(after_race_status['details']['pending_writes']) == 5
         and 'reason=lightweight_delta_fold' in retry_result
-        and bm25_generation_ready(compacted_status, expected_docs=7)
+        and bm25_generation_ready(
+            compacted_status,
+            expected_docs=len(expected_ids),
+        )
         and int(compacted_status['details']['delta_records']) == 0
         and int(compacted_status['details']['pending_writes']) == 0
         and table_ids == expected_ids
@@ -5683,7 +5686,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['bm25_lightweight_fold_survives_cold_restart'] = (
                 bm25_generation_ready(
                     bm25_fold_restart_status,
-                    expected_docs=7,
+                    expected_docs=len(bm25_fold_audit['table_ids']),
                 )
                 and int(
                     bm25_fold_restart_status['details']['delta_records']
@@ -5745,7 +5748,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['bm25_lightweight_fold_survives_crash_restart'] = (
                 bm25_generation_ready(
                     bm25_fold_crash_status,
-                    expected_docs=7,
+                    expected_docs=len(bm25_fold_audit['table_ids']),
                 )
                 and int(
                     bm25_fold_crash_status['details']['delta_records']
