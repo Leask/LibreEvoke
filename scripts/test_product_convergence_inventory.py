@@ -1158,8 +1158,7 @@ def check_c_contract(errors: list[str]) -> None:
             'is missing'
         )
     eventual_completion_contracts = (
-        '#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(3)',
-        '#define II42_AM_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING',
+        '#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(5)',
         '#define II42_AM_EVENTUAL_BACKLOG_MIN_RECORDS',
         '#define II42_AM_EVENTUAL_BACKLOG_MIN_BYTES',
         'ii42_am_complete_pending_semantic(',
@@ -1175,6 +1174,15 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: asynchronous eventual contract is '
                 f'missing {contract!r}'
+            )
+    for contract in (
+        '#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING',
+        '#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED',
+    ):
+        if contract not in semantic_header:
+            errors.append(
+                f'{SEMANTIC_HEADER_PATH.name}: asynchronous eventual contract '
+                f'is missing {contract!r}'
             )
 
     required_storage_contract = (
@@ -1890,12 +1898,18 @@ def check_repository_layout(errors: list[str]) -> None:
             encoding='utf-8',
             errors='replace',
         )
+        shared_runtime_helper = (
+            'from test_p2_mutable_lifecycle_smoke import (' in text
+            and 'configure_cluster,' in text
+            and 'configure_cluster(' in text
+        )
         if (
             relative.parts
             and relative.parts[0] == 'scripts'
             and relative.suffix == '.py'
             and '--model-path' in text
             and 'initdb' in text
+            and not shared_runtime_helper
             and (
                 'shared_preload_libraries' not in text
                 or 'shared_generation_cache_size' not in text

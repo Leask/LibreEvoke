@@ -7,8 +7,10 @@
 #define II42_AM_SEMANTIC_SIGNATURE_LEN 32
 #define II42_UNIFIED_DELTA_FINGERPRINT_BYTES 16
 #define II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING UINT16_C(0x0001)
-#define II42_UNIFIED_DELTA_FLAG_KNOWN_MASK \
-    II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING
+#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED UINT16_C(0x0002)
+#define II42_UNIFIED_DELTA_FLAG_KNOWN_MASK                         \
+    (II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING |                    \
+     II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED)
 #define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS 8u
 #define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES \
     (16u * 1024u * 1024u)
@@ -146,6 +148,10 @@ typedef struct Ii42UnifiedDeltaDocument
     uint16 flags;
     uint32 serialized_bytes;
     TimestampTz pending_since;
+    TimestampTz semantic_retry_after;
+    uint64 semantic_error_hash;
+    uint32 semantic_error_code;
+    uint16 semantic_failure_count;
     uint8 semantic_input_fingerprint[
         II42_UNIFIED_DELTA_FINGERPRINT_BYTES
     ];

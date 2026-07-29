@@ -383,15 +383,20 @@ generation.
 For SAE eventual indexes,
 `generation.delta.semantic_completion` reports whether completion is enabled,
 pending records and bytes, oldest pending age, convergence, the fixed batch
-limit, the effective `backlog_record_limit` and `backlog_byte_limit`, and
-bounded telemetry for attempts, completed or retired records, retries,
-failures, throughput, and the latest error. The reported admission targets are
-respectively the larger of 4,096 or four times the effective record threshold,
-and 64 MiB or four times the effective byte threshold. The current tree proves
-the 256-record/8-MiB overshoot bound for one writer. Global enforcement across
-concurrent writers remains the `EVT-4` first-beta blocker in
-`docs/release-readiness-plan.md`; it must move the authoritative check to the
-serialized append boundary before the same bound is a product guarantee.
+limit, the effective `backlog_record_limit` and `backlog_byte_limit`, durable
+semantic-quarantine counts and bytes, whether both counts are exact, oldest
+quarantine age, next retry delay, and bounded telemetry for attempts, completed
+or retired records, retries, failures, throughput, and the latest error.
+Quarantined rows remain lexical-visible but are explicitly non-converged until
+semantic completion succeeds or a later update, delete, or rebuild supersedes
+their identity. Exact row identities and error metadata are available only to
+the extension owner through
+`ii42_index_semantic_quarantine_internal(regclass)`.
+
+The reported admission targets are respectively the larger of 4,096 or four
+times the effective record threshold, and 64 MiB or four times the effective
+byte threshold. Admission is serialized at the physical append boundary, so
+concurrent writers may exceed a limit only by the documented one-batch bound.
 For SAE indexes, its top-level `delta_pressure` object reports the same
 per-index estimate, aggregate active bytes, projected aggregate bytes,
 watermarks, projected headroom, and pressure state used by automatic

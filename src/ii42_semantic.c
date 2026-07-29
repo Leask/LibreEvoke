@@ -271,6 +271,9 @@ typedef struct SaeUnifiedDeltaDocumentMeta
     ItemPointerData heap_tid;
     TransactionId record_xid;
     TimestampTz pending_since;
+    TimestampTz semantic_retry_after;
+    uint64 semantic_error_hash;
+    uint32 semantic_error_code;
     uint32 doc_ord;
     uint32 doc_length;
     uint32 lexical_start;
@@ -279,6 +282,7 @@ typedef struct SaeUnifiedDeltaDocumentMeta
     uint32 semantic_count;
     uint32 serialized_bytes;
     uint16 flags;
+    uint16 semantic_failure_count;
     uint8 record_visible;
     uint8 reserved;
     uint8 semantic_input_fingerprint[
@@ -11477,13 +11481,35 @@ sae_unified_delta_cache_view_init(
     cache->block_size = block_size;
     for (uint32 i = 0; i < header->document_count; i++)
     {
+        bool pending = (cache->documents[i].flags &
+            II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0;
+        bool quarantined = (cache->documents[i].flags &
+            II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED) != 0;
+
         if (cache->documents[i].record_visible > 1u ||
             cache->documents[i].reserved != 0 ||
             (cache->documents[i].flags &
                 ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0 ||
-            (((cache->documents[i].flags &
-                    II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0) !=
-                (cache->documents[i].pending_since != 0)))
+            (pending && quarantined) ||
+            ((!pending && !quarantined) &&
+                (cache->documents[i].pending_since != 0 ||
+                 cache->documents[i].semantic_retry_after != 0 ||
+                 cache->documents[i].semantic_error_hash != 0 ||
+                 cache->documents[i].semantic_error_code != 0 ||
+                 cache->documents[i].semantic_failure_count != 0)) ||
+            (pending &&
+                (cache->documents[i].pending_since == 0 ||
+                 cache->documents[i].semantic_retry_after != 0 ||
+                 cache->documents[i].semantic_error_hash != 0 ||
+                 cache->documents[i].semantic_error_code != 0 ||
+                 cache->documents[i].semantic_failure_count != 0)) ||
+            (quarantined &&
+                (cache->documents[i].pending_since == 0 ||
+                 cache->documents[i].semantic_retry_after <=
+                    cache->documents[i].pending_since ||
+                 cache->documents[i].semantic_error_code == 0 ||
+                 cache->documents[i].semantic_failure_count == 0 ||
+                 cache->documents[i].semantic_count != 0)))
         {
             return false;
         }
@@ -12224,6 +12250,14 @@ sae_unified_delta_cache_build(
         document_meta->heap_tid = document->heap_tid;
         document_meta->record_xid = document->record_xid;
         document_meta->pending_since = document->pending_since;
+        document_meta->semantic_retry_after =
+            document->semantic_retry_after;
+        document_meta->semantic_error_hash =
+            document->semantic_error_hash;
+        document_meta->semantic_error_code =
+            document->semantic_error_code;
+        document_meta->semantic_failure_count =
+            document->semantic_failure_count;
         document_meta->doc_ord = document->doc_ord;
         document_meta->doc_length = document->doc_length;
         document_meta->lexical_start = lexical_value_cursor;

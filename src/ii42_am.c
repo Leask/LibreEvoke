@@ -74,6 +74,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
+#include "utils/resowner.h"
 #include "utils/snapmgr.h"
 #include "utils/selfuncs.h"
 #include "utils/syscache.h"
@@ -109,6 +110,7 @@
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
 #define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
+#define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
 #define II42_AM_STORAGE_SEGMENTED 2
 #define II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
 #define II42_AM_DEFAULT_SAE_EVENTUAL_REBUILD_DELTA_BYTES \
@@ -128,6 +130,9 @@
 #define II42_AM_SEMANTIC_FRONTIER_MAGIC UINT32_C(0x46533249)
 #define II42_AM_SEMANTIC_FRONTIER_VERSION UINT16_C(1)
 #define II42_AM_SEMANTIC_FRONTIER_MAX_UNRESOLVED 16
+#define II42_AM_SEMANTIC_QUARANTINE_MAX_PER_BATCH 8
+#define II42_AM_SEMANTIC_QUARANTINE_BASE_RETRY_MS INT64_C(60000)
+#define II42_AM_SEMANTIC_QUARANTINE_MAX_RETRY_MS INT64_C(21600000)
 #define II42_AM_DEFAULT_TRANSACTION_MUTATION_MAX_BYTES \
     (64 * 1024 * 1024)
 #define II42_AM_MIN_TRANSACTION_MUTATION_MAX_BYTES \
@@ -144,7 +149,7 @@
 #define II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION 1U
 #define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
 #define II42_AM_UNIFIED_DELTA_MAGIC UINT32_C(0x44325549)
-#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(4)
+#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(5)
 #define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
@@ -626,10 +631,28 @@ typedef struct ii42_am_unified_delta_header
     uint32 lexical_atom_count;
     uint32 semantic_atom_count;
     int64 pending_since;
+    int64 semantic_retry_after;
+    uint64 semantic_error_hash;
+    uint32 semantic_error_code;
+    uint16 semantic_failure_count;
+    uint16 reserved;
     uint8 semantic_input_fingerprint[
         II42_UNIFIED_DELTA_FINGERPRINT_BYTES
     ];
 } ii42_am_unified_delta_header;
+
+typedef struct ii42_am_unified_delta_semantic_state
+{
+    uint16 flags;
+    uint16 failure_count;
+    TimestampTz pending_since;
+    TimestampTz retry_after;
+    uint64 error_hash;
+    uint32 error_code;
+    uint8 input_fingerprint[
+        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
+    ];
+} ii42_am_unified_delta_semantic_state;
 
 typedef struct ii42_am_unified_delta_pair
 {
@@ -1220,19 +1243,54 @@ typedef struct ii42_am_semantic_completion_result
 {
     uint32 pending;
     uint32 completed;
+    uint32 quarantined;
+    uint32 quarantine_active;
     uint32 retired;
     uint32 deferred;
+    TimestampTz quarantine_next_retry_at;
     uint32 frontier_scanned_records;
     uint64 frontier_scanned_bytes;
     uint32 frontier_xid_lock_windows;
+    bool quarantine_exact;
     bool frontier_reconstructed;
 } ii42_am_semantic_completion_result;
+
+typedef enum ii42_am_semantic_completion_outcome
+{
+    II42_AM_SEMANTIC_OUTCOME_NONE = 0,
+    II42_AM_SEMANTIC_OUTCOME_COMPLETED,
+    II42_AM_SEMANTIC_OUTCOME_QUARANTINED
+} ii42_am_semantic_completion_outcome;
+
+typedef struct ii42_am_semantic_batch_failure
+{
+    uint32 row_index;
+    int sqlerrcode;
+    uint64 error_hash;
+    bool explicitly_row_local;
+    char message[II42_AM_SEMANTIC_ERROR_LEN];
+} ii42_am_semantic_batch_failure;
+
+typedef struct ii42_am_semantic_isolation_result
+{
+    ii42_am_semantic_completion_outcome *outcomes;
+    ii42_am_semantic_batch_failure failures[
+        II42_AM_SEMANTIC_QUARANTINE_MAX_PER_BATCH + 1
+    ];
+    uint32 completed;
+    uint32 failure_count;
+    TimestampTz next_retry_at;
+} ii42_am_semantic_isolation_result;
 
 typedef struct ii42_am_semantic_pending_state
 {
     uint32 records;
     uint64 bytes;
     TimestampTz oldest_pending_since;
+    uint32 quarantine_records;
+    uint64 quarantine_bytes;
+    TimestampTz quarantine_oldest_pending_since;
+    TimestampTz quarantine_next_retry_at;
     uint32 frontier_segments;
     uint32 frontier_records;
     uint32 frontier_tail_records;
@@ -1242,6 +1300,7 @@ typedef struct ii42_am_semantic_pending_state
     uint64 scanned_bytes;
     uint32 xid_lock_windows;
     bool pending_exact;
+    bool quarantine_exact;
     bool frontier_reconstructed;
 } ii42_am_semantic_pending_state;
 
@@ -1262,6 +1321,20 @@ typedef struct ii42_am_semantic_pending_batch
     bool reached_tail;
     bool frontier_reconstructed;
 } ii42_am_semantic_pending_batch;
+
+typedef struct ii42_am_semantic_quarantine_state
+{
+    Ii42UnifiedDeltaDocument *documents;
+    uint32 document_count;
+    uint32 document_capacity;
+    uint64 bytes;
+    TimestampTz oldest_pending_since;
+    TimestampTz next_retry_at;
+    uint32 scanned_records;
+    uint64 scanned_bytes;
+    uint32 xid_lock_windows;
+    bool exact;
+} ii42_am_semantic_quarantine_state;
 
 typedef struct ii42_am_pending_sae_batch
 {
@@ -1434,6 +1507,7 @@ Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
 Datum ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS);
+Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
@@ -1894,6 +1968,11 @@ static bool ii42_am_test_setting_enabled(
 static void ii42_am_test_error_if_enabled(
     const char *setting_name,
     const char *description
+);
+static void ii42_am_update_meta_flags(
+    Relation indexRelation,
+    uint16 set_mask,
+    uint16 clear_mask
 );
 static Size ii42_am_shared_generation_min_size(void);
 static void ii42_am_test_precommit_error_after_flush(void);
@@ -10971,6 +11050,30 @@ ii42_am_timestamp_age_ms(TimestampTz timestamp)
         (int64) microseconds / INT64_C(1000);
 }
 
+static int64
+ii42_am_timestamp_until_ms(TimestampTz timestamp)
+{
+    TimestampTz now = GetCurrentTimestamp();
+    long seconds;
+    int microseconds;
+
+    if (timestamp == 0)
+    {
+        return -1;
+    }
+    if (timestamp <= now)
+    {
+        return 0;
+    }
+    TimestampDifference(now, timestamp, &seconds, &microseconds);
+    if (seconds < 0 || microseconds < 0)
+    {
+        return -1;
+    }
+    return (int64) seconds * INT64_C(1000) +
+        (int64) microseconds / INT64_C(1000);
+}
+
 static void
 ii42_am_semantic_telemetry_touch_locked(
     ii42_am_semantic_telemetry *entry
@@ -17711,6 +17814,53 @@ ii42_am_decode_tombstone(
 }
 
 static bool
+ii42_am_unified_delta_semantic_state_valid(
+    const ii42_am_unified_delta_header *header
+)
+{
+    bool pending;
+    bool quarantined;
+
+    if (header == NULL ||
+        (header->flags & ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0 ||
+        header->reserved != 0)
+    {
+        return false;
+    }
+    pending = (header->flags &
+        II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0;
+    quarantined = (header->flags &
+        II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED) != 0;
+    if (pending && quarantined)
+    {
+        return false;
+    }
+    if (!pending && !quarantined)
+    {
+        return header->pending_since == 0 &&
+            header->semantic_retry_after == 0 &&
+            header->semantic_error_hash == 0 &&
+            header->semantic_error_code == 0 &&
+            header->semantic_failure_count == 0;
+    }
+    if (header->pending_since == 0 ||
+        header->semantic_atom_count != 0)
+    {
+        return false;
+    }
+    if (pending)
+    {
+        return header->semantic_retry_after == 0 &&
+            header->semantic_error_hash == 0 &&
+            header->semantic_error_code == 0 &&
+            header->semantic_failure_count == 0;
+    }
+    return header->semantic_retry_after > header->pending_since &&
+        header->semantic_error_code != 0 &&
+        header->semantic_failure_count > 0;
+}
+
+static bool
 ii42_am_delta_payload_is_semantic_pending(
     const char *value_ptr,
     uint32 value_bytes_len
@@ -17725,10 +17875,30 @@ ii42_am_delta_payload_is_semantic_pending(
     memcpy(&header, value_ptr, sizeof(header));
     return header.magic == II42_AM_UNIFIED_DELTA_MAGIC &&
         header.version == II42_AM_UNIFIED_DELTA_VERSION &&
-        (header.flags & ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) == 0 &&
+        ii42_am_unified_delta_semantic_state_valid(&header) &&
         (header.flags &
             II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0 &&
         header.pending_since != 0;
+}
+
+static bool
+ii42_am_delta_payload_is_semantic_quarantined(
+    const char *value_ptr,
+    uint32 value_bytes_len
+)
+{
+    ii42_am_unified_delta_header header;
+
+    if (value_ptr == NULL || value_bytes_len < sizeof(header))
+    {
+        return false;
+    }
+    memcpy(&header, value_ptr, sizeof(header));
+    return header.magic == II42_AM_UNIFIED_DELTA_MAGIC &&
+        header.version == II42_AM_UNIFIED_DELTA_VERSION &&
+        ii42_am_unified_delta_semantic_state_valid(&header) &&
+        (header.flags &
+            II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED) != 0;
 }
 
 static TransactionId
@@ -22482,17 +22652,7 @@ ii42_am_unified_delta_document_from_payload(
     memcpy(&header, value_ptr, sizeof(header));
     if (header.magic != II42_AM_UNIFIED_DELTA_MAGIC ||
         header.version != II42_AM_UNIFIED_DELTA_VERSION ||
-        (header.flags & ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0 ||
-        (
-            (header.flags &
-                II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0 &&
-            header.semantic_atom_count != 0
-        ) ||
-        (
-            ((header.flags &
-                II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0) !=
-            (header.pending_since != 0)
-        ))
+        !ii42_am_unified_delta_semantic_state_valid(&header))
     {
         ereport(ERROR, (errmsg("unsupported ii42 unified delta payload")));
     }
@@ -22512,6 +22672,12 @@ ii42_am_unified_delta_document_from_payload(
     document_out->serialized_bytes = (uint32)
         ii42_am_delta_record_bytes(value_bytes_len);
     document_out->pending_since = (TimestampTz) header.pending_since;
+    document_out->semantic_retry_after =
+        (TimestampTz) header.semantic_retry_after;
+    document_out->semantic_error_hash = header.semantic_error_hash;
+    document_out->semantic_error_code = header.semantic_error_code;
+    document_out->semantic_failure_count =
+        header.semantic_failure_count;
     memcpy(
         document_out->semantic_input_fingerprint,
         header.semantic_input_fingerprint,
@@ -23110,7 +23276,10 @@ ii42_am_incremental_unified_compaction_eligible(
         !ii42_am_meta_uses_segmented_storage(meta) ||
         !ii42_am_source_type_is_textlike(meta->source_type) ||
         health->corrupt || health->rebuild_required ||
-        (meta->flags & II42_AM_FLAG_STALE) != 0 ||
+        (meta->flags & (
+            II42_AM_FLAG_STALE |
+            II42_AM_FLAG_SEMANTIC_QUARANTINE
+        )) != 0 ||
         meta->semantic_data_pages == 0 ||
         meta->semantic_record_count != meta->num_docs ||
         !ii42_am_semantic_signature_valid(meta->semantic_signature))
@@ -24917,6 +25086,211 @@ ii42_am_cache_load_overlay(
 }
 
 static bool
+ii42_am_delta_is_insert_only(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const char **blocker_out
+)
+{
+    Relation heapRelation = NULL;
+    TupleTableSlot *slot = NULL;
+    Snapshot snapshot;
+    uint32 record_count = 0;
+    bool insert_only = true;
+    const Size page_header_size =
+        MAXALIGN(sizeof(ii42_am_data_page));
+    const Size record_header_size =
+        MAXALIGN(sizeof(ii42_am_delta_record_header));
+
+    if (meta->delta_record_count == 0)
+    {
+        return true;
+    }
+
+    heapRelation = table_open(
+        IndexGetRelation(RelationGetRelid(indexRelation), false),
+        AccessShareLock
+    );
+    if (heapRelation->rd_tableam != GetHeapamTableAmRoutine())
+    {
+        table_close(heapRelation, AccessShareLock);
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "table_am_update_origin_unknown";
+        }
+        return false;
+    }
+    slot = table_slot_create(heapRelation, NULL);
+    snapshot = GetLatestSnapshot();
+
+    PG_TRY();
+    {
+        for (uint32 page_ordinal = 0;
+             page_ordinal < meta->delta_data_pages &&
+                 record_count < meta->delta_record_count;
+             page_ordinal++)
+        {
+            ii42_am_delta_record_header headers[BLCKSZ / 16];
+            TransactionId xids[BLCKSZ / 16];
+            ii42_am_delta_xid_state states[BLCKSZ / 16];
+            uint32 page_record_count = 0;
+            BlockNumber blkno = meta->delta_start_blkno +
+                (BlockNumber) page_ordinal;
+            Buffer buffer;
+            Page page;
+            ii42_am_data_page *page_header;
+            const char *page_data;
+            Size offset;
+            Size limit;
+
+            buffer = ReadBufferExtended(
+                indexRelation,
+                MAIN_FORKNUM,
+                blkno,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(buffer, BUFFER_LOCK_SHARE);
+            page = BufferGetPage(buffer);
+            page_header =
+                (ii42_am_data_page *) PageGetContents(page);
+            if (page_header->magic != II42_AM_MAGIC ||
+                page_header->version != II42_AM_VERSION ||
+                page_header->page_kind != II42_AM_PAGE_DELTA ||
+                page_header->used_bytes >
+                    (uint32) ii42_am_delta_page_max_payload())
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("invalid ii42 delta page")));
+            }
+
+            page_data = (const char *) PageGetContents(page);
+            offset = page_header_size;
+            limit = page_header_size + (Size) page_header->used_bytes;
+            while (offset < limit &&
+                   record_count + page_record_count <
+                       meta->delta_record_count)
+            {
+                Size aligned_value_len;
+
+                if (limit - offset < record_header_size ||
+                    page_record_count >= lengthof(headers))
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(
+                        ERROR,
+                        (errmsg("truncated ii42 delta record"))
+                    );
+                }
+                memcpy(
+                    &headers[page_record_count],
+                    page_data + offset,
+                    sizeof(headers[page_record_count])
+                );
+                aligned_value_len = MAXALIGN(
+                    (Size) headers[page_record_count].value_bytes_len
+                );
+                if (headers[page_record_count].value_bytes_len == 0 ||
+                    limit - offset <
+                        record_header_size + aligned_value_len)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(
+                        ERROR,
+                        (errmsg("corrupt ii42 delta record"))
+                    );
+                }
+                xids[page_record_count] =
+                    headers[page_record_count].record_xid;
+                page_record_count++;
+                offset += record_header_size + aligned_value_len;
+            }
+            UnlockReleaseBuffer(buffer);
+
+            ii42_am_delta_record_states(
+                xids,
+                states,
+                page_record_count
+            );
+            for (uint32 i = 0; i < page_record_count; i++)
+            {
+                HeapTuple tuple;
+
+                if (states[i] == II42_AM_DELTA_XID_ABORTED)
+                {
+                    continue;
+                }
+                if (states[i] != II42_AM_DELTA_XID_COMMITTED)
+                {
+                    insert_only = false;
+                    if (blocker_out != NULL)
+                    {
+                        *blocker_out = "unresolved_delta_xid";
+                    }
+                    break;
+                }
+                if (!ItemPointerIsValid(&headers[i].heap_tid))
+                {
+                    continue;
+                }
+
+                ExecClearTuple(slot);
+                if (!table_tuple_fetch_row_version(
+                        heapRelation,
+                        &headers[i].heap_tid,
+                        snapshot,
+                        slot))
+                {
+                    insert_only = false;
+                    if (blocker_out != NULL)
+                    {
+                        *blocker_out = "delta_tuple_not_visible";
+                    }
+                    break;
+                }
+                tuple = ExecFetchSlotHeapTuple(slot, false, NULL);
+                if (tuple == NULL || tuple->t_data == NULL ||
+                    (tuple->t_data->t_infomask & HEAP_UPDATED) != 0)
+                {
+                    insert_only = false;
+                    if (blocker_out != NULL)
+                    {
+                        *blocker_out = "delta_contains_update";
+                    }
+                    break;
+                }
+            }
+            record_count += page_record_count;
+            if (!insert_only)
+            {
+                break;
+            }
+            if (page_record_count == 0 &&
+                record_count < meta->delta_record_count)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 delta scan made no progress"))
+                );
+            }
+        }
+        if (insert_only &&
+            record_count != meta->delta_record_count)
+        {
+            ereport(ERROR, (errmsg("ii42 delta record count mismatch")));
+        }
+    }
+    PG_FINALLY();
+    {
+        ExecDropSingleTupleTableSlot(slot);
+        table_close(heapRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    return insert_only;
+}
+
+static bool
 ii42_am_lightweight_multi_delta_fold_eligible(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -25007,6 +25381,19 @@ ii42_am_lightweight_multi_delta_fold_eligible(
         {
             *blocker_out = "delta_overlay_not_usable";
         }
+        return false;
+    }
+    /*
+     * A physical fold has no MVCC snapshot. It may safely absorb new inserts
+     * and exact VACUUM tombstones, but folding UPDATE versions or already-dead
+     * delta tuples would permanently skew BM25 corpus statistics. Those cases
+     * must use the heap-backed online rebuild.
+     */
+    if (!ii42_am_delta_is_insert_only(
+            indexRelation,
+            meta,
+            blocker_out))
+    {
         return false;
     }
 
@@ -26698,6 +27085,8 @@ ii42_am_generation_status_datum(
     uint64 semantic_backlog_record_limit = 0;
     uint64 semantic_backlog_byte_limit = 0;
     int64 oldest_pending_age_ms;
+    int64 quarantine_oldest_age_ms;
+    int64 quarantine_next_retry_in_ms;
     int64 last_attempt_age_ms;
     int64 last_completed_age_ms;
     int64 last_error_age_ms;
@@ -26710,6 +27099,8 @@ ii42_am_generation_status_datum(
     const char *posting_role;
     char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     char oldest_pending_age_json[32];
+    char quarantine_oldest_age_json[32];
+    char quarantine_next_retry_json[32];
     char last_attempt_age_json[32];
     char last_completed_age_json[32];
     char last_error_age_json[32];
@@ -26748,6 +27139,12 @@ ii42_am_generation_status_datum(
     oldest_pending_age_ms = ii42_am_timestamp_age_ms(
         semantic_pending.oldest_pending_since
     );
+    quarantine_oldest_age_ms = ii42_am_timestamp_age_ms(
+        semantic_pending.quarantine_oldest_pending_since
+    );
+    quarantine_next_retry_in_ms = ii42_am_timestamp_until_ms(
+        semantic_pending.quarantine_next_retry_at
+    );
     last_attempt_age_ms = ii42_am_timestamp_age_ms(
         semantic_telemetry.last_attempt_at
     );
@@ -26776,6 +27173,40 @@ ii42_am_generation_status_datum(
             sizeof(oldest_pending_age_json),
             "%lld",
             (long long) oldest_pending_age_ms
+        );
+    }
+    if (quarantine_oldest_age_ms < 0)
+    {
+        strlcpy(
+            quarantine_oldest_age_json,
+            "null",
+            sizeof(quarantine_oldest_age_json)
+        );
+    }
+    else
+    {
+        snprintf(
+            quarantine_oldest_age_json,
+            sizeof(quarantine_oldest_age_json),
+            "%lld",
+            (long long) quarantine_oldest_age_ms
+        );
+    }
+    if (quarantine_next_retry_in_ms < 0)
+    {
+        strlcpy(
+            quarantine_next_retry_json,
+            "null",
+            sizeof(quarantine_next_retry_json)
+        );
+    }
+    else
+    {
+        snprintf(
+            quarantine_next_retry_json,
+            sizeof(quarantine_next_retry_json),
+            "%lld",
+            (long long) quarantine_next_retry_in_ms
         );
     }
     if (last_attempt_age_ms < 0)
@@ -26897,6 +27328,10 @@ ii42_am_generation_status_datum(
         "\"semantic_completion\":{\"enabled\":%s,"
         "\"pending\":%u,\"pending_bytes\":" UINT64_FORMAT ","
         "\"pending_exact\":%s,"
+        "\"quarantined\":%u,\"quarantine_bytes\":" UINT64_FORMAT ","
+        "\"quarantine_exact\":%s,"
+        "\"quarantine_oldest_age_ms\":%s,"
+        "\"quarantine_next_retry_in_ms\":%s,"
         "\"oldest_age_ms\":%s,\"converged\":%s,\"batch_limit\":%u,"
         "\"frontier\":{\"segments\":%u,\"records\":%u,"
         "\"tail_records\":%u,\"bytes\":" UINT64_FORMAT ","
@@ -26965,9 +27400,16 @@ ii42_am_generation_status_datum(
         semantic_pending.records,
         semantic_pending.bytes,
         semantic_pending.pending_exact ? "true" : "false",
+        semantic_pending.quarantine_records,
+        semantic_pending.quarantine_bytes,
+        semantic_pending.quarantine_exact ? "true" : "false",
+        quarantine_oldest_age_json,
+        quarantine_next_retry_json,
         oldest_pending_age_json,
         semantic_pending.records == 0 &&
-            semantic_pending.pending_exact
+            semantic_pending.pending_exact &&
+            semantic_pending.quarantine_records == 0 &&
+            semantic_pending.quarantine_exact
             ? "true"
             : "false",
         II42_AM_DML_BATCH_MAX_ROWS,
@@ -28180,14 +28622,16 @@ ii42_am_load_payload(
 }
 
 static void
-ii42_am_set_meta_flags(
+ii42_am_update_meta_flags(
     Relation indexRelation,
-    uint16 flags
+    uint16 set_mask,
+    uint16 clear_mask
 )
 {
     Buffer buffer;
     Page page;
     ii42_am_meta_page *meta;
+    uint16 next_flags;
 
     ii42_am_lock_append(indexRelation);
     buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
@@ -28204,10 +28648,14 @@ ii42_am_set_meta_flags(
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
-    START_CRIT_SECTION();
-    meta->flags = flags;
-    ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
-    END_CRIT_SECTION();
+    next_flags = (uint16) ((meta->flags | set_mask) & ~clear_mask);
+    if (meta->flags != next_flags)
+    {
+        START_CRIT_SECTION();
+        meta->flags = next_flags;
+        ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+        END_CRIT_SECTION();
+    }
     UnlockReleaseBuffer(buffer);
     ii42_am_unlock_append(indexRelation);
 }
@@ -28290,6 +28738,30 @@ ii42_am_background_maintenance_due(
         (uint64) meta->pending_delete_tuples;
     stale = (meta->flags & II42_AM_FLAG_STALE) != 0;
 
+    /*
+     * Quarantined rows remain query-visible through the unified delta but must
+     * not be folded into a replacement generation. While backoff is active,
+     * only a missing shared delta publication is maintenance work; semantic
+     * retry admission is decided separately from the durable retry timestamp.
+     */
+    if (ii42_am_sae_enabled(indexRelation) &&
+        (meta->flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0)
+    {
+        bool current = false;
+        bool loading = false;
+
+        if (!ii42_am_shared_preload_cache_available())
+        {
+            return false;
+        }
+        ii42_am_shared_unified_delta_cache_state(
+            indexRelation,
+            meta,
+            &current,
+            &loading
+        );
+        return !current && !loading;
+    }
     if (stale || health->rebuild_required)
     {
         return true;
@@ -29459,9 +29931,10 @@ ii42_am_mark_stale(Relation indexRelation)
         return;
     }
 
-    ii42_am_set_meta_flags(
+    ii42_am_update_meta_flags(
         indexRelation,
-        meta.flags | II42_AM_FLAG_STALE
+        II42_AM_FLAG_STALE,
+        0
     );
 }
 
@@ -30239,10 +30712,7 @@ ii42_am_unified_delta_payload_from_parts(
     ArrayType *semantic_weights_array,
     int32 lexical_dims,
     int32 total_dims,
-    uint16 flags,
-    const uint8 semantic_input_fingerprint[
-        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
-    ],
+    const ii42_am_unified_delta_semantic_state *semantic_state,
     uint32 *payload_len_out
 )
 {
@@ -30263,16 +30733,13 @@ ii42_am_unified_delta_payload_from_parts(
     {
         ereport(ERROR, (errmsg("ii42 semantic posting arrays do not match")));
     }
-    if ((flags & ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0)
-    {
-        ereport(ERROR, (errmsg("unsupported ii42 unified delta flags")));
-    }
-    if ((flags & II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0 &&
-        semantic_input_fingerprint == NULL)
+    if (semantic_state != NULL &&
+        (semantic_state->flags &
+            ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0)
     {
         ereport(
             ERROR,
-            (errmsg("ii42 pending semantic fingerprint is required"))
+            (errmsg("unsupported ii42 unified delta semantic state"))
         );
     }
     if (semantic_atoms_array != NULL)
@@ -30368,21 +30835,27 @@ ii42_am_unified_delta_payload_from_parts(
     memset(&header, 0, sizeof(header));
     header.magic = II42_AM_UNIFIED_DELTA_MAGIC;
     header.version = II42_AM_UNIFIED_DELTA_VERSION;
-    header.flags = flags;
     header.doc_length = doc_length;
     header.lexical_atom_count = lexical_atom_count;
     header.semantic_atom_count = unique_count;
-    header.pending_since =
-        (flags & II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0
-        ? (int64) GetCurrentTimestamp()
-        : 0;
-    if (semantic_input_fingerprint != NULL)
+    if (semantic_state != NULL)
     {
+        header.flags = semantic_state->flags;
+        header.pending_since = (int64) semantic_state->pending_since;
+        header.semantic_retry_after =
+            (int64) semantic_state->retry_after;
+        header.semantic_error_hash = semantic_state->error_hash;
+        header.semantic_error_code = semantic_state->error_code;
+        header.semantic_failure_count = semantic_state->failure_count;
         memcpy(
             header.semantic_input_fingerprint,
-            semantic_input_fingerprint,
+            semantic_state->input_fingerprint,
             sizeof(header.semantic_input_fingerprint)
         );
+    }
+    if (!ii42_am_unified_delta_semantic_state_valid(&header))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 unified delta semantic state")));
     }
     memcpy(payload, &header, sizeof(header));
     if (lexical_atom_count > 0)
@@ -30842,6 +31315,23 @@ ii42_am_compile_pending_sae_batch(
         MemoryContextSwitchTo(caller_context);
         for (size_t i = 0; i < mutation_count; i++)
         {
+            ii42_am_unified_delta_semantic_state pending_state;
+            const ii42_am_unified_delta_semantic_state *semantic_state =
+                NULL;
+
+            memset(&pending_state, 0, sizeof(pending_state));
+            if (!encode_semantic)
+            {
+                pending_state.flags =
+                    II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING;
+                pending_state.pending_since = GetCurrentTimestamp();
+                memcpy(
+                    pending_state.input_fingerprint,
+                    mutations[i]->semantic_input_fingerprint,
+                    sizeof(pending_state.input_fingerprint)
+                );
+                semantic_state = &pending_state;
+            }
             cleanup->payloads[i] =
                 ii42_am_unified_delta_payload_from_parts(
                 cleanup->lexical_parts[i].pairs,
@@ -30851,12 +31341,7 @@ ii42_am_compile_pending_sae_batch(
                 cleanup->semantic_weights[i],
                 cleanup->contract.lexical_dims,
                 cleanup->contract.total_dims,
-                encode_semantic
-                    ? 0
-                    : II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING,
-                encode_semantic
-                    ? NULL
-                    : mutations[i]->semantic_input_fingerprint,
+                semantic_state,
                 &cleanup->payload_lens[i]
             );
             cleanup->records[i].heap_tid = mutations[i]->heap_tid;
@@ -30994,6 +31479,513 @@ ii42_am_compile_pending_sae_batch(
     pfree(cleanup->input_datums);
     pfree(cleanup->input_to_mutation);
     pfree(cleanup);
+}
+
+static void
+ii42_am_test_semantic_completion_error(
+    ii42_am_pending_sae_mutation **mutations,
+    size_t mutation_count
+)
+{
+    const char *global_setting = GetConfigOptionByName(
+        "ii42.test_semantic_completion_fail_global",
+        NULL,
+        true
+    );
+    const char *pattern = GetConfigOptionByName(
+        "ii42.test_semantic_completion_fail_pattern",
+        NULL,
+        true
+    );
+    bool global_enabled = false;
+
+    if (global_setting != NULL && global_setting[0] != '\0')
+    {
+        if (!parse_bool(global_setting, &global_enabled))
+        {
+            ereport(
+                ERROR,
+                (errmsg(
+                    "ii42.test_semantic_completion_fail_global must be boolean"
+                ))
+            );
+        }
+    }
+    if (!global_enabled && (pattern == NULL || pattern[0] == '\0'))
+    {
+        return;
+    }
+    if (!superuser_arg(GetOuterUserId()))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg(
+                    "ii42 semantic completion failure injection is "
+                    "superuser-only"
+                )
+            )
+        );
+    }
+    if (global_enabled)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_CONNECTION_FAILURE),
+                errmsg("injected ii42 global semantic completion error")
+            )
+        );
+    }
+    for (size_t i = 0; i < mutation_count; i++)
+    {
+        if (mutations[i] != NULL &&
+            mutations[i]->input_text != NULL &&
+            strstr(mutations[i]->input_text, pattern) != NULL)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_DATA_EXCEPTION),
+                    errmsg(
+                        "injected ii42 row-local semantic completion error"
+                    )
+                )
+            );
+        }
+    }
+}
+
+static int64
+ii42_am_test_semantic_quarantine_retry_ms(void)
+{
+    const char *setting = GetConfigOptionByName(
+        "ii42.test_semantic_quarantine_retry_ms",
+        NULL,
+        true
+    );
+    int32 retry_ms;
+
+    if (setting == NULL || setting[0] == '\0')
+    {
+        return -1;
+    }
+    if (!superuser_arg(GetOuterUserId()))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg(
+                    "ii42 semantic quarantine retry override is "
+                    "superuser-only"
+                )
+            )
+        );
+    }
+    retry_ms = pg_strtoint32(setting);
+    if (retry_ms < 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "ii42.test_semantic_quarantine_retry_ms must be nonnegative"
+            ))
+        );
+    }
+    return (int64) retry_ms;
+}
+
+static bool
+ii42_am_semantic_failure_is_global(
+    const ii42_am_semantic_batch_failure *failure
+)
+{
+    const char *message;
+    char *sqlstate;
+    bool global;
+
+    if (failure == NULL)
+    {
+        return true;
+    }
+    message = failure->message;
+    sqlstate = unpack_sql_state(failure->sqlerrcode);
+    global =
+        (sqlstate[0] == '0' && sqlstate[1] == '8') ||
+        (sqlstate[0] == '4' && sqlstate[1] == '0') ||
+        (sqlstate[0] == '5' && sqlstate[1] == '3') ||
+        (sqlstate[0] == '5' && sqlstate[1] == '5') ||
+        (sqlstate[0] == '5' && sqlstate[1] == '7') ||
+        (sqlstate[0] == '5' && sqlstate[1] == '8') ||
+        sqlstate[0] == 'F' ||
+        sqlstate[0] == 'X' ||
+        strstr(message, "all ii42 SAE runtime workers") != NULL ||
+        strstr(message, "runtime request was canceled") != NULL ||
+        strstr(message, "liveness limit") != NULL ||
+        strstr(message, "checkout changed") != NULL ||
+        strstr(message, "contract changed") != NULL ||
+        strstr(message, "generation does not match") != NULL ||
+        strstr(message, "extension schema could not be resolved") != NULL ||
+        strstr(message, "SPI_connect failed") != NULL ||
+        strstr(message, "permission denied") != NULL;
+    return global;
+}
+
+static bool
+ii42_am_semantic_failure_is_explicitly_row_local(
+    const ii42_am_semantic_batch_failure *failure
+)
+{
+    char *sqlstate;
+    bool row_local;
+
+    if (failure == NULL)
+    {
+        return false;
+    }
+    sqlstate = unpack_sql_state(failure->sqlerrcode);
+    row_local =
+        (sqlstate[0] == '2' && sqlstate[1] == '2') ||
+        strstr(
+            failure->message,
+            "row-local semantic completion error"
+        ) != NULL;
+    return row_local;
+}
+
+static void
+ii42_am_raise_semantic_failure(
+    const ii42_am_semantic_batch_failure *failure
+)
+{
+    ereport(
+        ERROR,
+        (
+            errcode(
+                failure != NULL && failure->sqlerrcode != 0
+                    ? failure->sqlerrcode
+                    : ERRCODE_INTERNAL_ERROR
+            ),
+            errmsg(
+                "%s",
+                failure != NULL && failure->message[0] != '\0'
+                    ? failure->message
+                    : "ii42 semantic completion failed"
+            )
+        )
+    );
+}
+
+static bool
+ii42_am_try_compile_semantic_subset(
+    Relation indexRelation,
+    ii42_am_pending_sae_mutation **mutations,
+    size_t mutation_count,
+    const Ii42UnifiedDeltaDocument *const *lexical_sources,
+    uint32 row_index,
+    ii42_am_semantic_batch_failure *failure_out
+)
+{
+    MemoryContext caller_context = CurrentMemoryContext;
+    ResourceOwner caller_owner = CurrentResourceOwner;
+    volatile bool subtransaction_open = false;
+    bool success = false;
+
+    memset(failure_out, 0, sizeof(*failure_out));
+    BeginInternalSubTransaction(NULL);
+    subtransaction_open = true;
+    PG_TRY();
+    {
+        MemoryContextSwitchTo(caller_context);
+        ii42_am_test_semantic_completion_error(
+            mutations,
+            mutation_count
+        );
+        ii42_am_compile_pending_sae_batch(
+            indexRelation,
+            mutations,
+            mutation_count,
+            true,
+            lexical_sources
+        );
+        ReleaseCurrentSubTransaction();
+        subtransaction_open = false;
+        MemoryContextSwitchTo(caller_context);
+        CurrentResourceOwner = caller_owner;
+        success = true;
+    }
+    PG_CATCH();
+    {
+        ErrorData *error;
+
+        MemoryContextSwitchTo(caller_context);
+        error = CopyErrorData();
+        FlushErrorState();
+        if (subtransaction_open)
+        {
+            RollbackAndReleaseCurrentSubTransaction();
+            subtransaction_open = false;
+        }
+        MemoryContextSwitchTo(caller_context);
+        CurrentResourceOwner = caller_owner;
+        failure_out->row_index = row_index;
+        failure_out->sqlerrcode = error->sqlerrcode;
+        strlcpy(
+            failure_out->message,
+            error->message != NULL
+                ? error->message
+                : "ii42 semantic completion failed",
+            sizeof(failure_out->message)
+        );
+        failure_out->error_hash =
+            ii42_am_hash_bytes(failure_out->message);
+        failure_out->explicitly_row_local =
+            ii42_am_semantic_failure_is_explicitly_row_local(
+                failure_out
+            );
+        FreeErrorData(error);
+    }
+    PG_END_TRY();
+    return success;
+}
+
+static void
+ii42_am_compile_semantic_subset_isolated(
+    Relation indexRelation,
+    ii42_am_pending_sae_mutation **mutations,
+    const Ii42UnifiedDeltaDocument *const *lexical_sources,
+    uint32 row_start,
+    uint32 row_count,
+    ii42_am_semantic_isolation_result *result
+)
+{
+    ii42_am_semantic_batch_failure failure;
+
+    if (row_count == 0)
+    {
+        return;
+    }
+    if (ii42_am_try_compile_semantic_subset(
+            indexRelation,
+            mutations + row_start,
+            row_count,
+            lexical_sources + row_start,
+            row_start,
+            &failure))
+    {
+        for (uint32 i = row_start; i < row_start + row_count; i++)
+        {
+            result->outcomes[i] =
+                II42_AM_SEMANTIC_OUTCOME_COMPLETED;
+        }
+        result->completed += row_count;
+        return;
+    }
+    if (ii42_am_semantic_failure_is_global(&failure))
+    {
+        ii42_am_raise_semantic_failure(&failure);
+    }
+    if (row_count == 1)
+    {
+        if (result->failure_count >=
+            lengthof(result->failures))
+        {
+            ii42_am_raise_semantic_failure(&failure);
+        }
+        result->failures[result->failure_count++] = failure;
+        return;
+    }
+
+    ii42_am_compile_semantic_subset_isolated(
+        indexRelation,
+        mutations,
+        lexical_sources,
+        row_start,
+        row_count / 2u,
+        result
+    );
+    ii42_am_compile_semantic_subset_isolated(
+        indexRelation,
+        mutations,
+        lexical_sources,
+        row_start + row_count / 2u,
+        row_count - row_count / 2u,
+        result
+    );
+}
+
+static int64
+ii42_am_semantic_quarantine_retry_ms(uint16 failure_count)
+{
+    int64 test_retry_ms =
+        ii42_am_test_semantic_quarantine_retry_ms();
+    int64 retry_ms = II42_AM_SEMANTIC_QUARANTINE_BASE_RETRY_MS;
+
+    if (test_retry_ms >= 0)
+    {
+        return test_retry_ms;
+    }
+    for (uint16 i = 1;
+         i < failure_count &&
+             retry_ms < II42_AM_SEMANTIC_QUARANTINE_MAX_RETRY_MS;
+         i++)
+    {
+        retry_ms = Min(
+            retry_ms * 2,
+            II42_AM_SEMANTIC_QUARANTINE_MAX_RETRY_MS
+        );
+    }
+    return retry_ms;
+}
+
+static TimestampTz
+ii42_am_append_semantic_quarantine(
+    Relation indexRelation,
+    const Ii42UnifiedDeltaDocument *source,
+    const ii42_am_semantic_batch_failure *failure
+)
+{
+    ii42_am_unified_delta_lexical_pair *lexical_pairs = NULL;
+    ii42_am_unified_delta_semantic_state semantic_state;
+    uint8 *payload;
+    uint32 payload_len;
+    TimestampTz now = GetCurrentTimestamp();
+    int64 retry_ms;
+
+    memset(&semantic_state, 0, sizeof(semantic_state));
+    semantic_state.flags =
+        II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED;
+    semantic_state.failure_count =
+        source->semantic_failure_count == UINT16_MAX
+            ? UINT16_MAX
+            : source->semantic_failure_count + 1u;
+    semantic_state.pending_since = source->pending_since;
+    retry_ms = ii42_am_semantic_quarantine_retry_ms(
+        semantic_state.failure_count
+    );
+    semantic_state.retry_after =
+        PG_INT64_MAX - now < retry_ms * INT64_C(1000)
+            ? PG_INT64_MAX
+            : now + retry_ms * INT64_C(1000);
+    semantic_state.error_hash = failure->error_hash;
+    semantic_state.error_code = (uint32) failure->sqlerrcode;
+    memcpy(
+        semantic_state.input_fingerprint,
+        source->semantic_input_fingerprint,
+        sizeof(semantic_state.input_fingerprint)
+    );
+    if (source->lexical_atom_count > 0)
+    {
+        lexical_pairs = palloc(
+            sizeof(*lexical_pairs) *
+                (Size) source->lexical_atom_count
+        );
+    }
+    for (uint32 i = 0; i < source->lexical_atom_count; i++)
+    {
+        lexical_pairs[i].atom_id = source->lexical_atom_ids[i];
+        lexical_pairs[i].term_frequency =
+            source->lexical_term_frequencies[i];
+    }
+    payload = ii42_am_unified_delta_payload_from_parts(
+        lexical_pairs,
+        source->lexical_atom_count,
+        source->doc_length,
+        NULL,
+        NULL,
+        0,
+        0,
+        &semantic_state,
+        &payload_len
+    );
+    ii42_am_note_delta_record(
+        indexRelation,
+        &source->heap_tid,
+        payload,
+        payload_len,
+        GetCurrentTransactionId(),
+        1,
+        0
+    );
+    if (lexical_pairs != NULL)
+    {
+        pfree(lexical_pairs);
+    }
+    pfree(payload);
+    return semantic_state.retry_after;
+}
+
+static void
+ii42_am_compile_pending_sae_batch_isolated(
+    Relation indexRelation,
+    ii42_am_pending_sae_mutation **mutations,
+    uint32 mutation_count,
+    const Ii42UnifiedDeltaDocument *const *lexical_sources,
+    bool allow_known_singleton,
+    ii42_am_semantic_isolation_result *result
+)
+{
+    bool all_explicitly_row_local = true;
+
+    memset(result, 0, sizeof(*result));
+    result->outcomes = palloc0(
+        sizeof(*result->outcomes) * (Size) mutation_count
+    );
+    ii42_am_compile_semantic_subset_isolated(
+        indexRelation,
+        mutations,
+        lexical_sources,
+        0,
+        mutation_count,
+        result
+    );
+    if (result->failure_count >
+        II42_AM_SEMANTIC_QUARANTINE_MAX_PER_BATCH)
+    {
+        ii42_am_raise_semantic_failure(&result->failures[0]);
+    }
+    for (uint32 i = 0; i < result->failure_count; i++)
+    {
+        all_explicitly_row_local =
+            all_explicitly_row_local &&
+            result->failures[i].explicitly_row_local;
+    }
+    if (result->failure_count > 0 &&
+        result->completed == 0 &&
+        !allow_known_singleton &&
+        !all_explicitly_row_local)
+    {
+        ii42_am_raise_semantic_failure(&result->failures[0]);
+    }
+    for (uint32 i = 0; i < result->failure_count; i++)
+    {
+        uint32 row_index = result->failures[i].row_index;
+        TimestampTz retry_at;
+
+        retry_at = ii42_am_append_semantic_quarantine(
+            indexRelation,
+            lexical_sources[row_index],
+            &result->failures[i]
+        );
+
+        if (result->next_retry_at == 0 ||
+            retry_at < result->next_retry_at)
+        {
+            result->next_retry_at = retry_at;
+        }
+        result->outcomes[row_index] =
+            II42_AM_SEMANTIC_OUTCOME_QUARANTINED;
+    }
+    if (result->failure_count > 0)
+    {
+        ii42_am_update_meta_flags(
+            indexRelation,
+            II42_AM_FLAG_SEMANTIC_QUARANTINE,
+            0
+        );
+    }
 }
 
 static char *
@@ -31911,6 +32903,325 @@ ii42_am_semantic_pending_batch_free(
 }
 
 static void
+ii42_am_semantic_quarantine_state_free(
+    ii42_am_semantic_quarantine_state *state
+)
+{
+    if (state == NULL)
+    {
+        return;
+    }
+    for (uint32 i = 0; i < state->document_count; i++)
+    {
+        ii42_am_semantic_document_free(&state->documents[i]);
+    }
+    if (state->documents != NULL)
+    {
+        pfree(state->documents);
+    }
+    memset(state, 0, sizeof(*state));
+}
+
+static void
+ii42_am_semantic_quarantine_reserve(
+    ii42_am_semantic_quarantine_state *state
+)
+{
+    uint32 next_capacity;
+    Size bytes;
+
+    if (state->document_count < state->document_capacity)
+    {
+        return;
+    }
+    next_capacity = state->document_capacity == 0
+        ? 8u
+        : state->document_capacity * 2u;
+    if (next_capacity < state->document_capacity ||
+        !ii42_am_checked_mul_size(
+            (Size) next_capacity,
+            sizeof(*state->documents),
+            &bytes))
+    {
+        ereport(ERROR, (errmsg("ii42 semantic quarantine is too large")));
+    }
+    if (state->documents == NULL)
+    {
+        state->documents = palloc0(bytes);
+    }
+    else
+    {
+        uint32 old_capacity = state->document_capacity;
+
+        state->documents = repalloc(state->documents, bytes);
+        memset(
+            state->documents + old_capacity,
+            0,
+            sizeof(*state->documents) *
+                (Size) (next_capacity - old_capacity)
+        );
+    }
+    state->document_capacity = next_capacity;
+}
+
+static void
+ii42_am_semantic_quarantine_remove(
+    ii42_am_semantic_quarantine_state *state,
+    uint32 doc_ord
+)
+{
+    for (uint32 i = 0; i < state->document_count; i++)
+    {
+        if (state->documents[i].doc_ord != doc_ord)
+        {
+            continue;
+        }
+        ii42_am_semantic_document_free(&state->documents[i]);
+        if (i + 1u < state->document_count)
+        {
+            state->documents[i] =
+                state->documents[state->document_count - 1u];
+            memset(
+                &state->documents[state->document_count - 1u],
+                0,
+                sizeof(*state->documents)
+            );
+        }
+        state->document_count--;
+        return;
+    }
+}
+
+static void
+ii42_am_semantic_quarantine_scan(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_semantic_quarantine_state *state_out
+)
+{
+    const Size page_header_size = ii42_am_delta_page_header_size();
+    const Size record_header_size = ii42_am_delta_record_header_size();
+    uint32 record_count = 0;
+    uint32 document_count = 0;
+    uint64 payload_bytes = 0;
+
+    memset(state_out, 0, sizeof(*state_out));
+    state_out->exact = true;
+    if (meta == NULL || meta->delta_record_count == 0 ||
+        (meta->flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) == 0)
+    {
+        return;
+    }
+    for (uint32 page_ordinal = 0;
+         page_ordinal < meta->delta_data_pages &&
+             record_count < meta->delta_record_count;
+         page_ordinal++)
+    {
+        ii42_am_delta_record_header headers[BLCKSZ / 16];
+        Size offsets[BLCKSZ / 16];
+        TransactionId xids[BLCKSZ / 16];
+        ii42_am_delta_xid_state states[BLCKSZ / 16];
+        uint32 page_record_count = 0;
+        BlockNumber blkno = meta->delta_start_blkno +
+            (BlockNumber) page_ordinal;
+        Buffer buffer;
+        Page page;
+        ii42_am_data_page *page_header;
+        const char *page_data;
+        Size offset;
+        Size limit;
+
+        CHECK_FOR_INTERRUPTS();
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            blkno,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (ii42_am_data_page *) PageGetContents(page);
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_DELTA ||
+            page_header->used_bytes >
+                (uint32) ii42_am_delta_page_max_payload())
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid ii42 delta page")));
+        }
+        page_data = (const char *) PageGetContents(page);
+        offset = page_header_size;
+        limit = page_header_size + (Size) page_header->used_bytes;
+        while (offset < limit &&
+               record_count + page_record_count <
+                   meta->delta_record_count)
+        {
+            Size aligned_value_len;
+
+            if (limit - offset < record_header_size ||
+                page_record_count >= lengthof(headers))
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("truncated ii42 delta record")));
+            }
+            memcpy(
+                &headers[page_record_count],
+                page_data + offset,
+                sizeof(headers[page_record_count])
+            );
+            aligned_value_len = MAXALIGN(
+                (Size) headers[page_record_count].value_bytes_len
+            );
+            if (headers[page_record_count].value_bytes_len == 0 ||
+                limit - offset <
+                    record_header_size + aligned_value_len)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("corrupt ii42 delta record")));
+            }
+            offsets[page_record_count] = offset;
+            xids[page_record_count] =
+                headers[page_record_count].record_xid;
+            page_record_count++;
+            offset += record_header_size + aligned_value_len;
+        }
+        if (ii42_am_delta_record_states(
+                xids,
+                states,
+                page_record_count))
+        {
+            state_out->xid_lock_windows++;
+        }
+        for (uint32 i = 0; i < page_record_count; i++)
+        {
+            ii42_am_delta_record_header *header = &headers[i];
+            const char *value_ptr =
+                page_data + offsets[i] + record_header_size;
+            bool is_document =
+                ItemPointerIsValid(&header->heap_tid);
+            uint64 doc_ord = (uint64) meta->num_docs +
+                (uint64) document_count;
+
+            if (UINT64_MAX - payload_bytes <
+                (uint64) header->value_bytes_len)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(ERROR, (errmsg("ii42 delta payload length overflow")));
+            }
+            payload_bytes += (uint64) header->value_bytes_len;
+            if (is_document)
+            {
+                if (doc_ord > UINT32_MAX)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 semantic document ordinal overflow"))
+                    );
+                }
+                if (states[i] == II42_AM_DELTA_XID_COMMITTED &&
+                    ii42_am_delta_payload_is_semantic_quarantined(
+                        value_ptr,
+                        header->value_bytes_len))
+                {
+                    ii42_am_semantic_quarantine_reserve(state_out);
+                    ii42_am_unified_delta_document_from_payload(
+                        &header->heap_tid,
+                        header->record_xid,
+                        (uint32) doc_ord,
+                        value_ptr,
+                        header->value_bytes_len,
+                        &state_out->documents[
+                            state_out->document_count++
+                        ]
+                    );
+                }
+                else if (states[i] ==
+                    II42_AM_DELTA_XID_UNRESOLVED)
+                {
+                    state_out->exact = false;
+                }
+                document_count++;
+            }
+            else
+            {
+                uint32 target_doc_ord;
+
+                if (!ii42_am_decode_tombstone(
+                        value_ptr,
+                        header->value_bytes_len,
+                        &target_doc_ord,
+                        NULL))
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(
+                        ERROR,
+                        (errmsg("corrupt ii42 tombstone record"))
+                    );
+                }
+                if (states[i] == II42_AM_DELTA_XID_COMMITTED)
+                {
+                    ii42_am_semantic_quarantine_remove(
+                        state_out,
+                        target_doc_ord
+                    );
+                }
+                else if (states[i] ==
+                    II42_AM_DELTA_XID_UNRESOLVED)
+                {
+                    state_out->exact = false;
+                }
+            }
+        }
+        UnlockReleaseBuffer(buffer);
+        if (UINT32_MAX - state_out->scanned_records <
+                page_record_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic quarantine scan counter overflow"))
+            );
+        }
+        state_out->scanned_records += page_record_count;
+        state_out->scanned_bytes = payload_bytes;
+        record_count += page_record_count;
+    }
+    if (record_count != meta->delta_record_count ||
+        payload_bytes != meta->delta_bytes_len)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic quarantine scan mismatch")));
+    }
+    for (uint32 i = 0; i < state_out->document_count; i++)
+    {
+        const Ii42UnifiedDeltaDocument *document =
+            &state_out->documents[i];
+
+        if (UINT64_MAX - state_out->bytes <
+            document->serialized_bytes)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic quarantine byte overflow")));
+        }
+        state_out->bytes += document->serialized_bytes;
+        if (state_out->oldest_pending_since == 0 ||
+            document->pending_since <
+                state_out->oldest_pending_since)
+        {
+            state_out->oldest_pending_since =
+                document->pending_since;
+        }
+        if (state_out->next_retry_at == 0 ||
+            document->semantic_retry_after <
+                state_out->next_retry_at)
+        {
+            state_out->next_retry_at =
+                document->semantic_retry_after;
+        }
+    }
+}
+
+static void
 ii42_am_semantic_pending_state_read(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -31918,6 +33229,7 @@ ii42_am_semantic_pending_state_read(
 )
 {
     ii42_am_semantic_pending_batch pending;
+    ii42_am_semantic_quarantine_state quarantine;
 
     if (state_out == NULL)
     {
@@ -31925,7 +33237,9 @@ ii42_am_semantic_pending_state_read(
     }
     memset(state_out, 0, sizeof(*state_out));
     state_out->pending_exact = true;
+    state_out->quarantine_exact = true;
     memset(&pending, 0, sizeof(pending));
+    memset(&quarantine, 0, sizeof(quarantine));
     if (meta == NULL || meta->delta_record_count == 0 ||
         !ii42_am_sae_enabled(indexRelation) ||
         !ii42_am_eventual_policy_enabled(indexRelation))
@@ -31959,12 +33273,474 @@ ii42_am_semantic_pending_state_read(
             pending.reached_tail && pending.unresolved_count == 0;
         state_out->frontier_reconstructed =
             pending.frontier_reconstructed;
+        if ((meta->flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0)
+        {
+            ii42_am_semantic_quarantine_scan(
+                indexRelation,
+                meta,
+                &quarantine
+            );
+            state_out->quarantine_records =
+                quarantine.document_count;
+            state_out->quarantine_bytes = quarantine.bytes;
+            state_out->quarantine_oldest_pending_since =
+                quarantine.oldest_pending_since;
+            state_out->quarantine_next_retry_at =
+                quarantine.next_retry_at;
+            state_out->quarantine_exact = quarantine.exact;
+        }
     }
     PG_FINALLY();
     {
         ii42_am_semantic_pending_batch_free(&pending);
+        ii42_am_semantic_quarantine_state_free(&quarantine);
     }
     PG_END_TRY();
+}
+
+static bool
+ii42_am_semantic_live_input(
+    Relation indexRelation,
+    IndexFetchTableData *index_fetch,
+    TupleTableSlot *slot,
+    EState *estate,
+    IndexInfo *index_info,
+    int natts,
+    const Ii42UnifiedDeltaDocument *document,
+    char **input_text_out
+)
+{
+    Datum values[INDEX_MAX_KEYS];
+    bool isnull[INDEX_MAX_KEYS];
+    ItemPointerData fetch_tid;
+    ExprContext *expr_context;
+    char *input_text;
+    uint8 semantic_input_fingerprint[
+        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
+    ];
+    bool all_dead = false;
+    bool call_again = false;
+    bool found;
+
+    *input_text_out = NULL;
+    ExecClearTuple(slot);
+    fetch_tid = document->heap_tid;
+    found = table_index_fetch_tuple(
+        index_fetch,
+        &fetch_tid,
+        GetActiveSnapshot(),
+        slot,
+        &call_again,
+        &all_dead
+    );
+    table_index_fetch_reset(index_fetch);
+    if (!found)
+    {
+        return false;
+    }
+
+    ResetPerTupleExprContext(estate);
+    expr_context = GetPerTupleExprContext(estate);
+    expr_context->ecxt_scantuple = slot;
+    FormIndexDatum(
+        index_info,
+        slot,
+        estate,
+        values,
+        isnull
+    );
+    if (ii42_am_all_index_values_null(isnull, natts))
+    {
+        return false;
+    }
+    input_text = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    ii42_am_semantic_input_fingerprint(
+        input_text,
+        semantic_input_fingerprint
+    );
+    if (memcmp(
+            semantic_input_fingerprint,
+            document->semantic_input_fingerprint,
+            sizeof(semantic_input_fingerprint)) != 0)
+    {
+        if (input_text != NULL)
+        {
+            pfree(input_text);
+        }
+        return false;
+    }
+    *input_text_out = input_text;
+    return true;
+}
+
+static bool
+ii42_am_maintain_semantic_quarantine(
+    Relation indexRelation,
+    ii42_am_semantic_completion_result *result_out
+)
+{
+    struct ii42_am_semantic_quarantine_cleanup
+    {
+        Relation heap_relation;
+        IndexFetchTableData *index_fetch;
+        TupleTableSlot *slot;
+        EState *estate;
+        IndexInfo *index_info;
+        ii42_am_semantic_quarantine_state quarantine;
+        ii42_am_semantic_isolation_result isolation;
+        ii42_am_semantic_completion_row *rows;
+        ii42_am_pending_sae_mutation *mutations;
+        ii42_am_pending_sae_mutation **mutation_ptrs;
+        const Ii42UnifiedDeltaDocument **lexical_sources;
+        uint32 *retired_doc_ords;
+        bool *removed;
+        uint32 row_count;
+        uint32 retired_count;
+        bool snapshot_pushed;
+        bool heap_locked;
+    } *cleanup;
+    ii42_am_meta_page meta;
+    Oid heap_oid;
+    TimestampTz now;
+    uint32 examined = 0;
+    int natts;
+    bool acted = false;
+
+    cleanup = palloc0(sizeof(*cleanup));
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        if ((meta.flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) == 0)
+        {
+            result_out->quarantine_exact = true;
+            goto quarantine_done;
+        }
+        ii42_am_semantic_quarantine_scan(
+            indexRelation,
+            &meta,
+            &cleanup->quarantine
+        );
+        result_out->quarantine_active =
+            cleanup->quarantine.document_count;
+        result_out->quarantine_exact = cleanup->quarantine.exact;
+        result_out->quarantine_next_retry_at =
+            cleanup->quarantine.next_retry_at;
+        if (cleanup->quarantine.exact &&
+            cleanup->quarantine.document_count == 0)
+        {
+            ii42_am_update_meta_flags(
+                indexRelation,
+                0,
+                II42_AM_FLAG_SEMANTIC_QUARANTINE
+            );
+            acted = true;
+            goto quarantine_done;
+        }
+        if (cleanup->quarantine.document_count == 0)
+        {
+            goto quarantine_done;
+        }
+
+        heap_oid = indexRelation->rd_index->indrelid;
+        if (!ConditionalLockRelationOid(heap_oid, AccessShareLock))
+        {
+            goto quarantine_done;
+        }
+        cleanup->heap_locked = true;
+        cleanup->heap_relation = table_open(heap_oid, NoLock);
+        cleanup->index_fetch = table_index_fetch_begin(
+            cleanup->heap_relation
+        );
+        cleanup->slot = MakeSingleTupleTableSlot(
+            RelationGetDescr(cleanup->heap_relation),
+            &TTSOpsBufferHeapTuple
+        );
+        cleanup->estate = CreateExecutorState();
+        cleanup->index_info = BuildIndexInfo(indexRelation);
+        natts = ii42_am_index_natts(indexRelation);
+        cleanup->rows = palloc0(
+            sizeof(*cleanup->rows) * II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->mutations = palloc0(
+            sizeof(*cleanup->mutations) * II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->mutation_ptrs = palloc(
+            sizeof(*cleanup->mutation_ptrs) *
+                II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->lexical_sources = palloc(
+            sizeof(*cleanup->lexical_sources) *
+                II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->retired_doc_ords = palloc(
+            sizeof(*cleanup->retired_doc_ords) *
+                II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->removed = palloc0(
+            Max(
+                (Size) cleanup->quarantine.document_count,
+                (Size) 1
+            ) * sizeof(*cleanup->removed)
+        );
+
+        now = GetCurrentTimestamp();
+        PushActiveSnapshot(GetLatestSnapshot());
+        cleanup->snapshot_pushed = true;
+
+        /*
+         * Due retries have priority so a large set of future-backoff rows
+         * cannot hide an actionable row behind the per-cycle heap budget.
+         */
+        for (uint32 i = 0;
+             i < cleanup->quarantine.document_count &&
+                 cleanup->row_count + cleanup->retired_count <
+                     II42_AM_DML_BATCH_MAX_ROWS;
+             i++)
+        {
+            const Ii42UnifiedDeltaDocument *document =
+                &cleanup->quarantine.documents[i];
+            char *input_text;
+
+            if (document->semantic_retry_after > now)
+            {
+                continue;
+            }
+            examined++;
+            if (!ii42_am_semantic_live_input(
+                    indexRelation,
+                    cleanup->index_fetch,
+                    cleanup->slot,
+                    cleanup->estate,
+                    cleanup->index_info,
+                    natts,
+                    document,
+                    &input_text))
+            {
+                cleanup->retired_doc_ords[
+                    cleanup->retired_count++
+                ] = document->doc_ord;
+                cleanup->removed[i] = true;
+                continue;
+            }
+            cleanup->rows[cleanup->row_count].pending = document;
+            cleanup->rows[cleanup->row_count].pending_doc_ord =
+                document->doc_ord;
+            cleanup->rows[cleanup->row_count].input_text = input_text;
+            cleanup->mutations[cleanup->row_count].index_oid =
+                RelationGetRelid(indexRelation);
+            cleanup->mutations[cleanup->row_count].heap_tid =
+                document->heap_tid;
+            cleanup->mutations[cleanup->row_count].input_text =
+                input_text;
+            cleanup->mutations[cleanup->row_count].active = true;
+            cleanup->mutation_ptrs[cleanup->row_count] =
+                &cleanup->mutations[cleanup->row_count];
+            cleanup->lexical_sources[cleanup->row_count] = document;
+            cleanup->removed[i] = true;
+            cleanup->row_count++;
+        }
+
+        /*
+         * Use any remaining budget to notice rows superseded by UPDATE,
+         * DELETE, or a changed expression before their retry deadline.
+         */
+        for (uint32 i = 0;
+             i < cleanup->quarantine.document_count &&
+                 examined < II42_AM_DML_BATCH_MAX_ROWS &&
+                 cleanup->row_count + cleanup->retired_count <
+                     II42_AM_DML_BATCH_MAX_ROWS;
+             i++)
+        {
+            const Ii42UnifiedDeltaDocument *document =
+                &cleanup->quarantine.documents[i];
+            char *input_text;
+
+            if (document->semantic_retry_after <= now ||
+                cleanup->removed[i])
+            {
+                continue;
+            }
+            examined++;
+            if (!ii42_am_semantic_live_input(
+                    indexRelation,
+                    cleanup->index_fetch,
+                    cleanup->slot,
+                    cleanup->estate,
+                    cleanup->index_info,
+                    natts,
+                    document,
+                    &input_text))
+            {
+                cleanup->retired_doc_ords[
+                    cleanup->retired_count++
+                ] = document->doc_ord;
+                cleanup->removed[i] = true;
+                continue;
+            }
+            if (input_text != NULL)
+            {
+                pfree(input_text);
+            }
+        }
+        PopActiveSnapshot();
+        cleanup->snapshot_pushed = false;
+
+        if (cleanup->row_count > 0)
+        {
+            ii42_am_compile_pending_sae_batch_isolated(
+                indexRelation,
+                cleanup->mutation_ptrs,
+                cleanup->row_count,
+                cleanup->lexical_sources,
+                true,
+                &cleanup->isolation
+            );
+            result_out->completed += cleanup->isolation.completed;
+            result_out->quarantined +=
+                cleanup->isolation.failure_count;
+        }
+        for (uint32 i = 0;
+             i < cleanup->row_count + cleanup->retired_count;
+             i++)
+        {
+            uint32 target_doc_ord = i < cleanup->row_count
+                ? cleanup->rows[i].pending_doc_ord
+                : cleanup->retired_doc_ords[
+                    i - cleanup->row_count
+                ];
+
+            ii42_am_note_tombstone_record_xid(
+                indexRelation,
+                target_doc_ord,
+                GetCurrentTransactionId()
+            );
+        }
+        result_out->retired += cleanup->retired_count;
+        acted = cleanup->row_count > 0 ||
+            cleanup->retired_count > 0;
+        result_out->quarantine_active =
+            cleanup->quarantine.document_count -
+            cleanup->isolation.completed -
+            cleanup->retired_count;
+        result_out->quarantine_next_retry_at = 0;
+        for (uint32 i = 0;
+             i < cleanup->quarantine.document_count;
+             i++)
+        {
+            TimestampTz retry_at =
+                cleanup->quarantine.documents[i].semantic_retry_after;
+
+            if (cleanup->removed[i])
+            {
+                continue;
+            }
+            if (result_out->quarantine_next_retry_at == 0 ||
+                retry_at < result_out->quarantine_next_retry_at)
+            {
+                result_out->quarantine_next_retry_at = retry_at;
+            }
+        }
+        if (cleanup->isolation.next_retry_at != 0 &&
+            (result_out->quarantine_next_retry_at == 0 ||
+             cleanup->isolation.next_retry_at <
+                result_out->quarantine_next_retry_at))
+        {
+            result_out->quarantine_next_retry_at =
+                cleanup->isolation.next_retry_at;
+        }
+        if (cleanup->quarantine.exact &&
+            result_out->quarantine_active == 0)
+        {
+            ii42_am_update_meta_flags(
+                indexRelation,
+                0,
+                II42_AM_FLAG_SEMANTIC_QUARANTINE
+            );
+            acted = true;
+        }
+
+quarantine_done:
+        ;
+    }
+    PG_FINALLY();
+    {
+        if (cleanup->snapshot_pushed)
+        {
+            PopActiveSnapshot();
+        }
+        if (cleanup->slot != NULL)
+        {
+            ExecDropSingleTupleTableSlot(cleanup->slot);
+        }
+        if (cleanup->estate != NULL)
+        {
+            FreeExecutorState(cleanup->estate);
+        }
+        if (cleanup->index_info != NULL)
+        {
+            pfree(cleanup->index_info);
+        }
+        if (cleanup->index_fetch != NULL)
+        {
+            table_index_fetch_end(cleanup->index_fetch);
+        }
+        if (cleanup->heap_relation != NULL)
+        {
+            table_close(cleanup->heap_relation, NoLock);
+        }
+        if (cleanup->heap_locked)
+        {
+            UnlockRelationOid(
+                indexRelation->rd_index->indrelid,
+                AccessShareLock
+            );
+        }
+        for (uint32 i = 0; i < cleanup->row_count; i++)
+        {
+            if (cleanup->rows[i].input_text != NULL)
+            {
+                pfree(cleanup->rows[i].input_text);
+            }
+        }
+        ii42_am_semantic_quarantine_state_free(
+            &cleanup->quarantine
+        );
+        if (cleanup->rows != NULL)
+        {
+            pfree(cleanup->rows);
+        }
+        if (cleanup->mutations != NULL)
+        {
+            pfree(cleanup->mutations);
+        }
+        if (cleanup->mutation_ptrs != NULL)
+        {
+            pfree(cleanup->mutation_ptrs);
+        }
+        if (cleanup->lexical_sources != NULL)
+        {
+            pfree(cleanup->lexical_sources);
+        }
+        if (cleanup->retired_doc_ords != NULL)
+        {
+            pfree(cleanup->retired_doc_ords);
+        }
+        if (cleanup->removed != NULL)
+        {
+            pfree(cleanup->removed);
+        }
+        if (cleanup->isolation.outcomes != NULL)
+        {
+            pfree(cleanup->isolation.outcomes);
+        }
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return acted;
 }
 
 static bool
@@ -31981,6 +33757,7 @@ ii42_am_complete_pending_semantic(
         EState *estate;
         IndexInfo *index_info;
         ii42_am_semantic_pending_batch pending;
+        ii42_am_semantic_isolation_result isolation;
         ii42_am_semantic_completion_row *rows;
         ii42_am_pending_sae_mutation *mutations;
         ii42_am_pending_sae_mutation **mutation_ptrs;
@@ -32002,6 +33779,12 @@ ii42_am_complete_pending_semantic(
         !ii42_am_eventual_policy_enabled(indexRelation))
     {
         return false;
+    }
+    if (ii42_am_maintain_semantic_quarantine(
+            indexRelation,
+            result_out))
+    {
+        return true;
     }
 
     cleanup = palloc0(sizeof(*cleanup));
@@ -32081,73 +33864,18 @@ ii42_am_complete_pending_semantic(
         {
             const Ii42UnifiedDeltaDocument *document =
                 &cleanup->pending.documents[i];
-            Datum values[INDEX_MAX_KEYS];
-            bool isnull[INDEX_MAX_KEYS];
-            ItemPointerData fetch_tid;
-            ExprContext *expr_context;
             char *input_text;
-            uint8 semantic_input_fingerprint[
-                II42_UNIFIED_DELTA_FINGERPRINT_BYTES
-            ];
-            bool all_dead = false;
-            bool call_again = false;
-            bool found;
 
-            ExecClearTuple(cleanup->slot);
-            fetch_tid = document->heap_tid;
-            found = table_index_fetch_tuple(
+            if (!ii42_am_semantic_live_input(
+                indexRelation,
                 cleanup->index_fetch,
-                &fetch_tid,
-                GetActiveSnapshot(),
-                cleanup->slot,
-                &call_again,
-                &all_dead
-            );
-            table_index_fetch_reset(cleanup->index_fetch);
-            if (!found)
-            {
-                cleanup->retired_doc_ords[
-                    cleanup->retired_count++
-                ] = document->doc_ord;
-                continue;
-            }
-
-            ResetPerTupleExprContext(cleanup->estate);
-            expr_context = GetPerTupleExprContext(cleanup->estate);
-            expr_context->ecxt_scantuple = cleanup->slot;
-            FormIndexDatum(
-                cleanup->index_info,
                 cleanup->slot,
                 cleanup->estate,
-                values,
-                isnull
-            );
-            if (ii42_am_all_index_values_null(isnull, natts))
+                cleanup->index_info,
+                natts,
+                document,
+                &input_text))
             {
-                cleanup->retired_doc_ords[
-                    cleanup->retired_count++
-                ] = document->doc_ord;
-                continue;
-            }
-
-            input_text = ii42_am_semantic_input_text_from_values(
-                indexRelation,
-                values,
-                isnull
-            );
-            ii42_am_semantic_input_fingerprint(
-                input_text,
-                semantic_input_fingerprint
-            );
-            if (memcmp(
-                    semantic_input_fingerprint,
-                    document->semantic_input_fingerprint,
-                    sizeof(semantic_input_fingerprint)) != 0)
-            {
-                if (input_text != NULL)
-                {
-                    pfree(input_text);
-                }
                 cleanup->retired_doc_ords[
                     cleanup->retired_count++
                 ] = document->doc_ord;
@@ -32175,14 +33903,27 @@ ii42_am_complete_pending_semantic(
 
         if (cleanup->row_count > 0)
         {
-            ii42_am_compile_pending_sae_batch(
+            ii42_am_compile_pending_sae_batch_isolated(
                 indexRelation,
                 cleanup->mutation_ptrs,
                 cleanup->row_count,
-                true,
-                cleanup->lexical_sources
+                cleanup->lexical_sources,
+                false,
+                &cleanup->isolation
             );
-            result_out->completed = cleanup->row_count;
+            result_out->completed = cleanup->isolation.completed;
+            result_out->quarantined =
+                cleanup->isolation.failure_count;
+            result_out->quarantine_active +=
+                cleanup->isolation.failure_count;
+            if (cleanup->isolation.next_retry_at != 0 &&
+                (result_out->quarantine_next_retry_at == 0 ||
+                 cleanup->isolation.next_retry_at <
+                    result_out->quarantine_next_retry_at))
+            {
+                result_out->quarantine_next_retry_at =
+                    cleanup->isolation.next_retry_at;
+            }
             acted = true;
         }
         for (uint32 i = 0;
@@ -32218,7 +33959,8 @@ ii42_am_complete_pending_semantic(
         result_out->retired = cleanup->retired_count;
         acted = acted || cleanup->retired_count > 0;
         result_out->deferred = result_out->pending -
-            result_out->completed - result_out->retired;
+            result_out->completed - result_out->quarantined -
+            result_out->retired;
 
 completion_done:
         MemoryContextSwitchTo(caller_context);
@@ -32284,6 +34026,10 @@ completion_done:
         if (cleanup->retired_doc_ords != NULL)
         {
             pfree(cleanup->retired_doc_ords);
+        }
+        if (cleanup->isolation.outcomes != NULL)
+        {
+            pfree(cleanup->isolation.outcomes);
         }
         pfree(cleanup);
     }
@@ -45904,6 +47650,83 @@ ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(result);
 }
 
+PG_FUNCTION_INFO_V1(ii42_index_semantic_quarantine_internal_c);
+Datum
+ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    ii42_am_semantic_quarantine_state quarantine;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    memset(&quarantine, 0, sizeof(quarantine));
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        ii42_am_semantic_quarantine_scan(
+            indexRelation,
+            &meta,
+            &quarantine
+        );
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"exact\":%s,\"count\":%u,\"rows\":[",
+            quarantine.exact ? "true" : "false",
+            quarantine.document_count
+        );
+        for (uint32 i = 0; i < quarantine.document_count; i++)
+        {
+            const Ii42UnifiedDeltaDocument *document =
+                &quarantine.documents[i];
+            char *sqlstate = unpack_sql_state(
+                (int) document->semantic_error_code
+            );
+
+            appendStringInfo(
+                &json,
+                "%s{\"ctid\":\"(%u,%u)\","
+                "\"pending_age_ms\":%lld,\"retry_in_ms\":%lld,"
+                "\"failure_count\":%u,\"sqlstate\":\"%s\","
+                "\"error_hash\":\"%016llx\"}",
+                i == 0 ? "" : ",",
+                ItemPointerGetBlockNumber(&document->heap_tid),
+                ItemPointerGetOffsetNumber(&document->heap_tid),
+                (long long) ii42_am_timestamp_age_ms(
+                    document->pending_since
+                ),
+                (long long) ii42_am_timestamp_until_ms(
+                    document->semantic_retry_after
+                ),
+                document->semantic_failure_count,
+                sqlstate,
+                (unsigned long long) document->semantic_error_hash
+            );
+        }
+        appendStringInfoChar(&json, ']');
+        appendStringInfoChar(&json, '}');
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_am_semantic_quarantine_state_free(&quarantine);
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
+}
+
 PG_FUNCTION_INFO_V1(ii42_index_runtime_signature_internal_c);
 Datum
 ii42_index_runtime_signature_internal_c(PG_FUNCTION_ARGS)
@@ -46536,6 +48359,7 @@ ii42_am_try_maintain_index_oid(
     bool use_online;
     bool shared_resident = false;
     bool online_rebuild_due = false;
+    bool online_no_pending = false;
 
     ii42_init_reloptions();
     if (RecoveryInProgress())
@@ -46589,6 +48413,8 @@ ii42_am_try_maintain_index_oid(
             bool published_shared_delta = false;
             bool unified_delta_current = false;
             bool unified_delta_published = false;
+            bool semantic_acted = false;
+            bool semantic_quarantine_active = false;
             Ii42UnifiedDeltaPreloadResult unified_delta_result =
                 II42_UNIFIED_DELTA_PRELOAD_NONE;
             ii42_am_shared_delta_publish_result delta_publish_result = {0};
@@ -46603,7 +48429,7 @@ ii42_am_try_maintain_index_oid(
 
                 PG_TRY();
                 {
-                    (void) ii42_am_complete_pending_semantic(
+                    semantic_acted = ii42_am_complete_pending_semantic(
                         indexRelation,
                         &completion
                     );
@@ -46626,7 +48452,7 @@ ii42_am_try_maintain_index_oid(
                     PG_RE_THROW();
                 }
                 PG_END_TRY();
-                if (completion.pending > 0)
+                if (completion.pending > 0 || semantic_acted)
                 {
                     /*
                      * A completion transaction must commit before its
@@ -46642,17 +48468,21 @@ ii42_am_try_maintain_index_oid(
                         "ii42_maintenance_result(maintained=%s, "
                         "reason=%s, mode=semantic_completion, "
                         "semantic_pending=%u, semantic_completed=%u, "
+                        "semantic_quarantined=%u, "
+                        "semantic_quarantine_active=%u, "
                         "semantic_retired=%u, semantic_deferred=%u)",
-                        completion.completed > 0 ||
-                            completion.retired > 0
+                        semantic_acted
                             ? "true"
                             : "false",
-                        completion.completed > 0 ||
-                            completion.retired > 0
+                        completion.quarantined > 0
+                            ? "semantic_quarantined"
+                            : semantic_acted
                             ? "semantic_completed"
                             : "semantic_pending_deferred",
                         completion.pending,
                         completion.completed,
+                        completion.quarantined,
+                        completion.quarantine_active,
                         completion.retired,
                         completion.deferred
                     ));
@@ -46667,7 +48497,12 @@ ii42_am_try_maintain_index_oid(
             ii42_am_payload_health(indexRelation, &meta, &health);
             pending_total = (uint64) meta.pending_write_tuples +
                 (uint64) meta.pending_delete_tuples;
+            online_no_pending =
+                !ii42_am_meta_has_pending_maintenance(&meta) &&
+                !health.rebuild_required;
             sae_enabled = ii42_am_sae_enabled(indexRelation);
+            semantic_quarantine_active = sae_enabled &&
+                (meta.flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0;
             unified_delta_pressure_due =
                 sae_enabled &&
                 ii42_am_sae_delta_cache_pressure_due(
@@ -46682,24 +48517,33 @@ ii42_am_try_maintain_index_oid(
              * shared delta is published first; a current cache is folded by
              * this round, while a newly published cache defers one round.
              */
-            force_full_rebuild = health.corrupt ||
-                health.rebuild_required ||
-                (meta.flags & II42_AM_FLAG_STALE) != 0 ||
-                (force_convergence && pending_total > 0) ||
+            force_full_rebuild = !semantic_quarantine_active &&
                 (
-                    pending_total > 0 &&
-                    (uint64) meta.delta_record_count != pending_total
-                ) ||
-                (threshold > 0 && pending_total >= (uint64) threshold) ||
-                (
-                    delta_bytes_threshold > 0 &&
-                    meta.delta_bytes_len >= (uint64) delta_bytes_threshold
-                ) ||
-                unified_delta_pressure_due ||
-                (
-                    sae_enabled &&
-                    pending_total > 0 &&
-                    ii42_am_foreground_maintenance_enabled(indexRelation)
+                    health.corrupt ||
+                    health.rebuild_required ||
+                    (meta.flags & II42_AM_FLAG_STALE) != 0 ||
+                    (force_convergence && pending_total > 0) ||
+                    (
+                        pending_total > 0 &&
+                        (uint64) meta.delta_record_count != pending_total
+                    ) ||
+                    (
+                        threshold > 0 &&
+                        pending_total >= (uint64) threshold
+                    ) ||
+                    (
+                        delta_bytes_threshold > 0 &&
+                        meta.delta_bytes_len >=
+                            (uint64) delta_bytes_threshold
+                    ) ||
+                    unified_delta_pressure_due ||
+                    (
+                        sae_enabled &&
+                        pending_total > 0 &&
+                        ii42_am_foreground_maintenance_enabled(
+                            indexRelation
+                        )
+                    )
                 );
             online_rebuild_due = force_full_rebuild;
             ii42_am_shared_preload_index_state(
@@ -46857,10 +48701,15 @@ online_done:
              * Both payloads use the same lexical pending counters and rebuild
              * decision.
              */
-            result = cstring_to_text(
-                "ii42_maintenance_result(maintained=false, "
-                "reason=no_lexical_rebuild_due, mode=try)"
-            );
+            result = force_convergence && online_no_pending
+                ? cstring_to_text(
+                    "ii42_maintenance_result(maintained=false, "
+                    "reason=no_pending)"
+                )
+                : cstring_to_text(
+                    "ii42_maintenance_result(maintained=false, "
+                    "reason=no_lexical_rebuild_due, mode=try)"
+                );
         }
         else if (!use_online)
         {
@@ -47043,6 +48892,8 @@ ii42_am_get_background_due_candidate(
             uint64 pending_total;
             uint32 semantic_pending = 0;
             ii42_am_semantic_pending_state semantic_pending_state = {0};
+            bool semantic_completion_due = false;
+            bool semantic_quarantine_due = false;
             bool stale;
             bool lexical_due;
             bool sae_enabled;
@@ -47056,7 +48907,11 @@ ii42_am_get_background_due_candidate(
             sae_enabled = ii42_am_sae_enabled(indexRelation);
             if (sae_enabled &&
                 ii42_am_eventual_policy_enabled(indexRelation) &&
-                pending_total > 0)
+                (
+                    pending_total > 0 ||
+                    (meta.flags &
+                        II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0
+                ))
             {
                 ii42_am_semantic_pending_state_read(
                     indexRelation,
@@ -47064,7 +48919,19 @@ ii42_am_get_background_due_candidate(
                     &semantic_pending_state
                 );
                 semantic_pending = semantic_pending_state.records;
+                semantic_quarantine_due =
+                    (meta.flags &
+                        II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0 &&
+                    semantic_pending_state.quarantine_exact &&
+                    (
+                        semantic_pending_state.quarantine_records == 0 ||
+                        semantic_pending_state.quarantine_next_retry_at == 0 ||
+                        semantic_pending_state.quarantine_next_retry_at <=
+                            GetCurrentTimestamp()
+                    );
             }
+            semantic_completion_due = semantic_pending > 0 ||
+                semantic_quarantine_due;
             /*
              * query_overlay_max_* is a foreground query budget, not a rebuild
              * trigger. A large PubMed-like index can collect a 20MB delta that
@@ -47073,7 +48940,7 @@ ii42_am_get_background_due_candidate(
              * Use auto_rebuild_threshold / auto_rebuild_delta_bytes for
              * background convergence pressure instead.
              */
-            lexical_due = semantic_pending > 0 ||
+            lexical_due = semantic_completion_due ||
                 ii42_am_background_maintenance_due(
                     indexRelation,
                     &meta,
@@ -47091,7 +48958,7 @@ ii42_am_get_background_due_candidate(
 
                 candidate_out->index_oid = index_oid;
                 candidate_out->semantic_completion_due =
-                    semantic_pending > 0;
+                    semantic_completion_due;
                 candidate_out->debt_records = Max(
                     pending_total,
                     (uint64) meta.delta_record_count

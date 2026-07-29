@@ -530,6 +530,7 @@ def main() -> int:
                 'scripts/test_generation_waiter_temp_pg.py',
                 'scripts/test_unified_delta_incremental_cache.py',
                 'scripts/test_unified_delta_pressure_compaction.py',
+                'scripts/test_eventual_semantic_quarantine.py',
                 'scripts/test_cache_failure_safety_temp_pg.py',
                 'scripts/benchmark_local_delta_cache_capacity.py',
                 'scripts/benchmark_shared_generation_registry.py',
@@ -666,6 +667,21 @@ def main() -> int:
                 '--output',
                 args.output.with_name(
                     f'{args.output.stem}.delta-pressure.json'
+                ),
+            ],
+        ),
+        (
+            'eventual semantic quarantine smoke',
+            [
+                sys.executable,
+                'scripts/test_eventual_semantic_quarantine.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.semantic-quarantine.json'
                 ),
             ],
         ),
