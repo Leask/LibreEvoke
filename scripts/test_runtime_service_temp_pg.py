@@ -1701,6 +1701,18 @@ def run_semantic_product_contract_probe(
             ]['generation_id']
             cursor.execute(
                 """
+                SELECT ii42_index_try_maintenance_lock(
+                    'semantic_realtime_docs_idx'::regclass
+                )
+                """
+            )
+            lock_row = cursor.fetchone()
+            if lock_row is None or lock_row[0] is not True:
+                raise AssertionError(
+                    'could not fence realtime SAE delta observation'
+                )
+            cursor.execute(
+                """
                 INSERT INTO semantic_realtime_docs
                 VALUES (3, 'realtime semantic committed third')
                 """
@@ -1796,6 +1808,13 @@ def run_semantic_product_contract_probe(
                     'realtime SAE vacuum did not publish a tombstone delta: '
                     f'{vacuumed_status}'
                 )
+            cursor.execute(
+                """
+                SELECT ii42_index_maintenance_unlock(
+                    'semantic_realtime_docs_idx'::regclass
+                )
+                """
+            )
             maintenance_results = []
             compacted_status = vacuumed_status
             for _ in range(4):
@@ -2479,7 +2498,7 @@ def run_semantic_generation_reuse_probe(
 ) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     with (
-        psycopg.connect(dsn, autocommit=False) as lock_conn,
+        psycopg.connect(dsn, autocommit=True) as lock_conn,
         psycopg.connect(dsn, autocommit=True) as worker_conn,
     ):
         def encoded_texts() -> int:
@@ -2564,32 +2583,34 @@ def run_semantic_generation_reuse_probe(
                 f'after={after_initial_build}'
             )
 
-        def acquire_lock() -> None:
+        def acquire_lock(
+            index_name: str = 'semantic_reuse_docs_idx',
+        ) -> None:
             for _ in range(50):
                 with lock_conn.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT ii42_index_try_maintenance_lock(
-                            'semantic_reuse_docs_idx'::regclass
-                        )
-                        """
+                        SELECT ii42_index_try_maintenance_lock(%s::regclass)
+                        """,
+                        (index_name,),
                     )
                     if cursor.fetchone()[0] is True:
                         return
-                lock_conn.rollback()
                 time.sleep(0.05)
-            raise AssertionError('failed to lock semantic reuse index')
+            raise AssertionError(
+                f'failed to lock semantic reuse index {index_name}'
+            )
 
-        def release_lock() -> None:
+        def release_lock(
+            index_name: str = 'semantic_reuse_docs_idx',
+        ) -> None:
             with lock_conn.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT ii42_index_maintenance_unlock(
-                        'semantic_reuse_docs_idx'::regclass
-                    )
-                    """
+                    SELECT ii42_index_maintenance_unlock(%s::regclass)
+                    """,
+                    (index_name,),
                 )
-            lock_conn.commit()
 
         def status_and_pages() -> tuple[dict[str, object], int]:
             with worker_conn.cursor() as cursor:
@@ -2997,6 +3018,7 @@ def run_semantic_generation_reuse_probe(
             'generation_id'
         ]
 
+        acquire_lock('semantic_realtime_reuse_docs_idx')
         before_realtime_insert = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute(
@@ -3063,6 +3085,7 @@ def run_semantic_generation_reuse_probe(
                 f'after={after_realtime_update}, '
                 f'status={realtime_update_status}'
             )
+        release_lock('semantic_realtime_reuse_docs_idx')
 
         before_realtime_compact = encoded_texts()
         realtime_compacted_status = maintain_until_compacted(
@@ -3092,6 +3115,7 @@ def run_semantic_generation_reuse_probe(
             'generation_id'
         ]
 
+        acquire_lock('semantic_realtime_reuse_docs_idx')
         before_realtime_delete = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute(
@@ -3121,6 +3145,7 @@ def run_semantic_generation_reuse_probe(
                 f'after={after_realtime_delete}, '
                 f'status={realtime_delete_status}'
             )
+        release_lock('semantic_realtime_reuse_docs_idx')
 
         before_delete_compaction = encoded_texts()
         delete_compaction_status = maintain_until_compacted(
@@ -3142,6 +3167,7 @@ def run_semantic_generation_reuse_probe(
                 f'status={delete_compaction_status}'
             )
 
+        acquire_lock('semantic_realtime_reuse_docs_idx')
         before_empty_compaction = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute('DELETE FROM semantic_realtime_reuse_docs')
@@ -3167,6 +3193,7 @@ def run_semantic_generation_reuse_probe(
                 f'after={after_empty_compaction}, '
                 f'status={pending_empty_status}'
             )
+        release_lock('semantic_realtime_reuse_docs_idx')
 
         before_empty_maintain = encoded_texts()
         empty_compaction_status = maintain_until_compacted(
