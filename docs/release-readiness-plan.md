@@ -221,6 +221,28 @@ separate model-index lifecycle.
 7. Rerun the complete clean-package matrix, then add sustained high-churn,
    multi-index, and concurrent-admission evidence to the release artifact.
 
+### Current Closure State
+
+The 2026-07-29 implementation is being closed in dependency order. A code
+change is not treated as closed until its focused gate and the complete mutable
+lifecycle both pass.
+
+| ID | State | Current evidence |
+| --- | --- | --- |
+| EVT-1 | Closed | Unified pending payload v4 fingerprints the semantic input, completion follows the HOT chain through table index-fetch semantics, and accepts a descendant only when the fingerprint is unchanged. The HOT/VACUUM/CTID-reuse gate and the complete mutable lifecycle pass. |
+| EVT-2 | In qualification | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes whether the pending count is exact plus actual records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes at 1K and 10K rows: 10K drains in 39 semantic batches with 46,049 total scanned records against a 64,096 linear bound, a 603-record non-terminal steady maximum, restart resume without reconstruction, and exact normal/oracle results. The 50K and 200K remote capacity rows remain required. |
+| EVT-3 | Open | Durable retry, backoff, quarantine, and row-local poison isolation are not yet implemented. |
+| EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
+| EVT-5 | Open | Completion can still indefinitely defer compaction under sustained pending ingress. |
+| EVT-6 | Open | Cross-index scheduling still lacks a bounded fairness policy. |
+| EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
+| EVT-8 | In qualification | Transaction-wide retained mutation bytes are capped and subtransaction cleanup passes in the complete mutable lifecycle. A dedicated many-index aggregate-memory gate remains required. |
+
+The current source passes all 72 mutable-lifecycle gates after the frontier
+instrumentation and removal of the obsolete duplicate pending-discovery API.
+This does not waive the remaining EVT-2 scale rows or promote eventual semantic
+consistency while EVT-3, EVT-5, and EVT-6 remain open.
+
 ### Promotion And Stop Rules
 
 The beta must not promote `sae=true, consistency=eventual` while EVT-1 through

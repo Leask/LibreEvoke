@@ -978,6 +978,14 @@ typedef struct ii42_am_semantic_telemetry
     uint32 last_batch_completed;
     uint32 last_batch_retired;
     uint64 last_duration_us;
+    uint64 frontier_scanned_records;
+    uint64 frontier_scanned_bytes;
+    uint64 frontier_xid_lock_windows;
+    uint64 frontier_reconstructions;
+    uint32 last_frontier_scanned_records;
+    uint64 last_frontier_scanned_bytes;
+    uint32 last_frontier_xid_lock_windows;
+    bool last_frontier_reconstructed;
     TimestampTz last_attempt_at;
     TimestampTz last_completed_at;
     TimestampTz last_error_at;
@@ -1214,6 +1222,10 @@ typedef struct ii42_am_semantic_completion_result
     uint32 completed;
     uint32 retired;
     uint32 deferred;
+    uint32 frontier_scanned_records;
+    uint64 frontier_scanned_bytes;
+    uint32 frontier_xid_lock_windows;
+    bool frontier_reconstructed;
 } ii42_am_semantic_completion_result;
 
 typedef struct ii42_am_semantic_pending_state
@@ -1226,6 +1238,11 @@ typedef struct ii42_am_semantic_pending_state
     uint32 frontier_tail_records;
     uint64 frontier_bytes;
     uint64 frontier_tail_bytes;
+    uint32 scanned_records;
+    uint64 scanned_bytes;
+    uint32 xid_lock_windows;
+    bool pending_exact;
+    bool frontier_reconstructed;
 } ii42_am_semantic_pending_state;
 
 typedef struct ii42_am_semantic_pending_batch
@@ -1241,6 +1258,9 @@ typedef struct ii42_am_semantic_pending_batch
     uint16 unresolved_count;
     uint32 scanned_records;
     uint64 scanned_bytes;
+    uint32 xid_lock_windows;
+    bool reached_tail;
+    bool frontier_reconstructed;
 } ii42_am_semantic_pending_batch;
 
 typedef struct ii42_am_pending_sae_batch
@@ -11007,6 +11027,39 @@ ii42_am_semantic_telemetry_note_result(
         entry->last_batch_completed = result->completed;
         entry->last_batch_retired = result->retired;
         entry->last_duration_us = duration_us;
+        entry->frontier_scanned_records =
+            UINT64_MAX - entry->frontier_scanned_records <
+                result->frontier_scanned_records
+                ? UINT64_MAX
+                : entry->frontier_scanned_records +
+                    result->frontier_scanned_records;
+        entry->frontier_scanned_bytes =
+            UINT64_MAX - entry->frontier_scanned_bytes <
+                result->frontier_scanned_bytes
+                ? UINT64_MAX
+                : entry->frontier_scanned_bytes +
+                    result->frontier_scanned_bytes;
+        entry->frontier_xid_lock_windows =
+            UINT64_MAX - entry->frontier_xid_lock_windows <
+                result->frontier_xid_lock_windows
+                ? UINT64_MAX
+                : entry->frontier_xid_lock_windows +
+                    result->frontier_xid_lock_windows;
+        if (result->frontier_reconstructed)
+        {
+            entry->frontier_reconstructions =
+                entry->frontier_reconstructions == UINT64_MAX
+                    ? UINT64_MAX
+                    : entry->frontier_reconstructions + 1u;
+        }
+        entry->last_frontier_scanned_records =
+            result->frontier_scanned_records;
+        entry->last_frontier_scanned_bytes =
+            result->frontier_scanned_bytes;
+        entry->last_frontier_xid_lock_windows =
+            result->frontier_xid_lock_windows;
+        entry->last_frontier_reconstructed =
+            result->frontier_reconstructed;
         entry->last_attempt_at = now;
         if (result->completed > 0 || result->retired > 0)
         {
@@ -11043,6 +11096,10 @@ ii42_am_semantic_telemetry_note_error(
         entry->last_batch_completed = 0;
         entry->last_batch_retired = 0;
         entry->last_duration_us = duration_us;
+        entry->last_frontier_scanned_records = 0;
+        entry->last_frontier_scanned_bytes = 0;
+        entry->last_frontier_xid_lock_windows = 0;
+        entry->last_frontier_reconstructed = false;
         entry->last_attempt_at = now;
         entry->last_error_at = now;
         strlcpy(
@@ -17468,7 +17525,7 @@ typedef enum ii42_am_delta_xid_state
     II42_AM_DELTA_XID_UNRESOLVED
 } ii42_am_delta_xid_state;
 
-static void
+static bool
 ii42_am_delta_record_states(
     const TransactionId *record_xids,
     ii42_am_delta_xid_state *states_out,
@@ -17555,6 +17612,7 @@ ii42_am_delta_record_states(
         }
     }
     PG_END_TRY();
+    return has_normal_xid;
 }
 
 bool
@@ -26838,10 +26896,13 @@ ii42_am_generation_status_datum(
         "\"pages\":%u,\"start_block\":%u,"
         "\"semantic_completion\":{\"enabled\":%s,"
         "\"pending\":%u,\"pending_bytes\":" UINT64_FORMAT ","
+        "\"pending_exact\":%s,"
         "\"oldest_age_ms\":%s,\"converged\":%s,\"batch_limit\":%u,"
         "\"frontier\":{\"segments\":%u,\"records\":%u,"
         "\"tail_records\":%u,\"bytes\":" UINT64_FORMAT ","
-        "\"tail_bytes\":" UINT64_FORMAT "},"
+        "\"tail_bytes\":" UINT64_FORMAT ","
+        "\"scan_records\":%u,\"scan_bytes\":" UINT64_FORMAT ","
+        "\"xid_lock_windows\":%u,\"reconstructed\":%s},"
         "\"backlog_record_limit\":" UINT64_FORMAT ","
         "\"backlog_byte_limit\":" UINT64_FORMAT ","
         "\"telemetry\":{\"available\":%s,\"observed\":%s,"
@@ -26854,6 +26915,14 @@ ii42_am_generation_status_datum(
         "\"last_batch_retired\":%u,"
         "\"last_duration_ms\":%.3f,"
         "\"last_rows_per_second\":%.3f,"
+        "\"frontier_scanned_records\":" UINT64_FORMAT ","
+        "\"frontier_scanned_bytes\":" UINT64_FORMAT ","
+        "\"frontier_xid_lock_windows\":" UINT64_FORMAT ","
+        "\"frontier_reconstructions\":" UINT64_FORMAT ","
+        "\"last_frontier_scanned_records\":%u,"
+        "\"last_frontier_scanned_bytes\":" UINT64_FORMAT ","
+        "\"last_frontier_xid_lock_windows\":%u,"
+        "\"last_frontier_reconstructed\":%s,"
         "\"last_attempt_age_ms\":%s,"
         "\"last_completed_age_ms\":%s,"
         "\"last_error_age_ms\":%s,"
@@ -26895,14 +26964,22 @@ ii42_am_generation_status_datum(
         semantic_completion_enabled ? "true" : "false",
         semantic_pending.records,
         semantic_pending.bytes,
+        semantic_pending.pending_exact ? "true" : "false",
         oldest_pending_age_json,
-        semantic_pending.records == 0 ? "true" : "false",
+        semantic_pending.records == 0 &&
+            semantic_pending.pending_exact
+            ? "true"
+            : "false",
         II42_AM_DML_BATCH_MAX_ROWS,
         semantic_pending.frontier_segments,
         semantic_pending.frontier_records,
         semantic_pending.frontier_tail_records,
         semantic_pending.frontier_bytes,
         semantic_pending.frontier_tail_bytes,
+        semantic_pending.scanned_records,
+        semantic_pending.scanned_bytes,
+        semantic_pending.xid_lock_windows,
+        semantic_pending.frontier_reconstructed ? "true" : "false",
         semantic_backlog_record_limit,
         semantic_backlog_byte_limit,
         semantic_telemetry_available ? "true" : "false",
@@ -26916,6 +26993,16 @@ ii42_am_generation_status_datum(
         semantic_telemetry.last_batch_retired,
         (double) semantic_telemetry.last_duration_us / 1000.0,
         last_rows_per_second,
+        semantic_telemetry.frontier_scanned_records,
+        semantic_telemetry.frontier_scanned_bytes,
+        semantic_telemetry.frontier_xid_lock_windows,
+        semantic_telemetry.frontier_reconstructions,
+        semantic_telemetry.last_frontier_scanned_records,
+        semantic_telemetry.last_frontier_scanned_bytes,
+        semantic_telemetry.last_frontier_xid_lock_windows,
+        semantic_telemetry.last_frontier_reconstructed
+            ? "true"
+            : "false",
         last_attempt_age_json,
         last_completed_age_json,
         last_error_age_json,
@@ -31052,7 +31139,10 @@ static bool
 ii42_am_semantic_frontier_find(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
-    ii42_am_semantic_frontier_tombstone *frontier_out
+    ii42_am_semantic_frontier_tombstone *frontier_out,
+    uint32 *scanned_records_out,
+    uint64 *scanned_bytes_out,
+    uint32 *xid_lock_windows_out
 )
 {
     const Size page_header_size = ii42_am_delta_page_header_size();
@@ -31061,6 +31151,9 @@ ii42_am_semantic_frontier_find(
     BlockNumber delta_end;
 
     memset(frontier_out, 0, sizeof(*frontier_out));
+    *scanned_records_out = 0;
+    *scanned_bytes_out = 0;
+    *xid_lock_windows_out = 0;
     if (meta == NULL || meta->delta_record_count == 0 ||
         meta->delta_data_pages == 0)
     {
@@ -31135,6 +31228,21 @@ ii42_am_semantic_frontier_find(
                 ereport(ERROR, (errmsg("corrupt ii42 delta record")));
             }
             value_ptr = page_data + offset + record_header_size;
+            if (*scanned_records_out == UINT32_MAX ||
+                UINT64_MAX - *scanned_bytes_out <
+                    (uint64) record_header_size +
+                        (uint64) aligned_value_len)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic frontier scan counter overflow"))
+                );
+            }
+            (*scanned_records_out)++;
+            *scanned_bytes_out +=
+                (uint64) record_header_size +
+                (uint64) aligned_value_len;
             if (!ItemPointerIsValid(&record_header.heap_tid) &&
                 record_header.value_bytes_len == sizeof(frontier) &&
                 ii42_am_decode_tombstone(
@@ -31165,11 +31273,13 @@ ii42_am_semantic_frontier_find(
         {
             continue;
         }
-        ii42_am_delta_record_states(
-            candidate_xids,
-            states,
-            candidate_count
-        );
+        if (ii42_am_delta_record_states(
+                candidate_xids,
+                states,
+                candidate_count))
+        {
+            (*xid_lock_windows_out)++;
+        }
         for (uint32 i = candidate_count; i > 0; i--)
         {
             ii42_am_semantic_frontier_tombstone *frontier =
@@ -31179,8 +31289,9 @@ ii42_am_semantic_frontier_find(
                 !ii42_am_semantic_cursor_valid(
                     meta,
                     &frontier->cursor) ||
-                frontier->target_doc_ord >=
-                    meta->num_docs + frontier->cursor.document_count)
+                (uint64) frontier->target_doc_ord >=
+                    (uint64) meta->num_docs +
+                        (uint64) frontier->cursor.document_count)
             {
                 continue;
             }
@@ -31257,6 +31368,7 @@ ii42_am_semantic_record_read(
     Size limit;
     Size aligned_value_len;
     const char *value_ptr;
+    uint64 doc_ord;
 
     if (!ii42_am_semantic_cursor_valid(meta, cursor) ||
         cursor->record_count >= meta->delta_record_count)
@@ -31315,10 +31427,17 @@ ii42_am_semantic_record_read(
         UnlockReleaseBuffer(buffer);
         ereport(ERROR, (errmsg("ii42 unresolved frontier record is invalid")));
     }
+    doc_ord = (uint64) meta->num_docs +
+        (uint64) cursor->document_count;
+    if (doc_ord > UINT32_MAX)
+    {
+        UnlockReleaseBuffer(buffer);
+        ereport(ERROR, (errmsg("ii42 semantic document ordinal overflow")));
+    }
     ii42_am_unified_delta_document_from_payload(
         &record_header_out->heap_tid,
         record_header_out->record_xid,
-        meta->num_docs + cursor->document_count,
+        (uint32) doc_ord,
         value_ptr,
         record_header_out->value_bytes_len,
         document_out
@@ -31389,8 +31508,12 @@ ii42_am_semantic_pending_batch_scan(
     has_frontier = ii42_am_semantic_frontier_find(
         indexRelation,
         meta,
-        &frontier
+        &frontier,
+        &batch_out->scanned_records,
+        &batch_out->scanned_bytes,
+        &batch_out->xid_lock_windows
     );
+    batch_out->frontier_reconstructed = !has_frontier;
     if (has_frontier)
     {
         batch_out->cursor = frontier.cursor;
@@ -31441,11 +31564,38 @@ ii42_am_semantic_pending_batch_scan(
             }
             xids[i] = record_header.record_xid;
         }
-        ii42_am_delta_record_states(
-            xids,
-            states,
-            batch_out->unresolved_count
-        );
+        if (ii42_am_delta_record_states(
+                xids,
+                states,
+                batch_out->unresolved_count))
+        {
+            batch_out->xid_lock_windows++;
+        }
+        if (UINT32_MAX - batch_out->scanned_records <
+                batch_out->unresolved_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic frontier scan counter overflow"))
+            );
+        }
+        batch_out->scanned_records += batch_out->unresolved_count;
+        for (uint16 i = 0; i < batch_out->unresolved_count; i++)
+        {
+            uint64 record_bytes = (uint64) record_header_size +
+                (uint64) MAXALIGN(
+                    (Size) documents[i].serialized_bytes
+                );
+
+            if (UINT64_MAX - batch_out->scanned_bytes < record_bytes)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic frontier scan counter overflow"))
+                );
+            }
+            batch_out->scanned_bytes += record_bytes;
+        }
         for (uint16 i = 0; i < batch_out->unresolved_count; i++)
         {
             if (states[i] == II42_AM_DELTA_XID_ABORTED)
@@ -31565,7 +31715,40 @@ ii42_am_semantic_pending_batch_scan(
             page_record_count++;
             offset += record_header_size + aligned_value_len;
         }
-        ii42_am_delta_record_states(xids, states, page_record_count);
+        if (UINT32_MAX - batch_out->scanned_records <
+                page_record_count)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic frontier scan counter overflow"))
+            );
+        }
+        batch_out->scanned_records += page_record_count;
+        for (uint32 i = 0; i < page_record_count; i++)
+        {
+            uint64 record_bytes = (uint64) record_header_size +
+                (uint64) MAXALIGN(
+                    (Size) headers[i].value_bytes_len
+                );
+
+            if (UINT64_MAX - batch_out->scanned_bytes < record_bytes)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic frontier scan counter overflow"))
+                );
+            }
+            batch_out->scanned_bytes += record_bytes;
+        }
+        if (ii42_am_delta_record_states(
+                xids,
+                states,
+                page_record_count))
+        {
+            batch_out->xid_lock_windows++;
+        }
         for (uint32 i = 0; i < page_record_count; i++)
         {
             ii42_am_delta_record_header *record_header = &headers[i];
@@ -31589,6 +31772,7 @@ ii42_am_semantic_pending_batch_scan(
                 states[i] == II42_AM_DELTA_XID_COMMITTED)
             {
                 Ii42UnifiedDeltaDocument document;
+                uint64 doc_ord;
 
                 if (batch_out->document_count >= output_limit &&
                     !due_only)
@@ -31597,11 +31781,23 @@ ii42_am_semantic_pending_batch_scan(
                     return batch_out->pending_count > 0;
                 }
                 memset(&document, 0, sizeof(document));
+                doc_ord = (uint64) meta->num_docs +
+                    (uint64) batch_out->cursor.document_count;
+
+                if (doc_ord > UINT32_MAX)
+                {
+                    UnlockReleaseBuffer(buffer);
+                    ereport(
+                        ERROR,
+                        (errmsg(
+                            "ii42 semantic document ordinal overflow"
+                        ))
+                    );
+                }
                 ii42_am_unified_delta_document_from_payload(
                     &record_header->heap_tid,
                     record_header->record_xid,
-                    meta->num_docs +
-                        batch_out->cursor.document_count,
+                    (uint32) doc_ord,
                     value_ptr,
                     record_header->value_bytes_len,
                     &document
@@ -31624,9 +31820,6 @@ ii42_am_semantic_pending_batch_scan(
                     (uint32) limit,
                     meta->delta_data_pages
                 );
-                batch_out->scanned_records++;
-                batch_out->scanned_bytes +=
-                    (uint64) record_header->value_bytes_len;
                 if (!due_only)
                 {
                     batch_out->documents[
@@ -31681,9 +31874,6 @@ ii42_am_semantic_pending_batch_scan(
                 (uint32) limit,
                 meta->delta_data_pages
             );
-            batch_out->scanned_records++;
-            batch_out->scanned_bytes +=
-                (uint64) record_header->value_bytes_len;
         }
         UnlockReleaseBuffer(buffer);
         if (page_record_count == 0 &&
@@ -31696,6 +31886,7 @@ ii42_am_semantic_pending_batch_scan(
     {
         ereport(ERROR, (errmsg("ii42 semantic frontier length mismatch")));
     }
+    batch_out->reached_tail = true;
     return batch_out->pending_count > 0;
 }
 
@@ -31733,6 +31924,7 @@ ii42_am_semantic_pending_state_read(
         ereport(ERROR, (errmsg("ii42 semantic pending state is required")));
     }
     memset(state_out, 0, sizeof(*state_out));
+    state_out->pending_exact = true;
     memset(&pending, 0, sizeof(pending));
     if (meta == NULL || meta->delta_record_count == 0 ||
         !ii42_am_sae_enabled(indexRelation) ||
@@ -31760,6 +31952,13 @@ ii42_am_semantic_pending_state_read(
         state_out->frontier_bytes = pending.cursor.payload_bytes;
         state_out->frontier_tail_bytes =
             meta->delta_bytes_len - pending.cursor.payload_bytes;
+        state_out->scanned_records = pending.scanned_records;
+        state_out->scanned_bytes = pending.scanned_bytes;
+        state_out->xid_lock_windows = pending.xid_lock_windows;
+        state_out->pending_exact =
+            pending.reached_tail && pending.unresolved_count == 0;
+        state_out->frontier_reconstructed =
+            pending.frontier_reconstructed;
     }
     PG_FINALLY();
     {
@@ -31821,6 +32020,14 @@ ii42_am_complete_pending_semantic(
             &cleanup->pending
         );
         result_out->pending = cleanup->pending.pending_count;
+        result_out->frontier_scanned_records =
+            cleanup->pending.scanned_records;
+        result_out->frontier_scanned_bytes =
+            cleanup->pending.scanned_bytes;
+        result_out->frontier_xid_lock_windows =
+            cleanup->pending.xid_lock_windows;
+        result_out->frontier_reconstructed =
+            cleanup->pending.frontier_reconstructed;
         if (result_out->pending == 0)
         {
             goto completion_done;
