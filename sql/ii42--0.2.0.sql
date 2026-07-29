@@ -1058,6 +1058,20 @@ AS $$
                         'maintenance_reconcile_max_duration_us=([0-9]+)'
                     )
                 )[1]::int8,
+            'maintenance_last_served_index_oid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_last_served_index_oid=([0-9]+)'
+                    )
+                )[1]::oid,
+            'maintenance_service_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_service_count=([0-9]+)'
+                    )
+                )[1]::int8,
             'preload_reconcile_count',
                 (
                     regexp_match(

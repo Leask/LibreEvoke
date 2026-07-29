@@ -312,7 +312,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
-| `ii42.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
+| `ii42.maintenance_worker_limit` | `1` | SIGHUP-reloadable extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
 | `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. BM25-only indexes choose standard, compact, then spill. Model-backed indexes use `semantic_stream`, estimated from retained document maps, `work_mem`, and bounded encoder state rather than full posting bytes. If the selected bounded path does not fit, maintenance skips with `reason=memory_budget` instead of forcing swap. `0` disables the guard. |

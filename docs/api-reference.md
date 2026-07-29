@@ -532,6 +532,9 @@ The shared-preload counters intentionally separate background worker slots from
 current phase: `active_background_workers` is the total worker-slot usage,
 while `active_preload_workers` and `active_index_maintenance_workers` show
 whether active workers are warming resident generations or rebuilding indexes.
+`maintenance_last_served_index_oid` and `maintenance_service_count` expose the
+database-local fair-service cursor and cumulative successful maintenance
+services. They are scheduler diagnostics, not durable index state.
 For mutable indexes, diagnostics also report lexical and unified delta cache
 entry counts and loading/current state. A current unified cache identity covers
 the exact relfilenode locator, generation, cache epoch, delta page extent and

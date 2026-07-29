@@ -233,23 +233,24 @@ lifecycle both pass.
 | EVT-2 | In qualification | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes whether the pending count is exact plus actual records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes at 1K and 10K rows: 10K drains in 39 semantic batches with 46,049 total scanned records against a 64,096 linear bound, a 603-record non-terminal steady maximum, restart resume without reconstruction, and exact normal/oracle results. The 50K and 200K remote capacity rows remain required. |
 | EVT-3 | Closed | Unified payload v5 records durable row-local quarantine state, bounded exponential retry, SQLSTATE/error hash, and semantic-input identity in the same delta lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The dedicated gate proves repeated retry accounting, aggregate public status, owner-only identity diagnostics, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
 | EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
-| EVT-5 | Open | Completion can still indefinitely defer compaction under sustained pending ingress. |
-| EVT-6 | Open | Cross-index scheduling still lacks a bounded fairness policy. |
+| EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 72/72. |
+| EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. Restart reconciliation, normal/oracle parity, and the complete mutable lifecycle pass. |
 | EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
 | EVT-8 | In qualification | Transaction-wide retained mutation bytes are capped and subtransaction cleanup passes in the complete mutable lifecycle. A dedicated many-index aggregate-memory gate remains required. |
 
-The current source passes the dedicated EVT-3 quarantine gate after the
-frontier instrumentation and removal of the obsolete duplicate
-pending-discovery API. Complete mutable-lifecycle and physical-replication
-qualification are rerun at the final closure boundary. This does not waive the
-remaining EVT-2 scale rows or promote eventual semantic consistency while
-EVT-5 and EVT-6 remain open.
+The current source passes the dedicated EVT-3 quarantine and EVT-5/EVT-6
+sustained-ingress/fairness gates after the frontier instrumentation and removal
+of the obsolete duplicate pending-discovery API. The complete mutable
+lifecycle passes 72/72. Physical-replication qualification is rerun at the
+final closure boundary. This does not waive the remaining EVT-2 scale rows or
+EVT-8 many-index aggregate-memory gate.
 
 ### Promotion And Stop Rules
 
-The beta must not promote `sae=true, consistency=eventual` while EVT-1 through
-EVT-6 are open. If EVT-2 cannot make drain cost near-linear without a second
-durable lifecycle, keep eventual SAE disabled and retain `realtime`/`manual`.
+The beta must not promote `sae=true, consistency=eventual` while any P0/P1
+eventual gate is open. If EVT-2 cannot make drain cost near-linear without a
+second durable lifecycle, keep eventual SAE disabled and retain
+`realtime`/`manual`.
 If poison isolation cannot preserve lexical visibility and exact
 supersession, fail the affected index closed rather than silently dropping the
 row. CI workflow automation and multi-model throughput remain deferred, but
