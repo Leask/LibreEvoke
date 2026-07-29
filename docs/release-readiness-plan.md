@@ -236,14 +236,13 @@ lifecycle both pass.
 | EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 72/72. |
 | EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. Restart reconciliation, normal/oracle parity, and the complete mutable lifecycle pass. |
 | EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
-| EVT-8 | In qualification | Transaction-wide retained mutation bytes are capped and subtransaction cleanup passes in the complete mutable lifecycle. A dedicated many-index aggregate-memory gate remains required. |
+| EVT-8 | Closed | The dedicated aggregate-memory gate writes one approximately 768-KiB mutation through 24 SAE indexes under a 16-MiB transaction budget. It observes 72 precommit-flushed delta records, exact read-your-writes normal/oracle parity, 11.5 MiB peak RSS growth against a 96-MiB ceiling, and zero retained mutation contexts after savepoint rollback, commit, injected late precommit failure, `PREPARE TRANSACTION`, and `COMMIT PREPARED`. |
 
 The current source passes the dedicated EVT-3 quarantine and EVT-5/EVT-6
 sustained-ingress/fairness gates after the frontier instrumentation and removal
 of the obsolete duplicate pending-discovery API. The complete mutable
 lifecycle passes 72/72. Physical-replication qualification is rerun at the
-final closure boundary. This does not waive the remaining EVT-2 scale rows or
-EVT-8 many-index aggregate-memory gate.
+final closure boundary. This does not waive the remaining EVT-2 scale rows.
 
 ### Promotion And Stop Rules
 
