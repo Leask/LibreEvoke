@@ -53,6 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--max-steady-scan-records', type=int, default=1024)
     parser.add_argument('--max-total-scan-multiplier', type=float, default=6.0)
     parser.add_argument('--enforce-gates', action='store_true')
+    parser.add_argument('--keep', action='store_true')
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -79,9 +80,25 @@ def fetch_status(
 
 
 def completion_state(status: dict[str, Any]) -> dict[str, Any]:
-    return dict(
-        status['generation']['delta']['semantic_completion']
-    )
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        raise RuntimeError(
+            'ii42 status omitted generation: '
+            f'{json.dumps(status, sort_keys=True)}'
+        )
+    delta = generation.get('delta')
+    if not isinstance(delta, dict):
+        raise RuntimeError(
+            'ii42 generation status omitted delta: '
+            f'{json.dumps(status, sort_keys=True)}'
+        )
+    completion = delta.get('semantic_completion')
+    if not isinstance(completion, dict):
+        raise RuntimeError(
+            'ii42 generation status omitted semantic completion: '
+            f'{json.dumps(status, sort_keys=True)}'
+        )
+    return dict(completion)
 
 
 def acquire_guard(
@@ -423,7 +440,7 @@ def benchmark_connections(
 
     initdb = args.pg_bin / 'initdb'
     pg_ctl = args.pg_bin / 'pg_ctl'
-    temporary = tempfile.TemporaryDirectory()
+    temporary = tempfile.TemporaryDirectory(delete=not args.keep)
     root = Path(temporary.name)
     data_dir = root / 'data'
     socket_dir = root / 'socket'
@@ -468,7 +485,10 @@ def benchmark_connections(
 
     def cleanup() -> None:
         stop_cluster(pg_ctl, data_dir)
-        temporary.cleanup()
+        if args.keep:
+            print(f'kept temporary cluster at {root}')
+        else:
+            temporary.cleanup()
 
     try:
         write_connection = connect(socket_dir, args.port)
