@@ -5,6 +5,10 @@
 
 #define II42_CHECKOUT_SIGNATURE_HEX_LEN 64
 #define II42_AM_SEMANTIC_SIGNATURE_LEN 32
+#define II42_UNIFIED_DELTA_FINGERPRINT_BYTES 16
+#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING UINT16_C(0x0001)
+#define II42_UNIFIED_DELTA_FLAG_KNOWN_MASK \
+    II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING
 #define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS 8u
 #define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES \
     (16u * 1024u * 1024u)
@@ -142,6 +146,9 @@ typedef struct Ii42UnifiedDeltaDocument
     uint16 flags;
     uint32 serialized_bytes;
     TimestampTz pending_since;
+    uint8 semantic_input_fingerprint[
+        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
+    ];
     uint32 doc_ord;
     uint32 doc_length;
     uint32 lexical_atom_count;
@@ -197,6 +204,21 @@ typedef struct Ii42UnifiedDelta
     uint32 record_count;
     uint64 payload_bytes;
 } Ii42UnifiedDelta;
+
+typedef struct Ii42UnifiedPendingBatch
+{
+    Ii42UnifiedDeltaIdentity identity;
+    Ii42UnifiedDeltaDocument *documents;
+    uint32 document_count;
+    uint32 pending_count;
+    uint64 pending_bytes;
+    TimestampTz oldest_pending_since;
+    uint32 segment_count;
+    uint32 frontier_record_count;
+    uint32 frontier_tail_record_count;
+    uint64 frontier_payload_bytes;
+    uint64 frontier_tail_payload_bytes;
+} Ii42UnifiedPendingBatch;
 
 typedef enum Ii42UnifiedDeltaPreloadResult
 {
@@ -297,6 +319,19 @@ void ii42_unified_delta_load_snapshot_range(
 );
 void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
 bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
+void ii42_unified_delta_records_maybe_committed(
+    const TransactionId *record_xids,
+    bool *committed_out,
+    uint32 record_count
+);
+bool ii42_unified_delta_pending_batch(
+    Oid index_oid,
+    uint32 document_limit,
+    Ii42UnifiedPendingBatch *batch_out
+);
+void ii42_unified_delta_pending_batch_free(
+    Ii42UnifiedPendingBatch *batch
+);
 void ii42_unified_require_shared_runtime(void);
 void ii42_unified_delta_snapshot_lock(Oid index_oid);
 void ii42_unified_delta_snapshot_unlock(Oid index_oid);

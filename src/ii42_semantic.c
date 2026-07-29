@@ -71,7 +71,7 @@
 #define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 #define II42_UNIFIED_DELTA_WAIT_WATCHDOG_MS 1000
 #define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
-#define SAE_UNIFIED_DELTA_CACHE_VERSION 8u
+#define SAE_UNIFIED_DELTA_CACHE_VERSION 9u
 #define SAE_UNIFIED_LOCAL_DELTA_CACHE_MAX_ENTRIES 4u
 
 extern int ii42_onnxruntime_session_cache_size;
@@ -270,14 +270,20 @@ typedef struct SaeUnifiedDeltaDocumentMeta
 {
     ItemPointerData heap_tid;
     TransactionId record_xid;
+    TimestampTz pending_since;
     uint32 doc_ord;
     uint32 doc_length;
     uint32 lexical_start;
     uint32 lexical_count;
     uint32 semantic_start;
     uint32 semantic_count;
+    uint32 serialized_bytes;
+    uint16 flags;
     uint8 record_visible;
-    uint8 reserved[3];
+    uint8 reserved;
+    uint8 semantic_input_fingerprint[
+        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
+    ];
 } SaeUnifiedDeltaDocumentMeta;
 
 typedef struct SaeUnifiedDeltaTombstoneMeta
@@ -11472,9 +11478,12 @@ sae_unified_delta_cache_view_init(
     for (uint32 i = 0; i < header->document_count; i++)
     {
         if (cache->documents[i].record_visible > 1u ||
-            cache->documents[i].reserved[0] != 0 ||
-            cache->documents[i].reserved[1] != 0 ||
-            cache->documents[i].reserved[2] != 0)
+            cache->documents[i].reserved != 0 ||
+            (cache->documents[i].flags &
+                ~II42_UNIFIED_DELTA_FLAG_KNOWN_MASK) != 0 ||
+            (((cache->documents[i].flags &
+                    II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) != 0) !=
+                (cache->documents[i].pending_since != 0)))
         {
             return false;
         }
@@ -11934,13 +11943,33 @@ sae_unified_delta_cache_build(
         document_visible = palloc(
             (Size) delta->document_count * sizeof(*document_visible)
         );
-        for (uint32 i = 0; i < delta->document_count; i++)
+        if (snapshot == NULL)
         {
-            document_visible[i] = sae_unified_delta_record_visible(
-                delta->documents[i].record_xid,
-                snapshot,
-                NULL
+            TransactionId *record_xids = palloc(
+                (Size) delta->document_count * sizeof(*record_xids)
             );
+
+            for (uint32 i = 0; i < delta->document_count; i++)
+            {
+                record_xids[i] = delta->documents[i].record_xid;
+            }
+            ii42_unified_delta_records_maybe_committed(
+                record_xids,
+                document_visible,
+                delta->document_count
+            );
+            pfree(record_xids);
+        }
+        else
+        {
+            for (uint32 i = 0; i < delta->document_count; i++)
+            {
+                document_visible[i] = sae_unified_delta_record_visible(
+                    delta->documents[i].record_xid,
+                    snapshot,
+                    NULL
+                );
+            }
         }
     }
     if (delta->tombstone_count > 0)
@@ -11953,15 +11982,27 @@ sae_unified_delta_cache_build(
         sorted_tombstones = palloc(
             (Size) delta->tombstone_count * sizeof(*sorted_tombstones)
         );
+        if (snapshot == NULL)
+        {
+            ii42_unified_delta_records_maybe_committed(
+                delta->tombstone_xids,
+                tombstone_visible,
+                delta->tombstone_count
+            );
+        }
         for (uint32 i = 0; i < delta->tombstone_count; i++)
         {
             uint32 doc_ord = delta->tombstone_doc_ords[i];
 
-            tombstone_visible[i] = sae_unified_delta_record_visible(
-                delta->tombstone_xids[i],
-                snapshot,
-                NULL
-            );
+            if (snapshot != NULL)
+            {
+                tombstone_visible[i] =
+                    sae_unified_delta_record_visible(
+                        delta->tombstone_xids[i],
+                        snapshot,
+                        NULL
+                    );
+            }
             if ((uint64) doc_ord >=
                 (uint64) delta->identity.base_doc_count +
                     (uint64) delta->document_base_count +
@@ -12182,12 +12223,20 @@ sae_unified_delta_cache_build(
 
         document_meta->heap_tid = document->heap_tid;
         document_meta->record_xid = document->record_xid;
+        document_meta->pending_since = document->pending_since;
         document_meta->doc_ord = document->doc_ord;
         document_meta->doc_length = document->doc_length;
         document_meta->lexical_start = lexical_value_cursor;
         document_meta->semantic_start = semantic_value_cursor;
+        document_meta->serialized_bytes = document->serialized_bytes;
+        document_meta->flags = document->flags;
         document_meta->record_visible =
             document_visible[delta_index] ? 1u : 0u;
+        memcpy(
+            document_meta->semantic_input_fingerprint,
+            document->semantic_input_fingerprint,
+            sizeof(document_meta->semantic_input_fingerprint)
+        );
         if (!document_meta->record_visible ||
             sae_uint32_sorted_contains(
                 sorted_tombstones,
@@ -13681,6 +13730,391 @@ ii42_unified_delta_cache_preload(Oid index_oid)
     return trace.delta_cache_builds > 0
         ? II42_UNIFIED_DELTA_PRELOAD_PUBLISHED
         : II42_UNIFIED_DELTA_PRELOAD_CURRENT;
+}
+
+void
+ii42_unified_delta_pending_batch_free(
+    Ii42UnifiedPendingBatch *batch
+)
+{
+    if (batch == NULL)
+    {
+        return;
+    }
+    if (batch->documents != NULL)
+    {
+        for (uint32 i = 0; i < batch->document_count; i++)
+        {
+            if (batch->documents[i].lexical_atom_ids != NULL)
+            {
+                pfree(batch->documents[i].lexical_atom_ids);
+            }
+            if (batch->documents[i].lexical_term_frequencies != NULL)
+            {
+                pfree(
+                    batch->documents[i].lexical_term_frequencies
+                );
+            }
+            if (batch->documents[i].semantic_atom_ids != NULL)
+            {
+                pfree(batch->documents[i].semantic_atom_ids);
+            }
+            if (batch->documents[i].semantic_atom_weights != NULL)
+            {
+                pfree(batch->documents[i].semantic_atom_weights);
+            }
+        }
+        pfree(batch->documents);
+    }
+    memset(batch, 0, sizeof(*batch));
+}
+
+static uint32 *
+sae_unified_pending_tombstones(
+    const SaeUnifiedDeltaCache *cache,
+    uint32 *count_out
+)
+{
+    const SaeUnifiedDeltaCache *segment;
+    uint32 capacity = 0;
+    uint32 cursor = 0;
+    uint32 unique_count = 0;
+    uint32 *doc_ords;
+
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        if (capacity >
+            UINT32_MAX - segment->header->unique_tombstone_count)
+        {
+            sae_payload_error("unified tombstone count overflow");
+        }
+        capacity += segment->header->unique_tombstone_count;
+    }
+    doc_ords = palloc(
+        (Size) Max(capacity, 1u) * sizeof(*doc_ords)
+    );
+    for (segment = cache; segment != NULL; segment = segment->parent)
+    {
+        uint32 count = segment->header->unique_tombstone_count;
+
+        if (count > 0)
+        {
+            memcpy(
+                doc_ords + cursor,
+                segment->tombstone_doc_ords,
+                (Size) count * sizeof(*doc_ords)
+            );
+            cursor += count;
+        }
+    }
+    if (cursor > 1)
+    {
+        qsort(
+            doc_ords,
+            cursor,
+            sizeof(*doc_ords),
+            sae_compare_uint32_value
+        );
+    }
+    for (uint32 i = 0; i < cursor; i++)
+    {
+        if (unique_count == 0 ||
+            doc_ords[unique_count - 1u] != doc_ords[i])
+        {
+            doc_ords[unique_count++] = doc_ords[i];
+        }
+    }
+    *count_out = unique_count;
+    return doc_ords;
+}
+
+static void
+sae_unified_pending_document_copy(
+    const SaeUnifiedDeltaCache *segment,
+    const SaeUnifiedDeltaDocumentMeta *source,
+    Ii42UnifiedDeltaDocument *destination
+)
+{
+    uint64 lexical_end =
+        (uint64) source->lexical_start +
+        (uint64) source->lexical_count;
+
+    if (lexical_end > segment->header->lexical_posting_count ||
+        source->semantic_count != 0)
+    {
+        sae_payload_error("unified pending document is invalid");
+    }
+    memset(destination, 0, sizeof(*destination));
+    destination->heap_tid = source->heap_tid;
+    destination->record_xid = source->record_xid;
+    destination->flags = source->flags;
+    destination->serialized_bytes = source->serialized_bytes;
+    destination->pending_since = source->pending_since;
+    memcpy(
+        destination->semantic_input_fingerprint,
+        source->semantic_input_fingerprint,
+        sizeof(destination->semantic_input_fingerprint)
+    );
+    destination->doc_ord = source->doc_ord;
+    destination->doc_length = source->doc_length;
+    destination->lexical_atom_count = source->lexical_count;
+    if (source->lexical_count == 0)
+    {
+        return;
+    }
+    destination->lexical_atom_ids = palloc(
+        (Size) source->lexical_count *
+            sizeof(*destination->lexical_atom_ids)
+    );
+    destination->lexical_term_frequencies = palloc(
+        (Size) source->lexical_count *
+            sizeof(*destination->lexical_term_frequencies)
+    );
+    for (uint32 i = 0; i < source->lexical_count; i++)
+    {
+        const SaeUnifiedDeltaLexicalValue *value =
+            &segment->lexical_values[source->lexical_start + i];
+
+        destination->lexical_atom_ids[i] = value->atom_id;
+        destination->lexical_term_frequencies[i] =
+            value->term_frequency;
+    }
+}
+
+bool
+ii42_unified_delta_pending_batch(
+    Oid index_oid,
+    uint32 document_limit,
+    Ii42UnifiedPendingBatch *batch_out
+)
+{
+    struct Ii42UnifiedPendingCleanup
+    {
+        Ii42SemanticReader *reader;
+        SaeEvidenceResidentPayload resident;
+        Ii42UnifiedDeltaIdentity identity;
+        SaeUnifiedDeltaCache cache;
+        SaeCandidateTrace trace;
+        uint32 *tombstones;
+        uint32 tombstone_count;
+        bool has_delta;
+        bool success;
+    } *cleanup;
+    const SaeUnifiedDeltaCache *segments[
+        II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS
+    ];
+    uint32 segment_count = 0;
+    uint32 output_limit;
+    uint64 payload_bytes = 0;
+    bool admission_failed = false;
+
+    if (batch_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 pending batch output is required")));
+    }
+    memset(batch_out, 0, sizeof(*batch_out));
+    cleanup = palloc0(sizeof(*cleanup));
+    cleanup->cache.shared_lease = -1;
+
+    PG_TRY();
+    {
+        cleanup->reader =
+            ii42_semantic_reader_open_delta_snapshot(index_oid);
+        if (!sae_evidence_resident_reader_view_init(
+                ii42_semantic_reader_length(cleanup->reader),
+                ii42_semantic_reader_copy,
+                cleanup->reader,
+                &cleanup->resident))
+        {
+            sae_payload_error("unsupported ii42 semantic payload");
+        }
+        cleanup->has_delta = sae_unified_delta_cache_acquire(
+            index_oid,
+            cleanup->reader,
+            &cleanup->resident,
+            &cleanup->identity,
+            &payload_bytes,
+            &cleanup->cache,
+            &cleanup->trace,
+            true,
+            false,
+            NULL,
+            &admission_failed
+        );
+        if (cleanup->has_delta &&
+            !sae_unified_delta_cache_matches_snapshot(
+                &cleanup->cache,
+                NULL))
+        {
+            sae_unified_delta_cache_free(&cleanup->cache);
+            ii42_unified_delta_shared_invalidate(index_oid);
+            cleanup->cache.shared_lease = -1;
+            cleanup->has_delta = sae_unified_delta_cache_acquire(
+                index_oid,
+                cleanup->reader,
+                &cleanup->resident,
+                &cleanup->identity,
+                &payload_bytes,
+                &cleanup->cache,
+                &cleanup->trace,
+                true,
+                false,
+                NULL,
+                &admission_failed
+            );
+            if (cleanup->has_delta &&
+                !sae_unified_delta_cache_matches_snapshot(
+                    &cleanup->cache,
+                    NULL))
+            {
+                sae_payload_error(
+                    "unified pending frontier visibility is unstable"
+                );
+            }
+        }
+        if (admission_failed)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                    errmsg(
+                        "ii42 pending frontier cannot fit in shared memory"
+                    )
+                )
+            );
+        }
+        if (!cleanup->has_delta)
+        {
+            cleanup->success = true;
+        }
+        else
+        {
+            const SaeUnifiedDeltaCache *segment;
+
+            for (segment = &cleanup->cache;
+                 segment != NULL;
+                 segment = segment->parent)
+            {
+                if (segment_count >=
+                    II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS)
+                {
+                    sae_payload_error(
+                        "unified pending frontier is too deep"
+                    );
+                }
+                segments[segment_count++] = segment;
+            }
+            cleanup->tombstones = sae_unified_pending_tombstones(
+                &cleanup->cache,
+                &cleanup->tombstone_count
+            );
+            output_limit = Min(
+                document_limit,
+                cleanup->identity.delta_record_count
+            );
+            if (output_limit > 0)
+            {
+                if ((Size) output_limit >
+                    MaxAllocSize / sizeof(*batch_out->documents))
+                {
+                    sae_payload_error(
+                        "unified pending batch is too large"
+                    );
+                }
+                batch_out->documents = palloc0(
+                    (Size) output_limit *
+                        sizeof(*batch_out->documents)
+                );
+            }
+
+            for (uint32 reverse_index = segment_count;
+                 reverse_index > 0;
+                 reverse_index--)
+            {
+                const SaeUnifiedDeltaCache *current =
+                    segments[reverse_index - 1u];
+
+                for (uint32 i = 0;
+                     i < current->header->document_count;
+                     i++)
+                {
+                    const SaeUnifiedDeltaDocumentMeta *document =
+                        &current->documents[i];
+
+                    if (!document->record_visible ||
+                        (document->flags &
+                            II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING) == 0 ||
+                        sae_uint32_sorted_contains(
+                            cleanup->tombstones,
+                            cleanup->tombstone_count,
+                            document->doc_ord))
+                    {
+                        continue;
+                    }
+                    batch_out->pending_count++;
+                    if (UINT64_MAX - batch_out->pending_bytes <
+                        (uint64) document->serialized_bytes)
+                    {
+                        batch_out->pending_bytes = UINT64_MAX;
+                    }
+                    else
+                    {
+                        batch_out->pending_bytes +=
+                            (uint64) document->serialized_bytes;
+                    }
+                    if (batch_out->oldest_pending_since == 0 ||
+                        document->pending_since <
+                            batch_out->oldest_pending_since)
+                    {
+                        batch_out->oldest_pending_since =
+                            document->pending_since;
+                    }
+                    if (batch_out->document_count < output_limit)
+                    {
+                        sae_unified_pending_document_copy(
+                            current,
+                            document,
+                            &batch_out->documents[
+                                batch_out->document_count++
+                            ]
+                        );
+                    }
+                }
+            }
+            batch_out->identity = cleanup->identity;
+            batch_out->segment_count = segment_count;
+            batch_out->frontier_record_count =
+                cleanup->cache.header->record_count;
+            batch_out->frontier_tail_record_count =
+                cleanup->cache.header->segment_record_count;
+            batch_out->frontier_payload_bytes =
+                cleanup->cache.header->payload_bytes;
+            batch_out->frontier_tail_payload_bytes =
+                cleanup->cache.header->payload_bytes -
+                cleanup->cache.header->payload_base_bytes;
+            cleanup->success = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        if (cleanup->tombstones != NULL)
+        {
+            pfree(cleanup->tombstones);
+        }
+        sae_unified_delta_cache_free(&cleanup->cache);
+        if (cleanup->reader != NULL)
+        {
+            ii42_semantic_reader_close(cleanup->reader);
+        }
+        if (!cleanup->success)
+        {
+            ii42_unified_delta_pending_batch_free(batch_out);
+        }
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return batch_out->pending_count > 0;
 }
 
 static uint32
