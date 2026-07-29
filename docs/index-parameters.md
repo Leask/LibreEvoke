@@ -219,7 +219,7 @@ being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `consistency` | `'realtime'` | Selects the maintenance consistency model. BM25 realtime may compact in foreground paths. Automatic SAE policies keep complete unified deltas exact while bounded compaction runs later. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. BM25 realtime may compact in foreground paths. SAE realtime compiles complete unified records synchronously. SAE eventual appends exact lexical-pending records without foreground model inference, then completes semantic postings in bounded background batches before compaction. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
 | `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual and automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. It triggers consolidation from pending write/delete counts. |
 | `auto_rebuild_delta_bytes` | `0` for BM25; self-sized for automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. For automatic SAE indexes, an unset value self-sizes to the smaller of 256 MB and one sixteenth of the shared arena, with a 64 KB floor. The conservative arena fraction accounts for the observed 7x-12x expansion from durable delta bytes to compiled shared-cache bytes. An explicit value overrides the derived threshold; admission failure defers compaction without dropping the exact delta. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
@@ -228,17 +228,22 @@ For `sae=false` realtime, exact committed query results use snapshot-filtered
 base-plus-delta reads; post-transaction maintenance folds committed debt.
 Unrepresentable same-transaction state fails closed instead of publishing a
 replacement from a transaction callback.
-For `sae=true` realtime and eventual, complete relation-owned delta records are
-exact after commit and count/byte thresholds control bounded background
-compaction. Neither policy accepts `auto_rebuild_churn_ratio`.
+For `sae=true` realtime, complete relation-owned delta records are exact after
+commit. For `sae=true` eventual, the relation-owned delta is exact for its
+declared progressive state: committed lexical postings are immediately visible,
+while the semantic portion remains explicitly pending until a matching
+background completion is durable. Count/byte thresholds control bounded
+background compaction. Neither policy accepts `auto_rebuild_churn_ratio`.
 
 ## Eventual Consistency Parameters
 
 These parameters apply only to `sae=false` foreground reads when
 `consistency = 'eventual'`. Semantic-enabled indexes reject them because their
-complete unified delta is part of the mandatory exact query surface, not an
-optional lexical overlay budget. They do not decide when the background worker
-compacts the full index; use the applicable rebuild threshold for that.
+unified delta, including any lexical-pending records and later semantic
+completions, is part of the mandatory query surface rather than an optional
+overlay budget. They do not decide when the background worker completes
+semantic work or compacts the full index; use the applicable rebuild threshold
+for compaction.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -252,12 +257,31 @@ layouts are not query-compatible in this test line; health checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be
 rebuilt from the heap into the current segmented generation layout.
 
-For semantic-enabled eventual mode, each changed row is encoded into one
-complete lexical-plus-semantic relation delta record before commit. Queries
-score the active base plus visible unified delta minus tombstones; maintenance
-later compacts that surface into a new generation. Candidate traversal also
-checks current heap visibility, so a committed delete cannot consume a top-k
-slot before VACUUM materializes its tombstone.
+For semantic-enabled eventual mode, each changed row appends one exact lexical
+posting map plus a semantic-pending mutation identity. The writer does not call
+the model. Queries score the active base plus visible lexical-pending records,
+matching semantic completions, and tombstones as one logical unified surface.
+The maintenance worker first encodes a bounded pending batch and publishes each
+completion against the exact tuple/version mutation; only then may a later
+maintenance phase compact the eligible completed prefix into a new generation.
+A newer update, delete, `REINDEX`, or model-contract change retires an obsolete
+completion. Candidate traversal also checks current heap visibility, so a
+committed delete cannot consume a top-k slot before VACUUM materializes its
+tombstone.
+
+Foreground admission remains bounded if completion cannot make progress. The
+record limit is the larger of 4,096 and four times the effective
+`auto_rebuild_threshold`; the byte limit is the larger of 64 MiB and four
+times the effective `auto_rebuild_delta_bytes`. Reaching either physical-delta
+limit rejects the next mutation batch with SQLSTATE `54000` until maintenance
+restores headroom. The current implementation proves that one writer can cross
+a target by at most one 256-record/8-MiB batch. Atomic global enforcement for
+concurrent writers remains the `EVT-4` first-beta blocker in
+`docs/release-readiness-plan.md`; the append-time fence must close before that
+overshoot becomes a product-wide guarantee. Physical append-only debt is
+counted deliberately, including completions, tombstones, and records that heap
+MVCC later proves inapplicable, so an unhealthy worker cannot turn fast writes
+into unbounded relation growth.
 
 The query path derives one exact unified delta cache from those records. For
 `sae=true` the ordinary cross-backend cache must be shared; there is no

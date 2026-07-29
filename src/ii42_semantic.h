@@ -139,6 +139,9 @@ typedef struct Ii42UnifiedDeltaDocument
 {
     ItemPointerData heap_tid;
     TransactionId record_xid;
+    uint16 flags;
+    uint32 serialized_bytes;
+    TimestampTz pending_since;
     uint32 doc_ord;
     uint32 doc_length;
     uint32 lexical_atom_count;

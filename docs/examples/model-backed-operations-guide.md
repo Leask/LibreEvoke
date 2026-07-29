@@ -121,15 +121,21 @@ concurrently while preserving the query lane. The
 model artifacts and scoring contract may be identical across these checkouts;
 only the immutable runtime profile differs.
 
-`eventual` writes one relation-owned mutation record containing the complete
-lexical and semantic posting map for an SAE row. It does not create separate
-lexical or semantic delta generations. Queries compose the published base,
-visible unified delta, and tombstones, so committed inserts and updates are
-searchable without exposing a lexical-only intermediate state. The same
-maintenance worker later folds the delta into a complete unified generation.
-For a healthy compatible generation, that compaction reads persisted posting
-rows and performs zero document inference. Only the changed row was encoded at
-mutation time.
+`eventual` makes foreground writes fast: it appends one relation-owned record
+with the exact lexical posting map and a semantic-pending mutation identity,
+without invoking the document model. Committed inserts and updates are
+therefore briefly searchable through lexical evidence first. The ordinary
+maintenance worker then encodes a bounded pending batch, appends matching
+semantic completions to the same delta, and only afterward performs larger
+compaction. Queries compose the published base, lexical-pending records,
+semantic completions, and tombstones as one logical unified surface.
+
+This is progressive consistency, not a lexical and semantic side-index design.
+A newer update, delete, `REINDEX`, or model-contract change prevents an older
+completion from becoming active. Healthy compaction reads the persisted
+completed posting rows and performs no inference for unchanged documents.
+Unresolved pending records are carried forward rather than discarded or
+encoded synchronously by the writer.
 
 `manual` never schedules background convergence. Use it only when an operator
 always calls `ii42_index_maintain(...)`.
@@ -181,6 +187,12 @@ Send traffic only when `query_ready` is true. Useful fields include:
 - `generation.primary.payload_bytes`: always `0` for an SAE index;
 - `generation.contract_signature`: the physical generation contract;
 - `generation.posting.active` and `generation.posting.record_count`;
+- `generation.delta.semantic_completion.pending`, `pending_bytes`,
+  `oldest_age_ms`, and `converged`;
+- `generation.delta.semantic_completion.backlog_record_limit` and
+  `backlog_byte_limit`, the physical-delta write-admission limits;
+- `generation.delta.semantic_completion.telemetry`, including bounded attempts,
+  completions, retirements, retries, failures, throughput, and last error;
 - `runtime_signature_matches`: whether current options match physical pages;
 - `model_artifacts_valid`: whether every checkout artifact passes its declared
   SHA-256 digest audit;
@@ -196,6 +208,12 @@ Artifact corruption is a hard readiness failure. Status reports
 `model_artifact_invalid`, and search fails closed until the exact valid checkout
 is restored. Restoring the checkout does not require a rebuild when its
 canonical contract signature still matches the physical generation.
+
+If semantic completion is unavailable long enough to reach either backlog
+limit, the next foreground mutation batch fails with SQLSTATE `54000` rather
+than allowing unbounded delta growth. Restore the maintenance worker or call
+`ii42_index_maintain(...)` until pending semantic work has drained, completed
+debt has compacted, and the reported admission limits have headroom.
 
 ## Backup, Restart, And Replication
 

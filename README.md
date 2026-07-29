@@ -434,8 +434,12 @@ restart, crash recovery, and physical replication operationally manageable.
 The public maintenance switch is `consistency`:
 
 - `realtime`: default strong-freshness behavior for ordinary mutable tables
-- `eventual`: query-first behavior for large knowledge bases that can
-  tolerate short-term stale BM25 results while maintenance converges
+- `eventual`: query-first behavior for large knowledge bases. BM25-only indexes
+  may tolerate short-term stale lexical results; SAE indexes make writes fast
+  by publishing lexical postings first, then completing semantic postings in
+  bounded background batches before larger maintenance. If completion cannot
+  progress, bounded record/byte admission limits reject further writes instead
+  of allowing unbounded delta growth
 - `manual`: explicit-refresh behavior for static corpora, benchmarks, and
   externally scheduled maintenance
 

@@ -77,9 +77,13 @@ SELECT ii42_index_maintain('docs_search_idx'::regclass);
 
 `INSERT`, indexed-column `UPDATE`, `DELETE`, `VACUUM`, `REINDEX`, crash
 recovery, and restart use the same lifecycle as a BM25-only index. Realtime
-indexes publish after each committing write transaction. Eventual indexes use
-the ordinary pending counters and maintenance worker; operators can request
-deterministic convergence with `ii42_index_maintain(...)`.
+indexes publish after each committing write transaction. An SAE eventual write
+publishes exact lexical postings and a semantic-pending identity without
+foreground model inference. Search may therefore be lexical-first briefly; the
+ordinary worker completes semantic postings before larger compaction and
+progressively converges the same unified index. Operators can request
+deterministic progress with `ii42_index_maintain(...)`; completion and
+compaction may be separate committed maintenance phases.
 
 ## Drop
 

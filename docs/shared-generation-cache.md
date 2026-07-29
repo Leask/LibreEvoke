@@ -353,10 +353,11 @@ Current diagnostics:
   deployment, it can populate the main shared-memory arena before application
   traffic reaches the connection pool. Model-backed indexes warm only their
   active unified generation and exact unified delta cache. They never publish a
-  semantic-only delta. Pending mutations remain relation-owned unified
-  lexical-plus-semantic records until normal maintenance folds them into the
-  next generation; shared descriptors are disposable acceleration state, not
-  another mutation lifecycle.
+  semantic-only delta. Eventual pending mutations remain relation-owned
+  lexical-pending records until bounded background encoding appends matching
+  semantic completions to the same delta. Normal maintenance later folds the
+  completed eligible prefix into the next generation; shared descriptors are
+  disposable acceleration state, not another mutation lifecycle.
 
 Unified delta caches are immutable and single-flight per exact identity. A
 generation or delta change makes an old entry ineligible, while active leases

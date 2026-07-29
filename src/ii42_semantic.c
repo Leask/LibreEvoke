@@ -4888,6 +4888,7 @@ typedef struct Ii42OrtSessionCacheEntry
     char *encoder_path;
     char *requested_provider;
     char *active_provider;
+    bool document_mode;
     char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     OrtEnv *env;
     OrtSessionOptions *session_options;
@@ -5544,6 +5545,7 @@ ii42_ort_cache_session(
     Datum manifest,
     const char *model_path,
     const char *encoder_path,
+    bool document_mode,
     const char *requested_provider,
     const char *active_provider,
     const char *checkout_signature,
@@ -5609,6 +5611,7 @@ ii42_ort_cache_session(
             entry = &ii42_ort_session_cache.entries[i];
             if (strcmp(entry->model_path, model_path) == 0
                 && strcmp(entry->encoder_path, encoder_path) == 0
+                && entry->document_mode == document_mode
                 && strcmp(entry->requested_provider, requested_provider) == 0
                 && strcmp(entry->active_provider, active_provider) == 0
                 && strcmp(
@@ -5656,6 +5659,25 @@ ii42_ort_cache_session(
                     ii42_runtime_effective_intra_op_threads()
                 ),
                 "SetIntraOpNumThreads"
+            );
+        }
+        if (document_mode && strcmp(active_provider, "cpu") == 0)
+        {
+            /*
+             * Document completion sees dynamic batch and sequence shapes.
+             * Retaining their high-water allocations in the CPU arena can
+             * pin several GiB in a long-lived runtime worker. Query sessions
+             * retain the arena because foreground latency is more important.
+             */
+            ii42_ort_check(
+                ort,
+                ort->DisableMemPattern(build->session_options),
+                "DisableMemPattern(document)"
+            );
+            ii42_ort_check(
+                ort,
+                ort->DisableCpuMemArena(build->session_options),
+                "DisableCpuMemArena(document)"
             );
         }
         ii42_ort_configure_provider(
@@ -5733,6 +5755,7 @@ ii42_ort_cache_session(
     entry->encoder_path = build->encoder_path;
     entry->requested_provider = build->requested_provider;
     entry->active_provider = build->active_provider;
+    entry->document_mode = document_mode;
     strlcpy(
         entry->checkout_signature,
         checkout_signature,
@@ -6489,6 +6512,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         manifest,
         model_path,
         encoder_path,
+        false,
         requested_provider,
         active_provider,
         checkout_signature,
@@ -7017,6 +7041,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         manifest,
         model_path,
         encoder_path,
+        document_mode,
         requested_provider,
         active_provider,
         checkout_signature,
@@ -8227,7 +8252,8 @@ ii42_runtime_service_max_document_workers_locked(void)
 static bool
 ii42_runtime_service_other_idle_worker_has_affinity_locked(
     uint32 worker_id,
-    const char *model_path
+    const char *model_path,
+    uint32 request_kind
 )
 {
     uint32 configured_workers =
@@ -8245,7 +8271,8 @@ ii42_runtime_service_other_idle_worker_has_affinity_locked(
         {
             continue;
         }
-        if (strcmp(worker->affinity_model_path, model_path) == 0)
+        if (worker->affinity_request_kind == request_kind &&
+            strcmp(worker->affinity_model_path, model_path) == 0)
         {
             return true;
         }
@@ -8257,6 +8284,7 @@ static bool
 ii42_runtime_service_model_has_additional_request_locked(
     uint64 request_id,
     const char *model_path,
+    uint32 request_kind,
     bool document_capacity
 )
 {
@@ -8268,6 +8296,7 @@ ii42_runtime_service_model_has_additional_request_locked(
         if (!request->occupied ||
             request->canceled ||
             request->request_id == request_id ||
+            request->request_kind != request_kind ||
             strcmp(request->model_path, model_path) != 0)
         {
             continue;
@@ -8316,14 +8345,17 @@ ii42_runtime_service_select_request_locked(uint32 worker_id)
         }
         if (
             (worker->affinity_model_path[0] == '\0' ||
+             worker->affinity_request_kind != request->request_kind ||
              strcmp(worker->affinity_model_path, request->model_path) != 0) &&
             ii42_runtime_service_other_idle_worker_has_affinity_locked(
                 worker_id,
-                request->model_path
+                request->model_path,
+                request->request_kind
             ) &&
             !ii42_runtime_service_model_has_additional_request_locked(
                 request->request_id,
                 request->model_path,
+                request->request_kind,
                 document_capacity
             )
         )
@@ -8336,6 +8368,7 @@ ii42_runtime_service_select_request_locked(uint32 worker_id)
             oldest_slot = i;
         }
         if (worker->affinity_model_path[0] != '\0' &&
+            worker->affinity_request_kind == request->request_kind &&
             strcmp(worker->affinity_model_path, request->model_path) == 0 &&
             request->request_id < affinity_id)
         {
@@ -8798,7 +8831,7 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             "\"session_cache_hits\":%llu,"
             "\"session_cache_misses\":%llu,\"session_cache_loads\":%llu,"
             "\"session_cache_evictions\":%llu,"
-            "\"affinity_model_loaded\":%s,\"provider\":",
+            "\"affinity_model_loaded\":%s,\"affinity_role\":",
             i,
             (int) worker->pid,
             worker->started ? "true" : "false",
@@ -8828,6 +8861,16 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             (unsigned long long) worker->session_cache_evictions,
             worker->affinity_model_path[0] != '\0' ? "true" : "false"
         );
+        ii42_append_json_string(
+            json,
+            worker->affinity_request_kind == II42_RUNTIME_REQUEST_DOCUMENT
+                ? "document"
+                : worker->affinity_request_kind ==
+                    II42_RUNTIME_REQUEST_QUERY
+                    ? "query"
+                    : "none"
+        );
+        appendStringInfoString(json, ",\"provider\":");
         ii42_append_json_string(
             json,
             worker->provider[0] == '\0' ? "auto" : worker->provider
@@ -10140,6 +10183,7 @@ ii42_runtime_worker_main(Datum main_arg)
             if (error_message[0] == '\0' &&
                 ii42_ort_effective_cache_size() > 0)
             {
+                worker->affinity_request_kind = request_kind;
                 strlcpy(
                     worker->affinity_model_path,
                     model_path,
@@ -10148,6 +10192,7 @@ ii42_runtime_worker_main(Datum main_arg)
             }
             else if (ii42_ort_effective_cache_size() == 0)
             {
+                worker->affinity_request_kind = 0;
                 worker->affinity_model_path[0] = '\0';
             }
 #endif

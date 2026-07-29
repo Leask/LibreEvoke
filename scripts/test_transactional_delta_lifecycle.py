@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from ii42_test_support import create_short_socket_root
+from ii42_test_support import create_short_socket_root, extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +34,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
     parser.add_argument('--model-path', type=Path, required=True)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument('--extension-control-dir', type=Path)
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -64,9 +66,25 @@ def configure_cluster(
     data_dir: Path,
     socket_dir: Path,
     port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
 ) -> None:
     with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
+        if extension_libdir is not None:
+            libdir = str(extension_libdir).replace("'", "''")
+            handle.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if extension_control_dir is not None:
+            control_dir = str(extension_control_dir).replace("'", "''")
+            handle.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
         handle.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
         handle.write('max_prepared_transactions = 10\n')
@@ -121,6 +139,11 @@ def index_status(
 
 def generation_id(status: dict[str, Any]) -> str:
     return str(status['generation']['generation_id'])
+
+
+def semantic_pending(status: dict[str, Any]) -> int:
+    completion = status['generation']['delta']['semantic_completion']
+    return int(completion['pending'])
 
 
 def query_ids(
@@ -221,6 +244,42 @@ def maintain_until(
     return results
 
 
+def maintain_until_converged(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    *,
+    max_attempts: int = 8,
+) -> tuple[list[str], list[dict[str, Any]]]:
+    results: list[str] = []
+    statuses: list[dict[str, Any]] = []
+
+    for _ in range(max_attempts):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                sql.SQL(
+                    'SELECT ii42_index_maintain({}::regclass)'
+                ).format(sql.Literal(index_name))
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('maintenance returned no result')
+        results.append(str(row[0]))
+        status = index_status(connection, index_name)
+        statuses.append(status)
+        if (
+            semantic_pending(status) == 0
+            and int(status['details']['delta_records']) == 0
+        ):
+            break
+    else:
+        raise AssertionError(
+            f'{index_name} did not converge after {max_attempts} attempts: '
+            f'{results}'
+        )
+
+    return results, statuses
+
+
 def prepared_gids(connection: psycopg.Connection[Any]) -> list[str]:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -268,6 +327,28 @@ def main() -> None:
     args = parse_args()
     pg_bin = args.pg_bin.expanduser().resolve()
     model_path = args.model_path.expanduser().resolve()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.expanduser().resolve()
+        libraries = [
+            args.extension_libdir / name
+            for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in libraries):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     initdb = pg_bin / 'initdb'
     pg_ctl = pg_bin / 'pg_ctl'
     for executable in (initdb, pg_ctl, pg_bin / 'postgres'):
@@ -301,7 +382,13 @@ def main() -> None:
                     '-U',
                     'postgres',
                 ])
-                configure_cluster(data_dir, socket_dir, port)
+                configure_cluster(
+                    data_dir,
+                    socket_dir,
+                    port,
+                    args.extension_libdir,
+                    args.extension_control_dir,
+                )
                 run([
                     str(pg_ctl),
                     '-D',
@@ -334,7 +421,7 @@ def main() -> None:
                                 WITH (
                                     sae = true,
                                     model_path = {},
-                                    consistency = realtime
+                                    consistency = eventual
                                 )
                                 """
                             ).format(sql.Literal(str(model_path)))
@@ -371,6 +458,7 @@ def main() -> None:
                     ) == 1
                     and ROLLBACK_GID in rollback_pending_gids
                     and 'rollback-prepared' not in rollback_pending_ids
+                    and semantic_pending(rollback_pending_status) == 0
                 )
 
                 release_maintenance_lock(lock_connection)
@@ -419,6 +507,8 @@ def main() -> None:
                     and int(rollback_status['details']['delta_records']) == 1
                     and int(rollback_status['details']['pending_writes']) == 1
                     and 'rollback-prepared' not in rollback_ids
+                    and semantic_pending(restart_pending_status) == 0
+                    and semantic_pending(rollback_status) == 0
                 )
 
                 with connect(socket_dir, port) as connection:
@@ -457,6 +547,8 @@ def main() -> None:
                     and generation_id(committed_status) == initial_generation
                     and int(committed_status['details']['delta_records']) == 2
                     and int(committed_status['details']['pending_writes']) == 2
+                    and semantic_pending(commit_pending_status) == 0
+                    and semantic_pending(committed_status) == 1
                     and bool(committed_ids)
                     and committed_ids[0] == 'commit-prepared'
                 )
@@ -464,12 +556,12 @@ def main() -> None:
                 release_maintenance_lock(lock_connection)
                 lock_connection = None
                 with connect(socket_dir, port) as observer:
-                    with observer.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT ii42_index_maintain("
-                            "'docs_body_idx'::regclass)"
+                    maintain_results, maintain_statuses = (
+                        maintain_until_converged(
+                            observer,
+                            'docs_body_idx',
                         )
-                        maintain_result = str(cursor.fetchone()[0])
+                    )
                     compacted_status = index_status(observer)
                     compacted_commit_ids = query_ids(
                         observer,
@@ -479,10 +571,42 @@ def main() -> None:
                         observer,
                         'rollback prepared unique semantic sentinel',
                     )
-                evidence['maintain_result'] = maintain_result
+                evidence['maintain_results'] = maintain_results
+                evidence['maintain_statuses'] = maintain_statuses
                 evidence['compacted_status'] = compacted_status
                 evidence['compacted_commit_ids'] = compacted_commit_ids
                 evidence['compacted_rollback_ids'] = compacted_rollback_ids
+                completion_steps = [
+                    index
+                    for index, result in enumerate(maintain_results)
+                    if 'mode=semantic_completion' in result
+                ]
+                clean_steps = [
+                    index
+                    for index, status in enumerate(maintain_statuses)
+                    if (
+                        semantic_pending(status) == 0
+                        and int(status['details']['delta_records']) == 0
+                    )
+                ]
+                gates[
+                    'eventual_2pc_completion_precedes_compaction'
+                ] = (
+                    bool(completion_steps)
+                    and bool(clean_steps)
+                    and completion_steps[0] < clean_steps[0]
+                    and semantic_pending(
+                        maintain_statuses[completion_steps[0]]
+                    ) == 0
+                    and int(
+                        maintain_statuses[completion_steps[0]][
+                            'details'
+                        ]['delta_records']
+                    ) > 0
+                    and generation_id(
+                        maintain_statuses[completion_steps[0]]
+                    ) == initial_generation
+                )
                 gates['maintenance_reclaims_prepared_transaction_debt'] = (
                     generation_id(compacted_status) != initial_generation
                     and int(compacted_status['details']['delta_records']) == 0
@@ -493,6 +617,101 @@ def main() -> None:
                     and compacted_commit_ids[0] == 'commit-prepared'
                     and 'rollback-prepared' not in compacted_rollback_ids
                 )
+
+                lock_connection = acquire_maintenance_lock(socket_dir, port)
+                with connect(socket_dir, port) as writer:
+                    with writer.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            INSERT INTO docs (id, body)
+                            VALUES (
+                                'crash-pending',
+                                'crash pending lexical sentinel'
+                            )
+                            """
+                        )
+                with connect(socket_dir, port) as observer:
+                    crash_pending_before = index_status(observer)
+                    crash_pending_before_ids = query_ids(
+                        observer,
+                        'crash pending lexical sentinel',
+                    )
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    'stop',
+                    '-m',
+                    'immediate',
+                    '-w',
+                ])
+                started = False
+                lock_connection.close()
+                lock_connection = None
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    '-l',
+                    str(log_path),
+                    'start',
+                    '-w',
+                ])
+                started = True
+                with connect(socket_dir, port) as observer:
+                    crash_pending_restart = index_status(observer)
+                    crash_pending_restart_ids = query_ids(
+                        observer,
+                        'crash pending lexical sentinel',
+                    )
+                    (
+                        crash_pending_maintain_results,
+                        crash_pending_maintain_statuses,
+                    ) = maintain_until_converged(
+                        observer,
+                        'docs_body_idx',
+                    )
+                    crash_pending_compacted = index_status(observer)
+                    crash_pending_compacted_ids = query_ids(
+                        observer,
+                        'crash pending lexical sentinel',
+                    )
+                evidence['crash_pending_before'] = crash_pending_before
+                evidence['crash_pending_before_ids'] = (
+                    crash_pending_before_ids
+                )
+                evidence['crash_pending_restart'] = crash_pending_restart
+                evidence['crash_pending_restart_ids'] = (
+                    crash_pending_restart_ids
+                )
+                evidence['crash_pending_maintain_results'] = (
+                    crash_pending_maintain_results
+                )
+                evidence['crash_pending_maintain_statuses'] = (
+                    crash_pending_maintain_statuses
+                )
+                evidence['crash_pending_compacted'] = crash_pending_compacted
+                evidence['crash_pending_compacted_ids'] = (
+                    crash_pending_compacted_ids
+                )
+                gates['eventual_pending_survives_immediate_crash'] = (
+                    generation_id(crash_pending_before)
+                        == generation_id(compacted_status)
+                    and semantic_pending(crash_pending_before) == 1
+                    and 'crash-pending' in crash_pending_before_ids
+                    and generation_id(crash_pending_restart)
+                        == generation_id(crash_pending_before)
+                    and semantic_pending(crash_pending_restart) == 1
+                    and 'crash-pending' in crash_pending_restart_ids
+                    and semantic_pending(crash_pending_compacted) == 0
+                    and int(
+                        crash_pending_compacted['details']['delta_records']
+                    ) == 0
+                    and generation_id(crash_pending_compacted)
+                        != generation_id(crash_pending_restart)
+                    and 'crash-pending' in crash_pending_compacted_ids
+                )
+                sae_final_status = crash_pending_compacted
 
                 with connect(socket_dir, port) as connection:
                     with connection.cursor() as cursor:
@@ -1548,7 +1767,7 @@ def main() -> None:
                 evidence['crash_prepared_gids'] = crash_prepared_gids
                 gates['compacted_2pc_state_survives_crash_restart'] = (
                     generation_id(crash_status)
-                    == generation_id(compacted_status)
+                    == generation_id(sae_final_status)
                     and int(crash_status['details']['delta_records']) == 0
                     and bool(crash_commit_ids)
                     and crash_commit_ids[0] == 'commit-prepared'

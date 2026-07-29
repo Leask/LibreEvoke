@@ -13,7 +13,7 @@
 #define II42_RUNTIME_SERVICE_LOCK_INDEX 0
 #define II42_SHARED_PRELOAD_LOCK_INDEX 1
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 14
+#define II42_RUNTIME_SERVICE_VERSION 15
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
@@ -116,6 +116,7 @@ typedef struct ii42_runtime_service_worker
     TimestampTz last_progress_at;
     TimestampTz last_request_at;
     TimestampTz last_response_at;
+    uint32 affinity_request_kind;
     char affinity_model_path[MAXPGPATH];
     char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];

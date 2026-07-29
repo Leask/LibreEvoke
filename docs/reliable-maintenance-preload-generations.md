@@ -106,6 +106,11 @@ algorithm intact.
      updates or oversized eventual-mode text payloads, carry them as non-stale
      freshness debt. They do not require an immediate full-table rebuild; the
      normal rebuild threshold folds them into a later base generation.
+   - For semantic-enabled eventual indexes, the worker first completes a
+     bounded lexical-pending batch in the same relation-owned delta. Compaction
+     starts only after the eligible prefix has semantic completions. Concurrent
+     unresolved pending records are carried forward and never trigger
+     foreground inference or a semantic side generation.
    - If the tail cannot be mapped safely because the previous generation is
      corrupt or incompatible, publish the rebuilt base as stale and let a later
      full maintenance pass repair it.

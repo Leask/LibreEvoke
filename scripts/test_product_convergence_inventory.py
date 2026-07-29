@@ -967,8 +967,20 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'ii42 runtime document admission is missing {contract!r}'
             )
+    shared_preload_version = re.search(
+        r'^#define II42_AM_SHARED_PRELOAD_VERSION (\d+)$',
+        source,
+        re.MULTILINE,
+    )
+    if (
+        shared_preload_version is None
+        or int(shared_preload_version.group(1)) < 19
+    ):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: shared arena ABI predates logical '
+            'allocation tracking'
+        )
     am_allocator_contracts = (
-        '#define II42_AM_SHARED_PRELOAD_VERSION 19',
         'Size allocation_size;',
         'entry->mapped_size > entry->allocation_size',
         'entry->allocation_size >= mapped_size',
@@ -996,6 +1008,12 @@ def check_c_contract(errors: list[str]) -> None:
         'sizeof(entry->checkout_signature)',
         'ii42_checkout_validate_manifest(manifest, NULL, model_path);',
         '",\\"checkout_signature\\":"',
+        'entry->document_mode == document_mode',
+        'entry->document_mode = document_mode;',
+        'DisableMemPattern(document)',
+        'DisableCpuMemArena(document)',
+        'worker->affinity_request_kind == request_kind',
+        '\\"affinity_role\\":',
     )
     for contract in session_cache_identity_contracts:
         if contract not in semantic_source:
@@ -1139,6 +1157,25 @@ def check_c_contract(errors: list[str]) -> None:
             f'{SEMANTIC_SOURCE_PATH.name}: current EATMH004 semantic format '
             'is missing'
         )
+    eventual_completion_contracts = (
+        '#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(3)',
+        '#define II42_AM_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING',
+        '#define II42_AM_EVENTUAL_BACKLOG_MIN_RECORDS',
+        '#define II42_AM_EVENTUAL_BACKLOG_MIN_BYTES',
+        'ii42_am_complete_pending_semantic(',
+        'ii42_am_eventual_backlog_limits(',
+        'semantic_completion_due',
+        '\\"semantic_completion\\":{\\"enabled\\":%s,',
+        '\\"backlog_record_limit\\":',
+        '\\"backlog_byte_limit\\":',
+        'mode=semantic_completion',
+    )
+    for contract in eventual_completion_contracts:
+        if contract not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: asynchronous eventual contract is '
+                f'missing {contract!r}'
+            )
 
     required_storage_contract = (
         '#define II42_STORAGE_CURRENT_VERSION 2U',
@@ -1537,7 +1574,7 @@ def check_product_docs(errors: list[str]) -> None:
             'missing'
         )
     elif (
-        f'shared ABI version {runtime_version.group(1)}'
+        f'runtime ABI version {runtime_version.group(1)}'
         not in release_plan
     ):
         errors.append(

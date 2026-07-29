@@ -689,6 +689,15 @@ controlled by the rebuild threshold and optional delta-byte threshold so large
 resident indexes do not rebuild just because a small tail exceeded the inline
 query budget.
 
+Semantic-enabled eventual indexes specialize this contract without introducing
+a side index. A writer appends exact lexical postings plus a durable
+semantic-pending mutation identity and performs no document-model inference.
+Search may be lexical-first briefly. The ordinary maintenance worker completes
+semantic postings in bounded batches, attaches each completion only to its
+exact tuple/version mutation, and then performs larger generation compaction.
+Base, pending lexical records, semantic completions, and tombstones remain one
+logical unified query surface throughout progressive convergence.
+
 The recommended automatic deployment path loads `ii42` through
 `shared_preload_libraries`. In that mode, a timer-based generic catch-up
 supervisor wakes bounded workers, each worker maintains at most one due

@@ -74,8 +74,12 @@ validates:
    tombstones, and a recycled CTID cannot revive the retired posting;
 10. `REINDEX` preserves the rounded ranking digest;
 11. a failed model rebuild preserves the complete previous generation;
-12. eventual writes use the same relation-owned unified delta and converge
-    through `ii42_index_maintain(...)` without a semantic side index;
+12. eventual writes append exact lexical-pending records with zero foreground
+    model inference, then complete semantic postings in bounded maintenance
+    batches before compaction, all in the same relation-owned unified delta;
+    with maintenance deliberately blocked, 4,096 pending records remain
+    lexical-visible without inference and the next write fails with SQLSTATE
+    `54000` at the reported admission limit;
 13. preload warms relation-owned unified pages and invalidates its marker on
     generation replacement;
 14. BM25-only indexes hide rolled-back top-level and savepoint writes, then
@@ -87,13 +91,16 @@ validates:
 17. `ii42_index_drop(...)` removes only the index and its payloads;
 18. deterministic full-text windows retrieve tail-only markers, one-window
     inputs retain parity, and oversized inputs fail explicitly;
-19. changed SAE rows are encoded exactly once at mutation time, while healthy
-    automatic compaction performs zero document inference;
+19. realtime changed SAE rows are encoded exactly once at mutation time;
+    eventual changed rows perform zero foreground inference and exactly one
+    applicable background completion, while healthy compaction performs zero
+    document inference;
 20. explicit `REINDEX` re-encodes every live document;
 21. delta results match the full-overlay oracle, compaction, and full
     `REINDEX` within the documented float32 score tolerance;
-22. 96-row `INSERT ... SELECT` and 64-row COPY use bounded multi-document
-    runtime batches while application queries remain single-text;
+22. realtime 96-row `INSERT ... SELECT` and 64-row COPY use bounded
+    multi-document runtime batches while application queries remain
+    single-text;
 23. automatic reconciliation may race a state sample, but either the exact
     delta or its atomically published replacement must satisfy the same result
     oracle;
@@ -134,7 +141,7 @@ python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
     --model-path /path/to/model-checkout
 ```
 
-The first is a 19-gate BM25-and-SAE transaction suite. It covers
+The first is a 21-gate BM25-and-SAE transaction suite. It covers
 commit-prepared, rollback-prepared, deterministic late-pre-commit failure,
 old/new statement snapshots, savepoint rollback, non-HOT `indexUnchanged`,
 NULL and oversized transitions, append-only callback publication, restart,

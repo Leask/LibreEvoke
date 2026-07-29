@@ -380,6 +380,18 @@ including its primary, optional posting, unified mutation delta, tombstone
 state, and build contract signature. `query_ready` is false when the current
 scorer, tokenizer, index type, or model checkout does not match the physical
 generation.
+For SAE eventual indexes,
+`generation.delta.semantic_completion` reports whether completion is enabled,
+pending records and bytes, oldest pending age, convergence, the fixed batch
+limit, the effective `backlog_record_limit` and `backlog_byte_limit`, and
+bounded telemetry for attempts, completed or retired records, retries,
+failures, throughput, and the latest error. The reported admission targets are
+respectively the larger of 4,096 or four times the effective record threshold,
+and 64 MiB or four times the effective byte threshold. The current tree proves
+the 256-record/8-MiB overshoot bound for one writer. Global enforcement across
+concurrent writers remains the `EVT-4` first-beta blocker in
+`docs/release-readiness-plan.md`; it must move the authoritative check to the
+serialized append boundary before the same bound is a product guarantee.
 For SAE indexes, its top-level `delta_pressure` object reports the same
 per-index estimate, aggregate active bytes, projected aggregate bytes,
 watermarks, projected headroom, and pressure state used by automatic
@@ -397,8 +409,11 @@ required for SAE indexes. Its `payloads_dropped` result includes the primary
 payload, relation-owned mutable delta, tombstones, and the unified posting
 section when `sae=true`.
 
-`ii42_index_maintain(...)` is intended for scheduled convergence of
-pending or stale indexes. It no-ops when no maintenance is needed.
+`ii42_index_maintain(...)` is intended for scheduled convergence of pending or
+stale indexes. It no-ops when no maintenance is needed. For SAE eventual
+indexes, one call may commit a bounded semantic-completion phase. A later call
+may publish or compact the now-complete eligible prefix; callers must inspect
+the result or status rather than assume one call always advances the generation.
 
 `ii42_index_try_maintain(...)` is the non-blocking scheduler primitive.
 For query-first eventual indexes, it builds a replacement payload first and
@@ -406,9 +421,10 @@ takes only a short non-blocking swap lock. If the lock is busy, it returns a
 retryable no-op result. For BM25, append-only delta records created while the
 replacement was building are carried forward after the swap;
 non-tail-compatible concurrent changes still return a retryable no-op result.
-For `sae=true`, complete versioned unified records and tombstones use the same
-tail-handoff fence while both physical base sections are staged as one
-replacement generation.
+For `sae=true`, lexical-pending records, matching semantic completions, and
+tombstones use the same tail-handoff fence while both physical base sections
+are staged as one replacement generation. Semantic completion is prioritized
+before that larger replacement build.
 
 `ii42_index_maintain_due(...)` scans due `eventual` indexes owned by
 the current role, then calls the same try-maintenance primitive. It is revoked

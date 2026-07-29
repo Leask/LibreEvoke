@@ -21,14 +21,15 @@ layers can preserve committed BM25 behavior before consolidation.
 ## Semantic-Enabled Policy Specialization
 
 `sae=true` uses the same three `consistency` values, relation, tombstones,
-manifest, generation state, and maintenance APIs. Automatic policies encode
-each changed row once as a complete lexical-plus-semantic record in the
-relation-owned unified delta. They never create a semantic side delta:
+manifest, generation state, and maintenance APIs. Automatic policies use the
+same relation-owned unified delta. Realtime records are complete when appended;
+eventual records progress from lexical-pending to a matching semantic
+completion. Neither policy creates a semantic side delta:
 
 | Policy | Semantic-enabled contract | Valid maintenance parameters |
 | --- | --- | --- |
 | `realtime` | A changed row is compiled into one complete unified delta record. Committed records are immediately exact through heap-MVCC-filtered base-plus-delta reads; bounded background maintenance compacts them without re-encoding. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
-| `eventual` | A complete unified delta record is query-visible after commit. The worker later compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
+| `eventual` | A changed row appends an exact lexical-pending record without model inference. Lexical results are query-visible after commit; the worker completes semantic postings in bounded batches, then compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
 | `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
 
 When the active SAE generation is healthy and its runtime contract still
@@ -61,11 +62,13 @@ the compact BM25 delta format, the transaction records stale counter debt. A
 same-transaction query cannot reconstruct that state exactly and fails closed;
 after commit, maintenance rebuilds it from the heap.
 
-For `sae=true`, the write path first compiles one complete unified posting
-record. Committed records become externally visible through the exact shared
-unified delta; uncommitted, aborted, and prepared records remain hidden by heap
-MVCC. Foreground commits never rewrite the full generation, and no lexical-only
-intermediate state is queryable.
+For `sae=true, consistency=realtime`, the write path first compiles one
+complete unified posting record. For `sae=true, consistency=eventual`, it
+instead appends an exact lexical-pending record and leaves semantic encoding to
+maintenance. In both modes, committed records become externally visible
+through the exact shared unified delta; uncommitted, aborted, and prepared
+records remain hidden by heap MVCC. Foreground commits never rewrite the full
+generation.
 
 `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
 maintenance. Repeated writes in one top-level transaction are encoded in
@@ -95,12 +98,13 @@ rebuild. Use `auto_rebuild_threshold` and `auto_rebuild_delta_bytes` to control
 when background workers should consolidate the durable delta. Short-term stale
 BM25 results are allowed.
 
-That base-only fallback applies to `sae=false`. For `sae=true`, a committed
-complete unified delta is part of the exact query surface. Queries traverse an
-exact shared unified delta cache and never silently drop it or scan the complete
-base corpus. Every insert, delete, and update requires the complete current
-delta identity; an older insert-only prefix is never accepted as current. A
-miss wakes a targeted bounded publisher and waits up to
+That base-only fallback applies to `sae=false`. For `sae=true`, every committed
+lexical-pending record, semantic completion, and tombstone is part of the
+current progressive query surface. Queries traverse an exact shared unified
+delta cache and never silently drop that declared state or scan the complete
+base corpus. Every insert, delete, update, or completion requires the complete
+current delta identity; an older prefix is never accepted as current. A miss
+wakes a targeted bounded publisher and waits up to
 `ii42.sae_delta_cache_wait_timeout`, then fails closed instead of building a
 backend-local copy.
 
@@ -119,18 +123,22 @@ use lightweight touch wakeups without shared preload. External schedulers may
 also call the maintenance helpers. Canceled maintenance before the final swap
 is retryable and leaves the old index plus debt intact.
 
-For `sae=true`, every changed text value is already compiled into a complete
-unified delta record before commit. Queries score the active base plus visible
-unified delta minus tombstones. `auto_rebuild_threshold` and
-`auto_rebuild_delta_bytes` control compaction, not whether lexical and semantic
-portions are available. When the byte threshold is unset, it self-sizes to the
+For `sae=true`, every changed text value appends its exact lexical posting map
+and a semantic-pending identity before commit, without invoking the document
+model. Queries score the active base plus visible lexical-pending records,
+matching semantic completions, and tombstones. The worker drains pending
+semantic work first; larger compaction runs only after the eligible prefix is
+complete and may require a later committed maintenance phase. An obsolete
+completion is retired rather than attached to a newer tuple version.
+`auto_rebuild_threshold` and `auto_rebuild_delta_bytes` control compaction, not
+foreground encoding. When the byte threshold is unset, it self-sizes to the
 smaller of 256 MB and one sixteenth of arena capacity, with a 64 KB floor. This
 leaves headroom for the observed 7x-12x expansion from durable delta bytes to
 the compiled shared-cache representation. Admission failure also forces
 compaction so an oversized volatile cache cannot starve queries indefinitely.
-An SAE mutation whose complete unified record cannot fit the durable record
-format fails the write; it is never committed as an unrepresented semantic
-change.
+An SAE mutation whose lexical-pending record cannot fit the durable record
+format fails the write; it is never committed without its declared lexical
+state and semantic-pending identity.
 
 ### `manual`
 

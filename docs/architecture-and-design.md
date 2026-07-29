@@ -170,9 +170,10 @@ copied row while retaining only the physically appended, MVCC-filtered debt.
 - `realtime`: a changed semantic-enabled row is compiled atomically and
   committed base-plus-delta state is exact immediately; bounded background
   maintenance compacts it without re-encoding;
-- `eventual`: committed complete unified records are queryable immediately and
-  the regular worker later compacts them at the count threshold without
-  re-encoding unchanged rows;
+- `eventual`: committed lexical-pending records are queryable immediately
+  without foreground model inference. The regular worker appends matching
+  semantic completions in bounded batches before it compacts the completed
+  eligible prefix, without re-encoding unchanged rows;
 - `manual`: like manual BM25, writes mark the base stale without a queryable
   delta and only explicit maintenance rebuilds it.
 
@@ -216,9 +217,10 @@ fingerprint. Local DML invalidates the affected index entry; transaction
 resolution releases all entries. This exception never publishes private
 visibility and remains bounded by explicit record and retained-byte budgets.
 
-Online eventual rebuilds stage both physical sections together, carry complete
-concurrent delta/tombstone tails, reuse retired front pages when safe, and
-truncate obsolete tails. Pre-publication page writes are allowed only in a
+Online eventual rebuilds first require semantic completion for the eligible
+pending prefix. They then stage both physical sections together, carry
+concurrent lexical-pending/completion/tombstone tails, reuse retired front pages
+when safe, and truncate obsolete tails. Pre-publication page writes are allowed only in a
 retired prefix protected by an `AccessExclusiveLock` fence. If that prefix
 cannot be fenced, no page is staged; the replacement is written only after the
 publication locks are held. A failed lock attempt therefore cannot leave an

@@ -162,6 +162,80 @@ def index_status(conn: psycopg.Connection[Any], name: str) -> dict[str, Any]:
     return row[0]
 
 
+def semantic_pending(status: dict[str, Any]) -> int:
+    completion = status['generation']['delta']['semantic_completion']
+    return int(completion['pending'])
+
+
+def acquire_maintenance_lock(
+    dsn: str,
+    index_name: str,
+) -> psycopg.Connection[Any]:
+    conn = psycopg.connect(dsn, autocommit=False)
+    row = conn.execute(
+        'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+        (index_name,),
+    ).fetchone()
+    if row is None or row[0] is not True:
+        conn.close()
+        raise RuntimeError(
+            f'could not acquire maintenance lock for {index_name}'
+        )
+    return conn
+
+
+def release_maintenance_lock(
+    conn: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    try:
+        conn.execute(
+            'SELECT ii42_index_maintenance_unlock(%s::regclass)',
+            (index_name,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def maintain_until_converged(
+    dsn: str,
+    index_name: str,
+    *,
+    max_attempts: int = 8,
+) -> dict[str, Any]:
+    results: list[str] = []
+    statuses: list[dict[str, Any]] = []
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for _ in range(max_attempts):
+            status = index_status(conn, index_name)
+            if (
+                semantic_pending(status) == 0
+                and int(status['details']['delta_records']) == 0
+            ):
+                return {
+                    'results': results,
+                    'statuses': statuses,
+                    'status': status,
+                }
+            row = conn.execute(
+                'SELECT ii42_index_maintain(%s::regclass)',
+                (index_name,),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(
+                    f'maintenance returned no result for {index_name}'
+                )
+            results.append(str(row[0]))
+            statuses.append(index_status(conn, index_name))
+
+    raise RuntimeError(
+        f'{index_name} did not converge after {max_attempts} attempts: '
+        f'{results}'
+    )
+
+
 def generation_cache_state(
     conn: psycopg.Connection[Any],
     name: str,
@@ -365,6 +439,7 @@ def main() -> None:
     )
     primary_started = False
     standby_started = False
+    semantic_maintenance_lock: psycopg.Connection[Any] | None = None
     summary: dict[str, Any] = {
         'api_version': 'ii42_index_v1',
         'suite': 'physical_replication_lifecycle',
@@ -800,9 +875,11 @@ def main() -> None:
             conn.commit()
         with psycopg.connect(primary_dsn, autocommit=True) as conn:
             conn.execute('VACUUM docs_semantic')
-            conn.execute(
-                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)"
-            )
+        prepared_cleanup_maintenance = maintain_until_converged(
+            primary_dsn,
+            'docs_semantic_idx',
+        )
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
             prepared_cleanup_lsn = primary_flush_lsn(conn)
         prepared_cleanup_started = time.monotonic()
 
@@ -846,8 +923,13 @@ def main() -> None:
             'delta_records': (
                 prepared_cleanup['details']['delta_records']
             ),
+            'maintenance': prepared_cleanup_maintenance,
         }
 
+        semantic_maintenance_lock = acquire_maintenance_lock(
+            primary_dsn,
+            'docs_semantic_idx',
+        )
         with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "INSERT INTO docs_semantic VALUES "
@@ -857,11 +939,15 @@ def main() -> None:
         unified_delta_replay_started = time.monotonic()
         updated_semantic_query = 'new semantic replication'
         with psycopg.connect(primary_dsn) as conn:
+            primary_pending_status = index_status(
+                conn,
+                'docs_semantic_idx',
+            )
             primary_delta_cache_before = generation_cache_state(
                 conn,
                 'docs_semantic_idx',
             )
-            primary_updated_semantic_hits = semantic_hits(
+            primary_pending_semantic_hits = semantic_hits(
                 conn,
                 updated_semantic_query,
             )
@@ -870,10 +956,11 @@ def main() -> None:
                 'docs_semantic_idx',
             )
         if not any(
-            doc_id == 4 for doc_id, _score in primary_updated_semantic_hits
-        ):
+            doc_id == 4 for doc_id, _score in primary_pending_semantic_hits
+        ) or semantic_pending(primary_pending_status) != 1:
             raise RuntimeError(
-                'primary unified delta was not visible before maintenance'
+                'primary lexical-pending delta was not visible before '
+                'maintenance'
             )
 
         def standby_delta_replayed() -> dict[str, Any] | None:
@@ -885,6 +972,7 @@ def main() -> None:
                 if (
                     not isinstance(details, dict)
                     or int(details.get('delta_records', 0)) <= 0
+                    or semantic_pending(status) != 1
                 ):
                     return None
                 return generation_cache_state(conn, 'docs_semantic_idx')
@@ -932,8 +1020,8 @@ def main() -> None:
                 standby_before_entries == 0
                 and standby_before_current is not False
             )
-            or standby_delta_cold_hits != primary_updated_semantic_hits
-            or standby_delta_warm_hits != primary_updated_semantic_hits
+            or standby_delta_cold_hits != primary_pending_semantic_hits
+            or standby_delta_warm_hits != primary_pending_semantic_hits
             or standby_cold_shared['unified_delta_cache_entries'] != 1
             or standby_cold_shared['unified_delta_cache_current'] is not True
             or standby_warm_shared['unified_delta_cache_entries'] != 1
@@ -942,20 +1030,26 @@ def main() -> None:
         ):
             raise RuntimeError(
                 'standby did not publish one exact shared unified delta '
-                f'cache: primary_hits={primary_updated_semantic_hits}, '
+                f'cache: primary_hits={primary_pending_semantic_hits}, '
                 f'standby_cold_hits={standby_delta_cold_hits}, '
                 f'standby_warm_hits={standby_delta_warm_hits}, '
                 f'standby_before={standby_before_shared}, '
                 f'standby_cold={standby_cold_shared}, '
                 f'standby_warm={standby_warm_shared}'
             )
+        release_maintenance_lock(
+            semantic_maintenance_lock,
+            'docs_semantic_idx',
+        )
+        semantic_maintenance_lock = None
         summary['checks']['eventual_unified_delta_cache_rebuild'] = {
+            'primary_pending_status': primary_pending_status,
             'primary_before': primary_delta_cache_before,
             'primary_after': primary_delta_cache_after,
             'standby_before': standby_delta_cache_before,
             'standby_after_cold': standby_delta_cache_after_cold,
             'standby_after_warm': standby_delta_cache_after_warm,
-            'semantic_hits': standby_delta_warm_hits,
+            'pending_semantic_hits': standby_delta_warm_hits,
         }
 
         with psycopg.connect(primary_dsn) as conn:
@@ -968,10 +1062,11 @@ def main() -> None:
             conn.execute(
                 "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
             )
-            conn.execute(
-                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
-            )
             conn.commit()
+        semantic_insert_maintenance = maintain_until_converged(
+            primary_dsn,
+            'docs_semantic_idx',
+        )
         with psycopg.connect(primary_dsn) as conn:
             primary_updated_bm25_status = index_status(
                 conn,
@@ -980,6 +1075,10 @@ def main() -> None:
             primary_updated_semantic_status = index_status(
                 conn,
                 'docs_semantic_idx',
+            )
+            primary_updated_semantic_hits = semantic_hits(
+                conn,
+                updated_semantic_query,
             )
         # Generation docs count physical TIDs. UPDATE/DELETE versions remain
         # until VACUUM supplies exact tombstones, so replication must match the
@@ -1054,6 +1153,7 @@ def main() -> None:
             'bm25_physical_docs': primary_updated_bm25_docs,
             'semantic_physical_docs': primary_updated_semantic_docs,
             'semantic_hits': updated['semantic_hits'],
+            'semantic_maintenance': semantic_insert_maintenance,
         }
 
         with psycopg.connect(primary_dsn) as conn:
@@ -1075,10 +1175,11 @@ def main() -> None:
             conn.execute(
                 "SELECT ii42_index_maintain('docs_bm25_idx'::regclass)",
             )
-            conn.execute(
-                "SELECT ii42_index_maintain('docs_semantic_idx'::regclass)",
-            )
             conn.commit()
+        semantic_update_maintenance = maintain_until_converged(
+            primary_dsn,
+            'docs_semantic_idx',
+        )
         delete_update_replay_started = time.monotonic()
 
         final_semantic_query = 'updated semantic replication target'
@@ -1176,6 +1277,7 @@ def main() -> None:
             ),
             'semantic_physical_docs': primary_final_semantic_docs,
             'semantic_hits': final['semantic_hits'],
+            'semantic_maintenance': semantic_update_maintenance,
         }
 
         with psycopg.connect(standby_dsn) as conn:
@@ -1491,6 +1593,8 @@ def main() -> None:
                 print(log_path.read_text(encoding='utf-8'))
         raise
     finally:
+        if semantic_maintenance_lock is not None:
+            semantic_maintenance_lock.close()
         if standby_started:
             subprocess.run(
                 [str(pg_ctl), '-D', str(standby_data), 'stop', '-m', 'fast'],

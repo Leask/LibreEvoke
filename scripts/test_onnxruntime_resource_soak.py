@@ -15,8 +15,11 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 PG_BIN_DEFAULT = Path('/opt/homebrew/opt/postgresql@18/bin')
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse_args() -> argparse.Namespace:
@@ -58,6 +61,15 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help='Current model checkout.',
     )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -70,6 +82,7 @@ def run(
     result = subprocess.run(
         command,
         text=True,
+        cwd=REPO_ROOT,
         capture_output=True,
         check=False,
     )
@@ -109,6 +122,13 @@ def pool_rss_sample(
         'rss_kb': sum(worker_rss_kb.values()),
         'worker_rss_kb': worker_rss_kb,
     }
+
+
+def runtime_status(dsn: str) -> dict[str, Any]:
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_runtime_service_status()')
+            return cursor.fetchone()[0]
 
 
 def tail_slope_kb(samples: list[dict[str, Any]]) -> float:
@@ -151,31 +171,64 @@ def run_phase(
     client_count: int,
     iterations: int,
     sample_every: int,
+    workload: str,
 ) -> dict[str, Any]:
+    runtime_before = runtime_status(dsn)
     samples = [pool_rss_sample(worker_pids, 0)]
     atom_rows = 0
+    query_requests = 0
+    document_requests = 0
     request_latency_ms = []
     round_latency_ms = []
     started_at = time.monotonic()
 
-    def query_once(lane: int, iteration: int) -> tuple[bool, float]:
+    def request_once(
+        lane: int,
+        iteration: int,
+    ) -> tuple[bool, float, str]:
         request_started_at = time.monotonic()
+        request_kind = (
+            'document'
+            if workload == 'mixed' and lane > 0
+            else 'query'
+        )
         with psycopg.connect(dsn, autocommit=True) as connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    'SELECT ii42_runtime_service_query_atoms(%s, %s)',
-                    (
-                        str(model_path),
+                if request_kind == 'document':
+                    texts = [
                         (
                             f'shared runtime soak lane {lane} '
-                            f'query {iteration}'
+                            f'document {iteration} row {row} '
+                            + ('semantic completion payload ' * 12)
+                        )
+                        for row in range(16)
+                    ]
+                    cursor.execute(
+                        'SELECT '
+                        'ii42_runtime_service_document_atoms_batch'
+                        '(%s, %s)',
+                        (str(model_path), texts),
+                    )
+                else:
+                    cursor.execute(
+                        'SELECT ii42_runtime_service_query_atoms(%s, %s)',
+                        (
+                            str(model_path),
+                            (
+                                f'shared runtime soak lane {lane} '
+                                f'query {iteration}'
+                            ),
                         ),
-                    ),
-                )
+                    )
                 result = cursor.fetchone()[0]
         return (
-            isinstance(result, dict) and bool(result.get('atoms')),
+            isinstance(result, dict) and bool(
+                result.get(
+                    'results' if request_kind == 'document' else 'atoms'
+                )
+            ),
             (time.monotonic() - request_started_at) * 1000.0,
+            request_kind,
         )
 
     with concurrent.futures.ThreadPoolExecutor(
@@ -184,17 +237,25 @@ def run_phase(
         for iteration in range(1, iterations + 1):
             round_started_at = time.monotonic()
             futures = [
-                executor.submit(query_once, lane, iteration)
+                executor.submit(request_once, lane, iteration)
                 for lane in range(client_count)
             ]
             results = [future.result(timeout=30) for future in futures]
-            if not all(success for success, _ in results):
+            if not all(success for success, _, _ in results):
                 raise AssertionError(
                     f'shared runtime returned invalid result: {results}'
                 )
             request_latency_ms.extend(
                 latency_ms
-                for _, latency_ms in results
+                for _, latency_ms, _ in results
+            )
+            query_requests += sum(
+                request_kind == 'query'
+                for _, _, request_kind in results
+            )
+            document_requests += sum(
+                request_kind == 'document'
+                for _, _, request_kind in results
             )
             round_latency_ms.append(
                 (time.monotonic() - round_started_at) * 1000.0
@@ -203,6 +264,7 @@ def run_phase(
             if iteration % sample_every == 0 or iteration == iterations:
                 samples.append(pool_rss_sample(worker_pids, iteration))
 
+    runtime_after = runtime_status(dsn)
     growth_kb = samples[-1]['rss_kb'] - samples[0]['rss_kb']
     elapsed_seconds = time.monotonic() - started_at
     worker_growth_kb = {
@@ -213,9 +275,12 @@ def run_phase(
         for pid in worker_pids
     }
     return {
+        'workload': workload,
         'clients': client_count,
         'iterations': iterations,
         'successful_rows': atom_rows,
+        'query_requests': query_requests,
+        'document_requests': document_requests,
         'elapsed_seconds': round(elapsed_seconds, 6),
         'requests_per_second': round(atom_rows / elapsed_seconds, 4),
         'request_latency_ms': {
@@ -246,12 +311,57 @@ def run_phase(
             tail_slope_kb(samples),
             4,
         ),
+        'session_cache_activity': {
+            'loads_before': int(
+                runtime_before.get('session_cache_loads', 0)
+            ),
+            'loads_after': int(
+                runtime_after.get('session_cache_loads', 0)
+            ),
+            'load_delta': (
+                int(runtime_after.get('session_cache_loads', 0))
+                - int(runtime_before.get('session_cache_loads', 0))
+            ),
+            'evictions_before': int(
+                runtime_before.get('session_cache_evictions', 0)
+            ),
+            'evictions_after': int(
+                runtime_after.get('session_cache_evictions', 0)
+            ),
+            'eviction_delta': (
+                int(runtime_after.get('session_cache_evictions', 0))
+                - int(runtime_before.get('session_cache_evictions', 0))
+            ),
+        },
+        'affinity_roles_before': {
+            str(worker.get('pid', 0)): worker.get('affinity_role')
+            for worker in runtime_before.get('workers', [])
+            if int(worker.get('pid', 0)) > 0
+        },
+        'affinity_roles_after': {
+            str(worker.get('pid', 0)): worker.get('affinity_role')
+            for worker in runtime_after.get('workers', [])
+            if int(worker.get('pid', 0)) > 0
+        },
         'samples': samples,
     }
 
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     if args.iterations < 20 or args.sample_every < 1:
         raise ValueError(
             'iterations must be >= 20 and sample_every must be positive'
@@ -290,6 +400,22 @@ def main() -> None:
             encoding='utf-8',
         ) as config:
             config.write("\nshared_preload_libraries = 'ii42'\n")
+            if args.extension_libdir is not None:
+                libdir = str(args.extension_libdir).replace("'", "''")
+                config.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_dir = str(
+                    args.extension_control_dir
+                ).replace("'", "''")
+                config.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
             config.write("ii42.shared_generation_cache_size = '64MB'\n")
             config.write(
                 f'ii42.runtime_worker_count = {args.worker_count}\n'
@@ -327,54 +453,87 @@ def main() -> None:
                 )
                 with connection.cursor() as cursor:
                     cursor.execute('CREATE EXTENSION ii42')
-                    warm_barrier = threading.Barrier(args.worker_count)
 
-                    def warm_lane(lane: int, warmup_round: int) -> bool:
-                        texts = [
-                            (
-                                f'pool warmup round {warmup_round} '
-                                f'lane {lane} row {row} '
-                                + ('semantic runtime warmup ' * 8)
+                    def warm_pool(
+                        workload: str,
+                        document_repetitions: int = 96,
+                    ) -> None:
+                        warm_barrier = threading.Barrier(
+                            args.worker_count
+                        )
+
+                        def warm_lane(
+                            lane: int,
+                            warmup_round: int,
+                        ) -> bool:
+                            request_kind = (
+                                'document'
+                                if workload == 'mixed' and lane > 0
+                                else 'query'
                             )
-                            for row in range(32)
-                        ]
-                        with psycopg.connect(
-                            dsn,
-                            autocommit=True,
-                        ) as warm_connection:
-                            warm_barrier.wait(timeout=10)
-                            with warm_connection.cursor() as warm_cursor:
-                                warm_cursor.execute(
-                                    'SELECT '
-                                    'ii42_runtime_service_query_atoms_batch'
-                                    '(%s, %s)',
-                                    (str(model_path), texts),
+                            payload_repetitions = (
+                                document_repetitions
+                                if request_kind == 'document'
+                                else 8
+                            )
+                            row_count = (
+                                16 if request_kind == 'document' else 32
+                            )
+                            texts = [
+                                (
+                                    f'{workload} warmup round '
+                                    f'{warmup_round} lane {lane} row {row} '
+                                    + (
+                                        'semantic runtime warmup '
+                                        * payload_repetitions
+                                    )
                                 )
-                                return warm_cursor.fetchone() is not None
+                                for row in range(row_count)
+                            ]
+                            function_name = (
+                                'ii42_runtime_service_'
+                                f'{request_kind}_atoms_batch'
+                            )
+                            with psycopg.connect(
+                                dsn,
+                                autocommit=True,
+                            ) as warm_connection:
+                                warm_barrier.wait(timeout=10)
+                                with warm_connection.cursor() as warm_cursor:
+                                    warm_cursor.execute(
+                                        f'SELECT {function_name}(%s, %s)',
+                                        (str(model_path), texts),
+                                    )
+                                    return (
+                                        warm_cursor.fetchone() is not None
+                                    )
 
-                    with concurrent.futures.ThreadPoolExecutor(
-                        max_workers=args.worker_count,
-                    ) as executor:
-                        for warmup_round in range(10):
-                            futures = [
-                                executor.submit(
-                                    warm_lane,
-                                    lane,
-                                    warmup_round,
-                                )
-                                for lane in range(args.worker_count)
-                            ]
-                            warm_results = [
-                                future.result(timeout=30)
-                                for future in futures
-                            ]
-                            if warm_results != [True] * args.worker_count:
-                                raise AssertionError(
-                                    'worker pool warmup failed: '
-                                    f'{warm_results}'
-                                )
-                    cursor.execute('SELECT ii42_runtime_service_status()')
-                    before = cursor.fetchone()[0]
+                        with concurrent.futures.ThreadPoolExecutor(
+                            max_workers=args.worker_count,
+                        ) as executor:
+                            for warmup_round in range(10):
+                                futures = [
+                                    executor.submit(
+                                        warm_lane,
+                                        lane,
+                                        warmup_round,
+                                    )
+                                    for lane in range(args.worker_count)
+                                ]
+                                warm_results = [
+                                    future.result(timeout=30)
+                                    for future in futures
+                                ]
+                                if warm_results != (
+                                    [True] * args.worker_count
+                                ):
+                                    raise AssertionError(
+                                        f'{workload} worker pool warmup '
+                                        f'failed: {warm_results}'
+                                    )
+
+                    warm_pool('query')
+                    before = runtime_status(dsn)
 
                 worker_pids = ready_worker_pids(before)
                 loaded_workers = [
@@ -393,16 +552,29 @@ def main() -> None:
                         f'shared runtime worker pool is not ready: {before}'
                     )
                 phases = {
-                    str(client_count): run_phase(
+                    f'query_{client_count}': run_phase(
                         dsn,
                         worker_pids,
                         model_path,
                         client_count,
                         args.iterations,
                         args.sample_every,
+                        'query',
                     )
                     for client_count in client_counts
                 }
+                if args.worker_count >= 2:
+                    warm_pool('mixed')
+                    warm_pool('mixed', document_repetitions=12)
+                    phases['mixed_query_document'] = run_phase(
+                        dsn,
+                        worker_pids,
+                        model_path,
+                        args.worker_count,
+                        args.iterations,
+                        args.sample_every,
+                        'mixed',
+                    )
                 with connection.cursor() as cursor:
                     cursor.execute('SELECT ii42_runtime_service_status()')
                     after = cursor.fetchone()[0]
@@ -433,13 +605,49 @@ def main() -> None:
                     and int(after.get('failures', 0))
                     == int(before.get('failures', 0))
                 ),
+                'mixed_document_completion_exercised': (
+                    args.worker_count < 2
+                    or (
+                        phases['mixed_query_document'][
+                            'query_requests'
+                        ] == args.iterations
+                        and phases['mixed_query_document'][
+                            'document_requests'
+                        ] == args.iterations *
+                            (args.worker_count - 1)
+                    )
+                ),
                 'worker_pool_remained_ready': (
                     int(after.get('worker_count_ready', 0))
                     == args.worker_count
                     and ready_worker_pids(after) == worker_pids
                 ),
+                'measured_phases_avoid_session_churn': all(
+                    phase['session_cache_activity']['load_delta'] == 0
+                    and phase['session_cache_activity'][
+                        'eviction_delta'
+                    ] == 0
+                    for phase in phases.values()
+                ),
             }
             report = {
+                'extension_binding': {
+                    'mode': (
+                        'staged'
+                        if args.extension_libdir is not None
+                        else 'system'
+                    ),
+                    'library_dir': (
+                        str(args.extension_libdir)
+                        if args.extension_libdir is not None
+                        else None
+                    ),
+                    'control_root': (
+                        str(args.extension_control_dir)
+                        if args.extension_control_dir is not None
+                        else None
+                    ),
+                },
                 'worker_count': args.worker_count,
                 'intra_op_threads': args.intra_op_threads,
                 'client_counts': client_counts,

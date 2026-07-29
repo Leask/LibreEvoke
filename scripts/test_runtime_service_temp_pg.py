@@ -1796,22 +1796,33 @@ def run_semantic_product_contract_probe(
                     'realtime SAE vacuum did not publish a tombstone delta: '
                     f'{vacuumed_status}'
                 )
-            cursor.execute(
-                """
-                SELECT ii42_index_maintain(
-                    'semantic_realtime_docs_idx'::regclass
+            maintenance_results = []
+            compacted_status = vacuumed_status
+            for _ in range(4):
+                cursor.execute(
+                    """
+                    SELECT ii42_index_maintain(
+                        'semantic_realtime_docs_idx'::regclass
+                    )
+                    """
                 )
-                """
-            )
-            cursor.fetchone()
-            cursor.execute(
-                """
-                SELECT ii42_index_status(
-                    'semantic_realtime_docs_idx'::regclass
+                maintenance_results.append(str(cursor.fetchone()[0]))
+                cursor.execute(
+                    """
+                    SELECT ii42_index_status(
+                        'semantic_realtime_docs_idx'::regclass
+                    )
+                    """
                 )
-                """
-            )
-            compacted_status = cursor.fetchone()[0]
+                compacted_status = cursor.fetchone()[0]
+                if (
+                    compacted_status['generation']['generation_id']
+                    != initial_realtime_generation
+                    and int(
+                        compacted_status['details']['delta_records']
+                    ) == 0
+                ):
+                    break
             if (
                 compacted_status['generation']['generation_id']
                 == initial_realtime_generation
@@ -1823,7 +1834,8 @@ def run_semantic_product_contract_probe(
             ):
                 raise AssertionError(
                     'realtime SAE delta did not compact exactly: '
-                    f'{compacted_status}'
+                    f'results={maintenance_results}, '
+                    f'status={compacted_status}'
                 )
             cursor.execute('DROP TABLE semantic_realtime_docs')
 
@@ -2402,18 +2414,29 @@ def run_maintenance_lock_contention_probe(
             lock_conn.commit()
 
         with worker_conn.cursor() as worker_cur:
-            worker_cur.execute(
-                """
-                SELECT ii42_index_maintain('docs_body_idx'::regclass)
-                """,
-            )
-            worker_cur.fetchone()
-            worker_cur.execute(
-                """
-                SELECT ii42_index_status('docs_body_idx'::regclass)
-                """,
-            )
-            converged_status = worker_cur.fetchone()[0]
+            maintenance_results = []
+            converged_status = pending_status
+            for _ in range(4):
+                worker_cur.execute(
+                    """
+                    SELECT ii42_index_maintain('docs_body_idx'::regclass)
+                    """,
+                )
+                maintenance_results.append(str(worker_cur.fetchone()[0]))
+                worker_cur.execute(
+                    """
+                    SELECT ii42_index_status('docs_body_idx'::regclass)
+                    """,
+                )
+                converged_status = worker_cur.fetchone()[0]
+                if (
+                    converged_status['generation']['generation_id']
+                    != before_status['generation']['generation_id']
+                    and int(
+                        converged_status['details']['delta_records']
+                    ) == 0
+                ):
+                    break
             worker_cur.execute(
                 """
                 SELECT source.id
@@ -2431,7 +2454,11 @@ def run_maintenance_lock_contention_probe(
         if generation['generation_id'] == before_status['generation'][
             'generation_id'
         ]:
-            raise AssertionError('maintenance did not publish a generation')
+            raise AssertionError(
+                'maintenance did not publish a generation: '
+                f'results={maintenance_results}, '
+                f'status={converged_status}'
+            )
         if not generation['atomic'] or not generation['valid']:
             raise AssertionError(
                 f'converged generation is not atomic: {converged_status}',
@@ -2466,7 +2493,10 @@ def run_semantic_generation_reuse_probe(
                 )
                 return int(cursor.fetchone()[0])
 
-        def maintain_until_compacted(index_name: str) -> dict[str, object]:
+        def maintain_until_compacted(
+            index_name: str,
+            results_out: list[str] | None = None,
+        ) -> dict[str, object]:
             deadline = time.monotonic() + 10.0
             results: list[str] = []
             last_status: dict[str, object] = {}
@@ -2478,6 +2508,8 @@ def run_semantic_generation_reuse_probe(
                         (index_name,),
                     )
                     results.append(str(cursor.fetchone()[0]))
+                    if results_out is not None:
+                        results_out.append(results[-1])
                     cursor.execute(
                         'SELECT ii42_index_status(%s::regclass)',
                         (index_name,),
@@ -2622,10 +2654,10 @@ def run_semantic_generation_reuse_probe(
                     )
                     busy_result = str(cursor.fetchone()[0])
                 after_insert = encoded_texts()
-                if after_insert - before_insert != 1:
+                if after_insert != before_insert:
                     raise AssertionError(
-                        'SAE insert did not encode exactly one changed '
-                        f'document: before={before_insert}, '
+                        'eventual SAE insert performed foreground inference: '
+                        f'before={before_insert}, '
                         f'after={after_insert}'
                     )
                 pending_status, _ = status_and_pages()
@@ -2650,6 +2682,12 @@ def run_semantic_generation_reuse_probe(
                     or not isinstance(pending_delta, dict)
                     or int(pending_delta.get('records', -1)) != 1
                     or int(pending_delta.get('bytes', 0)) <= 0
+                    or int(
+                        pending_delta['semantic_completion']['pending']
+                    ) != 1
+                    or bool(
+                        pending_delta['semantic_completion']['converged']
+                    )
                     or pending_generation['posting']['role']
                     != 'unified_posting'
                     or expected_doc_id not in pending_result_ids
@@ -2662,7 +2700,7 @@ def run_semantic_generation_reuse_probe(
             finally:
                 release_lock()
 
-            before_maintain = encoded_texts()
+            before_completion = encoded_texts()
             with worker_conn.cursor() as cursor:
                 cursor.execute(
                     """
@@ -2671,9 +2709,15 @@ def run_semantic_generation_reuse_probe(
                     )
                     """
                 )
-                maintain_result = str(cursor.fetchone()[0])
-            after_maintain = encoded_texts()
-            converged_status, relation_pages = status_and_pages()
+                completion_result = str(cursor.fetchone()[0])
+            after_completion = encoded_texts()
+            compaction_results: list[str] = []
+            converged_status = maintain_until_compacted(
+                'semantic_reuse_docs_idx',
+                compaction_results,
+            )
+            after_compaction = encoded_texts()
+            _, relation_pages = status_and_pages()
             generation = converged_status['generation']
             active_pages = (
                 int(generation['primary']['pages'])
@@ -2681,10 +2725,18 @@ def run_semantic_generation_reuse_probe(
             )
             page_budget = max(active_pages * 3 + 16, 32)
             expected_docs = 8 + cycle
+            maintenance_results = [
+                completion_result,
+                *compaction_results,
+            ]
+            maintenance_summary = ' '.join(maintenance_results)
             if (
-                'maintained=true' not in maintain_result
-                or 'builder=incremental_unified' not in maintain_result
-                or after_maintain != before_maintain
+                'reason=semantic_completed' not in completion_result
+                or after_completion - before_completion != 1
+                or 'maintained=true' not in maintenance_summary
+                or 'builder=incremental_unified'
+                not in maintenance_summary
+                or after_compaction != after_completion
                 or not generation['atomic']
                 or not generation['valid']
                 or generation['generation_id'] == previous_generation
@@ -2694,16 +2746,20 @@ def run_semantic_generation_reuse_probe(
             ):
                 raise AssertionError(
                     'unified generation did not converge within its storage '
-                    f'bound: result={maintain_result}, '
+                    f'bound: results={maintenance_results}, '
                     f'status={converged_status}, pages={relation_pages}, '
                     f'budget={page_budget}, '
-                    f'encoded_before={before_maintain}, '
-                    f'encoded_after={after_maintain}'
+                    f'encoded_before={before_completion}, '
+                    f'encoded_after_completion={after_completion}, '
+                    f'encoded_after_compaction={after_compaction}'
                 )
-            saw_reuse = saw_reuse or 'segment_reused=true' in maintain_result
+            saw_reuse = (
+                saw_reuse
+                or 'segment_reused=true' in maintenance_summary
+            )
             saw_truncate = (
                 saw_truncate
-                or 'retired_tail_truncated=true' in maintain_result
+                or 'retired_tail_truncated=true' in maintenance_summary
             )
             previous_generation = generation['generation_id']
 
@@ -2730,17 +2786,23 @@ def run_semantic_generation_reuse_probe(
                 'semantic reuse updated boundary document'
             )
             if (
-                after_update - before_update != 1
+                after_update != before_update
                 or int(
                     pending_update_status['details']['pending_writes']
                 ) < 1
                 or int(
                     pending_update_status['details']['delta_records']
                 ) != 1
+                or int(
+                    pending_update_status['generation']['delta'][
+                        'semantic_completion'
+                    ]['pending']
+                ) != 1
                 or 2 not in update_result_ids
             ):
                 raise AssertionError(
-                    'SAE indexed update did not expose one encoded delta: '
+                    'eventual SAE update did not expose one lexical pending '
+                    'record without foreground inference: '
                     f'before={before_update}, after={after_update}, '
                     f'status={pending_update_status}, '
                     f'results={update_result_ids}'
@@ -2748,7 +2810,7 @@ def run_semantic_generation_reuse_probe(
         finally:
             release_lock()
 
-        before_update_maintain = encoded_texts()
+        before_update_completion = encoded_texts()
         with worker_conn.cursor() as cursor:
             cursor.execute(
                 """
@@ -2757,12 +2819,25 @@ def run_semantic_generation_reuse_probe(
                 )
                 """
             )
-            update_maintain_result = str(cursor.fetchone()[0])
-        after_update_maintain = encoded_texts()
-        updated_status, _ = status_and_pages()
+            update_completion_result = str(cursor.fetchone()[0])
+        after_update_completion = encoded_texts()
+        update_compaction_results: list[str] = []
+        updated_status = maintain_until_compacted(
+            'semantic_reuse_docs_idx',
+            update_compaction_results,
+        )
+        after_update_compaction = encoded_texts()
+        update_maintenance_results = [
+            update_completion_result,
+            *update_compaction_results,
+        ]
+        update_maintenance_summary = ' '.join(update_maintenance_results)
         if (
-            'ii42_access_index' not in update_maintain_result
-            or after_update_maintain != before_update_maintain
+            'reason=semantic_completed' not in update_completion_result
+            or after_update_completion - before_update_completion != 1
+            or 'builder=incremental_unified'
+            not in update_maintenance_summary
+            or after_update_compaction != after_update_completion
             # The pre-VACUUM generation retains both UPDATE TIDs so an older
             # snapshot can still resolve the prior tuple version.
             or int(updated_status['generation']['docs']) != 13
@@ -2772,11 +2847,13 @@ def run_semantic_generation_reuse_probe(
             or int(updated_status['details']['delta_records']) != 0
         ):
             raise AssertionError(
-                'SAE indexed update did not compact without inference: '
-                f'result={update_maintain_result}, '
+                'eventual SAE update did not complete exactly once before '
+                'compaction: '
+                f'results={update_maintenance_results}, '
                 f'status={updated_status}, '
-                f'encoded_before={before_update_maintain}, '
-                f'encoded_after={after_update_maintain}'
+                f'encoded_before={before_update_completion}, '
+                f'encoded_after_completion={after_update_completion}, '
+                f'encoded_after_compaction={after_update_compaction}'
             )
 
         before_delete = encoded_texts()
