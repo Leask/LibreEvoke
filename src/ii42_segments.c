@@ -3838,7 +3838,7 @@ ii42_term_directory_build_from_payloads(
     return II42_OK;
 }
 
-static bool
+bool
 ii42_segment_descriptor_equal(
     const ii42_segment_descriptor *left,
     const ii42_segment_descriptor *right

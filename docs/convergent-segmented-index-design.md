@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.8
+Design version: 1.9
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -286,6 +286,14 @@ object id, owner manifest id, byte count, and checksum into the descendant
 manifest checksum. Readers validate that exact object identity against every
 payload page. A seal therefore writes only the new segment payload and changed
 metadata; it never copies an unchanged payload merely to transfer ownership.
+
+The COW append writer validates the old manifest and directory, proves that
+the descendant descriptor prefix is unchanged, and derives the next complete
+term directory from that directory plus the new payload's runs. It writes only
+the new payload, a replacement directory, a descendant manifest, and a
+replacement query contract when vocabulary metadata changed. Optional folds
+are invalidated by this publication and rebuilt later from an immutable
+sequence prefix; they are accelerators, never correctness dependencies.
 
 Publication writes all new pages first, validates them, WAL-logs the manifest
 reference, L0 frontier, and published block high-water mark as one metapage
@@ -651,7 +659,10 @@ semantics:
   state.
 
 Cleanup is idempotent. Relation extension without manifest reachability is
-recoverable garbage, not visible data.
+recoverable garbage, not visible data. Recovery may truncate a provably
+unreachable trailing range. Because active-L0 and COW object appends may
+interleave, interior orphan pages are reclaimed only by a later WAL-safe
+live-object compaction; the worker accounts and bounds that debt meanwhile.
 
 ## Memory Ownership
 

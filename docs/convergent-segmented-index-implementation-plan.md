@@ -212,6 +212,12 @@ relation.
     high-water mark, clears only pending, and preserves the concurrent active
     frontier byte-for-byte. Exact object closure permits immutable and active
     pages to interleave without blocking foreground appends.
+  - The COW append writer validates the ancestor manifest/directory and exact
+    descriptor prefix, appends only the pending payload, derives one
+    replacement directory from old metadata plus that payload, reuses an
+    unchanged ancestor query contract, and writes one descendant manifest.
+    It intentionally clears optional folds so correctness never depends on a
+    stale acceleration surface.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -354,7 +360,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I13 | P0 | Reusing a logical-document slot across UPDATE would make old and replacement postings accumulate before snapshot-aware retirement. | Allocate one immutable slot per heap tuple version; UPDATE appends a replacement slot and retires the prior slot. | Resolved |
 | CSG-I14 | P1 | The first canonical four-byte value scorer selected TF/impact storage inside every posting iteration and exceeded the local eight-extent latency target. | Hoist value-source and document-map selection to the extent boundary, leaving branch-free posting loops. | Resolved |
 | CSG-I15 | P0 | Independent valid checksums did not prove that a directory term actually referenced the matching payload run, allowing a term/kind permutation to preserve byte coverage. | At attach, match every directory extent to the next canonical run by term, kind, offset, and count. | Resolved |
-| CSG-I16 | P0 | A crash after appending immutable object pages but before publishing their manifest pointer leaves an unreachable tail unless the metapage records a published block high-water mark. | Serialize object writes, publish an exact high-water mark with the manifest pointer, and reclaim only trailing unpublished pages during recovery. | Open |
+| CSG-I16 | P0 | A crash or failed COW build before manifest publication leaves unreachable object pages. Concurrent active-L0 appends can interleave those objects, so they are not necessarily a truncatable tail. | Keep exact object reachability in the manifest/root; truncate only provably trailing garbage during recovery, account interleaved orphan bytes, and reclaim interior orphans through a WAL-safe live-object compaction pass. | Open |
 | CSG-I17 | P0 | Listing a mutable active L0 descriptor inside the immutable manifest would require rewriting the manifest for every foreground append. | Keep sealed segments in the immutable manifest; atomically snapshot the active linked-L0 identity/frontier beside the manifest reference in the metapage read root. | Resolved |
 | CSG-I18 | P0 | Removing the legacy serialized index would also remove BM25 parameters and the text vocabulary needed to compile queries. | Store a checksummed manifest-owned query contract containing only global scorer and vocabulary metadata, never duplicate postings. | Resolved |
 | CSG-I19 | P0 | Rebuilding only params and corpus statistics could silently score a posting against a zero document length when its tuple-version metadata was missing. | Reconstruct slot lengths from unique immutable version records at attach time and reject every posting whose global slot has no version owner. | Resolved |
@@ -383,6 +389,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I42 | P0 | Query contracts were owned only by the current manifest, forcing every pending seal to rewrite the complete vocabulary even when no query metadata changed. | Permit exact ancestor-owned query-contract references, bind the serialized owner identity during decode, and require current vocabulary compatibility. | Resolved |
 | CSG-I43 | P0 | A seal that rebuilt the read root ad hoc could clear or roll back the active frontier written after rotation, even when all new objects were valid. | Centralize the root transition: require the exact monotonic manifest identity, preserve active byte-for-byte, clear only pending, and advance one append-only high-water mark. | Resolved |
 | CSG-I44 | P0 | Requiring a new manifest page to begin after the latest root high-water mark would make any concurrent active-L0 append invalidate the worker build or force foreground writes to block for the full seal. | Permit physical page interleaving; publish by unique manifest identity, exact checked object closure, preserved active frontier, and a nondecreasing relation high-water mark. | Resolved |
+| CSG-I45 | P0 | A seal writer that reused ancestor ownership but still serialized every payload would preserve format correctness while retaining whole-index write amplification. | Validate an exact descriptor prefix, write only the new pending payload, derive the replacement directory from prior metadata plus its runs, and reuse the query contract unless vocabulary metadata changed. | Resolved |
 
 ## Decision Log
 
@@ -400,7 +407,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Store complete object references for every manifest-owned derived surface. | A block range alone cannot prove object completeness, ownership, or checksum before recovery or attach. |
 | 2026-07-30 | Persist query metadata separately from posting payloads. | Text lookup and BM25 parameters are required at read time, but retaining the legacy serialized posting matrix would duplicate index authority and storage. |
 | 2026-07-30 | Reconstruct global index metadata rather than retaining the old matrix. | Segmented scoring needs params, vocabulary, document lengths, and global statistics, but posting ownership must remain exclusively in canonical payloads. |
-| 2026-07-30 | Serialize relation-owned bundles under one publication lock. | A published block high-water mark is safe only when another writer cannot interleave unreachable object pages before the atomic metapage switch. |
+| 2026-07-30 | Lock relation extension per immutable object, not for the complete COW bundle. | Exact object references and closure permit active-L0 pages to interleave while each object remains contiguous; the short final root switch preserves foreground concurrency. |
 | 2026-07-30 | Persist the read root as a fixed checksummed blob. | Atomic publication must not depend on compiler layout, host padding, or a partially valid in-memory struct. |
 | 2026-07-30 | Keep initial v3 publication behind a hidden superuser test switch. | Sealed native read parity can be qualified without exposing a storage version whose foreground CRUD path is not yet linked-L0 aware. |
 | 2026-07-30 | Treat payload codec and page-envelope checksums as separate invariants. | The inner checksum detects payload-field corruption while the outer checksum proves exact immutable-object identity and page closure. |
@@ -458,3 +465,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I38 incremental term directory | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | The next directory built from one prior checked directory plus one new payload matched the full two-payload rebuild exactly; unchanged payload views were neither required nor read. |
 | 2026-07-30 | CSG-I39 aborted slot holes | Core unit tests, PG18 PGXS build, and `git diff --check` | Strict hole records round-tripped, occupied their zero-length metadata slot, and caused posting references to fail closed. The PG18 TID-map build explicitly skips the hole flag. |
 | 2026-07-30 | CSG-I41 immutable retirement replay | Core unit tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-immutable-retirement-read-smoke.json` | Frozen retirement records were globally sorted and deduplicated without reading posting runs; unsafe records failed closed. Sealed attach now validates live statistics, and all 13 isolated CRUD, MVCC, rotation, restart, and parity gates passed. |
+| 2026-07-30 | CSG-I45 COW append writer | CMake build, core tests, PG18 PGXS build, and `git diff --check` | The writer preflights ancestor closure and the incremental directory before page I/O, retains all ancestor payload references, writes one pending payload plus replacement metadata, and leaves the metapage switch to a latest-root compare-and-publish step. |

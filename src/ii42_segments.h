@@ -468,6 +468,11 @@ ii42_status ii42_segment_manifest_validate(
     const ii42_segment_manifest *manifest
 );
 
+bool ii42_segment_descriptor_equal(
+    const ii42_segment_descriptor *left,
+    const ii42_segment_descriptor *right
+);
+
 ii42_status ii42_segment_descriptor_payload_ref(
     const ii42_segment_manifest *manifest,
     const ii42_segment_descriptor *segment,

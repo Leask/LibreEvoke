@@ -14,6 +14,12 @@ typedef struct ii42_l0_chain_write_result
     uint32 page_count;
 } ii42_l0_chain_write_result;
 
+typedef struct ii42_segment_cow_append_result
+{
+    ii42_segment_object_ref manifest;
+    uint32 published_block_high_watermark;
+} ii42_segment_cow_append_result;
+
 typedef struct ii42_l0_stored_record
 {
     uint8 *bytes;
@@ -123,6 +129,30 @@ void ii42_segment_pages_write_sealed_bundle(
     uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out
+);
+
+/*
+ * Append one pending L0 frontier as a descendant immutable segment without
+ * reading or rewriting ancestor payloads. The new manifest must contain an
+ * exact descriptor prefix copied from old_manifest and one unpublished tail
+ * descriptor matching build_root->pending_l0. A NULL query_contract reuses
+ * the exact ancestor-owned query contract; a non-NULL contract publishes a
+ * replacement owned by the descendant manifest.
+ *
+ * This function writes unreachable COW objects but does not switch the
+ * metapage. Foreground active-L0 writes may interleave physically. The caller
+ * must re-read the latest root, verify the pending/build identities are still
+ * current, and publish with ii42_segment_read_root_seal_pending().
+ */
+void ii42_segment_pages_write_cow_append(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_term_directory *old_directory,
+    ii42_segment_manifest *next_manifest,
+    const ii42_segment_query_contract *query_contract,
+    const ii42_segment_payload *new_payload,
+    ii42_segment_cow_append_result *result_out
 );
 
 /*
