@@ -474,7 +474,7 @@ test_active_l0_header_and_frontier_validation(void)
     );
     header.ordinal = 2;
     header.next_block = II42_ACTIVE_L0_NO_NEXT_BLOCK;
-    header.record_count = 3;
+    header.frame_count = 3;
     header.used_bytes = sizeof(payload);
     ASSERT_STATUS_OK(ii42_active_l0_page_header_serialize(
         &header,
@@ -494,7 +494,7 @@ test_active_l0_header_and_frontier_validation(void)
     ASSERT_TRUE(restored.max_sequence == header.max_sequence);
     ASSERT_TRUE(restored.ordinal == header.ordinal);
     ASSERT_TRUE(restored.next_block == header.next_block);
-    ASSERT_TRUE(restored.record_count == header.record_count);
+    ASSERT_TRUE(restored.frame_count == header.frame_count);
     ASSERT_TRUE(restored.used_bytes == header.used_bytes);
     ASSERT_STATUS_OK(ii42_active_l0_page_payload_validate(
         &restored,
@@ -567,6 +567,172 @@ test_active_l0_header_and_frontier_validation(void)
 }
 
 static void
+test_l0_record_and_frame_roundtrip(void)
+{
+    static const uint8_t fingerprint[
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    ] = {
+        0x01U, 0x02U, 0x03U, 0x04U,
+        0x05U, 0x06U, 0x07U, 0x08U,
+        0x09U, 0x0aU, 0x0bU, 0x0cU,
+        0x0dU, 0x0eU, 0x0fU, 0x10U
+    };
+    static const uint8_t bird[] = "bird";
+    static const uint8_t river[] = "river";
+    ii42_l0_lexical_atom numeric_atoms[2];
+    ii42_l0_lexical_atom text_atoms[2];
+    ii42_l0_lexical_atom restored_atom;
+    ii42_l0_record record;
+    ii42_l0_record_view view;
+    ii42_l0_frame_header frame;
+    ii42_l0_frame_header restored_frame;
+    uint8_t frame_bytes[II42_L0_FRAME_HEADER_SIZE];
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+
+    memset(numeric_atoms, 0, sizeof(numeric_atoms));
+    numeric_atoms[0].term_id = 2;
+    numeric_atoms[0].term_frequency = 3;
+    numeric_atoms[1].term_id = 8;
+    numeric_atoms[1].term_frequency = 1;
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_UPSERT;
+    record.term_encoding = II42_L0_TERM_ENCODING_NUMERIC;
+    record.sequence = 11;
+    record.document_slot = 7;
+    record.record_xid = 3;
+    record.heap_block = 5;
+    record.heap_offset = 2;
+    record.document_length = 4;
+    record.semantic_input_fingerprint = fingerprint;
+    record.atoms = numeric_atoms;
+    record.atom_count = 2;
+    ASSERT_STATUS_OK(ii42_l0_record_serialize(
+        &record,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size == II42_L0_RECORD_HEADER_SIZE + 16);
+    ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
+    ASSERT_TRUE(view.kind == record.kind);
+    ASSERT_TRUE(view.term_encoding == record.term_encoding);
+    ASSERT_TRUE(view.sequence == record.sequence);
+    ASSERT_TRUE(view.document_slot == record.document_slot);
+    ASSERT_TRUE(view.atom_count == record.atom_count);
+    ASSERT_TRUE(memcmp(
+        view.semantic_input_fingerprint,
+        fingerprint,
+        sizeof(fingerprint)
+    ) == 0);
+    ASSERT_STATUS_OK(ii42_l0_record_view_atom(
+        &view,
+        1,
+        &restored_atom
+    ));
+    ASSERT_TRUE(restored_atom.term_id == 8);
+    ASSERT_TRUE(restored_atom.term_frequency == 1);
+
+    memset(&frame, 0, sizeof(frame));
+    frame.flags = II42_L0_FRAME_FLAG_START | II42_L0_FRAME_FLAG_END;
+    frame.sequence = record.sequence;
+    frame.record_checksum = ii42_segment_blob_checksum(bytes, size);
+    frame.record_bytes = (uint32_t) size;
+    frame.fragment_bytes = (uint32_t) size;
+    ASSERT_STATUS_OK(ii42_l0_frame_header_serialize(
+        &frame,
+        frame_bytes,
+        sizeof(frame_bytes)
+    ));
+    ASSERT_STATUS_OK(ii42_l0_frame_header_deserialize(
+        frame_bytes,
+        sizeof(frame_bytes),
+        &restored_frame
+    ));
+    ASSERT_TRUE(restored_frame.sequence == frame.sequence);
+    ASSERT_TRUE(restored_frame.record_checksum == frame.record_checksum);
+    ASSERT_TRUE(restored_frame.flags == frame.flags);
+    frame.flags = II42_L0_FRAME_FLAG_END;
+    ASSERT_TRUE(ii42_l0_frame_header_serialize(
+        &frame,
+        frame_bytes,
+        sizeof(frame_bytes)
+    ) == II42_ERR_FORMAT);
+
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[32] ^= 0x1U;
+    ASSERT_TRUE(ii42_l0_record_view_parse(
+        mutated,
+        size,
+        &view
+    ) == II42_ERR_FORMAT);
+    free(mutated);
+    free(bytes);
+    mutated = NULL;
+    bytes = NULL;
+
+    memset(text_atoms, 0, sizeof(text_atoms));
+    text_atoms[0].term_frequency = 2;
+    text_atoms[0].term_bytes = bird;
+    text_atoms[0].term_bytes_len = sizeof(bird) - 1;
+    text_atoms[1].term_frequency = 1;
+    text_atoms[1].term_bytes = river;
+    text_atoms[1].term_bytes_len = sizeof(river) - 1;
+    record.term_encoding = II42_L0_TERM_ENCODING_UTF8;
+    record.sequence = 12;
+    record.atoms = text_atoms;
+    ASSERT_STATUS_OK(ii42_l0_record_serialize(
+        &record,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
+    ASSERT_STATUS_OK(ii42_l0_record_view_atom(
+        &view,
+        0,
+        &restored_atom
+    ));
+    ASSERT_TRUE(restored_atom.term_id == 0);
+    ASSERT_TRUE(restored_atom.term_frequency == 2);
+    ASSERT_TRUE(restored_atom.term_bytes_len == sizeof(bird) - 1);
+    ASSERT_TRUE(memcmp(
+        restored_atom.term_bytes,
+        bird,
+        sizeof(bird) - 1
+    ) == 0);
+    free(bytes);
+    bytes = NULL;
+
+    text_atoms[0] = text_atoms[1];
+    text_atoms[1].term_frequency = 2;
+    text_atoms[1].term_bytes = bird;
+    text_atoms[1].term_bytes_len = sizeof(bird) - 1;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
+
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_RETIRE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NONE;
+    record.sequence = 13;
+    record.document_slot = 7;
+    record.record_xid = 3;
+    ASSERT_STATUS_OK(ii42_l0_record_serialize(
+        &record,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size == II42_L0_RECORD_HEADER_SIZE);
+    ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
+    ASSERT_TRUE(view.kind == II42_L0_RECORD_RETIRE);
+    ASSERT_TRUE(view.atom_count == 0);
+    free(bytes);
+}
+
+static void
 test_segment_read_root_validation(void)
 {
     static const uint8_t manifest_bytes[] = {
@@ -581,6 +747,7 @@ test_segment_read_root_validation(void)
     memset(&restored, 0, sizeof(restored));
     root.root_id = 9;
     root.next_sequence = 1;
+    root.next_document_slot = 7;
     root.published_block_high_watermark = 100;
     root.manifest.object_kind = II42_SEGMENT_OBJECT_MANIFEST;
     root.manifest.start_block = 10;
@@ -634,6 +801,9 @@ test_segment_read_root_validation(void)
     ASSERT_TRUE(
         restored.pending_l0.max_sequence ==
         root.pending_l0.max_sequence
+    );
+    ASSERT_TRUE(
+        restored.next_document_slot == root.next_document_slot
     );
     memcpy(mutated, bytes, sizeof(mutated));
     mutated[80] ^= 0x1U;
@@ -4384,6 +4554,7 @@ main(void)
 {
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();
+    test_l0_record_and_frame_roundtrip();
     test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_segment_manifest_published_closure();

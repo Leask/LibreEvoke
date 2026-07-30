@@ -13,6 +13,8 @@
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
 #define II42_ACTIVE_L0_PAGE_HEADER_SIZE 64U
+#define II42_L0_RECORD_HEADER_SIZE 80U
+#define II42_L0_FRAME_HEADER_SIZE 40U
 #define II42_ACTIVE_L0_MAX_PAGES UINT32_C(1024)
 #define II42_ACTIVE_L0_NO_NEXT_BLOCK UINT32_MAX
 #define II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE 192U
@@ -40,6 +42,9 @@
 #define II42_QUERY_CONTRACT_FLAG_VOCABULARY UINT32_C(0x0001)
 #define II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN UINT32_C(0x0002)
 
+#define II42_L0_FRAME_FLAG_START UINT16_C(0x0001)
+#define II42_L0_FRAME_FLAG_END UINT16_C(0x0002)
+
 typedef enum ii42_segment_object_kind
 {
     II42_SEGMENT_OBJECT_INVALID = 0,
@@ -50,6 +55,20 @@ typedef enum ii42_segment_object_kind
     II42_SEGMENT_OBJECT_IMPACT_FOLD = 5,
     II42_SEGMENT_OBJECT_QUERY_CONTRACT = 6
 } ii42_segment_object_kind;
+
+typedef enum ii42_l0_record_kind
+{
+    II42_L0_RECORD_INVALID = 0,
+    II42_L0_RECORD_UPSERT = 1,
+    II42_L0_RECORD_RETIRE = 2
+} ii42_l0_record_kind;
+
+typedef enum ii42_l0_term_encoding
+{
+    II42_L0_TERM_ENCODING_NONE = 0,
+    II42_L0_TERM_ENCODING_NUMERIC = 1,
+    II42_L0_TERM_ENCODING_UTF8 = 2
+} ii42_l0_term_encoding;
 
 /*
  * Immutable relation objects use one checksummed envelope per PostgreSQL
@@ -87,7 +106,7 @@ typedef struct ii42_active_l0_page_header
     uint64_t payload_checksum;
     uint32_t ordinal;
     uint32_t next_block;
-    uint32_t record_count;
+    uint32_t frame_count;
     uint32_t used_bytes;
 } ii42_active_l0_page_header;
 
@@ -107,12 +126,66 @@ typedef struct ii42_segment_read_root
 {
     uint64_t root_id;
     uint64_t next_sequence;
+    uint64_t next_document_slot;
     uint32_t published_block_high_watermark;
     uint32_t reserved;
     ii42_segment_object_ref manifest;
     ii42_active_l0_frontier active_l0;
     ii42_active_l0_frontier pending_l0;
 } ii42_segment_read_root;
+
+typedef struct ii42_l0_lexical_atom
+{
+    uint32_t term_id;
+    uint32_t term_frequency;
+    const uint8_t *term_bytes;
+    uint32_t term_bytes_len;
+} ii42_l0_lexical_atom;
+
+typedef struct ii42_l0_record
+{
+    ii42_l0_record_kind kind;
+    ii42_l0_term_encoding term_encoding;
+    uint16_t flags;
+    uint64_t sequence;
+    uint64_t document_slot;
+    uint32_t record_xid;
+    uint32_t heap_block;
+    uint16_t heap_offset;
+    uint32_t document_length;
+    const uint8_t *semantic_input_fingerprint;
+    const ii42_l0_lexical_atom *atoms;
+    uint32_t atom_count;
+} ii42_l0_record;
+
+typedef struct ii42_l0_record_view
+{
+    ii42_l0_record_kind kind;
+    ii42_l0_term_encoding term_encoding;
+    uint16_t flags;
+    uint64_t sequence;
+    uint64_t document_slot;
+    uint32_t record_xid;
+    uint32_t heap_block;
+    uint16_t heap_offset;
+    uint32_t document_length;
+    uint32_t atom_count;
+    uint8_t semantic_input_fingerprint[
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    ];
+    const uint8_t *payload;
+    size_t payload_size;
+} ii42_l0_record_view;
+
+typedef struct ii42_l0_frame_header
+{
+    uint16_t flags;
+    uint64_t sequence;
+    uint64_t record_checksum;
+    uint32_t record_bytes;
+    uint32_t fragment_offset;
+    uint32_t fragment_bytes;
+} ii42_l0_frame_header;
 
 typedef struct ii42_segment_descriptor
 {
@@ -306,6 +379,41 @@ ii42_status ii42_active_l0_page_payload_validate(
 ii42_status ii42_active_l0_frontier_validate(
     const ii42_active_l0_frontier *frontier,
     bool allow_absent
+);
+
+ii42_status ii42_l0_record_serialized_size(
+    const ii42_l0_record *record,
+    size_t *size_out
+);
+
+ii42_status ii42_l0_record_serialize(
+    const ii42_l0_record *record,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_l0_record_view_parse(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_l0_record_view *view_out
+);
+
+ii42_status ii42_l0_record_view_atom(
+    const ii42_l0_record_view *view,
+    uint32_t atom_index,
+    ii42_l0_lexical_atom *atom_out
+);
+
+ii42_status ii42_l0_frame_header_serialize(
+    const ii42_l0_frame_header *header,
+    uint8_t *bytes_out,
+    size_t size_out
+);
+
+ii42_status ii42_l0_frame_header_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_l0_frame_header *header_out
 );
 
 ii42_status ii42_segment_object_ref_validate(

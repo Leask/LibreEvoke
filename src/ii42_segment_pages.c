@@ -1201,6 +1201,7 @@ ii42_segment_pages_write_sealed_bundle(
         );
         root.root_id = manifest->manifest_id;
         root.next_sequence = next_sequence;
+        root.next_document_slot = manifest->document_slot_count;
         root.active_l0.segment_id = active_l0_segment_id;
         root.published_block_high_watermark =
             RelationGetNumberOfBlocks(index_relation);

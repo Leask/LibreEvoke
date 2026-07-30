@@ -153,8 +153,13 @@ relation.
     immutable manifest is not rewritten for every foreground mutation.
   - The core linked-page and frontier codecs now enforce one segment identity,
     monotonic per-page sequence bounds, exact payload checksums, a hard
-    1,024-page bound, and valid empty/absent states. Native append and rotate
-    remain open.
+    1,024-page bound, and valid empty/absent states.
+  - Portable checksummed logical mutation records now carry exact
+    sequence/document-slot/XID/TID identity and either sorted numeric atoms or
+    normalized UTF-8 lexical terms. Independent fragment frames permit one
+    logical row to span physical pages without imposing a row-size limit.
+    The read root atomically reserves both the next sequence and next
+    document slot. Native page append, traversal, and rotation remain open.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -286,6 +291,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I24 | P0 | The first query-capable v3 generation was reported as invalid because generation status, signature, and logical byte accounting only interpreted v2 physical fields. | Load only the checked immutable manifest for control-plane reporting and expose v3 storage, contract, segments, L0 frontiers, and bytes through the existing status API. | Resolved |
 | CSG-I25 | P0 | An empty v3 index had no term-array allocation, but the mixed scorer required a non-null term pointer before applying its existing zero-document fast return. | Require term extents only for a nonempty vocabulary and cover the empty mixed scorer plus native empty-index query path. | Resolved |
 | CSG-I26 | P1 | Reporting the manifest start plus the relation high-water mark as one legacy primary range implied that fragmented immutable objects and future retired pages were contiguous live storage. | Keep legacy contiguous range fields zero for v3 and report fragmentation, the exact manifest range, published high-water mark, and logical manifest-owned bytes separately. | Resolved |
+| CSG-I27 | P0 | The linked-L0 page/frontier draft had no stable mutation-record contract. Reusing the v2 raw-value delta would defer tokenization to reads, reject terms absent from the immutable vocabulary, and retain a one-page row-size limit. | Store portable checksummed logical records with numeric or normalized UTF-8 atoms, frame them independently across pages, and reserve sequence plus document slot in the read root. | Resolved |
 
 ## Decision Log
 
@@ -307,6 +313,8 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Persist the read root as a fixed checksummed blob. | Atomic publication must not depend on compiler layout, host padding, or a partially valid in-memory struct. |
 | 2026-07-30 | Keep initial v3 publication behind a hidden superuser test switch. | Sealed native read parity can be qualified without exposing a storage version whose foreground CRUD path is not yet linked-L0 aware. |
 | 2026-07-30 | Treat payload codec and page-envelope checksums as separate invariants. | The inner checksum detects payload-field corruption while the outer checksum proves exact immutable-object identity and page closure. |
+| 2026-07-30 | Keep active text terms as normalized UTF-8 bytes until L0 sealing assigns global term ids. | Foreground mutation must make a previously unseen term searchable without rewriting immutable query metadata or moving tokenization into query attachment. |
+| 2026-07-30 | Separate logical L0 mutation records from physical page fragments. | One changed row may exceed one page; corpus-independent foreground work requires a complete logical checksum and independently validated fragments rather than a hard row-size limit. |
 
 ## Evidence Log
 
@@ -337,3 +345,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 read-root contract | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest ownership/range, active/pending L0 ordering, next sequence, and published high-water mark validation passed; invalid cross-identity and out-of-range roots failed closed. |
 | 2026-07-30 | CSG-3/5 opt-in native v3 publication | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed: v2/v3 text/token/ID/native-order parity, status, empty index, restart, contract drift, REINDEX recovery, fail-closed v3 mutation, and unchanged v2 mutation. |
 | 2026-07-30 | Existing PG18 product regression | `python3 scripts/test_extension_regression_temp_pg.py ...` | `ii42_integration` passed against the staged library and SQL package; default v2 behavior did not change. |
+| 2026-07-30 | CSG-4 L0 mutation codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Numeric, UTF-8, and retirement records round-tripped with exact identity and whole-record checksums; malformed order/corruption failed closed; independent frame headers validated single- and multi-page record boundaries; read-root next-slot persistence passed. |
