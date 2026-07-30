@@ -341,9 +341,13 @@ no-regression matrix without a mandatory whole-corpus fold.
     semantic impacts; both forms bind one prior document slot to an exact
     input fingerprint.
 - [ ] Append exact completion/quarantine/retirement records as segment data.
-  - Immutable payloads still need a semantic state-transition section so a
-    later completion can reference an earlier version owner without
-    duplicating that owner or blocking lexical pending seal.
+  - Manifest v7 and payload v3 now persist exact semantic transition counts
+    and fixed-width completion/quarantine state. A semantic-only segment can
+    reference an older global slot through a sparse map, and bounded
+    compaction unions maps and retains the latest transition without
+    duplicating the document-version owner.
+  - Native pending seal, read overlay, and worker publication still need to
+    emit and consume these records before this item can close.
 - [ ] Reject stale completion after update/delete/HOT change.
 - [ ] Prioritize query inference, then completion, then physical maintenance.
 - [ ] Compact semantic records without re-encoding unchanged documents.
@@ -533,3 +537,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I55 non-uniform extent pressure | `/tmp/ii42-v3-extent-pressure.json` from the 16-gate PG18 lifecycle smoke | Payloads generated from 16 through 100,000 numeric atoms reached six visible segments without a same-tier four-way match. The worker selected two adjacent segments and read 960 bytes, reduced fanout to five, and preserved all seven v2 query rows/scores plus restart identity. |
 | 2026-07-30 | CSG-I54 linked-L0 debt observability | `/tmp/ii42-v3-linked-debt-status.json`, core tests, and isolated `ii42_integration` | Public status, details, and raw cache diagnostics agreed on exact linked-L0 records, bytes, upserts, and retirements. CRUD exposed four upserts plus two retirements; active one-record frontiers survived compaction and restart while all 16 native gates remained green. |
 | 2026-07-30 | CSG-I57 semantic L0 state codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | L0 record v3 round-tripped exact completion impacts and bounded quarantine state, rejected invalid impact/order/fingerprint/retry shapes, checksum corruption, and lexical/semantic decoder confusion. |
+| 2026-07-30 | CSG-I57 immutable semantic transitions | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Manifest v7 and payload v3 round-tripped fixed-width completion state. A semantic-only payload referenced an older owner slot, and selective merge produced one slot, one owner, and one latest transition while rejecting fingerprint drift. |

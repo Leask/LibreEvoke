@@ -34033,6 +34033,10 @@ ii42_am_segment_compaction_build_manifest(
     {
         descriptor_flags |= II42_SEGMENT_FLAG_RETIREMENTS;
     }
+    if (cleanup->replacement_payload.semantic_state_count > 0)
+    {
+        descriptor_flags |= II42_SEGMENT_FLAG_SEMANTIC;
+    }
 
     replacement_descriptor =
         &next_manifest->segments[plan->first_segment_index];
@@ -34048,6 +34052,8 @@ ii42_am_segment_compaction_build_manifest(
         cleanup->replacement_payload.posting_count;
     replacement_descriptor->retirement_count =
         cleanup->replacement_payload.retirement_count;
+    replacement_descriptor->semantic_state_count =
+        cleanup->replacement_payload.semantic_state_count;
     replacement_descriptor->document_count =
         cleanup->replacement_payload.version_count;
     replacement_descriptor->total_document_length =

@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.14
+Design version: 1.15
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -536,6 +536,12 @@ fingerprint but does not create another document-version owner. While it is in
 linked L0, the transition overlays the sealed or pending owner. When it seals,
 the immutable payload stores the same transition as a state event alongside
 any semantic-impact postings.
+
+Manifest v7 and payload v3 persist a checked transition count and fixed-width
+state records. A semantic-only payload uses a sparse global-slot map, so it
+can carry completion impacts or quarantine state without copying the lexical
+owner. Selective compaction unions those slot maps and keeps only the latest
+transition for each immutable slot.
 
 Readers resolve one effective semantic state per document version by checked
 slot, fingerprint, PostgreSQL visibility, and monotonic sequence. A stale

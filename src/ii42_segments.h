@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(6)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(7)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
@@ -40,6 +40,10 @@
 #define II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE UINT16_C(0x0010)
 
 #define II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID UINT16_C(0x0001)
+
+#define II42_SEMANTIC_STATE_FLAG_COMPLETE UINT16_C(0x0001)
+#define II42_SEMANTIC_STATE_FLAG_QUARANTINED UINT16_C(0x0002)
+#define II42_SEMANTIC_STATE_FLAG_FROZEN_XID UINT16_C(0x0004)
 
 #define II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP UINT32_C(0x0001)
 #define II42_QUERY_CONTRACT_FLAG_VOCABULARY UINT32_C(0x0001)
@@ -224,6 +228,7 @@ typedef struct ii42_segment_descriptor
     uint32_t flags;
     uint64_t payload_bytes;
     uint64_t payload_owner_manifest_id;
+    uint64_t semantic_state_count;
 } ii42_segment_descriptor;
 
 typedef struct ii42_segment_manifest
@@ -314,6 +319,21 @@ typedef struct ii42_document_retirement_record
     uint32_t reserved2;
 } ii42_document_retirement_record;
 
+typedef struct ii42_semantic_state_record
+{
+    uint64_t document_slot;
+    uint64_t transition_sequence;
+    uint32_t record_xid;
+    uint32_t error_code;
+    int64_t retry_after;
+    uint16_t flags;
+    uint16_t failure_count;
+    uint32_t reserved;
+    uint8_t semantic_input_fingerprint[
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    ];
+} ii42_semantic_state_record;
+
 typedef struct ii42_segment_payload
 {
     uint64_t segment_id;
@@ -331,6 +351,8 @@ typedef struct ii42_segment_payload
     uint32_t version_count;
     ii42_document_retirement_record *retirements;
     uint32_t retirement_count;
+    ii42_semantic_state_record *semantic_states;
+    uint32_t semantic_state_count;
 } ii42_segment_payload;
 
 typedef struct ii42_segment_payload_view
@@ -621,6 +643,13 @@ ii42_status ii42_document_version_records_validate(
     size_t version_count,
     const ii42_document_retirement_record *retirements,
     size_t retirement_count
+);
+
+ii42_status ii42_semantic_state_records_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    const ii42_semantic_state_record *states,
+    size_t state_count
 );
 
 /*
