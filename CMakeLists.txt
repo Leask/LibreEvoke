@@ -114,5 +114,9 @@ add_executable(ii42_simd_bench tests/benchmark_simd.c)
 target_link_libraries(ii42_simd_bench PRIVATE ii42_core)
 target_include_directories(ii42_simd_bench PRIVATE src)
 
+add_executable(ii42_extent_bench tests/benchmark_extents.c)
+target_link_libraries(ii42_extent_bench PRIVATE ii42_core)
+target_include_directories(ii42_extent_bench PRIVATE src)
+
 enable_testing()
 add_test(NAME ii42_unit_tests COMMAND ii42_unit_tests)

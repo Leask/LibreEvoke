@@ -83,6 +83,19 @@ typedef struct ii42_topk_result
     size_t len;
 } ii42_topk_result;
 
+typedef struct ii42_posting_extent
+{
+    const float *data;
+    const uint32_t *indices;
+    uint64_t len;
+} ii42_posting_extent;
+
+typedef struct ii42_term_extent_list
+{
+    const ii42_posting_extent *extents;
+    size_t len;
+} ii42_term_extent_list;
+
 const char *ii42_strerror(ii42_status status);
 bool ii42_parse_method(
     const char *name,
@@ -179,6 +192,16 @@ ii42_status ii42_query_token_ids(
 
 ii42_status ii42_scores_from_ids(
     const ii42_index *index,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+);
+
+ii42_status ii42_scores_from_ids_extents(
+    const ii42_index *index,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
     const uint32_t *query_ids,
     size_t query_len,
     const float *weight_mask,

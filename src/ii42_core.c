@@ -2738,9 +2738,11 @@ ii42_query_token_ids(
     return II42_OK;
 }
 
-ii42_status
-ii42_scores_from_ids(
+static ii42_status
+ii42_scores_from_ids_impl(
     const ii42_index *index,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
     const uint32_t *query_ids,
     size_t query_len,
     const float *weight_mask,
@@ -2755,6 +2757,11 @@ ii42_scores_from_ids(
     double nonoccurrence_sum = 0.0;
 
     if (index == NULL || scores_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (term_extents != NULL &&
+        num_term_extent_lists < (size_t) index->vocab_size)
     {
         return II42_ERR_INVALID;
     }
@@ -2815,16 +2822,55 @@ ii42_scores_from_ids(
         filtered_len = 1;
     }
 
-    for (i = 0; i < filtered_len; i++)
+    if (term_extents == NULL)
     {
-        uint32_t token_id = filtered_ids[i];
-        uint64_t start = index->indptr[token_id];
-        uint64_t end = index->indptr[token_id + 1];
-        uint64_t j;
-
-        for (j = start; j < end; j++)
+        for (i = 0; i < filtered_len; i++)
         {
-            scores[index->indices[j]] += index->data[j];
+            uint32_t token_id = filtered_ids[i];
+            uint64_t start = index->indptr[token_id];
+            uint64_t end = index->indptr[token_id + 1];
+            uint64_t j;
+
+            for (j = start; j < end; j++)
+            {
+                scores[index->indices[j]] += index->data[j];
+            }
+        }
+    }
+    else
+    {
+        for (i = 0; i < filtered_len; i++)
+        {
+            uint32_t token_id = filtered_ids[i];
+            const ii42_term_extent_list *list = &term_extents[token_id];
+            size_t extent_index;
+
+            if (list->len > 0 && list->extents == NULL)
+            {
+                free(filtered_ids);
+                free(scores);
+                return II42_ERR_INVALID;
+            }
+
+            for (extent_index = 0; extent_index < list->len; extent_index++)
+            {
+                const ii42_posting_extent *extent =
+                    &list->extents[extent_index];
+                uint64_t j;
+
+                if (extent->len > 0 &&
+                    (extent->data == NULL || extent->indices == NULL))
+                {
+                    free(filtered_ids);
+                    free(scores);
+                    return II42_ERR_INVALID;
+                }
+
+                for (j = 0; j < extent->len; j++)
+                {
+                    scores[extent->indices[j]] += extent->data[j];
+                }
+            }
         }
     }
 
@@ -2846,6 +2892,53 @@ ii42_scores_from_ids(
     free(filtered_ids);
     *scores_out = scores;
     return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids(
+    const ii42_index *index,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    return ii42_scores_from_ids_impl(
+        index,
+        NULL,
+        0,
+        query_ids,
+        query_len,
+        weight_mask,
+        scores_out
+    );
+}
+
+ii42_status
+ii42_scores_from_ids_extents(
+    const ii42_index *index,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    if (term_extents == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+
+    return ii42_scores_from_ids_impl(
+        index,
+        term_extents,
+        num_term_extent_lists,
+        query_ids,
+        query_len,
+        weight_mask,
+        scores_out
+    );
 }
 
 ii42_status

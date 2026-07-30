@@ -36,15 +36,17 @@ The plan is complete when:
 
 ### CSG-1: Fragmented-Posting Representation Oracle
 
-- [ ] Implement a test-only virtual-contiguous extent reader over the current
+- [x] Implement a test-only virtual-contiguous extent reader over the current
   contiguous posting payload.
-- [ ] Split every term deterministically into 1, 2, 4, and 8 extents.
-- [ ] Prove score and top-k parity with the current scorer.
-- [ ] Benchmark extent fanout using the same score workspace and one top-k.
-- [ ] Reject per-segment top-k or result-list merge implementations.
+- [x] Split every term deterministically into 1, 2, 4, and 8 extents.
+- [x] Prove score and top-k parity with the current scorer.
+- [x] Benchmark extent fanout using the same score workspace and one top-k.
+- [x] Reject per-segment top-k or result-list merge implementations.
 
 Acceptance: exact parity at every split and measured latency within the dynamic
-query contract. If this fails, do not change persistent storage.
+query contract. The 250,000-document local oracle reported `1.0062x` at four
+extents and `1.0013x` at eight extents with exact checksums. Qualification-host
+performance remains part of CSG-0/10, but the representation gate passes.
 
 ### CSG-2: Exact Statistics-Neutral BM25
 
@@ -196,4 +198,5 @@ Add one row for every closed phase or issue.
 | Date | Item | Command or artifact | Result |
 | --- | --- | --- | --- |
 | 2026-07-30 | CSG-0 milestone | `git show ii42-pre-convergent-segments-20260730^{}` | `9cdeb73149d878e8982f06b164c46a8e85904229` |
-
+| 2026-07-30 | CSG-1 exactness | `ctest --test-dir build --output-on-failure` | Unit score and top-k parity passed. |
+| 2026-07-30 | CSG-1 extent cost | `./build/ii42_extent_bench 250000 300 50` | Ratios for 1/2/4/8 extents: `0.9997x`, `0.9971x`, `1.0062x`, `1.0013x`; exact checksums. |

@@ -1117,6 +1117,145 @@ test_exact_stats_scoring_matches_dense_tokens(void)
 }
 
 static void
+test_fragmented_extent_scoring_matches_contiguous(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 2, 0};
+    float weight_mask[] = {1.0f, 0.5f, 1.0f, 0.75f};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index index;
+    ii42_posting_extent extents[7];
+    ii42_term_extent_list terms[5];
+    float *contiguous_scores = NULL;
+    float *fragmented_scores = NULL;
+    ii42_topk_result contiguous_topk;
+    ii42_topk_result fragmented_topk;
+    size_t i;
+
+    ii42_index_init(&index);
+    memset(extents, 0, sizeof(extents));
+    memset(terms, 0, sizeof(terms));
+    memset(&contiguous_topk, 0, sizeof(contiguous_topk));
+    memset(&fragmented_topk, 0, sizeof(fragmented_topk));
+
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        true,
+        &index
+    ));
+    ASSERT_TRUE(index.data_len == 7);
+
+    for (i = 0; i < 7; i++)
+    {
+        extents[i].data = &index.data[i];
+        extents[i].indices = &index.indices[i];
+        extents[i].len = 1;
+    }
+    terms[0].extents = &extents[0];
+    terms[0].len = 2;
+    terms[1].extents = &extents[2];
+    terms[1].len = 2;
+    terms[2].extents = &extents[4];
+    terms[2].len = 2;
+    terms[3].extents = &extents[6];
+    terms[3].len = 1;
+
+    ASSERT_STATUS_OK(ii42_scores_from_ids(
+        &index,
+        query,
+        3,
+        weight_mask,
+        &contiguous_scores
+    ));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_extents(
+        &index,
+        terms,
+        5,
+        query,
+        3,
+        weight_mask,
+        &fragmented_scores
+    ));
+    ASSERT_TRUE(memcmp(
+        contiguous_scores,
+        fragmented_scores,
+        index.num_docs * sizeof(*contiguous_scores)
+    ) == 0);
+
+    ASSERT_STATUS_OK(ii42_topk(
+        contiguous_scores,
+        index.num_docs,
+        index.num_docs,
+        true,
+        &contiguous_topk
+    ));
+    ASSERT_STATUS_OK(ii42_topk(
+        fragmented_scores,
+        index.num_docs,
+        index.num_docs,
+        true,
+        &fragmented_topk
+    ));
+    ASSERT_TRUE(contiguous_topk.len == fragmented_topk.len);
+    assert_uint32_array(
+        fragmented_topk.doc_ids,
+        contiguous_topk.doc_ids,
+        contiguous_topk.len
+    );
+    ASSERT_TRUE(memcmp(
+        contiguous_topk.scores,
+        fragmented_topk.scores,
+        contiguous_topk.len * sizeof(*contiguous_topk.scores)
+    ) == 0);
+
+    free(fragmented_scores);
+    fragmented_scores = NULL;
+    terms[0].extents = NULL;
+    ASSERT_TRUE(ii42_scores_from_ids_extents(
+        &index,
+        terms,
+        5,
+        query,
+        3,
+        weight_mask,
+        &fragmented_scores
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(fragmented_scores == NULL);
+    ASSERT_TRUE(ii42_scores_from_ids_extents(
+        &index,
+        terms,
+        4,
+        query,
+        3,
+        weight_mask,
+        &fragmented_scores
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(fragmented_scores == NULL);
+
+    free(contiguous_scores);
+    ii42_topk_result_free(&contiguous_topk);
+    ii42_topk_result_free(&fragmented_topk);
+    ii42_index_free(&index);
+}
+
+static void
 test_serialization_roundtrip(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -2168,6 +2307,7 @@ main(void)
     test_token_index_and_query_mapping();
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
+    test_fragmented_extent_scoring_matches_contiguous();
     test_serialization_roundtrip();
     test_storage_version_boundary();
     test_stream_serialization_matches_buffered();
