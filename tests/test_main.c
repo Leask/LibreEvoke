@@ -990,6 +990,24 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.segments[1].payload_owner_manifest_id =
         manifest.manifest_id;
+    manifest.query_contract.object_id = manifest.parent_manifest_id;
+    manifest.query_contract.owner_manifest_id =
+        manifest.parent_manifest_id;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    manifest.query_contract.object_id++;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.query_contract.object_id =
+        manifest.query_contract.owner_manifest_id;
+    manifest.query_contract.owner_manifest_id = manifest.manifest_id + 1;
+    manifest.query_contract.object_id =
+        manifest.query_contract.owner_manifest_id;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.query_contract.object_id = manifest.manifest_id;
+    manifest.query_contract.owner_manifest_id = manifest.manifest_id;
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
@@ -1143,6 +1161,33 @@ test_segment_query_contract_roundtrip(void)
     for (uint32_t i = 0; i < index.vocab_size; i++)
     {
         ASSERT_TRUE(strcmp(restored.vocab[i], index.vocab[i]) == 0);
+    }
+    {
+        ii42_segment_manifest descendant = manifest;
+
+        descendant.parent_manifest_id = manifest.manifest_id;
+        descendant.manifest_id = manifest.manifest_id + 1;
+        initialize_test_object_ref(
+            &descendant.query_contract,
+            II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+            1,
+            1,
+            manifest.manifest_id,
+            100
+        );
+        ASSERT_STATUS_OK(ii42_segment_query_contract_deserialize(
+            bytes,
+            size,
+            &descendant,
+            &restored
+        ));
+        descendant.vocab_size++;
+        ASSERT_TRUE(ii42_segment_query_contract_deserialize(
+            bytes,
+            size,
+            &descendant,
+            &restored
+        ) == II42_ERR_FORMAT);
     }
 
     mutated = malloc(size);

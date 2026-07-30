@@ -203,6 +203,10 @@ relation.
     exact object identity, range, byte count, and checksum. This removes the
     ownership dependency that otherwise forced every seal to copy all old
     payloads.
+  - An unchanged query contract may now retain its exact ancestor-owned object
+    reference across copy-on-write publication. The decoder binds the embedded
+    owner identity to that reference and still rejects vocabulary drift, so a
+    seal with no new terms does not rewrite the complete vocabulary.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -371,6 +375,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I39 | P0 | Rollback and savepoint rollback consume monotonic document slots; dropping those L0 records would leave an unrepresentable gap, while slot reuse would violate tuple-version identity. | Persist strict frozen aborted-hole records with no TID, length, fingerprint, semantic state, or postings; preserve the zero workspace slot and reject every posting reference to it. | Resolved |
 | CSG-I40 | P0 | Freezing committed/aborted L0 transaction state or folding retirements before the oldest relevant PostgreSQL snapshot can change visibility for an already-running reader. | Block sealing on unresolved/prepared transactions and retain transaction identity until PostgreSQL's safe non-removable horizon proves the immutable outcome globally observable. | Open |
 | CSG-I41 | P0 | Sealing a pending RETIRE into an immutable payload without replaying immutable retirement metadata would make its old tuple version searchable again after the L0 frontier is cleared. | Collect only frozen payload retirements into the same sorted read-side set as L0 retirements, reject duplicates/non-frozen records, invalidate TIDs, and verify manifest live statistics without reopening posting runs. | Resolved |
+| CSG-I42 | P0 | Query contracts were owned only by the current manifest, forcing every pending seal to rewrite the complete vocabulary even when no query metadata changed. | Permit exact ancestor-owned query-contract references, bind the serialized owner identity during decode, and require current vocabulary compatibility. | Resolved |
 
 ## Decision Log
 

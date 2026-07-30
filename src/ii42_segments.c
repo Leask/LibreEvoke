@@ -1613,8 +1613,9 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     }
     if (manifest->query_contract.object_kind !=
             II42_SEGMENT_OBJECT_QUERY_CONTRACT ||
-        manifest->query_contract.object_id != manifest->manifest_id ||
-        manifest->query_contract.owner_manifest_id !=
+        manifest->query_contract.object_id !=
+            manifest->query_contract.owner_manifest_id ||
+        manifest->query_contract.owner_manifest_id >
             manifest->manifest_id ||
         ii42_segment_object_ref_validate(
             &manifest->query_contract,
@@ -2711,6 +2712,7 @@ ii42_segment_query_contract_deserialize(
 )
 {
     ii42_segment_query_contract contract;
+    uint64_t expected_owner_manifest_id;
     uint64_t offsets_offset;
     uint64_t vocabulary_offset;
     uint64_t vocabulary_bytes;
@@ -2723,11 +2725,15 @@ ii42_segment_query_contract_deserialize(
     {
         return II42_ERR_INVALID;
     }
+    expected_owner_manifest_id =
+        manifest->query_contract.owner_manifest_id != 0
+            ? manifest->query_contract.owner_manifest_id
+            : manifest->manifest_id;
     if (ii42_read_u32_le(bytes + 0) != II42_QUERY_CONTRACT_MAGIC ||
         ii42_read_u16_le(bytes + 4) != II42_QUERY_CONTRACT_VERSION ||
         ii42_read_u16_le(bytes + 6) !=
             II42_QUERY_CONTRACT_HEADER_SIZE ||
-        ii42_read_u64_le(bytes + 72) != manifest->manifest_id ||
+        ii42_read_u64_le(bytes + 72) != expected_owner_manifest_id ||
         ii42_read_u64_le(bytes + 80) != 0 ||
         ii42_read_u64_le(bytes + II42_QUERY_CONTRACT_CHECKSUM_OFFSET) !=
             ii42_checksum_with_zero_range(

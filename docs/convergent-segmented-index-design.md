@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.6
+Design version: 1.7
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -258,6 +258,14 @@ Each immutable segment descriptor contains at least:
 - document-version range or sparse identity map;
 - posting and retirement counts;
 - lexical/semantic completeness state;
+
+Immutable objects retain their original owner identity across copy-on-write
+manifest publication. In particular, a descendant manifest may reference an
+ancestor-owned query contract when its vocabulary and scorer parameters are
+unchanged. The reference must preserve the exact object identity, byte range,
+size, and checksum. A changed vocabulary requires a new query-contract object;
+seal must never rewrite an unchanged full vocabulary merely to transfer
+ownership.
 - size class;
 - checksum and format version;
 - immutable payload owner manifest;
