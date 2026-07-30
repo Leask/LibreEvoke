@@ -46,6 +46,7 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_manifest manifest;
     ii42_segment_query_contract query_contract;
     ii42_term_directory term_directory;
+    uint32 *materialized_doc_frequencies;
     ii42_segment_payload *payloads;
     ii42_segment_payload_view *payload_views;
     ii42_index index_metadata;
@@ -110,6 +111,27 @@ void ii42_segment_pages_load_term_cow_record(
     ii42_term_cow_record *record_out
 );
 
+/*
+ * Check append capacity by resolving only terms present in new_payload.
+ */
+bool ii42_segment_pages_term_cow_append_has_capacity(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *new_payload
+);
+
+/*
+ * Resolve one extent-pressure term through persistent subtree maxima.
+ */
+bool ii42_segment_pages_find_term_extent_pressure(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint32 threshold,
+    ii42_term_cow_record *record_out
+);
+
 void ii42_segment_storage_snapshot_init(
     ii42_segment_storage_snapshot *snapshot
 );
@@ -119,9 +141,8 @@ void ii42_segment_storage_snapshot_free(
 );
 
 /*
- * Load only the immutable manifest and validate its published object closure.
- * This is the bounded control-plane path for status and contract checks; it
- * does not materialize posting payloads.
+ * Load the immutable manifest and validate its complete COW closure. Use this
+ * for diagnostics, scrub, and externally visible integrity checks.
  */
 void ii42_segment_pages_load_sealed_manifest(
     Relation index_relation,
@@ -130,8 +151,17 @@ void ii42_segment_pages_load_sealed_manifest(
 );
 
 /*
- * Load bounded manifest metadata needed by copy-on-write maintenance without
- * opening any immutable posting payload.
+ * Load only bounded manifest metadata for COW maintenance. Referenced objects
+ * are checked lazily as bounded paths are opened; no vocabulary walk occurs.
+ */
+void ii42_segment_pages_load_maintenance_manifest(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_manifest *manifest_out
+);
+
+/*
+ * Load bounded query-contract metadata needed by copy-on-write maintenance.
  */
 void ii42_segment_pages_load_query_contract(
     Relation index_relation,
@@ -143,6 +173,18 @@ void ii42_segment_pages_load_term_directory(
     Relation index_relation,
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory_out
+);
+
+/*
+ * Reconstruct a disposable flat accelerator from the authoritative
+ * root-aware term directory. It is never a publication authority.
+ */
+void ii42_segment_pages_load_term_accelerator(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory_out,
+    uint32 **doc_frequencies_out
 );
 
 /*
@@ -209,7 +251,6 @@ void ii42_segment_pages_write_cow_append(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
-    const ii42_term_directory *old_directory,
     ii42_segment_manifest *next_manifest,
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *new_payload,
@@ -226,10 +267,11 @@ void ii42_segment_pages_write_cow_replace(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
-    const ii42_term_directory *old_directory,
     ii42_segment_manifest *next_manifest,
     uint32 first_segment_index,
     uint32 replaced_segment_count,
+    const ii42_segment_payload *replaced_payloads,
+    uint32 replaced_payload_count,
     const ii42_segment_payload *replacement_payload,
     ii42_segment_cow_result *result_out
 );

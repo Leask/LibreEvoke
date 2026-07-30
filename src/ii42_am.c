@@ -32469,7 +32469,6 @@ typedef struct ii42_am_pending_seal_cleanup
     ii42_segment_manifest next_manifest;
     ii42_segment_query_contract old_contract;
     ii42_segment_query_contract next_contract;
-    ii42_term_directory old_directory;
     ii42_segment_payload payload;
     ii42_index metadata_index;
     ii42_index local_index;
@@ -32494,7 +32493,6 @@ ii42_am_pending_seal_cleanup_init(
     ii42_segment_manifest_init(&cleanup->next_manifest);
     ii42_segment_query_contract_init(&cleanup->old_contract);
     ii42_segment_query_contract_init(&cleanup->next_contract);
-    ii42_term_directory_init(&cleanup->old_directory);
     ii42_segment_payload_init(&cleanup->payload);
     ii42_index_init(&cleanup->metadata_index);
     ii42_index_init(&cleanup->local_index);
@@ -32540,7 +32538,6 @@ ii42_am_pending_seal_cleanup_free(
     ii42_index_free(&cleanup->local_index);
     ii42_index_free(&cleanup->metadata_index);
     ii42_segment_payload_free(&cleanup->payload);
-    ii42_term_directory_free(&cleanup->old_directory);
     ii42_segment_query_contract_free(&cleanup->next_contract);
     ii42_segment_query_contract_free(&cleanup->old_contract);
     ii42_segment_manifest_free(&cleanup->next_manifest);
@@ -33128,7 +33125,9 @@ ii42_am_pending_seal_build(
     }
 
     next_manifest->flags =
-        old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE;
+        old_manifest->flags &
+        ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY);
     next_manifest->manifest_id = build_root->next_segment_id;
     next_manifest->parent_manifest_id = old_manifest->manifest_id;
     next_manifest->max_sequence =
@@ -33160,13 +33159,7 @@ ii42_am_pending_seal_build(
         next_manifest->segment_count,
         sizeof(*next_manifest->segments)
     );
-    next_manifest->doc_frequencies = calloc(
-        next_manifest->vocab_size,
-        sizeof(*next_manifest->doc_frequencies)
-    );
-    if (next_manifest->segments == NULL ||
-        (next_manifest->vocab_size > 0 &&
-         next_manifest->doc_frequencies == NULL))
+    if (next_manifest->segments == NULL)
     {
         ereport(ERROR, (errmsg("out of memory")));
     }
@@ -33179,24 +33172,6 @@ ii42_am_pending_seal_build(
                 old_manifest->segment_count
         );
     }
-    for (uint32 term_id = 0;
-         term_id < next_manifest->vocab_size;
-         term_id++)
-    {
-        uint32 old_frequency = term_id < old_manifest->vocab_size
-            ? old_manifest->doc_frequencies[term_id]
-            : 0;
-        uint32 added_frequency =
-            cleanup->local_index.doc_frequencies[term_id];
-
-        if (old_frequency > UINT32_MAX - added_frequency)
-        {
-            ereport(ERROR, (errmsg("ii42 raw document frequency overflow")));
-        }
-        next_manifest->doc_frequencies[term_id] =
-            old_frequency + added_frequency;
-    }
-
     cleanup->query_contract_changed =
         next_manifest->vocab_size != old_manifest->vocab_size;
     if (cleanup->query_contract_changed)
@@ -33248,44 +33223,6 @@ ii42_am_pending_seal_build(
     {
         ereport(ERROR, (errmsg("empty ii42 pending segment")));
     }
-}
-
-static bool
-ii42_am_pending_seal_has_directory_capacity(
-    const ii42_term_directory *old_directory,
-    const ii42_segment_payload *payload
-)
-{
-    uint32 run_index = 0;
-
-    while (run_index < payload->run_count)
-    {
-        uint32 term_id = payload->runs[run_index].term_id;
-        uint32 new_extent_count = 0;
-        uint64 old_extent_count = 0;
-
-        while (run_index < payload->run_count &&
-               payload->runs[run_index].term_id == term_id)
-        {
-            new_extent_count++;
-            run_index++;
-        }
-        if (term_id < old_directory->vocab_size)
-        {
-            old_extent_count =
-                old_directory->term_offsets[term_id + 1] -
-                old_directory->term_offsets[term_id];
-        }
-        if (new_extent_count >
-                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM ||
-            old_extent_count >
-                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM -
-                    new_extent_count)
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 static bool
@@ -33477,7 +33414,7 @@ ii42_am_try_seal_pending_l0(
         }
         else
         {
-            ii42_segment_pages_load_sealed_manifest(
+            ii42_segment_pages_load_maintenance_manifest(
                 index_relation,
                 &build_root,
                 &cleanup->old_manifest
@@ -33486,11 +33423,6 @@ ii42_am_try_seal_pending_l0(
                 index_relation,
                 &cleanup->old_manifest,
                 &cleanup->old_contract
-            );
-            ii42_segment_pages_load_term_directory(
-                index_relation,
-                &cleanup->old_manifest,
-                &cleanup->old_directory
             );
             ii42_segment_pages_load_pending_l0_snapshot(
                 index_relation,
@@ -33531,8 +33463,10 @@ ii42_am_try_seal_pending_l0(
                         &build_root,
                         cleanup
                     );
-                    if (!ii42_am_pending_seal_has_directory_capacity(
-                            &cleanup->old_directory,
+                    if (!ii42_segment_pages_term_cow_append_has_capacity(
+                            index_relation,
+                            &build_root,
+                            &cleanup->old_manifest,
                             &cleanup->payload))
                     {
                         outcome =
@@ -33545,7 +33479,6 @@ ii42_am_try_seal_pending_l0(
                             index_relation,
                             &build_root,
                             &cleanup->old_manifest,
-                            &cleanup->old_directory,
                             &cleanup->next_manifest,
                             cleanup->query_contract_changed
                                 ? &cleanup->next_contract
@@ -33611,7 +33544,6 @@ typedef struct ii42_am_segment_compaction_cleanup
 {
     ii42_segment_manifest old_manifest;
     ii42_segment_manifest next_manifest;
-    ii42_term_directory old_directory;
     ii42_segment_payload *input_payloads;
     uint32 input_payload_count;
     ii42_segment_payload replacement_payload;
@@ -33625,7 +33557,6 @@ ii42_am_segment_compaction_cleanup_init(
     memset(cleanup, 0, sizeof(*cleanup));
     ii42_segment_manifest_init(&cleanup->old_manifest);
     ii42_segment_manifest_init(&cleanup->next_manifest);
-    ii42_term_directory_init(&cleanup->old_directory);
     ii42_segment_payload_init(&cleanup->replacement_payload);
 }
 
@@ -33643,7 +33574,6 @@ ii42_am_segment_compaction_cleanup_free(
         cleanup->input_payload_count
     );
     ii42_segment_payload_free(&cleanup->replacement_payload);
-    ii42_term_directory_free(&cleanup->old_directory);
     ii42_segment_manifest_free(&cleanup->next_manifest);
     ii42_segment_manifest_free(&cleanup->old_manifest);
     memset(cleanup, 0, sizeof(*cleanup));
@@ -33739,17 +33669,44 @@ ii42_am_segment_compaction_consider(
 }
 
 static bool
-ii42_am_segment_compaction_select(
+ii42_am_manifest_segment_index(
     const ii42_segment_manifest *manifest,
-    const ii42_term_directory *directory,
+    uint64 segment_id,
+    uint32 *segment_index_out
+)
+{
+    if (manifest == NULL || segment_index_out == NULL ||
+        segment_id == 0)
+    {
+        return false;
+    }
+    for (uint32 segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        if (manifest->segments[segment_index].segment_id == segment_id)
+        {
+            *segment_index_out = segment_index;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+ii42_am_segment_compaction_select(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
     ii42_am_segment_compaction_plan *plan_out
 )
 {
     ii42_am_segment_compaction_plan plan = {0};
+    ii42_term_cow_record pressure_record;
     ii42_status status;
-    uint32 term_id;
 
-    if (manifest == NULL || directory == NULL || plan_out == NULL)
+    if (index_relation == NULL || root == NULL ||
+        manifest == NULL || plan_out == NULL)
     {
         ereport(ERROR, (errmsg("invalid ii42 compaction selection")));
     }
@@ -33761,53 +33718,67 @@ ii42_am_segment_compaction_select(
             status
         );
     }
-    status = ii42_term_directory_validate(directory, manifest);
-    if (status != II42_OK)
-    {
-        ii42_am_segment_maintenance_codec_error(
-            "validate the compaction directory",
-            status
-        );
-    }
 
-    for (term_id = 0; term_id < directory->vocab_size; term_id++)
+    if (ii42_segment_pages_find_term_extent_pressure(
+            index_relation,
+            root,
+            manifest,
+            II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE,
+            &pressure_record))
     {
-        uint64 start = directory->term_offsets[term_id];
-        uint64 end = directory->term_offsets[term_id + 1];
-
-        if (end - start <
-            II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE)
-        {
-            continue;
-        }
-        for (uint64 left_index = start;
-             left_index < end;
+        for (uint32 left_index = 0;
+             left_index < pressure_record.extent_count;
              left_index++)
         {
-            const ii42_term_extent_descriptor *left =
-                &directory->extents[left_index];
+            const ii42_stable_term_extent *left =
+                &pressure_record.extents[left_index];
+            uint32 left_segment_index;
 
-            for (uint64 right_index = left_index + 1;
-                 right_index < end;
+            if (!ii42_am_manifest_segment_index(
+                    manifest,
+                    left->segment_id,
+                    &left_segment_index))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 COW extent references no segment"))
+                );
+            }
+            for (uint32 right_index = left_index + 1;
+                 right_index < pressure_record.extent_count;
                  right_index++)
             {
-                const ii42_term_extent_descriptor *right =
-                    &directory->extents[right_index];
+                const ii42_stable_term_extent *right =
+                    &pressure_record.extents[right_index];
+                uint32 right_segment_index;
                 uint32 first_segment_index;
                 uint32 last_segment_index;
 
-                if (left->kind != right->kind ||
-                    left->segment_index == right->segment_index)
+                if (left->kind != right->kind)
+                {
+                    continue;
+                }
+                if (!ii42_am_manifest_segment_index(
+                        manifest,
+                        right->segment_id,
+                        &right_segment_index))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 COW extent references no segment"))
+                    );
+                }
+                if (left_segment_index == right_segment_index)
                 {
                     continue;
                 }
                 first_segment_index = Min(
-                    left->segment_index,
-                    right->segment_index
+                    left_segment_index,
+                    right_segment_index
                 );
                 last_segment_index = Max(
-                    left->segment_index,
-                    right->segment_index
+                    left_segment_index,
+                    right_segment_index
                 );
                 ii42_am_segment_compaction_consider(
                     manifest,
@@ -33944,6 +33915,14 @@ ii42_am_segment_compaction_build_manifest(
         old_manifest->reclaim_before_sequence;
     next_manifest->vocab_size = old_manifest->vocab_size;
     next_manifest->query_contract = old_manifest->query_contract;
+    next_manifest->neutral_fold = old_manifest->neutral_fold;
+    next_manifest->impact_fold = old_manifest->impact_fold;
+    next_manifest->neutral_fold_coverage =
+        old_manifest->neutral_fold_coverage;
+    next_manifest->impact_fold_coverage =
+        old_manifest->impact_fold_coverage;
+    next_manifest->impact_statistics_epoch =
+        old_manifest->impact_statistics_epoch;
     memcpy(
         next_manifest->contract_hash,
         old_manifest->contract_hash,
@@ -33955,24 +33934,9 @@ ii42_am_segment_compaction_build_manifest(
         next_manifest->segment_count,
         sizeof(*next_manifest->segments)
     );
-    next_manifest->doc_frequencies = calloc(
-        next_manifest->vocab_size,
-        sizeof(*next_manifest->doc_frequencies)
-    );
-    if (next_manifest->segments == NULL ||
-        (next_manifest->vocab_size > 0 &&
-         next_manifest->doc_frequencies == NULL))
+    if (next_manifest->segments == NULL)
     {
         ii42_am_oom();
-    }
-    if (next_manifest->vocab_size > 0)
-    {
-        memcpy(
-            next_manifest->doc_frequencies,
-            old_manifest->doc_frequencies,
-            (size_t) next_manifest->vocab_size *
-                sizeof(*next_manifest->doc_frequencies)
-        );
     }
     if (plan->first_segment_index > 0)
     {
@@ -34108,19 +34072,15 @@ ii42_am_try_compact_segments(
         {
             ereport(ERROR, (errmsg("invalid ii42 compaction root")));
         }
-        ii42_segment_pages_load_sealed_manifest(
+        ii42_segment_pages_load_maintenance_manifest(
             index_relation,
             &build_root,
             &cleanup->old_manifest
         );
-        ii42_segment_pages_load_term_directory(
-            index_relation,
-            &cleanup->old_manifest,
-            &cleanup->old_directory
-        );
         if (ii42_am_segment_compaction_select(
+                index_relation,
+                &build_root,
                 &cleanup->old_manifest,
-                &cleanup->old_directory,
                 &plan))
         {
             cleanup->input_payload_count = plan.segment_count;
@@ -34155,10 +34115,11 @@ ii42_am_try_compact_segments(
                 index_relation,
                 &build_root,
                 &cleanup->old_manifest,
-                &cleanup->old_directory,
                 &cleanup->next_manifest,
                 plan.first_segment_index,
                 plan.segment_count,
+                cleanup->input_payloads,
+                cleanup->input_payload_count,
                 &cleanup->replacement_payload,
                 &cow_result
             );
@@ -53604,7 +53565,7 @@ typedef struct ii42_am_term_cow_test_cleanup
 {
     ii42_segment_manifest manifest;
     ii42_term_directory directory;
-    ii42_term_cow_tree tree;
+    uint32 *doc_frequencies;
 } ii42_am_term_cow_test_cleanup;
 
 static uint64
@@ -53646,12 +53607,10 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     ii42_segment_read_root read_root;
     ii42_segment_object_ref cow_root;
     ii42_term_cow_record record;
-    uint64 owner_manifest_id;
     uint32 term_id;
     uint32 expected_extent_count;
     StringInfoData json;
     Datum result = (Datum) 0;
-    ii42_status status;
 
     if (!superuser())
     {
@@ -53666,7 +53625,6 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     cleanup = palloc0(sizeof(*cleanup));
     ii42_segment_manifest_init(&cleanup->manifest);
     ii42_term_directory_init(&cleanup->directory);
-    ii42_term_cow_tree_init(&cleanup->tree);
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessExclusiveLock);
 
@@ -53689,29 +53647,13 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             &read_root,
             &cleanup->manifest
         );
-        ii42_segment_pages_load_term_directory(
+        ii42_segment_pages_load_term_accelerator(
             indexRelation,
+            &read_root,
             &cleanup->manifest,
-            &cleanup->directory
-        );
-        status = ii42_term_cow_tree_build(
             &cleanup->directory,
-            &cleanup->manifest,
-            &cleanup->tree
+            &cleanup->doc_frequencies
         );
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("failed to build ii42 COW page probe"),
-                    errdetail(
-                        "Validation failed: %s.",
-                        ii42_strerror(status)
-                    )
-                )
-            );
-        }
         for (term_id = 0;
              term_id < cleanup->directory.vocab_size;
              term_id++)
@@ -53729,18 +53671,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
                 (errmsg("ii42 COW page probe requires a nonempty term"))
             );
         }
-        if (read_root.next_segment_id == 0)
-        {
-            ereport(ERROR, (errmsg("invalid ii42 COW test owner identity")));
-        }
-        owner_manifest_id = read_root.next_segment_id;
-        ii42_segment_pages_write_term_cow_objects(
-            indexRelation,
-            &cleanup->tree,
-            1,
-            owner_manifest_id,
-            &cow_root
-        );
+        cow_root = cleanup->manifest.term_directory;
         ii42_segment_pages_load_term_cow_record(
             indexRelation,
             &cow_root,
@@ -53754,7 +53685,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
         );
         if (record.term_id != term_id ||
             record.raw_document_frequency !=
-                cleanup->manifest.doc_frequencies[term_id] ||
+                cleanup->doc_frequencies[term_id] ||
             record.extent_count != expected_extent_count)
         {
             ereport(
@@ -53771,22 +53702,20 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             "\"owner_manifest_id\":\"" UINT64_FORMAT "\","
             "\"object_bytes\":\"" UINT64_FORMAT "\","
             "\"blob_checksum\":\"" UINT64_FORMAT "\","
-            "\"inner_checksum\":\"" UINT64_FORMAT "\","
             "\"vocab_size\":%u,\"term_id\":%u,"
             "\"raw_document_frequency\":%u,\"extent_count\":%u,"
-            "\"object_count\":%zu}",
+            "\"object_count\":%u}",
             cow_root.start_block,
             cow_root.page_count,
             cow_root.object_id,
             cow_root.owner_manifest_id,
             cow_root.object_bytes,
             cow_root.object_checksum,
-            cleanup->tree.root.checksum,
             cleanup->manifest.vocab_size,
             term_id,
             record.raw_document_frequency,
             record.extent_count,
-            cleanup->tree.object_count
+            II42_TERM_COW_RADIX_LEVELS + 1
         );
         result = DirectFunctionCall1(
             jsonb_in,
@@ -53796,7 +53725,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        ii42_term_cow_tree_free(&cleanup->tree);
+        free(cleanup->doc_frequencies);
         ii42_term_directory_free(&cleanup->directory);
         ii42_segment_manifest_free(&cleanup->manifest);
         pfree(cleanup);

@@ -1584,6 +1584,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and compact_marker < 6
         ):
             marker = f'ii42compactmarker{compact_marker}'
+            previous_segment_count = compaction_status['generation'][
+                'primary'
+            ]['segment_count']
+            previous_active_records = compaction_status['generation'][
+                'delta'
+            ]['active']['records']
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SET ii42.test_convergent_l0_rotation_records = '1'"
@@ -1599,36 +1605,45 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 connection,
                 'parity.docs_v3_idx',
             )
+            pending_records = compaction_status['generation']['delta'][
+                'pending'
+            ]['records']
+            current_segment_count = compaction_status['generation'][
+                'primary'
+            ]['segment_count']
+            current_active_records = compaction_status['generation'][
+                'delta'
+            ]['active']['records']
             if (
-                compaction_status['generation']['delta']['pending'][
-                    'records'
-                ]
-                == 0
+                pending_records == 0
+                and current_segment_count == previous_segment_count
+                and current_active_records <= previous_active_records
             ):
                 raise AssertionError(
-                    'rotation did not publish a pending L0 during '
-                    f'compaction setup: {compaction_status}'
+                    'compaction setup made no observable progress: '
+                    f'{compaction_status}'
                 )
-            for _ in range(8):
-                compaction_maintenance_results.append(
-                    try_maintain(connection, 'parity.docs_v3_idx')
-                )
-                compaction_status = fetch_status(
-                    connection,
-                    'parity.docs_v3_idx',
-                )
-                if (
-                    compaction_status['generation']['delta']['pending'][
-                        'records'
-                    ]
-                    == 0
-                ):
-                    break
-            else:
-                raise AssertionError(
-                    'pending L0 did not seal during compaction setup: '
-                    f'{compaction_maintenance_results}'
-                )
+            if pending_records > 0:
+                for _ in range(8):
+                    compaction_maintenance_results.append(
+                        try_maintain(connection, 'parity.docs_v3_idx')
+                    )
+                    compaction_status = fetch_status(
+                        connection,
+                        'parity.docs_v3_idx',
+                    )
+                    if (
+                        compaction_status['generation']['delta']['pending'][
+                            'records'
+                        ]
+                        == 0
+                    ):
+                        break
+                else:
+                    raise AssertionError(
+                        'pending L0 did not seal during compaction setup: '
+                        f'{compaction_maintenance_results}'
+                    )
             compact_marker += 1
 
         if (

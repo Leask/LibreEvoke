@@ -3293,7 +3293,7 @@ ii42_term_directory_free(ii42_term_directory *directory)
     memset(directory, 0, sizeof(*directory));
 }
 
-static ii42_status
+ii42_status
 ii42_term_directory_validate_logical(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest
@@ -6552,6 +6552,7 @@ ii42_status
 ii42_segment_index_metadata_build(
     const ii42_segment_query_contract *contract,
     const ii42_segment_manifest *manifest,
+    const uint32_t *doc_frequencies,
     const ii42_segment_payload *payloads,
     size_t payload_count,
     ii42_index *index_out
@@ -6570,6 +6571,7 @@ ii42_segment_index_metadata_build(
     ii42_status status;
 
     if (contract == NULL || manifest == NULL || index_out == NULL ||
+        (manifest->vocab_size > 0 && doc_frequencies == NULL) ||
         payload_count != manifest->segment_count ||
         (payload_count > 0 && payloads == NULL))
     {
@@ -6635,7 +6637,7 @@ ii42_segment_index_metadata_build(
         }
         memcpy(
             index.doc_frequencies,
-            manifest->doc_frequencies,
+            doc_frequencies,
             bytes
         );
     }

@@ -1,6 +1,7 @@
 #ifndef II42_TERM_COW_H
 #define II42_TERM_COW_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -68,7 +69,7 @@ typedef struct ii42_term_cow_child
 {
     uint16_t slot;
     uint16_t reserved;
-    uint32_t reserved2;
+    uint32_t max_extent_count;
     ii42_term_cow_ref ref;
 } ii42_term_cow_child;
 
@@ -154,6 +155,95 @@ ii42_status ii42_term_cow_lookup_external(
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_record *record_out
+);
+
+/*
+ * Descend through persistent subtree maxima to find one term whose immutable
+ * extent count reaches the requested pressure threshold. The cold path loads
+ * at most one radix path and one leaf, independent of vocabulary size.
+ */
+ii42_status ii42_term_cow_find_extent_pressure_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    uint32_t threshold,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_record *record_out,
+    bool *found_out
+);
+
+/*
+ * Check only terms present in one new immutable payload. Each distinct term
+ * performs one bounded COW lookup; untouched vocabulary is never scanned.
+ */
+ii42_status ii42_term_cow_append_has_capacity_external(
+    const ii42_term_cow_ref *root,
+    uint32_t old_vocab_size,
+    const ii42_segment_payload_view *new_payload,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    bool *has_capacity_out
+);
+
+/*
+ * Validate one complete externally stored tree. Each reachable immutable
+ * object is loaded exactly once and checked by owner-local identity, radix
+ * shape, physical reference, and checksum.
+ */
+ii42_status ii42_term_cow_validate_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    ii42_term_cow_object_loader loader,
+    void *loader_context
+);
+
+/*
+ * Reconstruct a disposable flat query accelerator from the authoritative COW
+ * tree. This is an attach/cache operation, never a publication authority.
+ */
+ii42_status ii42_term_cow_materialize_external(
+    const ii42_term_cow_ref *root,
+    const ii42_segment_manifest *manifest,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_directory *directory_out,
+    uint32_t **doc_frequencies_out
+);
+
+/*
+ * Build one restart-safe append patch from an externally stored ancestor
+ * root. The returned tree contains only new leaves and shared radix paths;
+ * unchanged children remain bound references to ancestor-owned objects.
+ */
+ii42_status ii42_term_cow_build_external_append_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_payload_view *new_payload,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
+);
+
+/*
+ * Replace one contiguous descriptor range by copying only leaves containing
+ * input or replacement runs and their shared radix paths. The input payloads
+ * prove the complete touched-term set, so restart-time compaction never scans
+ * the vocabulary or materializes the flat directory.
+ */
+ii42_status ii42_term_cow_build_external_replace_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload_view *replaced_payloads,
+    uint32_t replaced_payload_count,
+    const ii42_segment_payload_view *replacement_payload,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
 );
 
 ii42_status ii42_term_cow_tree_lookup_at(

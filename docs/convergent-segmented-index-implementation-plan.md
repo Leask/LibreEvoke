@@ -179,19 +179,21 @@ relation.
     table is required.
   - A relation-owned writer now appends leaves and parents bottom-up into real
     WAL-protected page chains. An isolated PG18 probe resolves one term through
-    the bounded physical radix path before and after restart without changing
-    any normal v3 query surface. Formal manifest ownership and recursive
-    published-root closure remain CSG-I65/CSG-I66.
-- [ ] Store stable segment/object identity in directory extents so appends and
+    the bounded physical radix path before and after restart. Pending seal and
+    bounded compaction now path-copy only touched external leaves/root paths,
+    preserve ancestor-owned children, and publish manifest v8 descendants
+    without materializing the complete directory. Reachability-based
+    reclamation remains CSG-I65.
+- [x] Store stable segment/object identity in directory extents so appends and
   bounded compaction do not renumber untouched references.
   - The core map records stable segment ids and materializes the current flat
     segment-index directory only as a differential oracle.
-- [ ] Move exact raw per-term document frequency from the manifest-wide array
+- [x] Move exact raw per-term document frequency from the manifest-wide array
   into the same COW term leaf. Keep only visible document count, total visible
   field length, and statistics epoch as manifest scalar statistics.
-  - Raw DF is present in each core leaf and the differential test reproduces
-    the descendant manifest array exactly. Manifest/page integration remains
-    open.
+  - Raw DF is present in each core leaf. Native manifest v8 seal and
+    compaction publish no manifest-wide DF array, while the differential
+    accelerator reproduces the exact current frequencies.
 - [ ] Split the scorer/model contract from an append-only lexical term catalog;
   adding terms must update bounded catalog pages rather than rewrite all term
   strings.
@@ -200,6 +202,9 @@ relation.
   - The first append differential test matches
     `ii42_term_directory_append_payload()` byte-for-byte and proves prior-root
     isolation, canonical codec round-trip, and corruption rejection.
+  - Native pending seal and bounded replacement use the external path-copy
+    writers. The flat directory is materialized only as a read accelerator or
+    differential oracle, not as publication authority.
 - [ ] Keep lookup warm-path performance within the frozen baseline; permit a
   flat image only as a reconstructible accelerator, never publication
   authority.
@@ -364,15 +369,22 @@ oracle and the bounded fanout performance matrix.
     segments and converged to two. Ten geometric tier merges each read no more
     than eight segments or 64 MiB, while exact v2 rows/scores and restart state
     remained unchanged.
+- [ ] Collate each newly sealed payload term-major and persist checked
+  block/extent seek and upper-bound metadata without reading older payloads.
+- [ ] Prove neutral lexical bounds are conservative across statistics changes
+  and specialized/semantic bounds are exact for their declared contract.
 
 Acceptance: bytes read/written are proportional to selected segments; crash,
 cancel, and retry are idempotent.
 
-### CSG-7: Workload-Folded Read Surfaces
+### CSG-7: Term-Local Structural And Workload Fold Surfaces
 
 - [ ] Implement bounded, decayed heavy-hitter heat accounting.
 - [ ] Build persistent term-scoped folded prefixes with exact per-term coverage
   watermarks and group selected terms into bounded immutable fold bundles.
+- [ ] Admit the same term-local fold as mandatory structural work when hard
+  extent pressure cannot be resolved by one bounded whole-segment compaction.
+  This path must not depend on heat and must not rewrite unrelated terms.
 - [ ] Prove the active -> sealed -> neutral-folded -> impact-specialized read
   state machine preserves exact rows, scores, ties, and TIDs at every atomic
   root transition.
@@ -380,7 +392,8 @@ cancel, and retry are idempotent.
   ordinary writes must become post-coverage tail events, not global
   invalidations.
 - [ ] Rank fold work by measured benefit per rewritten byte and enforce
-  per-index/database budgets.
+  per-index/database budgets, including measured pruning slack and avoidable
+  candidate work from loose fragment bounds.
 - [ ] Advance a hot fold from its prior coverage rather than rewriting
   unrelated terms.
 - [ ] Implement optional per-hot-term statistics-epoch impact specialization.
@@ -519,22 +532,25 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
 | CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Give every maintenance class a bounded round budget; permit fold only under measured headroom and make it preemptible by query inference, semantic freshness, pending seal, visibility reconciliation, and hard extent pressure. | Open |
 | CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. | Seal lexical versions as semantic-pending. Persist later completion/quarantine as exact slot-and-fingerprint state transitions, overlay them at read time, and materialize them into an owner only when bounded compaction already selects that owner. | Open |
-| CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Open |
+| CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Resolved |
 | CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from a paged append-only lexical term catalog and prove exact lookup/new-term races through CSG-3B. | Open |
 | CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. | Open |
 | CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Inherit neutral folds across descendant manifests; make later UPSERT/RETIRE/completion events an exact tail and invalidate only contract-incompatible folds or stale epoch-specialized impacts. | Open |
-| CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Open |
+| CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Resolved |
 | CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | Keep the checksummed fold as manifest-reachable authority; prewarm selected blocks before the optional COW switch and allow eviction without changing results. | Open |
 | CSG-I64 | P0 | Persisting only logical COW object ids would require a second global id-to-page map after restart; predicting one contiguous allocation would conflict with concurrent L0 appends. | Embed complete immutable page-chain refs in parent nodes and write changed objects bottom-up. The core fake store and real PG18 relation/restart gates pass without a second locator map. Publication closure is tracked separately by CSG-I65. | Resolved |
 | CSG-I65 | P0 | Manifest v7 treats the term directory as one flat object whose object id and owner both equal the current manifest. A COW root has its own object identity and may retain recursively reachable ancestor-owned children, so relaxing the old check would make closure and reclamation ambiguous. | Define a rebuild-only manifest v8 COW-directory-root contract, dispatch flat versus COW codecs explicitly, validate the complete recursive root closure below the published high-water mark, and make reachability the reclamation authority before enabling production publication. | Open |
-| CSG-I66 | P0 | The in-memory COW builder assumes one dense local object-id array and numeric child-before-parent ordering. A restarted descendant must path-copy from externally stored ancestor nodes without loading the complete tree or comparing unrelated owner-local ids. | Make object identity the pair `(owner_manifest_id, object_id)`, allocate new ids only within the descendant owner, validate descent by radix level/prefix/full ref/checksum, and implement an external path-copy update that reads and rewrites only touched leaves and root paths. | Open |
-| CSG-I67 | P0 | Publishing a term-local fold by removing or rewriting its source segment descriptors would either hide unrelated cold terms or make hot-fold publication a segment-wide rewrite. | Keep fold objects standalone. Update only selected COW term leaves, exclude covered source events by the term-local sequence watermark, and leave segment reclamation to structural compaction plus snapshot reachability. Prove fold-plus-tail parity before and after source-segment compaction. | Open |
+| CSG-I66 | P0 | The in-memory COW builder assumes one dense local object-id array and numeric child-before-parent ordering. A restarted descendant must path-copy from externally stored ancestor nodes without loading the complete tree or comparing unrelated owner-local ids. | Make object identity the pair `(owner_manifest_id, object_id)`, allocate new ids only within the descendant owner, validate descent by radix level/prefix/full ref/checksum, and implement an external path-copy update that reads and rewrites only touched leaves and root paths. | Resolved |
+| CSG-I67 | P0 | Publishing a term-local fold by removing or rewriting its source segment descriptors would either hide unrelated cold terms or make hot-fold publication a segment-wide rewrite. | Keep fold objects standalone. Update only selected COW term leaves, exclude covered source events by the term-local sequence watermark, and leave segment reclamation to structural compaction plus snapshot reachability. Use this mechanism for mandatory hard-pressure folds and optional hot folds; prove fold-plus-tail parity before and after source-segment compaction. | Open |
+| CSG-I68 | P1 | Bounded extents alone do not recover dynamic-pruning efficiency when each fragment has a loose term-wide upper bound. | Persist safe block/extent upper-bound ingredients during seal, use exact bounds for direct/specialized impacts, and include observed pruning slack in fold admission. | Open |
+| CSG-I69 | P1 | Treating quiescent convergence as all-query static equivalence would silently require a whole-corpus fold. | Guarantee mathematical equivalence for every key, static-performance equivalence for the observed hot working set, and an explicit bounded first-hit penalty plus asynchronous fold admission for unseen cold keys. | Resolved |
+| CSG-I70 | P0 | A pressured term can span large, unlike segments whose smallest legal whole-segment range exceeds the per-action byte/segment budget. Selecting only another whole-segment merge cannot guarantee the hard extent bound. | Prefer bounded whole-segment compaction, then fall back to a mandatory term-local structural fold that updates only the pressured COW leaf and exact coverage watermark. Keep the source segments for unrelated terms until normal reachability reclamation. | Open |
 
 ## Decision Log
 
 | Date | Decision | Reason |
 | --- | --- | --- |
-| 2026-07-30 | Keep fold as an optional convergence optimization, not a correctness requirement. | Quiescent indexes must recover peak locality while active indexes remain immediately searchable. |
+| 2026-07-30 | Keep workload fold optional; allow the same term-local representation as mandatory structural work. | Quiescent hot paths should recover peak locality, while a hard extent bound still needs a bounded escape hatch when whole-segment compaction is too large. |
 | 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
 | 2026-07-30 | Make the logical global directory physically paged and copy-on-write. | A full flat-directory rewrite on every seal is still corpus-scale metadata work; stable leaves preserve one lookup while making publication proportional to changed terms. |
@@ -566,7 +582,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep retirement correction on the bounded dynamic path. | Query-term posting intersection gives exact live BM25 statistics without a corpus bitmap or posting rewrite; fold later removes the temporary read cost. |
 | 2026-07-30 | Converge the hot working set rather than the complete corpus. | Workload fold recovers peak locality where queries pay for it while normal maintenance remains proportional to changed/index-hot data. |
 | 2026-07-30 | Borrow segment durability from Tantivy, not per-segment search. | Immutable segments and similar-size merges solve ingestion; II-42 retains one global directory, score workspace, and top-k. |
-| 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and model inference must remain outside foreground writes and query execution. |
+| 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and document inference must remain outside foreground writes and missing-document query repair; normal query encoding remains online. |
 | 2026-07-30 | Separate structural and workload convergence. | Correctness and fanout work must progress under writes; hot-term locality is a reconstructible optimization that may consume only residual capacity. |
 | 2026-07-30 | Separate persistent fold from volatile warming. | Fold coverage is exact durable state; shared-cache residency is a bounded disposable latency optimization and can be prepared before the optional root switch. |
 | 2026-07-30 | Do not block lexical sealing on semantic inference. | Semantic freshness may lag, but model throughput must not consume the bounded active/pending frontier or stall foreground writers. |
@@ -578,6 +594,10 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Replay immutable and linked-L0 retirements through one bounded set. | Clearing a sealed L0 frontier is safe only if its compact retirement facts remain query-visible without a corpus bitmap or historical posting scan. |
 | 2026-07-30 | Treat tiered compaction as exact physical consolidation. | Compaction may change local document ids and extent layout, but it must not reinterpret posting values, remove MVCC facts, or read unselected payloads. |
 | 2026-07-30 | Bound one normal compaction pass to eight segments and 64 MiB. | Pending sealing may need several resumable passes under severe fragmentation, but one worker action must never become an implicit corpus rewrite. |
+| 2026-07-30 | Separate all-time exactness from working-set performance convergence. | A cold key cannot have a static contiguous first-hit cost without folding the complete corpus; the product instead guarantees bounded fragments and persistent hot-key compilation. |
+| 2026-07-30 | Persist pruning metadata when a segment is already being sealed. | FIII-style local colocation and linked-block MaxScore evidence show that bounded fragments need safe block bounds as well as a fanout cap. |
+| 2026-07-30 | Allow resource-separated maintenance overlap under one scheduler. | Semantic model work and immutable I/O work may use distinct headroom, but one policy authority and serialized root publication preserve a single lifecycle. |
+| 2026-07-30 | Use one term-local fold mechanism for two admission classes. | Hard fanout needs a non-heat-dependent structural escape hatch when whole-segment input is too large; query heat uses the same exact representation only as an optional peak-performance optimization. |
 
 ## Evidence Log
 
@@ -634,3 +654,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I57 semantic L0 state codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | L0 record v3 round-tripped exact completion impacts and bounded quarantine state, rejected invalid impact/order/fingerprint/retry shapes, checksum corruption, and lexical/semantic decoder confusion. |
 | 2026-07-30 | CSG-I57 immutable semantic transitions | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Manifest v7 and payload v3 round-tripped fixed-width completion state. A semantic-only payload referenced an older owner slot, and selective merge produced one slot, one owner, and one latest transition while rejecting fingerprint drift. |
 | 2026-07-30 | CSG-3B COW term-map core | Clean CMake build, core tests, and ASan/UBSan core tests | Fixed 16-term leaves and sparse radix paths preserved prior roots, updated only three touched leaves plus 15 nodes, matched the flat append/DF oracle exactly, and rejected checksum corruption. Physical relation publication remains open. |
+| 2026-07-30 | CSG-I58/I62/I66 bounded COW maintenance | `/tmp/ii42-cow-v8-bounded-maintenance-smoke.json`, core and ASan/UBSan tests, PG18 PGXS build, `py_compile`, and `git diff --check` | Manifest v8 pending seal and selective replacement path-copied only touched externally stored COW leaves/root paths, kept raw DF in leaves, and avoided a flat-directory or manifest-wide DF rebuild. All 18 native parity, CRUD, MVCC, rotation, compaction, pressure, restart, and sustained-convergence gates passed. |

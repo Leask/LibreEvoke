@@ -604,6 +604,11 @@ ii42_status ii42_segment_query_contract_deserialize(
 void ii42_term_directory_init(ii42_term_directory *directory);
 void ii42_term_directory_free(ii42_term_directory *directory);
 
+ii42_status ii42_term_directory_validate_logical(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest
+);
+
 ii42_status ii42_term_directory_validate(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest
@@ -804,6 +809,7 @@ void ii42_segment_payload_as_view(
 ii42_status ii42_segment_index_metadata_build(
     const ii42_segment_query_contract *contract,
     const ii42_segment_manifest *manifest,
+    const uint32_t *doc_frequencies,
     const ii42_segment_payload *payloads,
     size_t payload_count,
     ii42_index *index_out

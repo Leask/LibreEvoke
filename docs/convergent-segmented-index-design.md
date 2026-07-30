@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.20
+Design version: 1.21
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -29,6 +29,13 @@ into contiguous read surfaces. When the corpus becomes quiescent and
 maintenance catches up, hot query paths must be equivalent in result and
 performance to the current fully folded index. Normal background convergence
 does not require folding every cold term or rewriting the complete corpus.
+
+Result equivalence and performance equivalence are separate guarantees.
+Fragmented, folded, and specialized surfaces are mathematically exact at all
+times. Peak-performance equivalence applies to the observed working set after
+background convergence. Without folding every posting key, an unseen cold
+query necessarily retains the bounded fragment-traversal cost on its first
+use; no metadata or cache policy can remove that lower bound.
 
 The product remains:
 
@@ -78,11 +85,13 @@ regression. Grouping a bounded number of small posting segments provided query
 performance statistically indistinguishable from fully contiguous lists in
 their experiments. This supports a bounded extent chain per term and
 background coalescing rather than one permanent per-run query. Their
-term-local, geometrically growing buffers also show that locality should be
-improved where a posting list grows, instead of repeatedly reorganizing the
-whole index. Their `32b` result is evidence for the principle, not an II-42
-constant; II-42 keeps its own measured four-extent soft and eight-extent hard
-limits.
+term-local flush and geometrically growing colocation buffers also show that
+locality should be improved where a posting list grows, instead of repeatedly
+reorganizing the whole index. Their experiments found that modest colocation
+groups, around `2^6` or `2^7` posting blocks in that implementation, reached
+the fully contiguous performance interval. Those values are evidence for the
+principle, not II-42 constants; II-42 keeps its own measured four-extent soft
+and eight-extent hard limits.
 
 Moffat and Mackenzie's
 [Efficient Immediate-Access Dynamic Indexing](https://arxiv.org/abs/2211.06030)
@@ -96,6 +105,16 @@ misses and conjunctive latency. Their implementation pauses ingestion during
 collation. II-42 instead rotates the active L0 and builds copy-on-write folded
 prefixes from an immutable sequence range, so foreground writes continue into
 a new active L0.
+
+Rule et al.'s
+[Fast, Compact, Immediate-Access Indexing for LSR Systems](https://jmmackenzie.io/pdf/rm26-ecir.pdf)
+extends the immediate-access linked-block design to learned sparse retrieval.
+Its term upper bounds and MaxScore traversal materially reduce dynamic query
+latency, while its full-collection results also show that an unrestricted
+dynamic learned-sparse tier remains slower than a static optimized index.
+II-42 therefore stores safe extent/block upper-bound ingredients, uses them
+for one global pruning loop, and keeps the fresh fragmented tier bounded. It
+does not treat dynamic blocks alone as the final quiescent read shape.
 
 Asadi, Lin, and Busch's
 [Dynamic Memory Allocation Policies for Postings in Real-Time Twitter Search](https://arxiv.org/abs/1302.5302)
@@ -123,10 +142,13 @@ simultaneous runs while avoiding repeated full rewrites.
 ### Segment lifecycle and merge policy
 
 [Tantivy](https://github.com/quickwit-oss/tantivy) validates immutable segment
-publication and background merge as a practical indexing lifecycle. Its query
-engine reads per-segment postings and aggregates global BM25 statistics. II-42
-does not adopt per-segment top-k. It keeps one global term directory, one score
-workspace, and one top-k. Tantivy's log merge policy contributes the
+publication and background merge as a practical indexing lifecycle. Its
+writer publishes new immutable segments through one atomic metadata update,
+readers retain immutable segment snapshots, and background threads merge
+segments. Its query engine reads per-segment postings and aggregates global
+BM25 statistics. II-42 borrows publication, snapshot, and merge scheduling,
+but does not adopt per-segment top-k. It keeps one global term directory, one
+score workspace, and one top-k. Tantivy's log merge policy contributes the
 similar-size merge rule and deletion-density trigger, not the read
 architecture.
 
@@ -752,8 +774,10 @@ II-42 has two distinct convergence loops:
 
 1. **Structural convergence** is mandatory. It drains semantic-pending work,
    seals L0, freezes transaction state, bounds term fanout, applies safe
-   retirements, and reclaims storage. It protects correctness and worst-case
-   latency.
+   retirements, and reclaims storage. It may use bounded whole-segment
+   compaction or a term-local structural fold when a large segment range
+   cannot be rewritten within one maintenance budget. It protects correctness
+   and worst-case latency.
 2. **Workload convergence** is optional. It folds fragmented hot-term prefixes
    and may specialize their impacts for one statistics epoch. It recovers peak
    locality but is never needed to answer a query correctly.
@@ -778,14 +802,49 @@ Policy targets:
 - preserve enough free pages for foreground append;
 - rate-limit background write amplification.
 
-### Workload fold
+Whole-segment compaction is preferred when a small contiguous descriptor range
+can remove pressure. It is not sufficient as the only escape hatch: extents
+for one term may span large, unlike segments whose combined bytes exceed one
+worker budget. In that case the worker performs a **term-local structural
+fold** for the pressured posting key. It writes one exact stable prefix,
+updates only that COW term entry, and leaves unrelated terms and source
+segments untouched. This uses the same physical fold object and coverage
+invariant as workload folding, but admission is mandatory and independent of
+query heat.
+
+### Seal-time local collation
+
+Sealing one pending L0 writes that segment in term-major order. Posting blocks
+for the same key are colocated within the sealed payload where practical, and
+each block records enough checked metadata for bounded seek and pruning:
+
+- first and last global document slot;
+- posting count and payload byte range;
+- maximum direct semantic impact;
+- conservative lexical upper-bound ingredients for the neutral BM25 path;
+- exact impact upper bound when an epoch-specialized image exists.
+
+This is the cheap FIII-style locality step: it reorganizes only the pending
+batch that is already being sealed. It does not read an older payload or
+attempt cross-corpus contiguity. The COW term entry then exposes one logical
+read plan containing an optional folded prefix plus ordered tail extents and
+their block bounds.
+
+For neutral lexical blocks, query-time pruning may use a conservative bound
+derived from persisted term-frequency/document-length extrema and the current
+global statistics. A loose bound may reduce pruning efficiency but may never
+drop a candidate. An epoch-specialized hot fold may persist tighter exact
+bounds. Semantic-impact blocks persist their direct maximum.
+
+### Term-local structural and workload fold
 
 The worker tracks bounded, decayed heavy hitters over lexical terms and
 semantic atoms. It does not persist query strings or result lists. Query
 traffic selects posting keys, because posting-key folds remain reusable across
 different queries and preserve the single additive scorer.
 
-Frequently queried fragmented posting keys receive a folded prefix:
+Hard-pressured or frequently queried fragmented posting keys receive a folded
+prefix:
 
 ```text
 hot_term_fold(term, coverage_sequence)
@@ -799,21 +858,28 @@ its term-local coverage sequence. The watermark prevents gaps and duplicate
 scoring. The fold is a reconstructible persistent projection inside the same
 relation and manifest, not a second authority.
 
-Fold admission is benefit-driven, not just frequency-driven:
+There are two admission modes:
+
+- structural admission is triggered by a hard extent/fanout or retirement
+  bound that bounded whole-segment compaction cannot safely resolve;
+- workload admission is benefit-driven, not just frequency-driven:
 
 ```text
 fold_priority(term)
     = decayed_query_rate
     * max(0, measured_fragment_cost - estimated_folded_cost)
+    * max(1, measured_pruning_slack)
     * stability_probability
     / bytes_to_rewrite
 ```
 
 The exact formula is implementation policy, not stored correctness state. It
 must include observed extent transitions, bytes scanned, retirement checks,
-and statistics churn, and be bounded by per-index and database-wide byte
-budgets. Frequency alone is insufficient: a frequent one-extent term has no
-fold benefit, while a moderately frequent fragmented term may be expensive.
+statistics churn, block-bound tightness, and candidate work that loose bounds
+failed to prune. It is bounded by per-index and database-wide byte budgets.
+Frequency alone is insufficient: a frequent one-extent term has no fold
+benefit, while a moderately frequent fragmented term with loose bounds may be
+expensive.
 
 A worker folds a stable immutable prefix while foreground writes continue in
 the active L0. Publication updates only the affected term-directory leaves.
@@ -872,6 +938,25 @@ fold. During sustained writes they use the same mathematical input through a
 bounded fold-plus-tail path and may pay only the documented read-amplification
 penalty.
 
+### Three read-shape layers
+
+The implementation keeps three layers with deliberately different durability:
+
+1. **Authoritative fragments.** Active L0, sealed segments, retirements, and
+   semantic state transitions are the exact immutable/event history required
+   for correctness.
+2. **Persistent compiled views.** Neutral term folds, optional
+   epoch-specialized impacts, and their block bounds are checked projections
+   referenced by the same COW term directory. They survive restart and may
+   replace fragment traversal only for their exact coverage.
+3. **Volatile residency.** Shared-arena and PostgreSQL-buffer warming retains
+   selected compiled pages. It is bounded, disposable, and never changes the
+   selected logical postings.
+
+A "fold" always means layer 2. A cache hit always means layer 3. Calling a
+durable fragment a delta, or calling a volatile warmed page a fold, would
+recreate ambiguous lifecycle authority and is forbidden.
+
 ### Working-set convergence
 
 Normal convergence ends when:
@@ -911,7 +996,8 @@ Priorities are:
 
 1. online query inference capacity;
 2. hard structural safety: pending-L0 frontier, free-page reserve, hard extent
-   pressure, and overdue visibility reconciliation;
+   pressure including mandatory term-local fold, and overdue visibility
+   reconciliation;
 3. semantic completion and poison-row isolation;
 4. normal L0 sealing and soft extent-limit compaction;
 5. workload term fold;
@@ -923,6 +1009,15 @@ Semantic completion normally precedes large physical maintenance, but it may
 not prevent lexical sealing from making mandatory progress. If the active L0
 approaches its hard frontier, bounded sealing preempts completion so model
 throughput cannot turn into foreground write unavailability.
+
+The scheduler is the single policy authority, but CPU/I/O maintenance and
+model execution need not be artificially serialized when their independently
+metered resource budgets have headroom. Semantic batches may use the shared
+model lane while an already admitted immutable compaction or fold uses the I/O
+lane. Manifest publication remains serialized and every task revalidates its
+ancestor root before the short COW switch. This permits useful overlap without
+creating two index lifecycles or allowing optional work to steal query
+inference capacity.
 
 Fairness is age-aware with a bound on consecutive work for one index. A hot
 large index cannot starve smaller indexes. Correctness never depends on
