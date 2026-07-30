@@ -1,4 +1,5 @@
 #include "ii42_core.h"
+#include "ii42_document_cow.h"
 #include "ii42_query.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -6072,6 +6073,567 @@ test_term_cow_tree_incremental_append(void)
     ii42_segment_manifest_free(&old_manifest);
 }
 
+typedef struct document_cow_fake_store
+{
+    const ii42_document_cow_tree *tree;
+    uint64_t corrupt_object_id;
+    uint32_t load_count;
+} document_cow_fake_store;
+
+typedef struct document_cow_composite_store
+{
+    document_cow_fake_store ancestor;
+    document_cow_fake_store patch;
+} document_cow_composite_store;
+
+static ii42_status
+load_document_cow_fake_object(
+    void *context,
+    const ii42_document_cow_ref *ref,
+    ii42_document_cow_object *object_out
+)
+{
+    document_cow_fake_store *store = context;
+    ii42_segment_object_ref storage_ref;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    ii42_status status;
+
+    if (store == NULL || store->tree == NULL ||
+        ref == NULL || object_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    store->load_count++;
+    status = ii42_document_cow_tree_object_serialize(
+        store->tree,
+        ref,
+        &bytes,
+        &size
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (store->corrupt_object_id == ref->object_id)
+    {
+        bytes[size - 1] ^= UINT8_C(1);
+    }
+    status = ii42_document_cow_object_deserialize(
+        bytes,
+        size,
+        object_out
+    );
+    free(bytes);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_document_cow_ref_as_segment_object_ref(
+        ref,
+        &storage_ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_document_cow_object_bind_storage(
+        object_out,
+        &storage_ref
+    );
+}
+
+static ii42_status
+load_document_cow_composite_object(
+    void *context,
+    const ii42_document_cow_ref *ref,
+    ii42_document_cow_object *object_out
+)
+{
+    document_cow_composite_store *store = context;
+
+    if (store == NULL || ref == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ref->owner_manifest_id ==
+        store->patch.tree->root.owner_manifest_id)
+    {
+        return load_document_cow_fake_object(
+            &store->patch,
+            ref,
+            object_out
+        );
+    }
+    return load_document_cow_fake_object(
+        &store->ancestor,
+        ref,
+        object_out
+    );
+}
+
+static void
+bind_document_cow_test_tree(
+    ii42_document_cow_tree *tree,
+    uint64_t owner_manifest_id,
+    uint32_t *next_block
+)
+{
+    for (uint64_t object_id = 1;
+         object_id < tree->next_object_id;
+         object_id++)
+    {
+        ii42_segment_object_ref storage_ref;
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        uint32_t page_count = 0;
+
+        ASSERT_STATUS_OK(
+            ii42_document_cow_tree_prepare_object_for_storage(
+                tree,
+                object_id,
+                &bytes,
+                &size
+            )
+        );
+        ASSERT_STATUS_OK(ii42_segment_page_count_required(
+            size,
+            8192,
+            &page_count
+        ));
+        memset(&storage_ref, 0, sizeof(storage_ref));
+        storage_ref.object_kind =
+            II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY;
+        storage_ref.start_block = *next_block;
+        storage_ref.page_count = page_count;
+        storage_ref.object_id = object_id;
+        storage_ref.owner_manifest_id = owner_manifest_id;
+        storage_ref.object_bytes = size;
+        storage_ref.object_checksum =
+            ii42_segment_blob_checksum(bytes, size);
+        ASSERT_STATUS_OK(
+            ii42_document_cow_tree_bind_object_storage(
+                tree,
+                object_id,
+                &storage_ref
+            )
+        );
+        *next_block += page_count;
+        free(bytes);
+    }
+}
+
+static void
+initialize_document_cow_record(
+    ii42_document_cow_record *record,
+    uint64_t document_slot,
+    bool semantic_pending
+)
+{
+    memset(record, 0, sizeof(*record));
+    record->version.document_slot = document_slot;
+    record->version.born_sequence = document_slot + 1;
+    record->version.heap_block = (uint32_t) document_slot + 10;
+    record->version.heap_offset = 1;
+    record->version.document_length = (uint32_t) document_slot + 3;
+    record->version.flags =
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    if (semantic_pending)
+    {
+        record->version.flags |=
+            II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING;
+        memset(
+            record->version.semantic_input_fingerprint,
+            (int) document_slot + 1,
+            II42_DOCUMENT_FINGERPRINT_BYTES
+        );
+    }
+}
+
+static void
+complete_document_cow_record(
+    ii42_document_cow_record *record,
+    uint64_t transition_sequence
+)
+{
+    memset(
+        &record->semantic_state,
+        0,
+        sizeof(record->semantic_state)
+    );
+    record->semantic_state.document_slot =
+        record->version.document_slot;
+    record->semantic_state.transition_sequence =
+        transition_sequence;
+    record->semantic_state.flags =
+        II42_SEMANTIC_STATE_FLAG_COMPLETE |
+        II42_SEMANTIC_STATE_FLAG_FROZEN_XID;
+    memcpy(
+        record->semantic_state.semantic_input_fingerprint,
+        record->version.semantic_input_fingerprint,
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    );
+}
+
+static void
+quarantine_document_cow_record(
+    ii42_document_cow_record *record,
+    uint64_t transition_sequence,
+    int64_t retry_after
+)
+{
+    memset(
+        &record->semantic_state,
+        0,
+        sizeof(record->semantic_state)
+    );
+    record->semantic_state.document_slot =
+        record->version.document_slot;
+    record->semantic_state.transition_sequence =
+        transition_sequence;
+    record->semantic_state.error_code = 7;
+    record->semantic_state.retry_after = retry_after;
+    record->semantic_state.failure_count = 1;
+    record->semantic_state.flags =
+        II42_SEMANTIC_STATE_FLAG_QUARANTINED |
+        II42_SEMANTIC_STATE_FLAG_FROZEN_XID;
+    memcpy(
+        record->semantic_state.semantic_input_fingerprint,
+        record->version.semantic_input_fingerprint,
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    );
+}
+
+static void
+test_document_cow_pending_frontier_and_patch(void)
+{
+    ii42_document_cow_record records[40];
+    ii42_document_cow_record updates[6];
+    ii42_document_cow_record found;
+    ii42_document_cow_record old_record;
+    ii42_document_cow_record next_record;
+    ii42_document_cow_tree ancestor;
+    ii42_document_cow_tree patch;
+    ii42_document_cow_update_stats stats;
+    document_cow_fake_store ancestor_store;
+    document_cow_composite_store composite;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint32_t next_block = 10;
+    bool actionable = false;
+
+    ii42_document_cow_tree_init(&ancestor);
+    ii42_document_cow_tree_init(&patch);
+    memset(&ancestor_store, 0, sizeof(ancestor_store));
+    memset(&composite, 0, sizeof(composite));
+    for (uint64_t slot = 0; slot < 40; slot++)
+    {
+        initialize_document_cow_record(
+            &records[slot],
+            slot,
+            slot == 18 || slot == 33 || slot == 34
+        );
+    }
+    records[7].version.record_xid = 0;
+    records[7].version.heap_block = 0;
+    records[7].version.heap_offset = 0;
+    records[7].version.document_length = 0;
+    records[7].version.flags =
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+        II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE;
+    quarantine_document_cow_record(&records[18], 80, 100);
+    quarantine_document_cow_record(&records[33], 81, 20);
+    complete_document_cow_record(&records[34], 82);
+    records[5].retirement.document_slot = 5;
+    records[5].retirement.retirement_sequence = 90;
+    records[5].retirement.document_length =
+        records[5].version.document_length;
+    records[5].retirement.flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        records,
+        40,
+        1,
+        &ancestor
+    ));
+    ASSERT_TRUE(ancestor.root.live_document_count == 38);
+    ASSERT_TRUE(ancestor.root.semantic_pending_count == 2);
+    ASSERT_TRUE(ancestor.root.earliest_retry_after == 20);
+    bind_document_cow_test_tree(&ancestor, 1, &next_block);
+    ancestor_store.tree = &ancestor;
+    ASSERT_STATUS_OK(ii42_document_cow_validate_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        load_document_cow_fake_object,
+        &ancestor_store
+    ));
+    ancestor_store.load_count = 0;
+    ASSERT_STATUS_OK(ii42_document_cow_find_actionable_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        0,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &found,
+        &actionable
+    ));
+    ASSERT_TRUE(!actionable);
+    ASSERT_TRUE(ancestor_store.load_count == 0);
+    ASSERT_STATUS_OK(ii42_document_cow_find_actionable_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        20,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &found,
+        &actionable
+    ));
+    ASSERT_TRUE(actionable);
+    ASSERT_TRUE(found.version.document_slot == 33);
+    ASSERT_TRUE(ancestor_store.load_count <=
+        II42_DOCUMENT_COW_RADIX_LEVELS + 1);
+
+    updates[0] = records[18];
+    quarantine_document_cow_record(&updates[0], 101, INT64_MAX);
+    updates[1] = records[33];
+    complete_document_cow_record(&updates[1], 102);
+    for (uint64_t slot = 40; slot < 43; slot++)
+    {
+        initialize_document_cow_record(
+            &updates[2 + slot - 40],
+            slot,
+            slot == 41
+        );
+    }
+    updates[5] = records[10];
+    updates[5].retirement.document_slot = 10;
+    updates[5].retirement.retirement_sequence = 103;
+    updates[5].retirement.document_length =
+        updates[5].version.document_length;
+    updates[5].retirement.flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        40,
+        43,
+        updates,
+        6,
+        2,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &patch,
+        &stats
+    ));
+    ASSERT_TRUE(stats.changed_records == 6);
+    ASSERT_TRUE(stats.written_leaves == 3);
+    ASSERT_TRUE(stats.written_nodes ==
+        II42_DOCUMENT_COW_RADIX_LEVELS);
+    ASSERT_TRUE(patch.object_count ==
+        stats.written_leaves + stats.written_nodes);
+    bind_document_cow_test_tree(&patch, 2, &next_block);
+    composite.ancestor.tree = &ancestor;
+    composite.patch.tree = &patch;
+    ASSERT_STATUS_OK(ii42_document_cow_validate_external(
+        &patch.root,
+        patch.document_slot_count,
+        load_document_cow_composite_object,
+        &composite
+    ));
+
+    ASSERT_STATUS_OK(ii42_document_cow_lookup_external(
+        &patch.root,
+        43,
+        33,
+        load_document_cow_composite_object,
+        &composite,
+        &next_record
+    ));
+    ASSERT_TRUE(
+        (next_record.semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_COMPLETE) != 0
+    );
+    ASSERT_STATUS_OK(ii42_document_cow_lookup_external(
+        &ancestor.root,
+        40,
+        33,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &old_record
+    ));
+    ASSERT_TRUE(
+        (old_record.semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_QUARANTINED) != 0
+    );
+    ASSERT_TRUE(patch.root.document_slot_count == 43);
+    ASSERT_TRUE(patch.root.live_document_count == 40);
+    ASSERT_TRUE(patch.root.semantic_pending_count == 1);
+
+    composite.ancestor.load_count = 0;
+    composite.patch.load_count = 0;
+    actionable = false;
+    ASSERT_STATUS_OK(ii42_document_cow_find_actionable_external(
+        &patch.root,
+        43,
+        1000,
+        load_document_cow_composite_object,
+        &composite,
+        &found,
+        &actionable
+    ));
+    ASSERT_TRUE(actionable);
+    ASSERT_TRUE(found.version.document_slot == 41);
+    ASSERT_TRUE(
+        composite.ancestor.load_count +
+            composite.patch.load_count <=
+        II42_DOCUMENT_COW_RADIX_LEVELS + 1
+    );
+
+    ASSERT_STATUS_OK(ii42_document_cow_tree_object_serialize(
+        &patch,
+        &patch.root,
+        &bytes,
+        &size
+    ));
+    bytes[size - 1] ^= UINT8_C(1);
+    ASSERT_TRUE(ii42_document_cow_object_deserialize(
+        bytes,
+        size,
+        &(ii42_document_cow_object) {0}
+    ) == II42_ERR_FORMAT);
+    free(bytes);
+    ii42_document_cow_tree_free(&patch);
+    ii42_document_cow_tree_free(&ancestor);
+}
+
+static void
+test_document_cow_partial_leaf_append_and_transition_guards(void)
+{
+    ii42_document_cow_record records[15];
+    ii42_document_cow_record appends[3];
+    ii42_document_cow_record invalid_update;
+    ii42_document_cow_record found;
+    ii42_document_cow_tree ancestor;
+    ii42_document_cow_tree patch;
+    ii42_document_cow_tree rejected;
+    ii42_document_cow_update_stats stats;
+    document_cow_fake_store ancestor_store;
+    document_cow_composite_store composite;
+    uint32_t next_block = 100;
+
+    ii42_document_cow_tree_init(&ancestor);
+    ii42_document_cow_tree_init(&patch);
+    ii42_document_cow_tree_init(&rejected);
+    memset(&ancestor_store, 0, sizeof(ancestor_store));
+    memset(&composite, 0, sizeof(composite));
+    for (uint64_t slot = 0; slot < 15; slot++)
+    {
+        initialize_document_cow_record(
+            &records[slot],
+            slot,
+            slot == 0
+        );
+    }
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        records,
+        15,
+        10,
+        &ancestor
+    ));
+    bind_document_cow_test_tree(&ancestor, 10, &next_block);
+    ancestor_store.tree = &ancestor;
+    ASSERT_STATUS_OK(ii42_document_cow_validate_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        load_document_cow_fake_object,
+        &ancestor_store
+    ));
+
+    invalid_update = records[0];
+    invalid_update.version.semantic_input_fingerprint[0] ^= UINT8_C(1);
+    ASSERT_TRUE(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        15,
+        15,
+        &invalid_update,
+        1,
+        11,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &rejected,
+        &stats
+    ) == II42_ERR_FORMAT);
+    for (uint64_t slot = 15; slot < 18; slot++)
+    {
+        initialize_document_cow_record(
+            &appends[slot - 15],
+            slot,
+            slot == 17
+        );
+    }
+    ASSERT_TRUE(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        15,
+        18,
+        appends,
+        3,
+        10,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &rejected,
+        &stats
+    ) == II42_ERR_INVALID);
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        15,
+        18,
+        appends,
+        3,
+        11,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &patch,
+        &stats
+    ));
+    ASSERT_TRUE(stats.changed_records == 3);
+    ASSERT_TRUE(stats.written_leaves == 2);
+    ASSERT_TRUE(stats.written_nodes ==
+        II42_DOCUMENT_COW_RADIX_LEVELS);
+    ASSERT_TRUE(patch.object_count ==
+        stats.written_leaves + stats.written_nodes);
+    bind_document_cow_test_tree(&patch, 11, &next_block);
+    composite.ancestor.tree = &ancestor;
+    composite.patch.tree = &patch;
+    ASSERT_STATUS_OK(ii42_document_cow_validate_external(
+        &patch.root,
+        patch.document_slot_count,
+        load_document_cow_composite_object,
+        &composite
+    ));
+    ASSERT_STATUS_OK(ii42_document_cow_lookup_external(
+        &patch.root,
+        patch.document_slot_count,
+        17,
+        load_document_cow_composite_object,
+        &composite,
+        &found
+    ));
+    ASSERT_TRUE(found.version.document_slot == 17);
+
+    composite.patch.corrupt_object_id = patch.root.object_id;
+    ASSERT_TRUE(ii42_document_cow_validate_external(
+        &patch.root,
+        patch.document_slot_count,
+        load_document_cow_composite_object,
+        &composite
+    ) == II42_ERR_FORMAT);
+
+    ii42_document_cow_tree_free(&rejected);
+    ii42_document_cow_tree_free(&patch);
+    ii42_document_cow_tree_free(&ancestor);
+}
+
 static void
 test_mixed_extent_scoring_combines_lexical_and_semantic(void)
 {
@@ -8744,6 +9306,8 @@ main(void)
     test_term_cow_external_append_patch();
     test_term_cow_external_replace_patch();
     test_term_cow_tree_incremental_append();
+    test_document_cow_pending_frontier_and_patch();
+    test_document_cow_partial_leaf_append_and_transition_guards();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();
     test_retired_mixed_scoring_matches_live_rebuild();

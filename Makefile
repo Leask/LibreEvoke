@@ -81,6 +81,7 @@ OBJS = \
     src/ii42_core.o \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \
+    src/ii42_document_cow.o \
     src/ii42_segment_pages.o \
     src/ii42_segments.o \
     src/ii42_term_cow.o \
@@ -94,6 +95,10 @@ src/ii42_am.o src/ii42_semantic.o: \
 
 src/ii42_segment_pages.o: \
     src/ii42_segment_pages.h \
+    src/ii42_segments.h
+
+src/ii42_document_cow.o: \
+    src/ii42_document_cow.h \
     src/ii42_segments.h
 
 src/ii42_term_cow.o: \

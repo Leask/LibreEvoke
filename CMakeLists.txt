@@ -88,6 +88,7 @@ add_library(
     ii42_core
     STATIC
     src/ii42_core.c
+    src/ii42_document_cow.c
     src/ii42_query.c
     src/ii42_segments.c
     src/ii42_term_cow.c

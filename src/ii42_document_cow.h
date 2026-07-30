@@ -1,0 +1,209 @@
+#ifndef II42_DOCUMENT_COW_H
+#define II42_DOCUMENT_COW_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ii42_segments.h"
+
+#define II42_DOCUMENT_COW_LEAF_RECORDS UINT32_C(16)
+#define II42_DOCUMENT_COW_RADIX_BITS UINT32_C(6)
+#define II42_DOCUMENT_COW_RADIX_FANOUT UINT32_C(64)
+#define II42_DOCUMENT_COW_RADIX_LEVELS UINT32_C(5)
+
+typedef enum ii42_document_cow_object_kind
+{
+    II42_DOCUMENT_COW_OBJECT_INVALID = 0,
+    II42_DOCUMENT_COW_OBJECT_NODE = 1,
+    II42_DOCUMENT_COW_OBJECT_LEAF = 2
+} ii42_document_cow_object_kind;
+
+typedef struct ii42_document_cow_record
+{
+    ii42_document_version_record version;
+    ii42_document_retirement_record retirement;
+    ii42_semantic_state_record semantic_state;
+} ii42_document_cow_record;
+
+typedef struct ii42_document_cow_ref
+{
+    ii42_document_cow_object_kind kind;
+    uint32_t start_block;
+    uint32_t page_count;
+    uint32_t reserved;
+    uint64_t object_id;
+    uint64_t owner_manifest_id;
+    uint64_t object_bytes;
+    uint64_t checksum;
+    uint64_t first_document_slot;
+    uint64_t document_slot_count;
+    uint64_t live_document_count;
+    uint64_t semantic_pending_count;
+    int64_t earliest_retry_after;
+} ii42_document_cow_ref;
+
+typedef struct ii42_document_cow_child
+{
+    uint16_t slot;
+    uint16_t reserved;
+    uint32_t reserved2;
+    ii42_document_cow_ref ref;
+} ii42_document_cow_child;
+
+typedef struct ii42_document_cow_node
+{
+    uint16_t level;
+    uint16_t reserved;
+    uint32_t child_count;
+    uint64_t prefix;
+    ii42_document_cow_child children[
+        II42_DOCUMENT_COW_RADIX_FANOUT
+    ];
+} ii42_document_cow_node;
+
+typedef struct ii42_document_cow_leaf
+{
+    uint64_t base_document_slot;
+    uint32_t record_count;
+    uint32_t reserved;
+    ii42_document_cow_record records[
+        II42_DOCUMENT_COW_LEAF_RECORDS
+    ];
+} ii42_document_cow_leaf;
+
+typedef struct ii42_document_cow_object
+{
+    ii42_document_cow_ref ref;
+    union
+    {
+        ii42_document_cow_node node;
+        ii42_document_cow_leaf leaf;
+    } value;
+} ii42_document_cow_object;
+
+typedef struct ii42_document_cow_tree
+{
+    uint64_t document_slot_count;
+    uint64_t next_object_id;
+    ii42_document_cow_ref root;
+    ii42_document_cow_object *objects;
+    size_t object_count;
+    size_t object_capacity;
+} ii42_document_cow_tree;
+
+typedef struct ii42_document_cow_update_stats
+{
+    uint32_t changed_records;
+    uint32_t written_nodes;
+    uint32_t written_leaves;
+    uint64_t written_bytes;
+} ii42_document_cow_update_stats;
+
+typedef ii42_status (*ii42_document_cow_object_loader)(
+    void *context,
+    const ii42_document_cow_ref *ref,
+    ii42_document_cow_object *object_out
+);
+
+void ii42_document_cow_tree_init(ii42_document_cow_tree *tree);
+void ii42_document_cow_tree_free(ii42_document_cow_tree *tree);
+
+ii42_status ii42_document_cow_tree_build(
+    const ii42_document_cow_record *records,
+    uint64_t record_count,
+    uint64_t owner_manifest_id,
+    ii42_document_cow_tree *tree_out
+);
+
+ii42_status ii42_document_cow_tree_validate(
+    const ii42_document_cow_tree *tree
+);
+
+ii42_status ii42_document_cow_tree_lookup(
+    const ii42_document_cow_tree *tree,
+    uint64_t document_slot,
+    ii42_document_cow_record *record_out
+);
+
+ii42_status ii42_document_cow_lookup_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t document_slot,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out
+);
+
+/*
+ * Validate every object reachable from one published root. This verifies the
+ * complete radix shape, contiguous document-slot coverage, immutable object
+ * identity, physical storage ranges, checksums, and subtree summaries.
+ */
+ii42_status ii42_document_cow_validate_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context
+);
+
+ii42_status ii42_document_cow_find_actionable_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    int64_t now,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+);
+
+ii42_status ii42_document_cow_build_external_patch(
+    const ii42_document_cow_ref *old_root,
+    uint64_t old_document_slot_count,
+    uint64_t next_document_slot_count,
+    const ii42_document_cow_record *updates,
+    size_t update_count,
+    uint64_t owner_manifest_id,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_tree *patch_out,
+    ii42_document_cow_update_stats *stats_out
+);
+
+ii42_status ii42_document_cow_tree_prepare_object_for_storage(
+    ii42_document_cow_tree *tree,
+    uint64_t object_id,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_document_cow_tree_bind_object_storage(
+    ii42_document_cow_tree *tree,
+    uint64_t object_id,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_document_cow_object_bind_storage(
+    ii42_document_cow_object *object,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_document_cow_ref_as_segment_object_ref(
+    const ii42_document_cow_ref *ref,
+    ii42_segment_object_ref *storage_ref_out
+);
+
+ii42_status ii42_document_cow_tree_object_serialize(
+    const ii42_document_cow_tree *tree,
+    const ii42_document_cow_ref *ref,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_document_cow_object_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_document_cow_object *object_out
+);
+
+#endif

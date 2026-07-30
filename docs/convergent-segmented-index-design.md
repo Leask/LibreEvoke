@@ -666,6 +666,43 @@ snapshot-aware; only retirements older than the safe horizon may be folded
 away. Attach-time/shared read state may cache retirement metadata, but a query
 must not allocate or scan a corpus-sized validity bitmap.
 
+### Document/version COW authority
+
+The manifest owns one persistent copy-on-write document/version directory
+keyed by the monotonic document slot. It is metadata authority, not a second
+posting index or a second mutation lifecycle. Foreground writes still append
+exactly one transaction-owned mutation to linked L0; sealing applies the
+committed metadata effects from that same immutable frontier to the directory
+in the same manifest publication that adds the posting segment.
+
+One leaf record contains:
+
+- the immutable slot, owning sequence, transaction outcome, TID, length, and
+  indexed-input fingerprint;
+- the latest exact semantic transition sequence, state, failure count, error,
+  and retry deadline;
+- retirement identity required by VACUUM and snapshot-safe query attachment.
+
+An aborted reservation remains a strict hole record. A semantic completion or
+quarantine updates only the existing slot record and never creates a second
+document-version owner. A transition whose fingerprint does not match the
+owner fails closed before a COW patch is built.
+
+Radix children summarize only facts derivable from their leaves: live-version
+count, unresolved semantic-pending count, and the earliest actionable retry
+deadline. Those checked aggregates let maintenance find one due semantic item
+by one bounded root-to-leaf descent. It never scans historical posting payloads
+or the complete corpus. A future-dated retry cannot block unrelated pending
+rows because descent ignores children with no currently actionable record.
+
+The document/version COW root is published and reclaimed under the same
+manifest closure as payloads, the term directory, and folds. Linked-L0 overlay
+remains authoritative for mutations newer than the manifest: query attachment
+and semantic maintenance resolve the immutable leaf plus active and pending L0
+records by sequence before acting. After a completion record is appended,
+maintenance rotates and seals that bounded frontier before selecting the same
+immutable pending owner again.
+
 ## Global BM25 Statistics
 
 Lexical posting storage must be independent of mutable global statistics.
