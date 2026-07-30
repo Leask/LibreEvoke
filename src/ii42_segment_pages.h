@@ -80,7 +80,7 @@ void ii42_segment_pages_write_sealed_bundle(
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *payloads,
     size_t payload_count,
-    uint64 root_id,
+    uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out
 );

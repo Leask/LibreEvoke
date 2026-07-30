@@ -1069,18 +1069,21 @@ ii42_segment_pages_write_sealed_bundle(
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *payloads,
     size_t payload_count,
-    uint64 root_id,
+    uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out
 )
 {
     ii42_segment_bundle_write_cleanup *cleanup;
     ii42_segment_read_root root;
+    uint32 segment_index;
     ii42_status status;
 
     if (index_relation == NULL || manifest == NULL ||
         query_contract == NULL || root_out == NULL ||
-        root_id == 0 || next_sequence <= manifest->max_sequence)
+        active_l0_segment_id == 0 ||
+        active_l0_segment_id == manifest->manifest_id ||
+        next_sequence <= manifest->max_sequence)
     {
         ereport(ERROR, (errmsg("invalid ii42 sealed bundle write")));
     }
@@ -1089,6 +1092,19 @@ ii42_segment_pages_write_sealed_bundle(
         payloads,
         payload_count
     );
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        if (manifest->segments[segment_index].segment_id ==
+            active_l0_segment_id)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 active L0 identity is not unique"))
+            );
+        }
+    }
     status = ii42_segment_query_contract_validate(
         query_contract,
         manifest
@@ -1130,8 +1146,9 @@ ii42_segment_pages_write_sealed_bundle(
             cleanup,
             &root.manifest
         );
-        root.root_id = root_id;
+        root.root_id = manifest->manifest_id;
         root.next_sequence = next_sequence;
+        root.active_l0.segment_id = active_l0_segment_id;
         root.published_block_high_watermark =
             RelationGetNumberOfBlocks(index_relation);
         status = ii42_segment_manifest_validate_published(
