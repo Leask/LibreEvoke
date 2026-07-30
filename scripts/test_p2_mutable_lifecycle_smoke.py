@@ -3338,15 +3338,29 @@ def run_concurrent_crud_soak(
 
     with connection.cursor() as cursor:
         cursor.execute('VACUUM p2_mutable.docs')
-        cursor.execute(
-            "SELECT ii42_index_maintain("
-            "'p2_mutable.docs_idx'::regclass)"
-        )
-        final_maintenance = cursor.fetchone()[0]
         cursor.execute('SELECT count(*) FROM p2_mutable.docs')
         table_rows = int(cursor.fetchone()[0])
 
-    final_status = index_status(connection)
+    final_maintenance_rounds: list[str] = []
+    final_status: dict[str, Any] = {}
+    for _ in range(4):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_maintain("
+                "'p2_mutable.docs_idx'::regclass)"
+            )
+            final_maintenance_rounds.append(str(cursor.fetchone()[0]))
+        final_status = index_status(connection)
+        if (
+            posting_records(final_status) == table_rows
+            and int(final_status['details']['delta_records']) == 0
+            and int(final_status['details']['pending_writes']) == 0
+            and int(final_status['details']['pending_deletes']) == 0
+        ):
+            break
+
+    final_hits = query_hits(connection)
+    final_oracle_hits = query_hits(connection, oracle=True)
     final_cache = cache_state(connection, 'p2_mutable.docs_idx')
     runtime_after = fetch_json(
         connection,
@@ -3390,6 +3404,10 @@ def run_concurrent_crud_soak(
         and int(maintenance_result['latency_ms']['count']) > 0
         and table_rows == 4
         and unified_generation_ready(final_status, expected_records=4)
+        and int(final_status['details']['delta_records']) == 0
+        and int(final_status['details']['pending_writes']) == 0
+        and int(final_status['details']['pending_deletes']) == 0
+        and query_rows_match(final_hits, final_oracle_hits)
         and runtime_after.get('worker_ready') is True
         and int(runtime_after.get('queue_depth', -1)) == 0
         and int(runtime_after.get('processing_batch_count', -1)) == 0
@@ -3416,7 +3434,10 @@ def run_concurrent_crud_soak(
         'first_attempt_visibility_misses': first_attempt_misses,
         'table_rows': table_rows,
         'posting_records': posting_records(final_status),
-        'final_maintenance': final_maintenance,
+        'final_maintenance': final_maintenance_rounds[-1],
+        'final_maintenance_rounds': final_maintenance_rounds,
+        'final_hits': final_hits,
+        'final_oracle_hits': final_oracle_hits,
         'runtime_before': runtime_before,
         'runtime_after': runtime_after,
         'runtime_counter_delta': runtime_counter_delta,
