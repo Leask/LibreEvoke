@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.2
+Design version: 1.3
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -260,6 +260,7 @@ Each immutable segment descriptor contains at least:
 - lexical/semantic completeness state;
 - size class;
 - checksum and format version;
+- immutable payload owner manifest;
 - statistics contribution;
 - term-directory contribution;
 - oldest snapshot or transaction dependency.
@@ -270,6 +271,13 @@ immutable pending L0 plus the writable active L0 and their exact
 record/sequence frontiers. It also owns a monotonic segment-id allocator.
 Foreground appends therefore update only the bounded active tail and metapage
 frontier; they do not rewrite the manifest.
+
+A descendant manifest may reference an unchanged immutable payload owned by an
+ancestor manifest. The segment descriptor binds the payload block range,
+object id, owner manifest id, byte count, and checksum into the descendant
+manifest checksum. Readers validate that exact object identity against every
+payload page. A seal therefore writes only the new segment payload and changed
+metadata; it never copies an unchanged payload merely to transfer ownership.
 
 Publication writes all new pages first, validates them, WAL-logs the manifest
 reference, L0 frontier, and published block high-water mark as one metapage
@@ -461,7 +469,10 @@ writes may continue into the fresh active L0 while queries read both frontiers
 through the same global score workspace.
 
 The worker seals pending L0 by building its local term dictionary and
-immutable posting blocks without examining older segments. It must finish
+immutable posting blocks without reading or rewriting older payloads. It
+publishes a copy-on-write manifest that retains exact ancestor-owned payload
+references, adds the new segment, and replaces only derived metadata such as
+the global term directory and an expanded text vocabulary. It must finish
 before the new active L0 reaches its hard limit; otherwise bounded
 backpressure is preferable to unbounded query fanout or foreground
 compaction.

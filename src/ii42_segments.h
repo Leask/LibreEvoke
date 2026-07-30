@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(5)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(6)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
@@ -206,6 +206,7 @@ typedef struct ii42_segment_descriptor
     uint32_t size_class;
     uint32_t flags;
     uint64_t payload_bytes;
+    uint64_t payload_owner_manifest_id;
 } ii42_segment_descriptor;
 
 typedef struct ii42_segment_manifest

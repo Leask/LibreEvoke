@@ -1561,7 +1561,8 @@ ii42_segment_pages_require_unpublished_manifest(
         if (descriptor->start_block != 0 ||
             descriptor->block_count != 0 ||
             descriptor->payload_bytes != 0 ||
-            descriptor->payload_checksum != 0)
+            descriptor->payload_checksum != 0 ||
+            descriptor->payload_owner_manifest_id != 0)
         {
             ereport(
                 ERROR,
@@ -1674,6 +1675,8 @@ ii42_segment_pages_write_payloads(
         descriptor->block_count = ref.page_count;
         descriptor->payload_bytes = ref.object_bytes;
         descriptor->payload_checksum = ref.object_checksum;
+        descriptor->payload_owner_manifest_id =
+            ref.owner_manifest_id;
         free(cleanup->serialized_bytes);
         cleanup->serialized_bytes = NULL;
         ii42_segment_payload_as_view(

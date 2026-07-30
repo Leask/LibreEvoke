@@ -7,7 +7,7 @@
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
 #define II42_SEGMENT_MANIFEST_HEADER_SIZE 368U
-#define II42_SEGMENT_DESCRIPTOR_SIZE 104U
+#define II42_SEGMENT_DESCRIPTOR_SIZE 112U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
 #define II42_SEGMENT_CHECKSUM_OFFSET 360U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
@@ -1695,6 +1695,8 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             segment->max_sequence > manifest->max_sequence ||
             segment->payload_checksum == 0 ||
             segment->payload_bytes == 0 ||
+            segment->payload_owner_manifest_id == 0 ||
+            segment->payload_owner_manifest_id > manifest->manifest_id ||
             (segment->flags & ~II42_SEGMENT_KNOWN_FLAGS) != 0 ||
             (segment->flags &
              (II42_SEGMENT_FLAG_LEXICAL |
@@ -1782,7 +1784,7 @@ ii42_segment_descriptor_payload_ref(
     ref.start_block = segment->start_block;
     ref.page_count = segment->block_count;
     ref.object_id = segment->segment_id;
-    ref.owner_manifest_id = manifest->manifest_id;
+    ref.owner_manifest_id = segment->payload_owner_manifest_id;
     ref.object_bytes = segment->payload_bytes;
     ref.object_checksum = segment->payload_checksum;
     status = ii42_segment_object_ref_validate(&ref, UINT32_MAX);
@@ -1971,6 +1973,10 @@ ii42_serialize_descriptor(
     ii42_write_u32_le(bytes + 88, segment->size_class);
     ii42_write_u32_le(bytes + 92, segment->flags);
     ii42_write_u64_le(bytes + 96, segment->payload_bytes);
+    ii42_write_u64_le(
+        bytes + 104,
+        segment->payload_owner_manifest_id
+    );
 }
 
 ii42_status
@@ -2242,6 +2248,7 @@ ii42_deserialize_descriptor(
     segment->size_class = ii42_read_u32_le(bytes + 88);
     segment->flags = ii42_read_u32_le(bytes + 92);
     segment->payload_bytes = ii42_read_u64_le(bytes + 96);
+    segment->payload_owner_manifest_id = ii42_read_u64_le(bytes + 104);
 }
 
 ii42_status

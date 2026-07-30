@@ -317,6 +317,8 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         II42_SEGMENT_FLAG_LEXICAL |
         II42_SEGMENT_FLAG_SEMANTIC;
     manifest->segments[0].payload_bytes = 32768;
+    manifest->segments[0].payload_owner_manifest_id =
+        manifest->parent_manifest_id;
 
     manifest->segments[1].segment_id = 2;
     manifest->segments[1].min_sequence = 101;
@@ -336,6 +338,8 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         II42_SEGMENT_FLAG_PENDING |
         II42_SEGMENT_FLAG_RETIREMENTS;
     manifest->segments[1].payload_bytes = 8192;
+    manifest->segments[1].payload_owner_manifest_id =
+        manifest->manifest_id;
 }
 
 static void
@@ -934,6 +938,10 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(restored.segments[1].segment_id == 2);
     ASSERT_TRUE(restored.segments[1].flags == manifest.segments[1].flags);
     ASSERT_TRUE(
+        restored.segments[0].payload_owner_manifest_id ==
+        manifest.parent_manifest_id
+    );
+    ASSERT_TRUE(
         restored.term_directory.object_checksum ==
         manifest.term_directory.object_checksum
     );
@@ -977,6 +985,11 @@ test_segment_manifest_roundtrip_and_validation(void)
     manifest.segments[1].flags &= ~II42_SEGMENT_FLAG_SEALED;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.segments[1].flags |= II42_SEGMENT_FLAG_SEALED;
+    manifest.segments[1].payload_owner_manifest_id =
+        manifest.manifest_id + 1;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.segments[1].payload_owner_manifest_id =
+        manifest.manifest_id;
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
@@ -1025,6 +1038,14 @@ test_segment_manifest_published_closure(void)
     ASSERT_TRUE(payload_ref.owner_manifest_id == manifest.manifest_id);
     ASSERT_TRUE(payload_ref.start_block == 20);
     ASSERT_TRUE(payload_ref.page_count == 2);
+    ASSERT_STATUS_OK(ii42_segment_descriptor_payload_ref(
+        &manifest,
+        &manifest.segments[0],
+        &payload_ref
+    ));
+    ASSERT_TRUE(
+        payload_ref.owner_manifest_id == manifest.parent_manifest_id
+    );
 
     ASSERT_TRUE(ii42_segment_manifest_validate_published(
         &manifest,
@@ -1749,6 +1770,8 @@ test_lexical_index_builds_canonical_segment(void)
     manifest.segments[0].flags =
         II42_SEGMENT_FLAG_SEALED |
         II42_SEGMENT_FLAG_LEXICAL;
+    manifest.segments[0].payload_owner_manifest_id =
+        manifest.manifest_id;
 
     ASSERT_STATUS_OK(ii42_segment_payload_serialize(
         &payload,
