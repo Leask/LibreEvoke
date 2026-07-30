@@ -2021,6 +2021,7 @@ static bool ii42_am_test_setting_enabled(
     const char *setting_name,
     const char *description
 );
+static uint32 ii42_am_active_l0_rotation_record_limit(void);
 static void ii42_am_test_error_if_enabled(
     const char *setting_name,
     const char *description
@@ -18948,6 +18949,77 @@ ii42_am_l0_store_root(
     ii42_am_set_generic_page_content_len(meta_page, sizeof(*meta));
 }
 
+static void
+ii42_am_l0_rotate_active_locked(
+    Relation indexRelation,
+    ii42_am_meta_page *expected_meta,
+    ii42_segment_read_root *root
+)
+{
+    Buffer meta_buffer;
+    ii42_segment_read_root next_root;
+    ii42_status status;
+
+    if (indexRelation == NULL || expected_meta == NULL || root == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 rotation")));
+    }
+    next_root = *root;
+    status = ii42_segment_read_root_rotate_l0(&next_root);
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                errmsg("ii42 active L0 rotation is unavailable"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    ii42_am_l0_require_meta_root(
+        (const ii42_am_meta_page *) PageGetContents(
+            BufferGetPage(meta_buffer)
+        ),
+        expected_meta
+    );
+    {
+        GenericXLogState *state = GenericXLogStart(indexRelation);
+        Page next_meta_page = GenericXLogRegisterBuffer(
+            state,
+            meta_buffer,
+            0
+        );
+
+        ii42_am_l0_store_root(next_meta_page, &next_root);
+        (void) GenericXLogFinish(state);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+
+    status = ii42_segment_read_root_serialize(
+        &next_root,
+        expected_meta->segment_read_root_bytes,
+        sizeof(expected_meta->segment_read_root_bytes)
+    );
+    if (status != II42_OK)
+    {
+        ereport(ERROR, (errmsg("failed to retain rotated ii42 L0 root")));
+    }
+    *root = next_root;
+}
+
 static bool
 ii42_am_l0_tail_can_fit(
     const ii42_active_l0_page_header *header,
@@ -19207,6 +19279,33 @@ ii42_am_l0_publish_chain(
     UnlockReleaseBuffer(meta_buffer);
 }
 
+static uint32
+ii42_am_l0_record_chain_pages(Size record_size)
+{
+    Size fragment_capacity;
+    uint64 page_count;
+
+    fragment_capacity = ii42_am_l0_page_payload_capacity() -
+        II42_L0_FRAME_HEADER_SIZE;
+    if (record_size == 0 || fragment_capacity == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 record size")));
+    }
+    page_count = 1 +
+        ((uint64) record_size - 1) / (uint64) fragment_capacity;
+    if (page_count > II42_ACTIVE_L0_MAX_PAGES)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                errmsg("ii42 active L0 record exceeds the page bound")
+            )
+        );
+    }
+    return (uint32) page_count;
+}
+
 static void
 ii42_am_append_convergent_l0_record(
     Relation indexRelation,
@@ -19234,6 +19333,9 @@ ii42_am_append_convergent_l0_record(
     PG_TRY();
     {
         bool inline_append = false;
+        bool rotate_active = false;
+        uint32 chain_pages;
+        uint32 rotation_record_limit;
 
         ii42_am_read_meta(indexRelation, &meta);
         if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
@@ -19245,12 +19347,9 @@ ii42_am_append_convergent_l0_record(
         {
             ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
         }
-        if (root.pending_l0.record_count != 0 ||
-            root.next_sequence == UINT64_MAX ||
+        if (root.next_sequence == UINT64_MAX ||
             (record->kind == II42_L0_RECORD_UPSERT &&
-             root.next_document_slot >= UINT32_MAX) ||
-            root.active_l0.record_count >=
-                II42_ACTIVE_L0_MAX_RECORDS)
+             root.next_document_slot >= UINT32_MAX))
         {
             ereport(
                 ERROR,
@@ -19292,13 +19391,17 @@ ii42_am_append_convergent_l0_record(
             );
         }
         if (record_size > UINT32_MAX ||
-            root.active_l0.payload_bytes >
-                UINT64_MAX - (uint64) record_size)
+            record_size < II42_L0_RECORD_HEADER_SIZE)
         {
             ereport(ERROR, (errmsg("ii42 active L0 record is too large")));
         }
+        chain_pages = ii42_am_l0_record_chain_pages(record_size);
+        rotation_record_limit =
+            ii42_am_active_l0_rotation_record_limit();
+        rotate_active =
+            root.active_l0.record_count >= rotation_record_limit;
 
-        if (root.active_l0.record_count != 0)
+        if (!rotate_active && root.active_l0.record_count != 0)
         {
             Buffer tail_buffer;
             Page tail_page;
@@ -19323,6 +19426,47 @@ ii42_am_append_convergent_l0_record(
                 record_size
             );
             UnlockReleaseBuffer(tail_buffer);
+            if (!inline_append &&
+                (uint64) root.active_l0.page_count + chain_pages >
+                    II42_ACTIVE_L0_MAX_PAGES)
+            {
+                rotate_active = true;
+            }
+        }
+
+        if (rotate_active)
+        {
+            if (root.pending_l0.segment_id != 0)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                        errmsg(
+                            "ii42 active L0 cannot rotate while the "
+                            "pending L0 is unsealed"
+                        ),
+                        errhint(
+                            "Allow background maintenance to seal the "
+                            "pending segment before retrying."
+                        )
+                    )
+                );
+            }
+            ii42_am_l0_rotate_active_locked(
+                indexRelation,
+                &meta,
+                &root
+            );
+            inline_append = false;
+        }
+        if (root.active_l0.payload_bytes >
+                UINT64_MAX - (uint64) record_size ||
+            (!inline_append &&
+             (uint64) root.active_l0.page_count + chain_pages >
+                 II42_ACTIVE_L0_MAX_PAGES))
+        {
+            ereport(ERROR, (errmsg("ii42 active L0 frontier is exhausted")));
         }
 
         if (inline_append)
@@ -23341,6 +23485,51 @@ ii42_am_test_convergent_segment_build_enabled(void)
         "ii42.test_convergent_segment_build",
         "convergent-segment build"
     );
+}
+
+static uint32
+ii42_am_active_l0_rotation_record_limit(void)
+{
+    const char *setting = GetConfigOptionByName(
+        "ii42.test_convergent_l0_rotation_records",
+        NULL,
+        true
+    );
+    char *end = NULL;
+    unsigned long long value;
+
+    if (setting == NULL || setting[0] == '\0')
+    {
+        return II42_ACTIVE_L0_MAX_RECORDS;
+    }
+    if (!superuser_arg(GetOuterUserId()))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg(
+                    "ii42 convergent-L0 test threshold is "
+                    "superuser-only"
+                )
+            )
+        );
+    }
+    errno = 0;
+    value = strtoull(setting, &end, 10);
+    if (errno != 0 || end == setting || *end != '\0' ||
+        value == 0 || value > II42_ACTIVE_L0_MAX_RECORDS)
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "ii42.test_convergent_l0_rotation_records must be "
+                "between 1 and %u",
+                II42_ACTIVE_L0_MAX_RECORDS
+            ))
+        );
+    }
+    return (uint32) value;
 }
 
 static Size

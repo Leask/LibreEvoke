@@ -18,7 +18,7 @@
 #define II42_ACTIVE_L0_MAX_PAGES UINT32_C(1024)
 #define II42_ACTIVE_L0_MAX_RECORDS UINT32_C(131072)
 #define II42_ACTIVE_L0_NO_NEXT_BLOCK UINT32_MAX
-#define II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE 192U
+#define II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE 200U
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
 #define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
@@ -128,6 +128,7 @@ typedef struct ii42_segment_read_root
     uint64_t root_id;
     uint64_t next_sequence;
     uint64_t next_document_slot;
+    uint64_t next_segment_id;
     uint32_t published_block_high_watermark;
     uint32_t reserved;
     ii42_segment_object_ref manifest;
@@ -430,6 +431,10 @@ ii42_status ii42_segment_object_ref_validate(
 
 ii42_status ii42_segment_read_root_validate(
     const ii42_segment_read_root *root
+);
+
+ii42_status ii42_segment_read_root_rotate_l0(
+    ii42_segment_read_root *root
 );
 
 ii42_status ii42_segment_read_root_serialize(

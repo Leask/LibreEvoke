@@ -122,8 +122,9 @@ CSG-7.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
-    block high-water mark. Metapage WAL integration remains open.
-  - The complete root now has a fixed 192-byte little-endian codec with its
+    block high-water mark. It also owns one monotonic segment-id allocator so
+    rotation never scans the manifest or risks identity reuse.
+  - The complete root now has a fixed 200-byte little-endian codec with its
     own checksum. Metapage publication can switch one stable blob rather than
     persisting compiler-dependent C struct padding.
   - The AM metapage now reserves that fixed blob and validates v3 roots
@@ -179,7 +180,11 @@ relation.
     transactions is deliberately not reusable from the backend cache.
   - UPDATE/DELETE retirement is query-exact after VACUUM, including
     idempotent repeat VACUUM. HOT-chain/CTID reuse under old snapshots,
-    active-to-pending rotation, sealing, and default publication remain open.
+    sealing, and default publication remain open.
+  - Active-to-pending rotation is now an O(1), WAL-protected metapage switch.
+    The old active chain becomes immutable pending, a monotonic id names the
+    fresh active chain, and foreground writes continue while queries attach
+    both frontiers into one read view. No manifest or payload is rewritten.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -342,6 +347,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I33 | P0 | Treating a complete neutral fold as normal convergence would reintroduce whole-index maintenance and contradict the product goal. | Converge only the bounded hot working set; reserve complete fold for explicit REINDEX, migration, or qualification. | Resolved |
 | CSG-I34 | P1 | A heat-only fold policy can waste I/O on large cheap-to-scan terms or churn under updates. | Admit fold work by decayed heat times measured fragmentation cost divided by rewrite bytes, under hard budgets. | Open |
 | CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Rotate active L0, fold only an immutable sequence prefix copy-on-write, and atomically publish its coverage while writes continue in the new active L0. | Open |
+| CSG-I36 | P0 | A second active-L0 threshold can be reached while the prior pending L0 is still unsealed. | Give pending sealing worker priority, prove bounded completion, and apply explicit bounded backpressure rather than foreground compaction or unbounded fanout. | Open |
 
 ## Decision Log
 
@@ -371,6 +377,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Converge the hot working set rather than the complete corpus. | Workload fold recovers peak locality where queries pay for it while normal maintenance remains proportional to changed/index-hot data. |
 | 2026-07-30 | Borrow segment durability from Tantivy, not per-segment search. | Immutable segments and similar-size merges solve ingestion; II-42 retains one global directory, score workspace, and top-k. |
 | 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and model inference must remain outside foreground writes and query execution. |
+| 2026-07-30 | Make L0 rotation a short foreground-safe root switch, but keep sealing in the worker. | Crossing a hard append threshold must not perform corpus work; writes can continue in a new active chain while one immutable pending chain is sealed asynchronously. |
 
 ## Evidence Log
 
@@ -407,3 +414,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-4/5 insert-only L0 query overlay | `/tmp/ii42-v3-l0-overlay-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 9 gates passed. Sealed plus L0 text and numeric queries matched v2 scores exactly after restart; a 2,000-term cross-page record and a following tail-page append were both searchable through one mixed read view and one top-k. |
 | 2026-07-30 | CSG-4/5 v3 retirement overlay | `/tmp/ii42-v3-crud-retirement-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 10 gates passed. Text and numeric UPDATE/DELETE plus `VACUUM (INDEX_CLEANUP ON)` matched v2 native `ORDER BY` rows and scores, retained the sealed manifest identity, and remained exact after restart. Core retirement scoring also matched a live-only full rebuild. |
 | 2026-07-30 | CSG-4 transaction boundaries | `/tmp/ii42-v3-transaction-boundaries-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 12 gates passed. Current-transaction L0 rows were visible only to their owner; rollback, savepoint rollback, prepared-transaction invisibility, `COMMIT PREPARED`, and repeat-VACUUM idempotence were exact. |
+| 2026-07-30 | CSG-4 active-to-pending rotation | `/tmp/ii42-v3-l0-rotation-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 13 gates passed. Ten old active records atomically became pending, a fresh active accepted two writes while pending remained unsealed, both frontiers were query-visible through one scorer, and restart preserved exact frontier identity. |

@@ -38,8 +38,8 @@
 #define II42_L0_FRAME_MAGIC UINT32_C(0x464C4932)
 #define II42_L0_FRAME_VERSION UINT16_C(1)
 #define II42_SEGMENT_READ_ROOT_MAGIC UINT32_C(0x52524932)
-#define II42_SEGMENT_READ_ROOT_VERSION UINT16_C(2)
-#define II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET 184U
+#define II42_SEGMENT_READ_ROOT_VERSION UINT16_C(3)
+#define II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET 192U
 
 #define II42_SEGMENT_MANIFEST_KNOWN_FLAGS                              \
     (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
@@ -1451,6 +1451,8 @@ ii42_segment_read_root_validate(const ii42_segment_read_root *root)
     if (root->root_id == 0 ||
         root->next_sequence == 0 ||
         root->next_document_slot > UINT32_MAX ||
+        root->next_segment_id == 0 ||
+        root->next_segment_id <= root->root_id ||
         root->reserved != 0 ||
         root->manifest.object_kind != II42_SEGMENT_OBJECT_MANIFEST ||
         root->manifest.object_id != root->root_id)
@@ -1486,7 +1488,10 @@ ii42_segment_read_root_validate(const ii42_segment_read_root *root)
     active_nonempty = root->active_l0.record_count != 0;
     if ((pending_present && root->pending_l0.record_count == 0) ||
         (pending_present &&
-         root->pending_l0.segment_id == root->active_l0.segment_id))
+         root->pending_l0.segment_id == root->active_l0.segment_id) ||
+        root->active_l0.segment_id >= root->next_segment_id ||
+        (pending_present &&
+         root->pending_l0.segment_id >= root->next_segment_id))
     {
         return II42_ERR_FORMAT;
     }
@@ -1519,6 +1524,42 @@ ii42_segment_read_root_validate(const ii42_segment_read_root *root)
     {
         return II42_ERR_FORMAT;
     }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_read_root_rotate_l0(ii42_segment_read_root *root)
+{
+    ii42_segment_read_root next;
+    ii42_status status;
+
+    if (root == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (root->active_l0.record_count == 0 ||
+        root->pending_l0.segment_id != 0 ||
+        root->next_segment_id == UINT64_MAX)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    next = *root;
+    next.pending_l0 = next.active_l0;
+    memset(&next.active_l0, 0, sizeof(next.active_l0));
+    next.active_l0.segment_id = next.next_segment_id;
+    next.next_segment_id++;
+    status = ii42_segment_read_root_validate(&next);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *root = next;
     return II42_OK;
 }
 
@@ -2109,6 +2150,7 @@ ii42_segment_read_root_serialize(
     ii42_serialize_l0_frontier(bytes_out + 80, &root->active_l0);
     ii42_serialize_l0_frontier(bytes_out + 128, &root->pending_l0);
     ii42_write_u64_le(bytes_out + 176, root->next_document_slot);
+    ii42_write_u64_le(bytes_out + 184, root->next_segment_id);
     ii42_write_u64_le(
         bytes_out + II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET,
         ii42_checksum_with_zero_range(
@@ -2169,6 +2211,7 @@ ii42_segment_read_root_deserialize(
     ii42_deserialize_l0_frontier(bytes + 80, &root.active_l0);
     ii42_deserialize_l0_frontier(bytes + 128, &root.pending_l0);
     root.next_document_slot = ii42_read_u64_le(bytes + 176);
+    root.next_segment_id = ii42_read_u64_le(bytes + 184);
     status = ii42_segment_read_root_validate(&root);
     if (status != II42_OK)
     {

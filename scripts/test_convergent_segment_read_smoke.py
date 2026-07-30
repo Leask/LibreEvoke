@@ -1089,8 +1089,132 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v3_idx',
         )
+        pre_rotation_records = transaction_status['generation']['delta'][
+            'active'
+        ]['records']
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.docs_v3 VALUES '
+                "(30, 'ii42rotationactiveone')"
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+            cursor.execute(
+                'INSERT INTO parity.docs_v3 VALUES '
+                "(31, 'ii42rotationactivetwo')"
+            )
+        rotation_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        rotation_delta = rotation_status['generation']['delta']
+        rotation_checks = {
+            'pending_preserves_old_active': (
+                rotation_delta['pending']['records']
+                == pre_rotation_records
+            ),
+            'new_active_accepts_writes': (
+                rotation_delta['active']['records'] == 2
+            ),
+            'segment_identity_advanced': (
+                rotation_delta['pending']['segment_id']
+                != rotation_delta['active']['segment_id']
+            ),
+            'pending_query_visible': (
+                len(
+                    positive_result_ids(
+                        fetch_search(
+                            connection,
+                            'parity.docs_v3_idx',
+                            'ii42txpreparedmarker',
+                        )
+                    )
+                )
+                == 1
+            ),
+            'new_active_queries_visible': (
+                len(
+                    positive_result_ids(
+                        fetch_search(
+                            connection,
+                            'parity.docs_v3_idx',
+                            'ii42rotationactiveone',
+                        )
+                    )
+                )
+                == 1
+                and len(
+                    positive_result_ids(
+                        fetch_search(
+                            connection,
+                            'parity.docs_v3_idx',
+                            'ii42rotationactivetwo',
+                        )
+                    )
+                )
+                == 1
+            ),
+        }
+        if not all(rotation_checks.values()):
+            raise AssertionError(
+                'active-to-pending L0 rotation failed: '
+                f'{rotation_checks}, status={rotation_status}'
+            )
+
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        restarted_rotation_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        restarted_rotation_checks = {
+            'frontiers': (
+                restarted_rotation_status['generation']['delta']
+                == rotation_delta
+            ),
+            'pending_query': (
+                len(
+                    positive_result_ids(
+                        fetch_search(
+                            connection,
+                            'parity.docs_v3_idx',
+                            'ii42txpreparedmarker',
+                        )
+                    )
+                )
+                == 1
+            ),
+            'active_query': (
+                len(
+                    positive_result_ids(
+                        fetch_search(
+                            connection,
+                            'parity.docs_v3_idx',
+                            'ii42rotationactivetwo',
+                        )
+                    )
+                )
+                == 1
+            ),
+        }
+        if not all(restarted_rotation_checks.values()):
+            raise AssertionError(
+                'rotated L0 restart closure failed: '
+                f'{restarted_rotation_checks}, '
+                f'status={restarted_rotation_status}'
+            )
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_repeat_vacuum_is_idempotent'] = True
+        gates['v3_l0_rotation_keeps_reads_and_writes_live'] = True
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
@@ -1104,6 +1228,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         evidence['second_vacuum_status'] = second_vacuum_status
         evidence['transaction_status'] = transaction_status
+        evidence['rotation_status'] = rotation_status
+        evidence['restarted_rotation_status'] = (
+            restarted_rotation_status
+        )
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status

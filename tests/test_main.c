@@ -782,6 +782,7 @@ test_segment_read_root_validation(void)
     root.root_id = 9;
     root.next_sequence = 1;
     root.next_document_slot = 7;
+    root.next_segment_id = 12;
     root.published_block_high_watermark = 100;
     root.manifest.object_kind = II42_SEGMENT_OBJECT_MANIFEST;
     root.manifest.start_block = 10;
@@ -839,6 +840,7 @@ test_segment_read_root_validation(void)
     ASSERT_TRUE(
         restored.next_document_slot == root.next_document_slot
     );
+    ASSERT_TRUE(restored.next_segment_id == root.next_segment_id);
     memcpy(mutated, bytes, sizeof(mutated));
     mutated[80] ^= 0x1U;
     ASSERT_TRUE(ii42_segment_read_root_deserialize(
@@ -867,10 +869,30 @@ test_segment_read_root_validation(void)
         &root
     ) == II42_ERR_FORMAT);
     root.active_l0.tail_block = 35;
+    root.next_segment_id = 11;
+    ASSERT_TRUE(ii42_segment_read_root_validate(
+        &root
+    ) == II42_ERR_FORMAT);
+    root.next_segment_id = 12;
     root.manifest.owner_manifest_id = 8;
     ASSERT_TRUE(ii42_segment_read_root_validate(
         &root
     ) == II42_ERR_FORMAT);
+
+    root.manifest.owner_manifest_id = root.manifest.object_id;
+    memset(&root.pending_l0, 0, sizeof(root.pending_l0));
+    ASSERT_STATUS_OK(ii42_segment_read_root_rotate_l0(&root));
+    ASSERT_TRUE(root.pending_l0.segment_id == 11);
+    ASSERT_TRUE(root.pending_l0.min_sequence == 9);
+    ASSERT_TRUE(root.pending_l0.max_sequence == 12);
+    ASSERT_TRUE(root.active_l0.segment_id == 12);
+    ASSERT_TRUE(root.active_l0.record_count == 0);
+    ASSERT_TRUE(root.next_segment_id == 13);
+    ASSERT_TRUE(root.next_sequence == 13);
+    ASSERT_TRUE(root.next_document_slot == 7);
+    ASSERT_TRUE(
+        ii42_segment_read_root_rotate_l0(&root) == II42_ERR_FORMAT
+    );
 }
 
 static void

@@ -1780,6 +1780,7 @@ ii42_segment_pages_write_sealed_bundle(
 {
     ii42_segment_bundle_write_cleanup *cleanup;
     ii42_segment_read_root root;
+    uint64 max_segment_id;
     uint32 segment_index;
     ii42_status status;
 
@@ -1796,6 +1797,7 @@ ii42_segment_pages_write_sealed_bundle(
         payloads,
         payload_count
     );
+    max_segment_id = Max(active_l0_segment_id, manifest->manifest_id);
     for (segment_index = 0;
          segment_index < manifest->segment_count;
          segment_index++)
@@ -1808,6 +1810,15 @@ ii42_segment_pages_write_sealed_bundle(
                 (errmsg("ii42 active L0 identity is not unique"))
             );
         }
+        if (manifest->segments[segment_index].segment_id > max_segment_id)
+        {
+            max_segment_id =
+                manifest->segments[segment_index].segment_id;
+        }
+    }
+    if (max_segment_id == UINT64_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 segment identity is exhausted")));
     }
     status = ii42_segment_query_contract_validate(
         query_contract,
@@ -1853,6 +1864,7 @@ ii42_segment_pages_write_sealed_bundle(
         root.root_id = manifest->manifest_id;
         root.next_sequence = next_sequence;
         root.next_document_slot = manifest->document_slot_count;
+        root.next_segment_id = max_segment_id + 1;
         root.active_l0.segment_id = active_l0_segment_id;
         root.published_block_high_watermark =
             RelationGetNumberOfBlocks(index_relation);

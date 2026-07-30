@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.1
+Design version: 1.2
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -265,10 +265,11 @@ Each immutable segment descriptor contains at least:
 - oldest snapshot or transaction dependency.
 
 The immutable manifest lists the exact sealed segment set. The metapage is the
-single read root: one snapshot binds that manifest reference to the active L0
-identity and its exact record/sequence frontier. Foreground appends therefore
-update only the bounded L0 tail and metapage frontier; they do not rewrite the
-manifest.
+single read root: one snapshot binds that manifest reference to an optional
+immutable pending L0 plus the writable active L0 and their exact
+record/sequence frontiers. It also owns a monotonic segment-id allocator.
+Foreground appends therefore update only the bounded active tail and metapage
+frontier; they do not rewrite the manifest.
 
 Publication writes all new pages first, validates them, WAL-logs the manifest
 reference, L0 frontier, and published block high-water mark as one metapage
@@ -276,8 +277,7 @@ switch, then makes the new read root visible atomically.
 
 No reader discovers segments by scanning relation pages. Sealed-segment
 discovery is bounded by the manifest and global term directory; the metapage
-names the one active linked L0 chain and the immutable frontier visible to that
-reader.
+names the pending and active linked-L0 chains visible to that reader.
 
 The manifest also owns one small query-contract object containing BM25
 parameters, empty-token identity, and the optional text vocabulary. It is
@@ -453,9 +453,18 @@ next. Compaction never consumes the model.
 
 ### Sealing
 
-An L0 segment seals when it reaches a byte, record, age, or transaction
-boundary threshold. Sealing builds its local term dictionary and immutable
-posting blocks without examining older segments.
+An active L0 rotates when it reaches a byte, record, page, or age threshold.
+Rotation is one short, WAL-protected metapage switch: the old active frontier
+becomes immutable pending and a fresh segment id becomes active. It performs
+no payload rewrite, heap scan, tokenization, or model inference. Foreground
+writes may continue into the fresh active L0 while queries read both frontiers
+through the same global score workspace.
+
+The worker seals pending L0 by building its local term dictionary and
+immutable posting blocks without examining older segments. It must finish
+before the new active L0 reaches its hard limit; otherwise bounded
+backpressure is preferable to unbounded query fanout or foreground
+compaction.
 
 ## Compaction And Fold
 
