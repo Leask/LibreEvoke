@@ -137,6 +137,21 @@ bool ii42_segment_pages_find_term_extent_pressure(
     ii42_term_cow_record *record_out
 );
 
+/*
+ * Check one already loaded replacement range against term-local fold
+ * watermarks. A false result is a valid but currently unsafe structural
+ * choice, not payload corruption.
+ */
+bool ii42_segment_pages_cow_replace_fold_safe(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32 payload_count,
+    uint32 *conflict_term_id_out
+);
+
 void ii42_segment_storage_snapshot_init(
     ii42_segment_storage_snapshot *snapshot
 );

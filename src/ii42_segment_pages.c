@@ -1264,6 +1264,68 @@ ii42_segment_pages_find_term_extent_pressure(
     return found;
 }
 
+bool
+ii42_segment_pages_cow_replace_fold_safe(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32 payload_count,
+    uint32 *conflict_term_id_out
+)
+{
+    ii42_term_cow_page_loader_context loader;
+    ii42_segment_payload_view *payload_views;
+    bool safe = false;
+    ii42_status status;
+
+    if (payloads == NULL || payload_count < 2 ||
+        conflict_term_id_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW fold preflight")));
+    }
+    *conflict_term_id_out = UINT32_MAX;
+    ii42_segment_pages_open_maintenance_term_cow(
+        index_relation,
+        root,
+        manifest,
+        &loader
+    );
+    payload_views = palloc0(
+        (Size) payload_count * sizeof(*payload_views)
+    );
+    for (uint32 payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        ii42_segment_payload_as_view(
+            &payloads[payload_index],
+            &payload_views[payload_index]
+        );
+    }
+    status = ii42_term_cow_replace_fold_preflight_external(
+        &loader.root_object.ref,
+        manifest,
+        first_segment_index,
+        payload_views,
+        payload_count,
+        ii42_segment_pages_load_term_cow_object,
+        &loader,
+        &safe,
+        conflict_term_id_out
+    );
+    pfree(payload_views);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW replacement fold preflight",
+            status
+        );
+    }
+    return safe;
+}
+
 void
 ii42_l0_storage_snapshot_init(ii42_l0_storage_snapshot *snapshot)
 {

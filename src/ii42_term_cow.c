@@ -2577,7 +2577,8 @@ ii42_term_cow_record_remove_replaced_extents(
 typedef enum ii42_term_cow_replace_fold_relation
 {
     II42_TERM_COW_REPLACE_TAIL = 0,
-    II42_TERM_COW_REPLACE_COVERED = 1
+    II42_TERM_COW_REPLACE_COVERED = 1,
+    II42_TERM_COW_REPLACE_STRADDLE = 2
 } ii42_term_cow_replace_fold_relation;
 
 static ii42_status
@@ -2648,9 +2649,14 @@ ii42_term_cow_classify_replace_fold_relation(
             }
         }
     }
-    if (has_covered_run == has_tail_run)
+    if (!has_covered_run && !has_tail_run)
     {
         return II42_ERR_FORMAT;
+    }
+    if (has_covered_run && has_tail_run)
+    {
+        *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
+        return II42_OK;
     }
     *relation_out = has_covered_run
         ? II42_TERM_COW_REPLACE_COVERED
@@ -3722,6 +3728,11 @@ ii42_term_cow_build_external_replace_patch(
         {
             goto fail_builder;
         }
+        if (fold_relation == II42_TERM_COW_REPLACE_STRADDLE)
+        {
+            status = II42_ERR_FORMAT;
+            goto fail_builder;
+        }
         if (fold_relation == II42_TERM_COW_REPLACE_TAIL)
         {
             for (uint32_t payload_index = 0;
@@ -3834,6 +3845,162 @@ fail_lists:
     free(leaf_indices);
     free(term_ids);
     memset(stats_out, 0, sizeof(*stats_out));
+    return status;
+}
+
+ii42_status
+ii42_term_cow_replace_fold_preflight_external(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload_view *replaced_payloads,
+    uint32_t replaced_payload_count,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    bool *safe_out,
+    uint32_t *conflict_term_id_out
+)
+{
+    ii42_term_cow_patch_builder builder;
+    ii42_segment_payload_view empty_replacement = {0};
+    uint32_t *term_ids = NULL;
+    uint64_t *leaf_indices = NULL;
+    size_t term_count = 0;
+    size_t leaf_count = 0;
+    ii42_status status;
+
+    if (old_root == NULL || manifest == NULL ||
+        replaced_payloads == NULL || loader == NULL ||
+        safe_out == NULL || conflict_term_id_out == NULL ||
+        !ii42_term_cow_ref_valid(old_root) ||
+        ii42_term_cow_ref_is_unbound(old_root) ||
+        old_root->kind != II42_TERM_COW_OBJECT_NODE ||
+        replaced_payload_count < 2 ||
+        first_segment_index >= manifest->segment_count ||
+        replaced_payload_count >
+            manifest->segment_count - first_segment_index)
+    {
+        return II42_ERR_INVALID;
+    }
+    *safe_out = false;
+    *conflict_term_id_out = UINT32_MAX;
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (uint32_t payload_index = 0;
+         payload_index < replaced_payload_count;
+         payload_index++)
+    {
+        status = ii42_segment_posting_payload_validate(
+            manifest,
+            &manifest->segments[first_segment_index + payload_index],
+            &replaced_payloads[payload_index]
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
+    status = ii42_term_cow_collect_replace_terms(
+        replaced_payloads,
+        replaced_payload_count,
+        &empty_replacement,
+        &term_ids,
+        &term_count,
+        &leaf_indices,
+        &leaf_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (term_count > UINT32_MAX || leaf_count > UINT32_MAX)
+    {
+        status = II42_ERR_RANGE;
+        goto done;
+    }
+
+    memset(&builder, 0, sizeof(builder));
+    builder.old_root = old_root;
+    builder.old_vocab_size = manifest->vocab_size;
+    builder.next_vocab_size = manifest->vocab_size;
+    builder.loader = loader;
+    builder.loader_context = loader_context;
+    builder.leaf_count = leaf_count;
+    builder.leaves = calloc(leaf_count, sizeof(*builder.leaves));
+    if (leaf_count > 0 && builder.leaves == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto done;
+    }
+    for (size_t leaf_index = 0;
+         leaf_index < leaf_count;
+         leaf_index++)
+    {
+        status = ii42_term_cow_patch_load_leaf(
+            &builder,
+            leaf_indices[leaf_index],
+            &builder.leaves[leaf_index]
+        );
+        if (status != II42_OK)
+        {
+            goto done_builder;
+        }
+    }
+    for (size_t term_index = 0;
+         term_index < term_count;
+         term_index++)
+    {
+        uint32_t term_id = term_ids[term_index];
+        uint64_t leaf_index =
+            term_id / II42_TERM_COW_LEAF_TERMS;
+        size_t patch_leaf_index = 0;
+        ii42_term_cow_record *record;
+        ii42_term_cow_replace_fold_relation relation;
+
+        while (patch_leaf_index < builder.leaf_count &&
+               builder.leaves[patch_leaf_index].leaf_index < leaf_index)
+        {
+            patch_leaf_index++;
+        }
+        if (patch_leaf_index == builder.leaf_count ||
+            builder.leaves[patch_leaf_index].leaf_index != leaf_index)
+        {
+            status = II42_ERR_FORMAT;
+            goto done_builder;
+        }
+        record = &builder.leaves[patch_leaf_index].leaf.records[
+            term_id % II42_TERM_COW_LEAF_TERMS
+        ];
+        status = ii42_term_cow_classify_replace_fold_relation(
+            record,
+            manifest,
+            first_segment_index,
+            replaced_payloads,
+            replaced_payload_count,
+            &relation
+        );
+        if (status != II42_OK)
+        {
+            goto done_builder;
+        }
+        if (relation == II42_TERM_COW_REPLACE_STRADDLE)
+        {
+            *conflict_term_id_out = term_id;
+            status = II42_OK;
+            goto done_builder;
+        }
+    }
+    *safe_out = true;
+    status = II42_OK;
+
+done_builder:
+    ii42_term_cow_patch_builder_free(&builder);
+done:
+    free(leaf_indices);
+    free(term_ids);
     return status;
 }
 

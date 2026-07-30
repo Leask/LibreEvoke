@@ -257,6 +257,25 @@ ii42_status ii42_term_cow_build_external_replace_patch(
 );
 
 /*
+ * Check whether one physical replacement range is compatible with every
+ * touched term-local neutral-fold watermark. The touched-term set comes only
+ * from replaced_payloads and is resolved through bounded COW leaf paths; the
+ * vocabulary is never materialized or scanned. A valid range that would mix
+ * covered and post-coverage runs returns II42_OK with safe_out=false.
+ */
+ii42_status ii42_term_cow_replace_fold_preflight_external(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload_view *replaced_payloads,
+    uint32_t replaced_payload_count,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    bool *safe_out,
+    uint32_t *conflict_term_id_out
+);
+
+/*
  * Install one persistent neutral folded prefix by copying exactly one leaf
  * and its radix path. coverage_sequence must be a complete immutable segment
  * boundary for every consumed extent of the term. Covered source extents are

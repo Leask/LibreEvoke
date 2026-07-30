@@ -782,6 +782,138 @@ def exercise_structural_term_fold(
     }
 
 
+def exercise_fold_safe_compaction(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.fold_compaction_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.fold_compaction_docs '
+            'VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute(
+            'CREATE INDEX fold_compaction_v2_idx '
+            'ON parity.fold_compaction_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX fold_compaction_v3_idx '
+            'ON parity.fold_compaction_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    fold_probe = publish_term_fold_probe(
+        connection,
+        'parity.fold_compaction_v3_idx',
+    )
+    maintenance: list[str] = []
+    compaction: dict[str, str] | None = None
+    for row_offset in range(4):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.fold_compaction_docs VALUES '
+                '(%s, ARRAY[1, 2])',
+                (10 + row_offset,),
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        for _ in range(12):
+            result = try_maintain(
+                connection,
+                'parity.fold_compaction_v3_idx',
+            )
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            status = fetch_status(
+                connection,
+                'parity.fold_compaction_v3_idx',
+            )
+            if fields.get('mode') == 'segment_compaction':
+                compaction = fields
+                break
+            if (
+                status['generation']['delta']['pending']['records'] > 0
+            ):
+                continue
+            if (
+                fields.get('mode') == 'segment_seal'
+                and fields.get('maintained') == 'true'
+            ):
+                continue
+            break
+        else:
+            raise AssertionError(
+                'fold-safe compaction maintenance did not drain: '
+                f'{maintenance[-12:]}'
+            )
+
+    if compaction is None:
+        for _ in range(8):
+            result = try_maintain(
+                connection,
+                'parity.fold_compaction_v3_idx',
+            )
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if fields.get('mode') == 'segment_compaction':
+                compaction = fields
+                break
+            if fields.get('maintained') != 'true':
+                break
+    if (
+        compaction is None
+        or compaction.get('maintained') != 'true'
+        or compaction.get('reason') != 'tier_pressure'
+        or int(compaction['segment_count']) >= 4
+        or int(compaction['segment_count']) < 2
+    ):
+        raise AssertionError(
+            'fold-straddling tier range was not safely refined: '
+            f'{compaction}, maintenance={maintenance}'
+        )
+
+    v2_hits = fetch_ids(
+        connection,
+        'parity.fold_compaction_v2_idx',
+        [1],
+    )
+    v3_hits = fetch_ids(
+        connection,
+        'parity.fold_compaction_v3_idx',
+        [1],
+    )
+    assert_rows_close(v2_hits, v3_hits, label='fold-safe compaction')
+    status = fetch_status(
+        connection,
+        'parity.fold_compaction_v3_idx',
+    )
+    if (
+        len(positive_result_ids(v3_hits)) != 5
+        or status['generation']['delta']['pending']['records'] != 0
+    ):
+        raise AssertionError(
+            'fold-safe compaction left incomplete state: '
+            f'{status}, hits={v3_hits}'
+        )
+    return {
+        'fold_probe': fold_probe,
+        'maintenance': maintenance,
+        'compaction': compaction,
+        'status': status,
+        'v2_hits': v2_hits,
+        'v3_hits': v3_hits,
+    }
+
+
 def plan_uses_index(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -1075,6 +1207,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         structural_fold = exercise_structural_term_fold(connection)
         gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
         evidence['structural_term_fold'] = structural_fold
+        fold_safe_compaction = exercise_fold_safe_compaction(connection)
+        gates['fold_straddling_compaction_is_safely_refined'] = True
+        evidence['fold_safe_compaction'] = fold_safe_compaction
 
         connection.close()
         connection = None
@@ -1114,6 +1249,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='structural-fold restart',
         )
         gates['restart_preserves_structural_fold_and_tail'] = True
+        restarted_fold_safe_hits = fetch_ids(
+            connection,
+            'parity.fold_compaction_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            fold_safe_compaction['v3_hits'],
+            restarted_fold_safe_hits,
+            label='fold-safe compaction restart',
+        )
+        gates['restart_preserves_fold_safe_compaction'] = True
 
         with connection.cursor() as cursor:
             cursor.execute('ALTER INDEX parity.docs_v3_idx SET (k1 = 2.0)')

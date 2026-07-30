@@ -5179,6 +5179,8 @@ test_term_cow_external_replace_patch(void)
     ii42_term_cow_fold_state *fold_states = NULL;
     uint32_t *materialized_frequencies = NULL;
     uint32_t next_block = 700;
+    uint32_t conflict_term_id = UINT32_MAX;
+    bool fold_safe = false;
 
     initialize_term_cow_test_manifests(
         &first_manifest,
@@ -5443,6 +5445,21 @@ test_term_cow_external_replace_patch(void)
         folded_next_manifest.manifest_id;
     folded_source_store.ancestor.tree = &ancestor;
     folded_source_store.patch.tree = &fold_patch;
+    ASSERT_STATUS_OK(
+        ii42_term_cow_replace_fold_preflight_external(
+            &fold_patch.root,
+            &folded_manifest,
+            0,
+            replaced_payloads,
+            2,
+            load_term_cow_composite_object,
+            &folded_source_store,
+            &fold_safe,
+            &conflict_term_id
+        )
+    );
+    ASSERT_TRUE(fold_safe);
+    ASSERT_TRUE(conflict_term_id == UINT32_MAX);
     ASSERT_STATUS_OK(ii42_term_cow_build_external_replace_patch(
         &fold_patch.root,
         &folded_manifest,
@@ -5555,6 +5572,23 @@ test_term_cow_external_replace_patch(void)
     ));
     prefix_source_store.ancestor.tree = &ancestor;
     prefix_source_store.patch.tree = &prefix_fold_patch;
+    fold_safe = true;
+    conflict_term_id = UINT32_MAX;
+    ASSERT_STATUS_OK(
+        ii42_term_cow_replace_fold_preflight_external(
+            &prefix_fold_patch.root,
+            &folded_manifest,
+            0,
+            replaced_payloads,
+            2,
+            load_term_cow_composite_object,
+            &prefix_source_store,
+            &fold_safe,
+            &conflict_term_id
+        )
+    );
+    ASSERT_TRUE(!fold_safe);
+    ASSERT_TRUE(conflict_term_id == 17);
     ASSERT_TRUE(ii42_term_cow_build_external_replace_patch(
         &prefix_fold_patch.root,
         &folded_manifest,

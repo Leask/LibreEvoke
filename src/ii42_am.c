@@ -214,6 +214,7 @@
 #define II42_AM_SEGMENT_COMPACTION_TIER_WIDTH UINT32_C(4)
 #define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_SEGMENTS UINT32_C(8)
 #define II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE UINT32_C(6)
+#define II42_AM_COMPACTION_FOLD_PREFLIGHT_MAX_CANDIDATES UINT32_C(8)
 #define II42_AM_TERM_FOLD_MAX_NEW_EXTENTS UINT32_C(3)
 #define II42_AM_TERM_FOLD_TARGET_TAIL_EXTENTS \
     (II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM - \
@@ -33578,6 +33579,9 @@ typedef struct ii42_am_segment_compaction_plan
     uint32 segment_count;
     uint64 input_bytes;
     ii42_am_segment_compaction_reason reason;
+    bool has_pressure_record;
+    ii42_posting_extent_kind pressure_kind;
+    ii42_term_cow_record pressure_record;
 } ii42_am_segment_compaction_plan;
 
 typedef struct ii42_am_segment_compaction_cleanup
@@ -33796,7 +33800,7 @@ ii42_am_segment_compaction_plan_is_better(
             current->first_segment_index);
 }
 
-static void
+static bool
 ii42_am_segment_compaction_consider(
     const ii42_segment_manifest *manifest,
     uint32 first_segment_index,
@@ -33813,7 +33817,7 @@ ii42_am_segment_compaction_consider(
             segment_count,
             &candidate.input_bytes))
     {
-        return;
+        return false;
     }
     candidate.first_segment_index = first_segment_index;
     candidate.segment_count = segment_count;
@@ -33823,7 +33827,9 @@ ii42_am_segment_compaction_consider(
             plan))
     {
         *plan = candidate;
+        return true;
     }
+    return false;
 }
 
 static bool
@@ -33943,13 +33949,17 @@ ii42_am_segment_compaction_select(
                     left_segment_index,
                     right_segment_index
                 );
-                ii42_am_segment_compaction_consider(
-                    manifest,
-                    first_segment_index,
-                    last_segment_index - first_segment_index + 1,
-                    II42_AM_SEGMENT_COMPACTION_REASON_EXTENTS,
-                    &plan
-                );
+                if (ii42_am_segment_compaction_consider(
+                        manifest,
+                        first_segment_index,
+                        last_segment_index - first_segment_index + 1,
+                        II42_AM_SEGMENT_COMPACTION_REASON_EXTENTS,
+                        &plan))
+                {
+                    plan.has_pressure_record = true;
+                    plan.pressure_kind = left->kind;
+                    plan.pressure_record = pressure_record;
+                }
             }
         }
     }
@@ -34016,6 +34026,169 @@ ii42_am_segment_compaction_select(
     }
     *plan_out = plan;
     return plan.segment_count > 0;
+}
+
+static bool
+ii42_am_segment_compaction_retains_pressure(
+    const ii42_segment_manifest *manifest,
+    const ii42_am_segment_compaction_plan *plan,
+    uint32 first_segment_index,
+    uint32 segment_count
+)
+{
+    uint32 matching_extent_count = 0;
+    uint32 end_segment_index = first_segment_index + segment_count;
+
+    if (!plan->has_pressure_record)
+    {
+        return true;
+    }
+    for (uint32 extent_index = 0;
+         extent_index < plan->pressure_record.extent_count;
+         extent_index++)
+    {
+        const ii42_stable_term_extent *extent =
+            &plan->pressure_record.extents[extent_index];
+        uint32 segment_index;
+
+        if (extent->kind != plan->pressure_kind)
+        {
+            continue;
+        }
+        if (!ii42_am_manifest_segment_index(
+                manifest,
+                extent->segment_id,
+                &segment_index))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 pressure extent has no segment"))
+            );
+        }
+        if (segment_index >= first_segment_index &&
+            segment_index < end_segment_index)
+        {
+            matching_extent_count++;
+        }
+    }
+    return matching_extent_count >= 2;
+}
+
+static bool
+ii42_am_segment_compaction_refine_for_folds(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *loaded_payloads,
+    uint32 loaded_payload_count,
+    ii42_am_segment_compaction_plan *plan,
+    uint32 *payload_offset_out,
+    uint32 *conflict_term_id_out
+)
+{
+    ii42_am_segment_compaction_plan best = {0};
+    uint32 original_first_segment_index;
+    uint32 conflict_term_id = UINT32_MAX;
+    uint32 candidate_count = 0;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        loaded_payloads == NULL || plan == NULL ||
+        payload_offset_out == NULL || conflict_term_id_out == NULL ||
+        loaded_payload_count != plan->segment_count ||
+        loaded_payload_count < 2)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 fold-safe compaction")));
+    }
+    *payload_offset_out = 0;
+    *conflict_term_id_out = UINT32_MAX;
+    original_first_segment_index = plan->first_segment_index;
+    if (ii42_segment_pages_cow_replace_fold_safe(
+            index_relation,
+            root,
+            manifest,
+            plan->first_segment_index,
+            loaded_payloads,
+            loaded_payload_count,
+            &conflict_term_id))
+    {
+        return true;
+    }
+    *conflict_term_id_out = conflict_term_id;
+
+    for (uint32 segment_count = 2;
+         segment_count < loaded_payload_count;
+         segment_count++)
+    {
+        for (uint32 payload_offset = 0;
+             payload_offset + segment_count <= loaded_payload_count;
+             payload_offset++)
+        {
+            ii42_am_segment_compaction_plan candidate = {0};
+            uint32 first_segment_index =
+                original_first_segment_index + payload_offset;
+            uint32 candidate_conflict = UINT32_MAX;
+
+            if (!ii42_am_segment_compaction_retains_pressure(
+                    manifest,
+                    plan,
+                    first_segment_index,
+                    segment_count))
+            {
+                continue;
+            }
+            if (candidate_count >=
+                II42_AM_COMPACTION_FOLD_PREFLIGHT_MAX_CANDIDATES)
+            {
+                break;
+            }
+            candidate_count++;
+            if (!ii42_segment_pages_cow_replace_fold_safe(
+                    index_relation,
+                    root,
+                    manifest,
+                    first_segment_index,
+                    &loaded_payloads[payload_offset],
+                    segment_count,
+                    &candidate_conflict))
+            {
+                continue;
+            }
+            if (!ii42_am_segment_compaction_measure_range(
+                    manifest,
+                    first_segment_index,
+                    segment_count,
+                    &candidate.input_bytes))
+            {
+                continue;
+            }
+            candidate.first_segment_index = first_segment_index;
+            candidate.segment_count = segment_count;
+            candidate.reason = plan->reason;
+            candidate.has_pressure_record = plan->has_pressure_record;
+            candidate.pressure_kind = plan->pressure_kind;
+            candidate.pressure_record = plan->pressure_record;
+            if (ii42_am_segment_compaction_plan_is_better(
+                    &candidate,
+                    &best))
+            {
+                best = candidate;
+            }
+        }
+        if (best.segment_count > 0 ||
+            candidate_count >=
+                II42_AM_COMPACTION_FOLD_PREFLIGHT_MAX_CANDIDATES)
+        {
+            break;
+        }
+    }
+    if (best.segment_count == 0)
+    {
+        return false;
+    }
+    *payload_offset_out =
+        best.first_segment_index - original_first_segment_index;
+    *plan = best;
+    return true;
 }
 
 static const char *
@@ -34631,6 +34804,10 @@ ii42_am_try_compact_segments(
                 &cleanup->old_manifest,
                 &plan))
         {
+            ii42_segment_payload *selected_payloads;
+            uint32 payload_offset = 0;
+            uint32 conflict_term_id = UINT32_MAX;
+
             cleanup->input_payload_count = plan.segment_count;
             ii42_segment_pages_load_payload_range(
                 index_relation,
@@ -34639,54 +34816,74 @@ ii42_am_try_compact_segments(
                 plan.segment_count,
                 &cleanup->input_payloads
             );
-            status = ii42_segment_payload_merge(
-                &cleanup->old_manifest,
-                plan.first_segment_index,
-                cleanup->input_payloads,
-                plan.segment_count,
-                build_root.next_segment_id,
-                &cleanup->replacement_payload
-            );
-            if (status != II42_OK)
+            if (!ii42_am_segment_compaction_refine_for_folds(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    cleanup->input_payloads,
+                    cleanup->input_payload_count,
+                    &plan,
+                    &payload_offset,
+                    &conflict_term_id))
             {
-                ii42_am_segment_maintenance_codec_error(
-                    "merge selected segments",
-                    status
-                );
+                outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
+                *reason_out = "fold_watermark";
             }
-            ii42_am_segment_compaction_build_manifest(
-                &build_root,
-                &plan,
-                cleanup
-            );
-            ii42_segment_pages_write_cow_replace(
-                index_relation,
-                &build_root,
-                &cleanup->old_manifest,
-                &cleanup->next_manifest,
-                plan.first_segment_index,
-                plan.segment_count,
-                cleanup->input_payloads,
-                cleanup->input_payload_count,
-                &cleanup->replacement_payload,
-                &cow_result
-            );
-            if (ii42_am_publish_cow_manifest(
+            else
+            {
+                selected_payloads =
+                    &cleanup->input_payloads[payload_offset];
+                status = ii42_segment_payload_merge(
+                    &cleanup->old_manifest,
+                    plan.first_segment_index,
+                    selected_payloads,
+                    plan.segment_count,
+                    build_root.next_segment_id,
+                    &cleanup->replacement_payload
+                );
+                if (status != II42_OK)
+                {
+                    ii42_am_segment_maintenance_codec_error(
+                        "merge selected segments",
+                        status
+                    );
+                }
+                ii42_am_segment_compaction_build_manifest(
+                    &build_root,
+                    &plan,
+                    cleanup
+                );
+                ii42_segment_pages_write_cow_replace(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    &cleanup->next_manifest,
+                    plan.first_segment_index,
+                    plan.segment_count,
+                    selected_payloads,
+                    plan.segment_count,
+                    &cleanup->replacement_payload,
+                    &cow_result
+                );
+                if (ii42_am_publish_cow_manifest(
                     index_relation,
                     &build_root,
                     &cleanup->next_manifest,
                     &cow_result,
                     false))
-            {
-                outcome = II42_AM_SEGMENT_COMPACTION_PUBLISHED;
-                *reason_out =
-                    ii42_am_segment_compaction_reason_name(plan.reason);
-                *published_plan_out = plan;
-            }
-            else
-            {
-                outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
-                *reason_out = "root_changed";
+                {
+                    outcome = II42_AM_SEGMENT_COMPACTION_PUBLISHED;
+                    *reason_out =
+                        ii42_am_segment_compaction_reason_name(
+                            plan.reason
+                        );
+                    *published_plan_out = plan;
+                }
+                else
+                {
+                    outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
+                    *reason_out = "root_changed";
+                }
             }
         }
     }
