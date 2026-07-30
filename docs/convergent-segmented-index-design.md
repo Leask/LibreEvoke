@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.5
+Design version: 1.6
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -354,6 +354,14 @@ document length come from the same transaction-visible L0 replay. Retired
 slots are excluded by their invalidated tuple-version identity. A fold
 eventually consumes these retirements, so this extra intersection exists only
 on the bounded dynamic path and disappears from the converged hot path.
+
+Sealing does not make retirement visibility implicit. Retirements in immutable
+payloads must already be frozen beyond PostgreSQL's safe non-removable
+snapshot horizon. Attach collects only their compact records, globally sorts
+and deduplicates the document slots, invalidates their tuple identities, and
+checks the manifest's live count and length against the resulting version
+directory. Active and pending L0 retirements are merged into that same bounded
+set. No historical posting payload is rescanned to recover retirement state.
 
 All kinds accumulate into the same score workspace. In particular, semantic
 completion appends semantic-impact extents to the same term directory; it does

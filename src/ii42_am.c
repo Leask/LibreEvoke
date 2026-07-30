@@ -32287,21 +32287,58 @@ ii42_am_attach_l0_overlay(
     }
     if (retired_document_count > 0)
     {
-        snapshot->retired_document_ids = malloc(
-            sizeof(*snapshot->retired_document_ids) *
-            retired_document_count
+        uint32 old_count = snapshot->retired_document_count;
+        uint32 combined_count;
+        uint32 *combined_ids;
+
+        if (UINT32_MAX - old_count < retired_document_count)
+        {
+            ereport(ERROR, (errmsg("ii42 retirement set is too large")));
+        }
+        combined_count = old_count + retired_document_count;
+        combined_ids = malloc(
+            sizeof(*combined_ids) * combined_count
         );
-        if (snapshot->retired_document_ids == NULL)
+        if (combined_ids == NULL)
         {
             ii42_am_oom();
         }
+        if (old_count > 0)
+        {
+            memcpy(
+                combined_ids,
+                snapshot->retired_document_ids,
+                sizeof(*combined_ids) * old_count
+            );
+        }
         memcpy(
-            snapshot->retired_document_ids,
+            combined_ids + old_count,
             retired_document_ids,
-            sizeof(*snapshot->retired_document_ids) *
-                retired_document_count
+            sizeof(*combined_ids) * retired_document_count
         );
-        snapshot->retired_document_count = retired_document_count;
+        qsort(
+            combined_ids,
+            combined_count,
+            sizeof(*combined_ids),
+            ii42_am_cmp_uint32_asc
+        );
+        for (uint32 retired_index = 1;
+             retired_index < combined_count;
+             retired_index++)
+        {
+            if (combined_ids[retired_index - 1] ==
+                combined_ids[retired_index])
+            {
+                free(combined_ids);
+                ereport(
+                    ERROR,
+                    (errmsg("duplicate ii42 document retirement"))
+                );
+            }
+        }
+        free(snapshot->retired_document_ids);
+        snapshot->retired_document_ids = combined_ids;
+        snapshot->retired_document_count = combined_count;
     }
 
     pfree(write_offsets);

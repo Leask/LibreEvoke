@@ -1672,6 +1672,78 @@ test_aborted_slot_hole_metadata(void)
 }
 
 static void
+test_frozen_retirement_ids_build(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_payload payloads[2] = {0};
+    ii42_document_retirement_record retirements[2] = {
+        {
+            .document_slot = 4,
+            .retirement_sequence = 50,
+            .record_xid = 0,
+            .flags = II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID
+        },
+        {
+            .document_slot = 0,
+            .retirement_sequence = 110,
+            .record_xid = 0,
+            .flags = II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID
+        }
+    };
+    uint32_t *document_ids = NULL;
+    size_t document_id_count = 0;
+
+    initialize_test_segment_manifest(&manifest);
+    manifest.segments[0].flags |= II42_SEGMENT_FLAG_RETIREMENTS;
+    manifest.segments[0].retirement_count = 1;
+    payloads[0].segment_id = manifest.segments[0].segment_id;
+    payloads[0].retirements = &retirements[0];
+    payloads[0].retirement_count = 1;
+    payloads[1].segment_id = manifest.segments[1].segment_id;
+    payloads[1].retirements = &retirements[1];
+    payloads[1].retirement_count = 1;
+
+    ASSERT_STATUS_OK(ii42_segment_frozen_retirement_ids_build(
+        &manifest,
+        payloads,
+        2,
+        &document_ids,
+        &document_id_count
+    ));
+    ASSERT_TRUE(document_id_count == 2);
+    ASSERT_TRUE(document_ids[0] == 0);
+    ASSERT_TRUE(document_ids[1] == 4);
+    free(document_ids);
+    document_ids = NULL;
+
+    retirements[0].document_slot = 0;
+    ASSERT_TRUE(ii42_segment_frozen_retirement_ids_build(
+        &manifest,
+        payloads,
+        2,
+        &document_ids,
+        &document_id_count
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(document_ids == NULL);
+    ASSERT_TRUE(document_id_count == 0);
+
+    retirements[0].document_slot = 4;
+    retirements[1].flags = 0;
+    retirements[1].record_xid = 41;
+    ASSERT_TRUE(ii42_segment_frozen_retirement_ids_build(
+        &manifest,
+        payloads,
+        2,
+        &document_ids,
+        &document_id_count
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(document_ids == NULL);
+    ASSERT_TRUE(document_id_count == 0);
+
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
 test_segment_payload_roundtrip_and_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -5041,6 +5113,7 @@ main(void)
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
     test_aborted_slot_hole_metadata();
+    test_frozen_retirement_ids_build();
     test_segment_payload_roundtrip_and_validation();
     test_lexical_index_builds_canonical_segment();
     test_segment_read_view_matches_expanded_index();

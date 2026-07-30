@@ -121,6 +121,10 @@ CSG-7.
     codec requires frozen identity with zero TID, length, fingerprint, and
     postings; metadata preserves the monotonic workspace slot while TID lookup
     and scoring ignore it.
+  - Immutable frozen retirement records now rebuild one globally sorted,
+    duplicate-free bounded retirement set without reading posting runs.
+    Attachment invalidates retired TIDs and proves live count/length against
+    the manifest; linked L0 retirement replay merges into the same set.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
   - Appending one immutable segment now derives the next complete directory
@@ -366,6 +370,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I38 | P0 | Rebuilding the complete global term directory from all segment payload views would make every seal read all historical posting bytes even after payload ownership became copy-on-write. | Validate the unchanged descriptor prefix, copy prior directory extents, and append only the new segment's ordered runs; compare against the full logical rebuild oracle. | Resolved |
 | CSG-I39 | P0 | Rollback and savepoint rollback consume monotonic document slots; dropping those L0 records would leave an unrepresentable gap, while slot reuse would violate tuple-version identity. | Persist strict frozen aborted-hole records with no TID, length, fingerprint, semantic state, or postings; preserve the zero workspace slot and reject every posting reference to it. | Resolved |
 | CSG-I40 | P0 | Freezing committed/aborted L0 transaction state or folding retirements before the oldest relevant PostgreSQL snapshot can change visibility for an already-running reader. | Block sealing on unresolved/prepared transactions and retain transaction identity until PostgreSQL's safe non-removable horizon proves the immutable outcome globally observable. | Open |
+| CSG-I41 | P0 | Sealing a pending RETIRE into an immutable payload without replaying immutable retirement metadata would make its old tuple version searchable again after the L0 frontier is cleared. | Collect only frozen payload retirements into the same sorted read-side set as L0 retirements, reject duplicates/non-frozen records, invalidate TIDs, and verify manifest live statistics without reopening posting runs. | Resolved |
 
 ## Decision Log
 
@@ -399,6 +404,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep immutable payload ownership with the manifest that created it. | Descendant manifests explicitly bind ancestor-owned payload object identities, allowing true copy-on-write publication instead of ownership-driven payload copying. |
 | 2026-07-30 | Derive a sealing directory from prior metadata plus the new payload only. | A complete logical read directory remains atomic and query-efficient, while maintenance never reopens unchanged posting payloads merely to republish derived metadata. |
 | 2026-07-30 | Preserve aborted slot reservations as immutable holes. | PostgreSQL transaction rollback must not force slot reuse, unbounded L0 retention, or a corpus-wide score-workspace renumbering. |
+| 2026-07-30 | Replay immutable and linked-L0 retirements through one bounded set. | Clearing a sealed L0 frontier is safe only if its compact retirement facts remain query-visible without a corpus bitmap or historical posting scan. |
 
 ## Evidence Log
 
@@ -439,3 +445,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I37 COW payload ownership | Core unit tests, PG18 PGXS build, and `/tmp/ii42-v3-cow-ownership-smoke.json` | Manifest v6 round-tripped ancestor payload ownership, rejected future owners, and validated exact page identities. All 13 isolated lifecycle gates passed without rewriting or weakening the v2 route. |
 | 2026-07-30 | CSG-I38 incremental term directory | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | The next directory built from one prior checked directory plus one new payload matched the full two-payload rebuild exactly; unchanged payload views were neither required nor read. |
 | 2026-07-30 | CSG-I39 aborted slot holes | Core unit tests, PG18 PGXS build, and `git diff --check` | Strict hole records round-tripped, occupied their zero-length metadata slot, and caused posting references to fail closed. The PG18 TID-map build explicitly skips the hole flag. |
+| 2026-07-30 | CSG-I41 immutable retirement replay | Core unit tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-immutable-retirement-read-smoke.json` | Frozen retirement records were globally sorted and deduplicated without reading posting runs; unsafe records failed closed. Sealed attach now validates live statistics, and all 13 isolated CRUD, MVCC, rotation, restart, and parity gates passed. |

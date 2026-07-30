@@ -712,6 +712,99 @@ static void
 ii42_segment_pages_report_codec_error(
     const char *object_name,
     ii42_status status
+);
+
+static void
+ii42_segment_pages_apply_frozen_retirements(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint32 *retired_document_ids = NULL;
+    size_t retired_document_count = 0;
+    uint64 visible_document_count = 0;
+    uint64 total_document_length = 0;
+    uint32 document_id;
+    ii42_status status;
+
+    status = ii42_segment_frozen_retirement_ids_build(
+        &snapshot->manifest,
+        snapshot->payloads,
+        snapshot->manifest.segment_count,
+        &retired_document_ids,
+        &retired_document_count
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "frozen retirement set",
+            status
+        );
+    }
+
+    for (document_id = 0;
+         document_id < snapshot->index_metadata.num_docs;
+         document_id++)
+    {
+        if (!ItemPointerIsValid(&snapshot->doc_tids[document_id]))
+        {
+            continue;
+        }
+        if (UINT64_MAX - total_document_length <
+            snapshot->index_metadata.doc_lengths[document_id])
+        {
+            free(retired_document_ids);
+            ii42_segment_pages_report_codec_error(
+                "frozen retirement statistics",
+                II42_ERR_RANGE
+            );
+        }
+        visible_document_count++;
+        total_document_length +=
+            snapshot->index_metadata.doc_lengths[document_id];
+    }
+    for (document_id = 0;
+         document_id < retired_document_count;
+         document_id++)
+    {
+        uint32 retired_id = retired_document_ids[document_id];
+        uint32 document_length =
+            snapshot->index_metadata.doc_lengths[retired_id];
+
+        if (!ItemPointerIsValid(&snapshot->doc_tids[retired_id]) ||
+            visible_document_count == 0 ||
+            total_document_length < document_length)
+        {
+            free(retired_document_ids);
+            ii42_segment_pages_report_codec_error(
+                "frozen retirement target",
+                II42_ERR_FORMAT
+            );
+        }
+        ItemPointerSetInvalid(&snapshot->doc_tids[retired_id]);
+        visible_document_count--;
+        total_document_length -= document_length;
+    }
+    if (visible_document_count !=
+            snapshot->manifest.visible_document_count ||
+        total_document_length !=
+            snapshot->manifest.total_document_length)
+    {
+        free(retired_document_ids);
+        ii42_segment_pages_report_codec_error(
+            "frozen retirement statistics",
+            II42_ERR_FORMAT
+        );
+    }
+
+    snapshot->retired_document_ids = retired_document_ids;
+    snapshot->retired_document_count =
+        (uint32) retired_document_count;
+}
+
+static void
+ii42_segment_pages_report_codec_error(
+    const char *object_name,
+    ii42_status status
 )
 {
     ereport(
@@ -1445,6 +1538,7 @@ ii42_segment_pages_load_sealed_snapshot(
             );
         }
         ii42_segment_pages_build_tid_map(snapshot);
+        ii42_segment_pages_apply_frozen_retirements(snapshot);
         status = ii42_segment_read_view_build(
             &snapshot->index_metadata,
             &snapshot->manifest,

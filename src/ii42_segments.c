@@ -3364,6 +3364,132 @@ ii42_document_version_records_validate(
     return II42_OK;
 }
 
+static int
+ii42_compare_u32_ascending(const void *left, const void *right)
+{
+    uint32_t left_value = *(const uint32_t *) left;
+    uint32_t right_value = *(const uint32_t *) right;
+
+    return (left_value > right_value) - (left_value < right_value);
+}
+
+ii42_status
+ii42_segment_frozen_retirement_ids_build(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    uint32_t **document_ids_out,
+    size_t *document_id_count_out
+)
+{
+    uint32_t *document_ids = NULL;
+    size_t total_count = 0;
+    size_t cursor = 0;
+    size_t payload_index;
+    ii42_status status;
+
+    if (manifest == NULL || document_ids_out == NULL ||
+        document_id_count_out == NULL ||
+        payload_count != manifest->segment_count ||
+        (payload_count > 0 && payloads == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    *document_ids_out = NULL;
+    *document_id_count_out = 0;
+
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (payload_index = 0; payload_index < payload_count; payload_index++)
+    {
+        const ii42_segment_descriptor *segment =
+            &manifest->segments[payload_index];
+        const ii42_segment_payload *payload = &payloads[payload_index];
+
+        if (payload->segment_id != segment->segment_id ||
+            payload->retirement_count != segment->retirement_count ||
+            (payload->retirement_count > 0 &&
+             payload->retirements == NULL) ||
+            SIZE_MAX - total_count < payload->retirement_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        total_count += payload->retirement_count;
+    }
+    if (total_count > manifest->document_slot_count ||
+        total_count > UINT32_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
+    if (total_count > 0)
+    {
+        document_ids = malloc(total_count * sizeof(*document_ids));
+        if (document_ids == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+
+    for (payload_index = 0; payload_index < payload_count; payload_index++)
+    {
+        const ii42_segment_payload *payload = &payloads[payload_index];
+        uint32_t retirement_index;
+
+        for (retirement_index = 0;
+             retirement_index < payload->retirement_count;
+             retirement_index++)
+        {
+            const ii42_document_retirement_record *retirement =
+                &payload->retirements[retirement_index];
+
+            if (retirement->document_slot >=
+                    manifest->document_slot_count ||
+                retirement->document_slot > UINT32_MAX ||
+                retirement->record_xid != 0 ||
+                retirement->flags !=
+                    II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID ||
+                retirement->reserved != 0 ||
+                (retirement_index > 0 &&
+                 payload->retirements[retirement_index - 1].
+                    document_slot >= retirement->document_slot))
+            {
+                free(document_ids);
+                return II42_ERR_FORMAT;
+            }
+            document_ids[cursor++] = (uint32_t) retirement->document_slot;
+        }
+    }
+    if (cursor != total_count)
+    {
+        free(document_ids);
+        return II42_ERR_FORMAT;
+    }
+    if (total_count > 1)
+    {
+        qsort(
+            document_ids,
+            total_count,
+            sizeof(*document_ids),
+            ii42_compare_u32_ascending
+        );
+        for (cursor = 1; cursor < total_count; cursor++)
+        {
+            if (document_ids[cursor - 1] == document_ids[cursor])
+            {
+                free(document_ids);
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+
+    *document_ids_out = document_ids;
+    *document_id_count_out = total_count;
+    return II42_OK;
+}
+
 static ii42_status
 ii42_segment_posting_payload_validate(
     const ii42_segment_manifest *manifest,

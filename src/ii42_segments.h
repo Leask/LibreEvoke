@@ -568,6 +568,19 @@ ii42_status ii42_document_version_records_validate(
     size_t retirement_count
 );
 
+/*
+ * Collect the immutable, globally visible retirement set without reading any
+ * posting run. Every retirement must already be frozen at PostgreSQL's safe
+ * snapshot horizon. The caller owns the returned malloc allocation.
+ */
+ii42_status ii42_segment_frozen_retirement_ids_build(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    uint32_t **document_ids_out,
+    size_t *document_id_count_out
+);
+
 ii42_status ii42_segment_payload_view_validate(
     const ii42_segment_manifest *manifest,
     const ii42_segment_descriptor *segment,
