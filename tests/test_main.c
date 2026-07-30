@@ -376,6 +376,108 @@ test_segment_manifest_roundtrip_and_validation(void)
 }
 
 static void
+test_term_directory_roundtrip_and_validation(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_term_directory directory;
+    ii42_term_directory restored;
+    uint64_t term_offsets[] = {0, 2, 3, 4, 6};
+    ii42_term_extent_descriptor extents[] = {
+        {.segment_index = 0, .posting_offset = 0, .posting_count = 2},
+        {.segment_index = 1, .posting_offset = 0, .posting_count = 1},
+        {.segment_index = 0, .posting_offset = 2, .posting_count = 2},
+        {.segment_index = 0, .posting_offset = 4, .posting_count = 2},
+        {.segment_index = 0, .posting_offset = 6, .posting_count = 1},
+        {.segment_index = 1, .posting_offset = 1, .posting_count = 1}
+    };
+    uint64_t excessive_offsets[] = {0, 9, 9, 9, 9};
+    ii42_term_extent_descriptor excessive_extents[9] = {0};
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+
+    initialize_test_segment_manifest(&manifest);
+    ii42_term_directory_init(&directory);
+    ii42_term_directory_init(&restored);
+    directory.vocab_size = 4;
+    directory.extent_count = 6;
+    directory.term_offsets = term_offsets;
+    directory.extents = extents;
+
+    ASSERT_STATUS_OK(ii42_term_directory_validate(&directory, &manifest));
+    ASSERT_STATUS_OK(ii42_term_directory_serialize(
+        &directory,
+        &manifest,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(bytes != NULL);
+    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &restored
+    ));
+    ASSERT_TRUE(restored.vocab_size == directory.vocab_size);
+    ASSERT_TRUE(restored.extent_count == directory.extent_count);
+    assert_uint64_array(
+        restored.term_offsets,
+        directory.term_offsets,
+        (size_t) directory.vocab_size + 1
+    );
+    ASSERT_TRUE(restored.extents[5].segment_index == 1);
+    ASSERT_TRUE(restored.extents[5].posting_offset == 1);
+
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_term_directory_deserialize(
+        mutated,
+        size,
+        &manifest,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_term_directory_deserialize(
+        bytes,
+        size - 1,
+        &manifest,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    extents[1].segment_index = 0;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    extents[1].segment_index = 1;
+    extents[5].posting_offset = 2;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    extents[1].segment_index = 2;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    extents[1].segment_index = 1;
+
+    directory.extent_count = 9;
+    directory.term_offsets = excessive_offsets;
+    directory.extents = excessive_extents;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    free(mutated);
+    ii42_term_directory_free(&restored);
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
 test_lucene_index_layout(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -2725,6 +2827,7 @@ int
 main(void)
 {
     test_segment_manifest_roundtrip_and_validation();
+    test_term_directory_roundtrip_and_validation();
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();

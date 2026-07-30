@@ -8,6 +8,7 @@
 
 #define II42_SEGMENT_MANIFEST_VERSION UINT16_C(1)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
+#define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
@@ -68,6 +69,21 @@ typedef struct ii42_segment_manifest
     uint32_t *doc_frequencies;
 } ii42_segment_manifest;
 
+typedef struct ii42_term_extent_descriptor
+{
+    uint32_t segment_index;
+    uint64_t posting_offset;
+    uint64_t posting_count;
+} ii42_term_extent_descriptor;
+
+typedef struct ii42_term_directory
+{
+    uint32_t vocab_size;
+    uint32_t extent_count;
+    uint64_t *term_offsets;
+    ii42_term_extent_descriptor *extents;
+} ii42_term_directory;
+
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
 void ii42_segment_manifest_free(ii42_segment_manifest *manifest);
 
@@ -94,6 +110,38 @@ ii42_status ii42_segment_manifest_deserialize(
     const uint8_t *bytes,
     size_t size,
     ii42_segment_manifest *manifest_out
+);
+
+void ii42_term_directory_init(ii42_term_directory *directory);
+void ii42_term_directory_free(ii42_term_directory *directory);
+
+ii42_status ii42_term_directory_validate(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest
+);
+
+ii42_status ii42_term_directory_serialized_size(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    size_t *size_out
+);
+
+ii42_status ii42_term_directory_serialize(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+/*
+ * directory_out must be initialized with ii42_term_directory_init().
+ * A failed decode leaves the existing output unchanged.
+ */
+ii42_status ii42_term_directory_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory_out
 );
 
 #endif

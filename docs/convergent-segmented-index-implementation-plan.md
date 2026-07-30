@@ -77,7 +77,8 @@ CSG-7.
 - [ ] Define the new storage version, manifest, segment descriptor, sequence
   watermark, checksum, and block ownership.
 - [ ] Define stable document-version identity and retirement semantics.
-- [ ] Define the global term directory and bounded extent descriptors.
+- [x] Define and validate the global term directory and bounded extent
+  descriptors, including a hard eight-extents-per-term limit.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
 - [ ] Fail old native formats with `rebuild_required`; do not add experimental
   compatibility translation.
@@ -214,4 +215,5 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-2 statistics change | `ctest --test-dir build --output-on-failure` | Old base postings plus a new extent exactly reproduced the expanded corpus; all five methods matched. |
 | 2026-07-30 | CSG-2 neutral cost | `./build/ii42_extent_bench 250000 300 50` | Neutral contiguous `1.0966x`; neutral 8-extents `1.1051x`; impact specialization remains `1.00x`. |
 | 2026-07-30 | CSG-3 format core | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest round-trip and corruption/overlap/epoch validation passed in both core and extension builds. |
+| 2026-07-30 | CSG-3 term directory | `ctest --test-dir build --output-on-failure`, PGXS build, and `git diff --check` | Little-endian directory round-trip passed; truncated/corrupt inputs, invalid segment/range references, and over-eight extent lists were rejected. |
 | 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |

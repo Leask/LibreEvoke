@@ -8,6 +8,11 @@
 #define II42_SEGMENT_MANIFEST_HEADER_SIZE 192U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 104U
 #define II42_SEGMENT_CHECKSUM_OFFSET 184U
+#define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
+#define II42_TERM_DIRECTORY_VERSION UINT16_C(1)
+#define II42_TERM_DIRECTORY_HEADER_SIZE 64U
+#define II42_TERM_EXTENT_DESCRIPTOR_SIZE 24U
+#define II42_TERM_DIRECTORY_CHECKSUM_OFFSET 48U
 
 #define II42_SEGMENT_MANIFEST_KNOWN_FLAGS                              \
     (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
@@ -140,6 +145,31 @@ ii42_manifest_checksum(const uint8_t *bytes, size_t size)
         checksum,
         bytes + II42_SEGMENT_CHECKSUM_OFFSET + sizeof(uint64_t),
         size - II42_SEGMENT_CHECKSUM_OFFSET - sizeof(uint64_t)
+    );
+    return checksum;
+}
+
+static uint64_t
+ii42_checksum_with_zero_range(
+    const uint8_t *bytes,
+    size_t size,
+    size_t zero_offset,
+    size_t zero_size
+)
+{
+    static const uint8_t zeros[sizeof(uint64_t)] = {0};
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    if (zero_size != sizeof(zeros))
+    {
+        return 0;
+    }
+    checksum = ii42_checksum_update(checksum, bytes, zero_offset);
+    checksum = ii42_checksum_update(checksum, zeros, sizeof(zeros));
+    checksum = ii42_checksum_update(
+        checksum,
+        bytes + zero_offset + zero_size,
+        size - zero_offset - zero_size
     );
     return checksum;
 }
@@ -726,5 +756,353 @@ ii42_segment_manifest_deserialize(
 
     ii42_segment_manifest_free(manifest_out);
     *manifest_out = manifest;
+    return II42_OK;
+}
+
+void
+ii42_term_directory_init(ii42_term_directory *directory)
+{
+    if (directory != NULL)
+    {
+        memset(directory, 0, sizeof(*directory));
+    }
+}
+
+void
+ii42_term_directory_free(ii42_term_directory *directory)
+{
+    if (directory == NULL)
+    {
+        return;
+    }
+    free(directory->term_offsets);
+    free(directory->extents);
+    memset(directory, 0, sizeof(*directory));
+}
+
+ii42_status
+ii42_term_directory_validate(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest
+)
+{
+    uint32_t term_id;
+    uint32_t extent_index;
+
+    if (directory == NULL || manifest == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_segment_manifest_validate(manifest) != II42_OK ||
+        directory->vocab_size != manifest->vocab_size ||
+        directory->term_offsets == NULL ||
+        (directory->extent_count > 0 && directory->extents == NULL) ||
+        directory->term_offsets[0] != 0 ||
+        directory->term_offsets[directory->vocab_size] !=
+            directory->extent_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (term_id = 0; term_id < directory->vocab_size; term_id++)
+    {
+        uint64_t start = directory->term_offsets[term_id];
+        uint64_t end = directory->term_offsets[term_id + 1];
+        uint32_t previous_segment_index = 0;
+        bool has_previous = false;
+
+        if (end < start || end > directory->extent_count ||
+            end - start > II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (extent_index = (uint32_t) start;
+             extent_index < (uint32_t) end;
+             extent_index++)
+        {
+            const ii42_term_extent_descriptor *extent =
+                &directory->extents[extent_index];
+            const ii42_segment_descriptor *segment;
+
+            if (extent->segment_index >= manifest->segment_count ||
+                extent->posting_count == 0)
+            {
+                return II42_ERR_FORMAT;
+            }
+            segment = &manifest->segments[extent->segment_index];
+            if (extent->posting_offset > segment->posting_count ||
+                extent->posting_count >
+                    segment->posting_count - extent->posting_offset ||
+                (has_previous &&
+                 extent->segment_index <= previous_segment_index))
+            {
+                return II42_ERR_FORMAT;
+            }
+            previous_segment_index = extent->segment_index;
+            has_previous = true;
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_directory_serialized_size(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    size_t *size_out
+)
+{
+    size_t offset_bytes;
+    size_t extent_bytes;
+    size_t total_size;
+    ii42_status status;
+
+    if (size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *size_out = 0;
+    status = ii42_term_directory_validate(directory, manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (!ii42_checked_mul_size(
+            (size_t) directory->vocab_size + 1,
+            sizeof(uint64_t),
+            &offset_bytes) ||
+        !ii42_checked_mul_size(
+            directory->extent_count,
+            II42_TERM_EXTENT_DESCRIPTOR_SIZE,
+            &extent_bytes) ||
+        !ii42_checked_add_size(
+            II42_TERM_DIRECTORY_HEADER_SIZE,
+            offset_bytes,
+            &total_size) ||
+        !ii42_checked_add_size(total_size, extent_bytes, &total_size))
+    {
+        return II42_ERR_RANGE;
+    }
+    *size_out = total_size;
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_directory_serialize(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    uint8_t *bytes;
+    size_t total_size;
+    size_t offsets_offset = II42_TERM_DIRECTORY_HEADER_SIZE;
+    size_t extents_offset;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_term_directory_serialized_size(
+        directory,
+        manifest,
+        &total_size
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    extents_offset =
+        offsets_offset +
+        ((size_t) directory->vocab_size + 1) * sizeof(uint64_t);
+
+    bytes = calloc(total_size, 1);
+    if (bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    ii42_write_u32_le(bytes + 0, II42_TERM_DIRECTORY_MAGIC);
+    ii42_write_u16_le(bytes + 4, II42_TERM_DIRECTORY_VERSION);
+    ii42_write_u16_le(bytes + 6, II42_TERM_DIRECTORY_HEADER_SIZE);
+    ii42_write_u16_le(bytes + 8, II42_TERM_EXTENT_DESCRIPTOR_SIZE);
+    ii42_write_u32_le(bytes + 12, directory->vocab_size);
+    ii42_write_u32_le(bytes + 16, directory->extent_count);
+    ii42_write_u32_le(
+        bytes + 20,
+        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM
+    );
+    ii42_write_u64_le(bytes + 24, offsets_offset);
+    ii42_write_u64_le(bytes + 32, extents_offset);
+    ii42_write_u64_le(bytes + 40, total_size);
+
+    for (i = 0; i <= directory->vocab_size; i++)
+    {
+        ii42_write_u64_le(
+            bytes + offsets_offset + (size_t) i * sizeof(uint64_t),
+            directory->term_offsets[i]
+        );
+    }
+    for (i = 0; i < directory->extent_count; i++)
+    {
+        uint8_t *extent_bytes =
+            bytes + extents_offset +
+            (size_t) i * II42_TERM_EXTENT_DESCRIPTOR_SIZE;
+
+        ii42_write_u32_le(
+            extent_bytes + 0,
+            directory->extents[i].segment_index
+        );
+        ii42_write_u64_le(
+            extent_bytes + 8,
+            directory->extents[i].posting_offset
+        );
+        ii42_write_u64_le(
+            extent_bytes + 16,
+            directory->extents[i].posting_count
+        );
+    }
+    ii42_write_u64_le(
+        bytes + II42_TERM_DIRECTORY_CHECKSUM_OFFSET,
+        ii42_checksum_with_zero_range(
+            bytes,
+            total_size,
+            II42_TERM_DIRECTORY_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        )
+    );
+
+    *bytes_out = bytes;
+    *size_out = total_size;
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_directory_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory_out
+)
+{
+    ii42_term_directory directory;
+    uint64_t offsets_offset;
+    uint64_t extents_offset;
+    uint64_t total_size;
+    uint64_t expected_extents_offset;
+    uint64_t checksum;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes == NULL || manifest == NULL || directory_out == NULL ||
+        size < II42_TERM_DIRECTORY_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) != II42_TERM_DIRECTORY_MAGIC ||
+        ii42_read_u16_le(bytes + 4) != II42_TERM_DIRECTORY_VERSION ||
+        ii42_read_u16_le(bytes + 6) != II42_TERM_DIRECTORY_HEADER_SIZE ||
+        ii42_read_u16_le(bytes + 8) != II42_TERM_EXTENT_DESCRIPTOR_SIZE ||
+        ii42_read_u32_le(bytes + 20) !=
+            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    ii42_term_directory_init(&directory);
+    directory.vocab_size = ii42_read_u32_le(bytes + 12);
+    directory.extent_count = ii42_read_u32_le(bytes + 16);
+    offsets_offset = ii42_read_u64_le(bytes + 24);
+    extents_offset = ii42_read_u64_le(bytes + 32);
+    total_size = ii42_read_u64_le(bytes + 40);
+    checksum = ii42_read_u64_le(
+        bytes + II42_TERM_DIRECTORY_CHECKSUM_OFFSET
+    );
+    if (directory.vocab_size != manifest->vocab_size ||
+        total_size != size ||
+        offsets_offset != II42_TERM_DIRECTORY_HEADER_SIZE ||
+        checksum != ii42_checksum_with_zero_range(
+            bytes,
+            size,
+            II42_TERM_DIRECTORY_CHECKSUM_OFFSET,
+            sizeof(uint64_t)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if ((uint64_t) directory.vocab_size + 1 >
+        (UINT64_MAX - offsets_offset) / sizeof(uint64_t))
+    {
+        return II42_ERR_FORMAT;
+    }
+    expected_extents_offset =
+        offsets_offset +
+        ((uint64_t) directory.vocab_size + 1) * sizeof(uint64_t);
+    if (extents_offset != expected_extents_offset ||
+        extents_offset > size ||
+        directory.extent_count >
+            (size - (size_t) extents_offset) /
+            II42_TERM_EXTENT_DESCRIPTOR_SIZE ||
+        extents_offset +
+            (uint64_t) directory.extent_count *
+            II42_TERM_EXTENT_DESCRIPTOR_SIZE != size)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    directory.term_offsets = calloc(
+        (size_t) directory.vocab_size + 1,
+        sizeof(*directory.term_offsets)
+    );
+    if (directory.term_offsets == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    if (directory.extent_count > 0)
+    {
+        directory.extents = calloc(
+            directory.extent_count,
+            sizeof(*directory.extents)
+        );
+        if (directory.extents == NULL)
+        {
+            ii42_term_directory_free(&directory);
+            return II42_ERR_NOMEM;
+        }
+    }
+
+    for (i = 0; i <= directory.vocab_size; i++)
+    {
+        directory.term_offsets[i] = ii42_read_u64_le(
+            bytes + (size_t) offsets_offset +
+                (size_t) i * sizeof(uint64_t)
+        );
+    }
+    for (i = 0; i < directory.extent_count; i++)
+    {
+        const uint8_t *extent_bytes =
+            bytes + (size_t) extents_offset +
+            (size_t) i * II42_TERM_EXTENT_DESCRIPTOR_SIZE;
+
+        directory.extents[i].segment_index =
+            ii42_read_u32_le(extent_bytes + 0);
+        directory.extents[i].posting_offset =
+            ii42_read_u64_le(extent_bytes + 8);
+        directory.extents[i].posting_count =
+            ii42_read_u64_le(extent_bytes + 16);
+    }
+
+    status = ii42_term_directory_validate(&directory, manifest);
+    if (status != II42_OK)
+    {
+        ii42_term_directory_free(&directory);
+        return status;
+    }
+
+    ii42_term_directory_free(directory_out);
+    *directory_out = directory;
     return II42_OK;
 }
