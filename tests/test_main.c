@@ -223,6 +223,7 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     manifest->max_sequence = 120;
     manifest->statistics_epoch = 7;
     manifest->visible_document_count = 5;
+    manifest->document_slot_count = 5;
     manifest->total_document_length = 12;
     manifest->reclaim_before_sequence = 50;
     manifest->neutral_fold_coverage = 100;
@@ -309,7 +310,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 192);
+    ASSERT_TRUE(size > 208);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -317,6 +318,9 @@ test_segment_manifest_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(restored.manifest_id == manifest.manifest_id);
     ASSERT_TRUE(restored.parent_manifest_id == manifest.parent_manifest_id);
+    ASSERT_TRUE(
+        restored.document_slot_count == manifest.document_slot_count
+    );
     ASSERT_TRUE(restored.segment_count == manifest.segment_count);
     ASSERT_TRUE(restored.vocab_size == manifest.vocab_size);
     ASSERT_TRUE(memcmp(
@@ -367,6 +371,12 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.segments[1].size_class = 0;
     manifest.parent_manifest_id = manifest.manifest_id;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.parent_manifest_id = 8;
+    manifest.visible_document_count = 6;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.visible_document_count = 5;
+    manifest.document_slot_count = (uint64_t) UINT32_MAX + 1;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
 
     free(bytes);
@@ -636,6 +646,7 @@ test_segment_read_view_matches_expanded_index(void)
         &expanded
     ));
     initialize_test_segment_manifest(&manifest);
+    manifest.visible_document_count = 4;
 
     directory.vocab_size = 4;
     directory.extent_count = 6;

@@ -77,6 +77,9 @@ CSG-7.
 - [ ] Define the new storage version, manifest, segment descriptor, sequence
   watermark, checksum, and block ownership.
 - [ ] Define stable document-version identity and retirement semantics.
+  - The v2 core manifest now separates live `visible_document_count` from the
+    monotonic `document_slot_count`; the version-record format and native
+    retirement path remain open.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
@@ -196,6 +199,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Replace identity with manifest and segment-set identity in CSG-5/9. | Open |
 | CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
 | CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
+| CSG-I12 | P0 | The first manifest draft equated live BM25 document count with stable score-workspace slots, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` and monotonic `document_slot_count`; add append-only version records next. | Resolved |
 
 ## Decision Log
 
@@ -206,6 +210,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
 | 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |
 | 2026-07-30 | Treat current/experimental physical formats as rebuild-only. | The beta should not accumulate migration debt for unpublished storage formats. |
+| 2026-07-30 | Keep score slots monotonic across ordinary maintenance. | Retiring a tuple version must not renumber unchanged postings or force a whole-index rewrite. |
 
 ## Evidence Log
 

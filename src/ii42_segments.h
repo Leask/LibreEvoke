@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(1)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(2)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
@@ -51,6 +51,7 @@ typedef struct ii42_segment_manifest
     uint64_t max_sequence;
     uint64_t statistics_epoch;
     uint64_t visible_document_count;
+    uint64_t document_slot_count;
     uint64_t total_document_length;
     uint64_t reclaim_before_sequence;
     uint64_t neutral_fold_coverage;

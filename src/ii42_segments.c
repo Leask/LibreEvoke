@@ -5,9 +5,9 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 192U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 208U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 104U
-#define II42_SEGMENT_CHECKSUM_OFFSET 184U
+#define II42_SEGMENT_CHECKSUM_OFFSET 200U
 #define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
 #define II42_TERM_DIRECTORY_VERSION UINT16_C(2)
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
@@ -262,6 +262,9 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
         (manifest->segment_count > 0 && manifest->segments == NULL) ||
         (manifest->vocab_size > 0 && manifest->doc_frequencies == NULL) ||
+        manifest->visible_document_count >
+            manifest->document_slot_count ||
+        manifest->document_slot_count > UINT32_MAX ||
         manifest->reclaim_before_sequence > manifest->max_sequence ||
         manifest->neutral_fold_coverage > manifest->max_sequence ||
         manifest->impact_fold_coverage > manifest->max_sequence)
@@ -571,6 +574,7 @@ ii42_segment_manifest_serialize(
         manifest->contract_hash,
         sizeof(manifest->contract_hash)
     );
+    ii42_write_u64_le(bytes + 184, manifest->document_slot_count);
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -669,6 +673,7 @@ ii42_segment_manifest_deserialize(
     manifest.max_sequence = ii42_read_u64_le(bytes + 32);
     manifest.statistics_epoch = ii42_read_u64_le(bytes + 40);
     manifest.visible_document_count = ii42_read_u64_le(bytes + 48);
+    manifest.document_slot_count = ii42_read_u64_le(bytes + 184);
     manifest.total_document_length = ii42_read_u64_le(bytes + 56);
     manifest.reclaim_before_sequence = ii42_read_u64_le(bytes + 64);
     manifest.neutral_fold_coverage = ii42_read_u64_le(bytes + 72);
@@ -1205,7 +1210,7 @@ ii42_segment_read_view_build(
         (payload_count > 0 && payloads == NULL) ||
         payload_count != manifest->segment_count ||
         global_index->vocab_size != manifest->vocab_size ||
-        global_index->num_docs != manifest->visible_document_count)
+        global_index->num_docs != manifest->document_slot_count)
     {
         return II42_ERR_INVALID;
     }
