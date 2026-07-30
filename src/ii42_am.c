@@ -31658,11 +31658,10 @@ ii42_am_l0_resize_document_metadata(
 
 static void
 ii42_am_l0_resize_vocabulary(
-    ii42_segment_storage_snapshot *snapshot,
+    ii42_index *index,
     uint32 new_vocab_size
 )
 {
-    ii42_index *index = &snapshot->index_metadata;
     uint32 old_vocab_size = index->vocab_size;
     uint32 *new_frequencies;
 
@@ -31690,13 +31689,12 @@ ii42_am_l0_resize_vocabulary(
 
 static ii42_am_l0_term_key *
 ii42_am_l0_build_text_dictionary(
-    ii42_segment_storage_snapshot *snapshot,
+    ii42_index *index,
     const ii42_l0_lexical_atom *atoms,
     size_t atom_count,
     size_t *dictionary_len_out
 )
 {
-    ii42_index *index = &snapshot->index_metadata;
     ii42_am_l0_term_key *keys;
     size_t key_count;
     size_t unique_count = 0;
@@ -31795,7 +31793,7 @@ ii42_am_l0_build_text_dictionary(
             sizeof(*index->vocab) * dynamic_count
         );
         ii42_am_l0_resize_vocabulary(
-            snapshot,
+            index,
             old_vocab_size + (uint32) dynamic_count
         );
         for (size_t key_index = 0;
@@ -32135,12 +32133,12 @@ ii42_am_attach_l0_overlay(
                 atoms[atom_index].term_id + 1
             );
         }
-        ii42_am_l0_resize_vocabulary(snapshot, new_vocab_size);
+        ii42_am_l0_resize_vocabulary(index, new_vocab_size);
     }
     else
     {
         dictionary = ii42_am_l0_build_text_dictionary(
-            snapshot,
+            index,
             atoms,
             (size_t) total_atoms,
             &dictionary_len
