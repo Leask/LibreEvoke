@@ -149,6 +149,65 @@ def tail_slope_kb(samples: list[dict[str, Any]]) -> float:
     return numerator / denominator
 
 
+def worker_tail_slopes_kb(
+    samples: list[dict[str, Any]],
+) -> dict[str, float]:
+    if not samples:
+        return {}
+    return {
+        pid: round(
+            tail_slope_kb([
+                {
+                    'iteration': sample['iteration'],
+                    'rss_kb': sample['worker_rss_kb'][pid],
+                }
+                for sample in samples
+            ]),
+            4,
+        )
+        for pid in samples[0]['worker_rss_kb']
+    }
+
+
+def phase_tail_is_bounded(
+    phase: dict[str, Any],
+    max_slope_kb: float,
+) -> bool:
+    return (
+        phase['tail_slope_kb_per_iteration'] <= max_slope_kb
+        and all(
+            slope <= max_slope_kb
+            for slope in phase[
+                'worker_tail_slopes_kb_per_iteration'
+            ].values()
+        )
+    )
+
+
+def phase_memory_is_bounded(
+    phase: dict[str, Any],
+    max_growth_kb: int,
+    max_slope_kb: float,
+) -> bool:
+    return (
+        phase['growth_kb'] <= max_growth_kb
+        and all(
+            growth <= max_growth_kb
+            for growth in phase['worker_growth_kb'].values()
+        )
+        and phase_tail_is_bounded(phase, max_slope_kb)
+    )
+
+
+def phase_completed_without_churn(phase: dict[str, Any]) -> bool:
+    return (
+        phase['successful_rows']
+        == phase['iterations'] * phase['clients']
+        and phase['session_cache_activity']['load_delta'] == 0
+        and phase['session_cache_activity']['eviction_delta'] == 0
+    )
+
+
 def validate_model(model_path: Path) -> None:
     manifest_path = model_path / 'manifest.json'
     if not manifest_path.is_file():
@@ -310,6 +369,9 @@ def run_phase(
         'tail_slope_kb_per_iteration': round(
             tail_slope_kb(samples),
             4,
+        ),
+        'worker_tail_slopes_kb_per_iteration': (
+            worker_tail_slopes_kb(samples)
         ),
         'session_cache_activity': {
             'loads_before': int(
@@ -563,9 +625,19 @@ def main() -> None:
                     )
                     for client_count in client_counts
                 }
+                stabilization_phase = None
                 if args.worker_count >= 2:
                     warm_pool('mixed')
                     warm_pool('mixed', document_repetitions=12)
+                    stabilization_phase = run_phase(
+                        dsn,
+                        worker_pids,
+                        model_path,
+                        args.worker_count,
+                        min(args.iterations, 500),
+                        args.sample_every,
+                        'mixed',
+                    )
                     phases['mixed_query_document'] = run_phase(
                         dsn,
                         worker_pids,
@@ -580,20 +652,18 @@ def main() -> None:
                     after = cursor.fetchone()[0]
 
             gates = {
-                'worker_growth_bounded': (
-                    all(
-                        phase['growth_kb'] <= args.max_growth_kb
-                        for phase in phases.values()
+                'worker_growth_bounded': all(
+                    phase_memory_is_bounded(
+                        phase,
+                        args.max_growth_kb,
+                        args.max_slope_kb,
                     )
-                    and all(
-                        growth <= args.max_growth_kb
-                        for phase in phases.values()
-                        for growth in phase['worker_growth_kb'].values()
-                    )
-                    and all(
-                        phase['tail_slope_kb_per_iteration']
-                        <= args.max_slope_kb
-                        for phase in phases.values()
+                    for phase in phases.values()
+                ),
+                'stabilization_completed': (
+                    stabilization_phase is None
+                    or phase_completed_without_churn(
+                        stabilization_phase
                     )
                 ),
                 'all_requests_succeeded': (
@@ -657,6 +727,7 @@ def main() -> None:
                     'max_slope_kb_per_iteration': args.max_slope_kb,
                 },
                 'shared_runtime_phases': phases,
+                'mixed_stabilization_phase': stabilization_phase,
                 'runtime_before': before,
                 'runtime_after': after,
                 'gates': gates,
