@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.15
+Design version: 1.16
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -148,6 +148,14 @@ policy. II-42 makes those choices explicit:
 - data movement combines similarly sized segments and never repeatedly folds
   the largest stable corpus for small writes.
 
+[SILK](https://www.usenix.org/conference/atc19/presentation/balmau)
+shows that foreground tail latency depends on scheduling, not only on the merge
+policy. Its opportunistic bandwidth, low-level work priority, and preemptible
+compaction support II-42's separation of mandatory structural work from
+optional workload fold. II-42 applies that principle to one PostgreSQL
+relation: query inference and structural safety have reserved capacity, while
+fold consumes only measured residual headroom.
+
 PostgreSQL GIN's
 [fast-update pending list](https://www.postgresql.org/docs/current/gin.html#GIN-FAST-UPDATE)
 is a useful warning. A temporary unsorted pending list improves writes but
@@ -170,6 +178,13 @@ and
 [Extensible Arrays for Dynamic Inverted Indexes](https://jmmackenzie.io/publication/adcs22/).
 They reinforce separating update-friendly and read-optimized representations
 without making either representation a second product index.
+
+The query-log literature on
+[inverted-list caching](https://www.cs.cmu.edu/~zhuyund/papers/ECIR_2018_Dai.pdf)
+supports using query frequency relative to list cost rather than frequency
+alone. II-42 does not cache query results or make a volatile cache
+authoritative. It uses bounded heat and measured traversal cost only to choose
+which exact term prefixes are worth materializing persistently.
 
 ## Core Invariants
 
@@ -200,6 +215,24 @@ rank_before(query, snapshot)  == rank_after(query, snapshot)
 
 This equality includes ties, TID identity, BM25 statistics, semantic impacts,
 and top-k output. A fold that cannot prove the invariant is not publishable.
+
+### Fold inheritance invariant
+
+A neutral fold is a persistent reduction of one term's globally safe immutable
+event prefix, not a snapshot of the whole corpus and not a query-result cache.
+For term `t` and frozen sequence coverage `c`:
+
+```text
+postings(t, S)
+    = reduce(fold(t, <= c), visible_events(t, > c, S))
+```
+
+An append-only UPSERT, RETIRE, semantic completion, or quarantine after `c`
+does not invalidate the neutral fold. It becomes part of the exact visible
+tail. A descendant manifest inherits the fold until a newer fold for the same
+term is atomically published. Only a contract change invalidates a neutral
+fold; a lexical statistics-epoch change invalidates only its optional
+impact-specialized derivative.
 
 ### Publication invariant
 
@@ -241,11 +274,11 @@ ii42 index relation
   |
   +-- immutable manifest
   |     segment descriptors
-  |     lexical query-contract root
-  |     global term directory root
+  |     scorer/model contract root
+  |     append-only lexical term-catalog root
+  |     copy-on-write global term-directory root
   |     document identity/version table
-  |     global BM25 statistics
-  |     optional folded-image descriptors
+  |     global BM25 scalar statistics
   |     reclamation horizon
   |
   +-- active L0 segment
@@ -258,7 +291,7 @@ ii42 index relation
   |     lexical and semantic payload sections
   |
   +-- derived read surfaces
-        workload-folded neutral term prefixes
+        persistent workload-folded neutral term prefixes
         optional statistics-specialized hot-term impacts
         explicit administrator full-fold image
 ```
@@ -285,11 +318,10 @@ Each immutable segment descriptor contains at least:
 
 Immutable objects retain their original owner identity across copy-on-write
 manifest publication. In particular, a descendant manifest may reference an
-ancestor-owned query contract when its vocabulary and scorer parameters are
-unchanged. The reference must preserve the exact object identity, byte range,
-size, and checksum. A changed vocabulary requires a new query-contract object;
-seal must never rewrite an unchanged full vocabulary merely to transfer
-ownership.
+ancestor-owned scorer/model contract and every unchanged lexical-catalog page.
+Each reference must preserve the exact object identity, byte range, size, and
+checksum. Adding a lexical term writes only a bounded catalog path; a seal must
+never rewrite unchanged vocabulary bytes merely to transfer ownership.
 
 The immutable manifest lists the exact sealed segment set. The metapage is the
 single read root: one snapshot binds that manifest reference to an optional
@@ -306,12 +338,13 @@ payload page. A seal therefore writes only the new segment payload and changed
 metadata; it never copies an unchanged payload merely to transfer ownership.
 
 The COW append writer validates the old manifest and directory, proves that
-the descendant descriptor prefix is unchanged, and derives the next complete
-term directory from that directory plus the new payload's runs. It writes only
-the new payload, a replacement directory, a descendant manifest, and a
-replacement query contract when vocabulary metadata changed. Optional folds
-are invalidated by this publication and rebuilt later from an immutable
-sequence prefix; they are accelerators, never correctness dependencies.
+the descendant descriptor prefix is unchanged, and changes only directory
+leaves for terms present in the new payload. It writes only the new payload,
+changed copy-on-write catalog/directory pages, and a descendant manifest.
+Existing neutral fold entries are inherited. New events remain visible as
+post-coverage tails; publication never invalidates an unrelated neutral fold.
+If global lexical statistics change, only epoch-specialized impacts become
+ineligible.
 
 Publication writes all new pages first, validates them, WAL-logs the manifest
 reference, L0 frontier, and published block high-water mark as one metapage
@@ -330,10 +363,13 @@ No reader discovers segments by scanning relation pages. Sealed-segment
 discovery is bounded by the manifest and global term directory; the metapage
 names the pending and active linked-L0 chains visible to that reader.
 
-The manifest also owns one small query-contract object containing BM25
-parameters, empty-token identity, and the optional text vocabulary. It is
-metadata needed to compile a query, not a second posting index. The old
-serialized matrix is not retained beside canonical segments.
+The manifest owns a small immutable scorer/model contract containing BM25
+parameters, tokenization identity, empty-token identity, and the optional
+semantic model contract. Lexical terms live in a separate append-only
+copy-on-write catalog. Adding a term must not rewrite all prior vocabulary
+bytes. These objects are metadata needed to compile a query, not a second
+posting index. The old serialized matrix is not retained beside canonical
+segments.
 
 ### Canonical segment payload
 
@@ -346,10 +382,29 @@ Each segment stores a checksummed little-endian payload with:
 - an optional strictly ordered local-to-global document-slot map;
 - immutable tuple-version records and transaction-owned retirements.
 
-The global term directory is derived from these runs and is independently
-checksummed. It is not another index authority. Appending one immutable segment
-constructs the next complete directory from the prior validated directory and
-the new segment's ordered runs; it does not inspect older posting payloads.
+The logical global term directory is derived from these runs and is
+independently checksummed. Physically it is a persistent paged copy-on-write
+map. A leaf owns a bounded term-id range and stores each term's exact raw
+physical document frequency, bounded extent chain, and optional term-local
+fold references and coverage. Fold bundles are reached through those entries,
+not through one manifest-wide fold slot. Extents identify immutable payloads
+by stable segment/object identity, never by a position that shifts when the
+manifest segment array changes. Appending or compacting a payload rewrites only
+the leaves and root path touched by that payload's terms. It does not inspect
+older posting bytes or serialize every unchanged term.
+
+The lexical term catalog follows the same rule: stable numeric term ids are
+append-only, and new normalized UTF-8 terms update bounded catalog pages.
+Model/semantic atom ids occupy their fixed namespace. A warm shared lookup may
+cache catalog or directory pages, but the checked relation pages remain the
+authority and the cold path remains exact.
+
+The current flat `term_offsets + extents` object is a transitional
+representation oracle. Retaining it as the publication authority would make
+every seal allocate and serialize `O(vocabulary + extents)` metadata even
+though posting payloads are copy-on-write. It may survive only as an optional
+derived read image after the paged directory is authoritative.
+
 A canonical value array avoids duplicating TF and impact storage, while the
 scorer selects its source once per extent so the inner posting loop remains
 branch-free.
@@ -358,13 +413,14 @@ branch-free.
 
 The reader must not execute an isolated search per segment.
 
-For each term, the global term directory contains an ordered, bounded extent
-chain:
+For each term, one global directory lookup returns an ordered, bounded extent
+chain and its optional folded prefix:
 
 ```text
 term_id -> [
+    folded_prefix(object, offset, count, coverage_sequence)?,
     (
-        segment_id,
+        stable_segment_id,
         posting_offset,
         posting_count,
         sequence_range,
@@ -375,7 +431,9 @@ term_id -> [
 ```
 
 The chain is ordered by stable document identity or another scorer-compatible
-order. `scoring_kind` is explicit: lexical-neutral extents apply current
+order. A fold bundle may contain several selected terms to amortize object and
+WAL overhead, but every term entry has its own coverage sequence and run
+offset. `scoring_kind` is explicit: lexical-neutral extents apply current
 global BM25 statistics, semantic-impact extents add model weights directly,
 and an epoch-valid lexical-impact fold may use the specialized hot loop. The
 kind is part of the checksummed directory contract; it is not inferred from a
@@ -460,15 +518,17 @@ Segments store neutral posting facts:
 - document length or a lossless field-length class;
 - optional block metadata for skipping.
 
-The manifest stores:
+The manifest stores only corpus-wide scalar statistics:
 
 - visible document count;
 - total visible field length;
-- raw physical term document frequency before retirement correction;
 - statistics epoch.
 
-Raw document frequency is bounded by monotonic `document_slot_count`, not by
-the current visible document count. Query attachment derives exact live
+Each term-directory leaf stores that term's raw physical document frequency
+before retirement correction. Updating a row changes only leaves for terms in
+the lexical mutation; the manifest never serializes an `O(vocabulary)` DF
+array. Raw document frequency is bounded by monotonic `document_slot_count`,
+not by the current visible document count. Query attachment derives exact live
 document frequency by subtracting the bounded immutable and L0 retirement
 intersection for each queried term. The derived live value must not exceed
 `visible_document_count`. This distinction lets ordinary sealing carry
@@ -570,11 +630,13 @@ The worker seals pending L0 by building its local term dictionary and
 immutable posting blocks without reading or rewriting older payloads. It
 publishes a copy-on-write manifest that retains exact ancestor-owned payload
 references, adds the new segment, and replaces only derived metadata. The next
-global term directory is assembled from the prior checked directory plus the
-new payload's runs, and the text vocabulary is append-only for newly observed
-terms. Sealing therefore does not need old posting bytes. It must finish before
-the new active L0 reaches its hard limit; otherwise bounded backpressure is
-preferable to unbounded query fanout or foreground compaction.
+global term directory reuses all untouched COW pages and updates only leaves
+named by the new payload's runs. Newly observed text terms append through the
+term catalog without copying prior vocabulary strings. Sealing therefore does
+not need old posting bytes or corpus-wide metadata serialization. It must
+finish before the new active L0 reaches its hard limit; otherwise bounded
+backpressure is preferable to unbounded query fanout or foreground
+compaction.
 
 For an eventual SAE index, sealing freezes committed lexical UPSERTs as
 semantic-pending versions even when their completion has not arrived.
@@ -594,12 +656,12 @@ metadata before accepting the retirement. The L0 and segment payload formats
 are deliberately rebuild-only and reject earlier length-less retirement
 encodings rather than guessing statistics.
 
-Sealing adds committed UPSERT term frequencies to the manifest's raw physical
-document frequencies but does not subtract committed retirements. Retirement
-subtraction remains a checked read-side correction until compaction consumes
-the retired posting runs. Consequently, raw frequency is validated against
-the monotonic slot count, while corrected live frequency is validated against
-the visible document count.
+Sealing adds committed UPSERT term frequencies to raw physical document
+frequencies in the affected term-directory leaves but does not subtract
+committed retirements. Retirement subtraction remains a checked read-side
+correction until compaction consumes the retired posting runs. Consequently,
+raw frequency is validated against the monotonic slot count, while corrected
+live frequency is validated against the visible document count.
 
 ## Compaction And Fold
 
@@ -638,34 +700,57 @@ Policy targets:
 
 ### Workload fold
 
-The worker tracks bounded, decayed term heat counters. Frequently queried
-fragmented terms receive a folded prefix:
+The worker tracks bounded, decayed heavy hitters over lexical terms and
+semantic atoms. It does not persist query strings or result lists. Query
+traffic selects posting keys, because posting-key folds remain reusable across
+different queries and preserve the single additive scorer.
+
+Frequently queried fragmented posting keys receive a folded prefix:
 
 ```text
 hot_term_fold(term, coverage_sequence)
 ```
 
-A query reads the folded prefix and only extents newer than its coverage
-sequence. The watermark prevents gaps and duplicate scoring. The fold is a
-reconstructible cache inside the same relation and manifest, not a second
-authority.
+For each selected term, the worker reduces the complete globally safe
+immutable prefix of that term across the corpus. It may batch many selected
+terms into one immutable fold bundle, but it does not scan or rewrite
+unselected terms. A query reads the folded prefix and only events newer than
+its term-local coverage sequence. The watermark prevents gaps and duplicate
+scoring. The fold is a reconstructible persistent projection inside the same
+relation and manifest, not a second authority.
 
 Fold admission is benefit-driven, not just frequency-driven:
 
 ```text
 fold_priority(term)
-    = decayed_query_heat
-    * measured_fragment_overhead
-    * retirement_or_epoch_penalty
+    = decayed_query_rate
+    * max(0, measured_fragment_cost - estimated_folded_cost)
+    * stability_probability
     / bytes_to_rewrite
 ```
 
 The exact formula is implementation policy, not stored correctness state. It
-must be bounded by per-index and database-wide byte budgets. A worker folds a
-stable immutable prefix while foreground writes continue in the active L0. If
-writes arrive, the completed prefix remains valid and new records form a
-bounded tail. If the same term remains hot, later maintenance advances its
-coverage incrementally rather than rebuilding unrelated terms.
+must include observed extent transitions, bytes scanned, retirement checks,
+and statistics churn, and be bounded by per-index and database-wide byte
+budgets. Frequency alone is insufficient: a frequent one-extent term has no
+fold benefit, while a moderately frequent fragmented term may be expensive.
+
+A worker folds a stable immutable prefix while foreground writes continue in
+the active L0. Publication updates only the affected term-directory leaves.
+If writes arrive, the old or newly completed neutral prefix remains valid and
+new records form a bounded tail. If the same term remains hot, later
+maintenance advances its coverage rather than rebuilding unrelated terms. A
+failed or cancelled build leaves the prior prefix authoritative.
+
+Retirements or semantic completions after coverage are ordinary tail events.
+They do not make the prefix mathematically stale. A later fold may consume
+them to reduce query overhead. This is what permits temporary bounded
+degradation during writes and exact recovery after worker convergence.
+
+Fold bundles and term-local coverage persist across restart and physical
+replication. Volatile heat counters may be lost; correctness and previously
+materialized locality may not. Existing fold descriptors also provide a
+bounded preload list for the shared cache after restart.
 
 ### Working-set convergence
 
@@ -674,7 +759,8 @@ Normal convergence ends when:
 - active and pending L0 remain below their latency budgets;
 - semantic pending work is drained;
 - tier and extent limits are satisfied;
-- every term in the observed hot working set has an eligible folded prefix;
+- every term or semantic atom in the observed hot working set has an eligible
+  folded prefix advanced through the current globally safe sequence;
 - current-statistics specialization exists for the hottest lexical terms when
   the corpus statistics have remained stable long enough.
 
@@ -704,22 +790,30 @@ One database-local scheduler owns the existing maintenance lifecycle.
 Priorities are:
 
 1. online query inference capacity;
-2. semantic completion and poison-row isolation;
-3. L0 sealing and hard extent-limit compaction;
-4. transaction/visibility reconciliation;
+2. hard structural safety: pending-L0 frontier, free-page reserve, hard extent
+   pressure, and overdue visibility reconciliation;
+3. semantic completion and poison-row isolation;
+4. normal L0 sealing and soft extent-limit compaction;
 5. workload term fold;
 6. cold tier merge;
 7. hot-term impact specialization;
 8. optional space cleanup.
 
+Semantic completion normally precedes large physical maintenance, but it may
+not prevent lexical sealing from making mandatory progress. If the active L0
+approaches its hard frontier, bounded sealing preempts completion so model
+throughput cannot turn into foreground write unavailability.
+
 Fairness is age-aware with a bound on consecutive work for one index. A hot
 large index cannot starve smaller indexes. Correctness never depends on
 retaining scheduler hints across restart.
 
-Every class has explicit per-round byte and time budgets. Query inference may
-preempt semantic completion; semantic completion may preempt seal-independent
-compaction; pending seal and hard fanout pressure may preempt all optional
-fold work. A fold is admitted only when:
+Every class has explicit per-round byte, CPU, I/O, and wall-time budgets.
+Large reads and writes are chunked at immutable object boundaries so optional
+work can yield between chunks. Query inference may preempt semantic
+completion; semantic completion may preempt seal-independent compaction;
+pending seal and hard fanout pressure may preempt all optional fold work. A
+fold is admitted only when:
 
 - no semantic backlog is above its latency budget;
 - no pending L0 is approaching its hard frontier;
@@ -729,8 +823,10 @@ fold work. A fold is admitted only when:
 - database-wide background I/O and memory budgets have headroom.
 
 This is deliberately stricter than a generic segment merge scheduler. It
-prevents a quiescent-performance optimization from creating foreground tail
-latency or delaying semantic freshness.
+follows the SILK principle that low tail latency requires explicit
+foreground/background admission and preemption, not only a good merge
+candidate policy. It prevents a quiescent-performance optimization from
+creating foreground tail latency or delaying semantic freshness.
 
 ## Query Lifecycle
 
@@ -819,6 +915,9 @@ repeat count as the current baseline.
 - foreground latency is independent of total corpus size;
 - eventual SAE writes perform zero model inference;
 - no foreground operation performs segment compaction or full fold.
+- ordinary seal writes only changed posting payloads and bounded
+  catalog/directory COW pages; it does not serialize the complete vocabulary
+  or complete extent directory.
 
 ### Dynamic query surface
 
@@ -845,6 +944,8 @@ After pending work, compaction, working-set fold, and specialization drain:
   an explicit documented tradeoff is accepted;
 - benchmark hot terms must select the same specialized contiguous hot loop
   where the current format uses it;
+- ordinary descendant publications must preserve eligible neutral folds and
+  expose only their bounded post-coverage tail;
 - an unseen cold query may pay only the documented bounded-fragment penalty and
   must asynchronously become fold-eligible without blocking that query.
 
@@ -871,9 +972,10 @@ The implementation is complete only when:
 2. lexical changes are immediately visible;
 3. semantic completion is asynchronous and exact;
 4. compaction cost is proportional to selected segments;
-5. query fanout is bounded;
-6. a quiescent index's hot working set converges to the existing peak query
+5. catalog and directory publication cost is proportional to changed terms;
+6. query fanout is bounded;
+7. a quiescent index's hot working set converges to the existing peak query
    path without a mandatory whole-corpus fold;
-7. all correctness, lifecycle, failure, replication, memory, and performance
+8. all correctness, lifecycle, failure, replication, memory, and performance
    gates pass;
-8. the implementation plan has no open item or unresolved issue.
+9. the implementation plan has no open item or unresolved issue.

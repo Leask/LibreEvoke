@@ -132,6 +132,10 @@ CSG-7.
     runs. Exact-prefix validation prevents accidental descriptor mutation, and
     the result is byte-equivalent to a full logical rebuild without reading
     any old posting payload.
+  - This flat directory remains a representation oracle. It still allocates
+    and serializes all vocabulary offsets and extents on every seal; CSG-3B
+    replaces that physical publication cost without changing its logical
+    result.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
@@ -157,6 +161,33 @@ CSG-7.
 Acceptance: restart and page-validation tests can distinguish active,
 unpublished, retired, corrupt, and reclaimable pages without scanning the
 relation.
+
+### CSG-3B: Incremental Catalog And Directory Metadata
+
+- [ ] Measure current flat directory and query-contract bytes, seal CPU, and
+  WAL growth against fixed changed-term batches as vocabulary grows.
+- [ ] Replace the flat authoritative term directory with a checksummed paged
+  copy-on-write map keyed by stable term id.
+- [ ] Store stable segment/object identity in directory extents so appends and
+  bounded compaction do not renumber untouched references.
+- [ ] Move exact raw per-term document frequency from the manifest-wide array
+  into the same COW term leaf. Keep only visible document count, total visible
+  field length, and statistics epoch as manifest scalar statistics.
+- [ ] Split the scorer/model contract from an append-only lexical term catalog;
+  adding terms must update bounded catalog pages rather than rewrite all term
+  strings.
+- [ ] Update only leaves and root paths touched by a seal, compaction, or fold,
+  and compare every result with the current flat-directory oracle.
+- [ ] Keep lookup warm-path performance within the frozen baseline; permit a
+  flat image only as a reconstructible accelerator, never publication
+  authority.
+- [ ] Cover restart, checksum failure, COW cancellation, orphan reclamation,
+  new-term races, and physical replication.
+
+Acceptance: ordinary publication reads/writes metadata proportional to changed
+terms and bounded COW paths, never `O(vocabulary + extents)` or an
+`O(vocabulary)` DF array, while exact query rows and the
+one-directory/one-scorer contract remain unchanged.
 
 ### CSG-4: Lexical-Immediate Write Path
 
@@ -318,13 +349,22 @@ cancel, and retry are idempotent.
 ### CSG-7: Workload-Folded Read Surfaces
 
 - [ ] Implement bounded, decayed heavy-hitter heat accounting.
-- [ ] Build hot-term folded prefixes with exact coverage watermarks.
+- [ ] Build persistent term-scoped folded prefixes with exact per-term coverage
+  watermarks and group selected terms into bounded immutable fold bundles.
+- [ ] Inherit eligible neutral folds across descendant manifest publication;
+  ordinary writes must become post-coverage tail events, not global
+  invalidations.
 - [ ] Rank fold work by measured benefit per rewritten byte and enforce
   per-index/database budgets.
 - [ ] Advance a hot fold from its prior coverage rather than rewriting
   unrelated terms.
 - [ ] Implement optional per-hot-term statistics-epoch impact specialization.
 - [ ] Select the best exact surface without gaps or duplicate scoring.
+- [ ] Persist fold descriptors across restart and use them as a bounded shared
+  cache preload list; volatile heat state is not correctness state.
+- [ ] Enforce SILK-style residual-capacity admission and object-boundary
+  preemption under query, semantic-freshness, L0, fanout, and free-space
+  pressure.
 - [ ] Keep full neutral fold as an explicit qualification/REINDEX operation,
   never a normal worker convergence requirement.
 
@@ -443,6 +483,11 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
 | CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Give every maintenance class a bounded round budget; permit fold only under measured headroom and make it preemptible by query inference, semantic freshness, pending seal, visibility reconciliation, and hard extent pressure. | Open |
 | CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. | Seal lexical versions as semantic-pending. Persist later completion/quarantine as exact slot-and-fingerprint state transitions, overlay them at read time, and materialize them into an owner only when bounded compaction already selects that owner. | Open |
+| CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Open |
+| CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from a paged append-only lexical term catalog and prove exact lookup/new-term races through CSG-3B. | Open |
+| CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. | Open |
+| CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Inherit neutral folds across descendant manifests; make later UPSERT/RETIRE/completion events an exact tail and invalidate only contract-incompatible folds or stale epoch-specialized impacts. | Open |
+| CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Open |
 
 ## Decision Log
 
@@ -451,6 +496,10 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep fold as an optional convergence optimization, not a correctness requirement. | Quiescent indexes must recover peak locality while active indexes remain immediately searchable. |
 | 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
+| 2026-07-30 | Make the logical global directory physically paged and copy-on-write. | A full flat-directory rewrite on every seal is still corpus-scale metadata work; stable leaves preserve one lookup while making publication proportional to changed terms. |
+| 2026-07-30 | Store raw document frequency in term-directory leaves. | Per-term DF changes with touched posting keys; a manifest-wide array would retain hidden `O(vocabulary)` publication cost. |
+| 2026-07-30 | Fold posting keys, not query results. | Term/atom prefixes are reusable across queries, preserve additive scoring, and can be selected from bounded workload heat without creating another result-cache lifecycle. |
+| 2026-07-30 | Inherit neutral term folds across ordinary writes. | Append-only events after a term-local coverage watermark form an exact tail; only contract changes or stale impact epochs require invalidation. |
 | 2026-07-30 | Use four-way geometric carry for ordinary equal-size L0 segments. | Repeated one-record rotations converged within four visible segments without touching the largest segment for every write; extent pressure remains a separate exceptional path. |
 | 2026-07-30 | Compact hot-term extent pressure before the hard directory limit. | At six extents the worker merges the smallest bounded contiguous pair; unlike payload sizes do not need to wait for a tier match or force a complete-index rewrite. |
 | 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |
