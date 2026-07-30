@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.12
+Design version: 1.13
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -96,6 +96,24 @@ misses and conjunctive latency. Their implementation pauses ingestion during
 collation. II-42 instead rotates the active L0 and builds copy-on-write folded
 prefixes from an immutable sequence range, so foreground writes continue into
 a new active L0.
+
+Asadi, Lin, and Busch's
+[Dynamic Memory Allocation Policies for Postings in Real-Time Twitter Search](https://arxiv.org/abs/1302.5302)
+models fragmented-list read cost as sequential scan work plus pointer-follow
+and cache-miss work. Its increasingly sized, pool-backed slices reinforce
+II-42's separation between a cheap append representation and a
+locality-optimized read representation. II-42 does not copy its allocator:
+PostgreSQL pages, WAL, and MVCC remain authoritative. The transferable
+principle is to bound fragment transitions per term and spend relocation work
+where measured query traffic pays those transitions.
+
+Twitter's
+[Earlybird](https://cs.uwaterloo.ca/~jimmylin/publications/Busch_etal_ICDE2012.pdf)
+demonstrates single-writer, multiple-reader immediate-access indexing under
+concurrent query load. It also shows that atomic replacement is not the only
+safe publication model. II-42 obtains reader stability through immutable
+manifests and PostgreSQL snapshots rather than Earlybird's reverse-time
+in-memory layout.
 
 Lester, Moffat, and Zobel's
 [Fast On-Line Index Construction by Geometric Partitioning](https://doi.org/10.1145/1099554.1099739)
@@ -551,6 +569,20 @@ the visible document count.
 Compaction is index-to-index transformation. It never reads the source heap,
 retokenizes unchanged text, or invokes the model.
 
+II-42 has two distinct convergence loops:
+
+1. **Structural convergence** is mandatory. It drains semantic-pending work,
+   seals L0, freezes transaction state, bounds term fanout, applies safe
+   retirements, and reclaims storage. It protects correctness and worst-case
+   latency.
+2. **Workload convergence** is optional. It folds fragmented hot-term prefixes
+   and may specialize their impacts for one statistics epoch. It recovers peak
+   locality but is never needed to answer a query correctly.
+
+The loops share one manifest and one worker scheduler, but not one urgency
+class. Workload convergence may use only residual CPU, I/O, and model-runtime
+headroom after structural work is within its service-level bounds.
+
 ### Tiered segment compaction
 
 Segments enter geometric size classes. The scheduler merges a bounded set of
@@ -646,6 +678,22 @@ Priorities are:
 Fairness is age-aware with a bound on consecutive work for one index. A hot
 large index cannot starve smaller indexes. Correctness never depends on
 retaining scheduler hints across restart.
+
+Every class has explicit per-round byte and time budgets. Query inference may
+preempt semantic completion; semantic completion may preempt seal-independent
+compaction; pending seal and hard fanout pressure may preempt all optional
+fold work. A fold is admitted only when:
+
+- no semantic backlog is above its latency budget;
+- no pending L0 is approaching its hard frontier;
+- no term is at its hard extent limit;
+- no visibility reconciliation is overdue;
+- estimated fold benefit exceeds rewrite and cache-pollution cost;
+- database-wide background I/O and memory budgets have headroom.
+
+This is deliberately stricter than a generic segment merge scheduler. It
+prevents a quiescent-performance optimization from creating foreground tail
+latency or delaying semantic freshness.
 
 ## Query Lifecycle
 
