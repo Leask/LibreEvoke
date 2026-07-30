@@ -1166,6 +1166,7 @@ test_fragmented_extent_scoring_matches_contiguous(void)
     {
         extents[i].data = &index.data[i];
         extents[i].indices = &index.indices[i];
+        extents[i].term_frequencies = &index.term_frequencies[i];
         extents[i].len = 1;
     }
     terms[0].extents = &extents[0];
@@ -1253,6 +1254,241 @@ test_fragmented_extent_scoring_matches_contiguous(void)
     ii42_topk_result_free(&contiguous_topk);
     ii42_topk_result_free(&fragmented_topk);
     ii42_index_free(&index);
+}
+
+static void
+test_neutral_segment_scoring_survives_statistics_change(void)
+{
+    uint32_t base_doc0[] = {0, 0, 1};
+    uint32_t base_doc1[] = {1, 2};
+    uint32_t base_doc2[] = {0, 2, 2};
+    uint32_t base_doc3[] = {3};
+    uint32_t added_doc[] = {0, 3, 3};
+    uint32_t query[] = {0, 2, 3};
+    ii42_doc_ids base_docs[] = {
+        make_doc(base_doc0, 3),
+        make_doc(base_doc1, 2),
+        make_doc(base_doc2, 3),
+        make_doc(base_doc3, 1)
+    };
+    ii42_doc_ids delta_docs[] = {
+        make_doc(added_doc, 3)
+    };
+    ii42_doc_ids expanded_docs[] = {
+        make_doc(base_doc0, 3),
+        make_doc(base_doc1, 2),
+        make_doc(base_doc2, 3),
+        make_doc(base_doc3, 1),
+        make_doc(added_doc, 3)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_LUCENE,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index base;
+    ii42_index delta;
+    ii42_index expanded;
+    ii42_posting_extent extents[8];
+    ii42_term_extent_list terms[4];
+    ii42_corpus_stats stats;
+    uint32_t delta_global_doc_ids[2];
+    float *expected_scores = NULL;
+    float *segmented_scores = NULL;
+    size_t extent_cursor = 0;
+    uint32_t term_id;
+    uint64_t total_document_length = 0;
+
+    ii42_index_init(&base);
+    ii42_index_init(&delta);
+    ii42_index_init(&expanded);
+    memset(extents, 0, sizeof(extents));
+    memset(terms, 0, sizeof(terms));
+
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        base_docs,
+        4,
+        &params,
+        false,
+        &base
+    ));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        delta_docs,
+        1,
+        &params,
+        false,
+        &delta
+    ));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        expanded_docs,
+        5,
+        &params,
+        false,
+        &expanded
+    ));
+    ASSERT_TRUE(base.vocab_size == 4);
+    ASSERT_TRUE(delta.vocab_size == 4);
+    ASSERT_TRUE(expanded.vocab_size == 4);
+    ASSERT_TRUE(delta.data_len == 2);
+
+    delta_global_doc_ids[0] = 4;
+    delta_global_doc_ids[1] = 4;
+    for (term_id = 0; term_id < expanded.vocab_size; term_id++)
+    {
+        uint64_t base_start = base.indptr[term_id];
+        uint64_t base_end = base.indptr[term_id + 1];
+        uint64_t delta_start = delta.indptr[term_id];
+        uint64_t delta_end = delta.indptr[term_id + 1];
+
+        terms[term_id].extents = &extents[extent_cursor];
+        if (base_end > base_start)
+        {
+            ii42_posting_extent *extent = &extents[extent_cursor++];
+
+            extent->indices = &base.indices[base_start];
+            extent->term_frequencies = &base.term_frequencies[base_start];
+            extent->len = base_end - base_start;
+            terms[term_id].len++;
+        }
+        if (delta_end > delta_start)
+        {
+            ii42_posting_extent *extent = &extents[extent_cursor++];
+
+            extent->indices = &delta_global_doc_ids[delta_start];
+            extent->term_frequencies =
+                &delta.term_frequencies[delta_start];
+            extent->len = delta_end - delta_start;
+            terms[term_id].len++;
+        }
+    }
+
+    for (term_id = 0; term_id < expanded.num_docs; term_id++)
+    {
+        total_document_length += expanded.doc_lengths[term_id];
+    }
+    stats.document_count = expanded.num_docs;
+    stats.total_document_length = total_document_length;
+    stats.doc_frequencies = expanded.doc_frequencies;
+    stats.vocab_size = expanded.vocab_size;
+
+    ASSERT_STATUS_OK(ii42_scores_from_ids_exact_stats(
+        &expanded,
+        query,
+        3,
+        NULL,
+        &expected_scores
+    ));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_neutral(
+        &expanded,
+        &stats,
+        terms,
+        expanded.vocab_size,
+        query,
+        3,
+        NULL,
+        &segmented_scores
+    ));
+    ASSERT_TRUE(memcmp(
+        expected_scores,
+        segmented_scores,
+        expanded.num_docs * sizeof(*expected_scores)
+    ) == 0);
+
+    free(expected_scores);
+    free(segmented_scores);
+    ii42_index_free(&base);
+    ii42_index_free(&delta);
+    ii42_index_free(&expanded);
+}
+
+static void
+test_neutral_scoring_matches_all_methods(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 2, 3};
+    float weight_mask[] = {1.0f, 0.75f, 1.0f, 0.5f};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_method methods[] = {
+        II42_METHOD_ROBERTSON,
+        II42_METHOD_LUCENE,
+        II42_METHOD_ATIRE,
+        II42_METHOD_BM25L,
+        II42_METHOD_BM25PLUS
+    };
+    size_t method_index;
+
+    for (method_index = 0;
+         method_index < sizeof(methods) / sizeof(methods[0]);
+         method_index++)
+    {
+        ii42_params params = {
+            .k1 = 1.5f,
+            .b = 0.75f,
+            .delta = 0.5f,
+            .method = methods[method_index],
+            .idf_method = methods[method_index]
+        };
+        ii42_corpus_stats stats;
+        ii42_index index;
+        float *impact_scores = NULL;
+        float *neutral_scores = NULL;
+        uint32_t doc_id;
+
+        ii42_index_init(&index);
+        ASSERT_STATUS_OK(ii42_build_index_from_ids(
+            docs,
+            4,
+            &params,
+            false,
+            &index
+        ));
+
+        memset(&stats, 0, sizeof(stats));
+        stats.document_count = index.num_docs;
+        stats.doc_frequencies = index.doc_frequencies;
+        stats.vocab_size = index.vocab_size;
+        for (doc_id = 0; doc_id < index.num_docs; doc_id++)
+        {
+            stats.total_document_length += index.doc_lengths[doc_id];
+        }
+
+        ASSERT_STATUS_OK(ii42_scores_from_ids(
+            &index,
+            query,
+            3,
+            weight_mask,
+            &impact_scores
+        ));
+        ASSERT_STATUS_OK(ii42_scores_from_ids_neutral(
+            &index,
+            &stats,
+            NULL,
+            0,
+            query,
+            3,
+            weight_mask,
+            &neutral_scores
+        ));
+        assert_float_array(
+            neutral_scores,
+            impact_scores,
+            index.num_docs
+        );
+
+        free(impact_scores);
+        free(neutral_scores);
+        ii42_index_free(&index);
+    }
 }
 
 static void
@@ -2308,6 +2544,8 @@ main(void)
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_fragmented_extent_scoring_matches_contiguous();
+    test_neutral_segment_scoring_survives_statistics_change();
+    test_neutral_scoring_matches_all_methods();
     test_serialization_roundtrip();
     test_storage_version_boundary();
     test_stream_serialization_matches_buffered();

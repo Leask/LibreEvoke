@@ -15,6 +15,12 @@ typedef struct extent_view
     ii42_posting_extent *extents;
 } extent_view;
 
+typedef enum benchmark_score_mode
+{
+    BENCHMARK_SCORE_IMPACT = 0,
+    BENCHMARK_SCORE_NEUTRAL = 1
+} benchmark_score_mode;
+
 static bool
 parse_size_arg(const char *text, size_t *value_out)
 {
@@ -135,6 +141,7 @@ extent_view_build(
 
             extent->data = &index->data[cursor];
             extent->indices = &index->indices[cursor];
+            extent->term_frequencies = &index->term_frequencies[cursor];
             extent->len = extent_len;
             cursor += extent_len;
         }
@@ -152,6 +159,8 @@ static ii42_status
 run_benchmark(
     const ii42_index *index,
     const extent_view *view,
+    const ii42_corpus_stats *stats,
+    benchmark_score_mode mode,
     const uint32_t *query_ids,
     size_t query_len,
     const float *weight_mask,
@@ -179,7 +188,20 @@ run_benchmark(
         {
             return II42_ERR_INVALID;
         }
-        if (view == NULL)
+        if (mode == BENCHMARK_SCORE_NEUTRAL)
+        {
+            status = ii42_scores_from_ids_neutral(
+                index,
+                stats,
+                view == NULL ? NULL : view->terms,
+                view == NULL ? 0 : index->vocab_size,
+                query_ids,
+                query_len,
+                weight_mask,
+                &scores
+            );
+        }
+        else if (view == NULL)
         {
             status = ii42_scores_from_ids(
                 index,
@@ -247,7 +269,7 @@ run_benchmark(
 }
 
 static ii42_status
-verify_exact(
+verify_impact_exact(
     const ii42_index *index,
     const extent_view *view,
     const uint32_t *query_ids,
@@ -294,6 +316,113 @@ verify_exact(
     return status;
 }
 
+static ii42_status
+verify_neutral_exact(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const extent_view *view,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask
+)
+{
+    float *contiguous = NULL;
+    float *fragmented = NULL;
+    ii42_topk_result impact_topk;
+    ii42_topk_result neutral_topk;
+    ii42_status status;
+
+    memset(&impact_topk, 0, sizeof(impact_topk));
+    memset(&neutral_topk, 0, sizeof(neutral_topk));
+
+    status = ii42_scores_from_ids_neutral(
+        index,
+        stats,
+        NULL,
+        0,
+        query_ids,
+        query_len,
+        weight_mask,
+        &contiguous
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_scores_from_ids_neutral(
+        index,
+        stats,
+        view->terms,
+        index->vocab_size,
+        query_ids,
+        query_len,
+        weight_mask,
+        &fragmented
+    );
+    if (status == II42_OK &&
+        memcmp(
+            contiguous,
+            fragmented,
+            index->num_docs * sizeof(*contiguous)
+        ) != 0)
+    {
+        status = II42_ERR_FORMAT;
+    }
+    if (status == II42_OK)
+    {
+        float *impact = NULL;
+
+        status = ii42_scores_from_ids(
+            index,
+            query_ids,
+            query_len,
+            weight_mask,
+            &impact
+        );
+        if (status == II42_OK)
+        {
+            size_t topk_len = index->num_docs < 100 ?
+                index->num_docs :
+                100;
+
+            status = ii42_topk(
+                impact,
+                index->num_docs,
+                topk_len,
+                true,
+                &impact_topk
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_topk(
+                    contiguous,
+                    index->num_docs,
+                    topk_len,
+                    true,
+                    &neutral_topk
+                );
+            }
+            if (status == II42_OK &&
+                (impact_topk.len != neutral_topk.len ||
+                 memcmp(
+                     impact_topk.doc_ids,
+                     neutral_topk.doc_ids,
+                     impact_topk.len * sizeof(*impact_topk.doc_ids)
+                 ) != 0))
+            {
+                status = II42_ERR_FORMAT;
+            }
+        }
+        free(impact);
+    }
+
+    free(contiguous);
+    free(fragmented);
+    ii42_topk_result_free(&impact_topk);
+    ii42_topk_result_free(&neutral_topk);
+    return status;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -304,6 +433,7 @@ main(int argc, char **argv)
     float *weight_mask = NULL;
     ii42_index index;
     ii42_params params;
+    ii42_corpus_stats stats;
     size_t num_docs = 250000;
     size_t timed_iters = 200;
     size_t warmup_iters = 25;
@@ -313,6 +443,7 @@ main(int argc, char **argv)
     size_t total_tokens;
     uint64_t seed = 0xC0FFEEULL;
     double baseline_ms = 0.0;
+    double neutral_baseline_ms = 0.0;
     size_t i;
     ii42_status status;
 
@@ -394,6 +525,15 @@ main(int argc, char **argv)
         goto fail;
     }
 
+    memset(&stats, 0, sizeof(stats));
+    stats.document_count = index.num_docs;
+    stats.doc_frequencies = index.doc_frequencies;
+    stats.vocab_size = index.vocab_size;
+    for (i = 0; i < index.num_docs; i++)
+    {
+        stats.total_document_length += index.doc_lengths[i];
+    }
+
     for (i = 0; i <= sizeof(extent_counts) / sizeof(extent_counts[0]); i++)
     {
         extent_view view;
@@ -417,7 +557,7 @@ main(int argc, char **argv)
                 );
                 goto fail;
             }
-            status = verify_exact(
+            status = verify_impact_exact(
                 &index,
                 &view,
                 query_ids,
@@ -441,6 +581,8 @@ main(int argc, char **argv)
         status = run_benchmark(
             &index,
             view_ptr,
+            &stats,
+            BENCHMARK_SCORE_IMPACT,
             query_ids,
             query_len,
             weight_mask,
@@ -476,6 +618,107 @@ main(int argc, char **argv)
                 extent_count,
                 avg_ms,
                 qps,
+                baseline_ms > 0.0 ? avg_ms / baseline_ms : 0.0,
+                checksum
+            );
+        }
+        extent_view_free(&view);
+    }
+
+    for (i = 0; i <= sizeof(extent_counts) / sizeof(extent_counts[0]); i++)
+    {
+        extent_view view;
+        const extent_view *view_ptr = NULL;
+        size_t extent_count = 0;
+        double avg_ms;
+        double qps;
+        double checksum;
+
+        memset(&view, 0, sizeof(view));
+        if (i > 0)
+        {
+            extent_count = extent_counts[i - 1];
+            status = extent_view_build(&index, extent_count, &view);
+            if (status != II42_OK)
+            {
+                fprintf(
+                    stderr,
+                    "neutral extent view build failed: %s\n",
+                    ii42_strerror(status)
+                );
+                goto fail;
+            }
+            status = verify_neutral_exact(
+                &index,
+                &stats,
+                &view,
+                query_ids,
+                query_len,
+                weight_mask
+            );
+            if (status != II42_OK)
+            {
+                fprintf(
+                    stderr,
+                    "neutral parity failed for %zu extents: %s\n",
+                    extent_count,
+                    ii42_strerror(status)
+                );
+                extent_view_free(&view);
+                goto fail;
+            }
+            view_ptr = &view;
+        }
+
+        status = run_benchmark(
+            &index,
+            view_ptr,
+            &stats,
+            BENCHMARK_SCORE_NEUTRAL,
+            query_ids,
+            query_len,
+            weight_mask,
+            warmup_iters,
+            timed_iters,
+            &avg_ms,
+            &qps,
+            &checksum
+        );
+        if (status != II42_OK)
+        {
+            fprintf(
+                stderr,
+                "neutral benchmark failed: %s\n",
+                ii42_strerror(status)
+            );
+            extent_view_free(&view);
+            goto fail;
+        }
+
+        if (i == 0)
+        {
+            neutral_baseline_ms = avg_ms;
+            printf(
+                "mode=neutral_contiguous extents=1 avg_ms=%.6f qps=%.2f "
+                "ratio_to_impact=%.6f checksum=%.6f exact=true\n",
+                avg_ms,
+                qps,
+                baseline_ms > 0.0 ? avg_ms / baseline_ms : 0.0,
+                checksum
+            );
+        }
+        else
+        {
+            printf(
+                "mode=neutral_fragmented extents=%zu avg_ms=%.6f qps=%.2f "
+                "ratio_to_neutral=%.6f ratio_to_impact=%.6f "
+                "checksum=%.6f exact=true\n",
+                extent_count,
+                avg_ms,
+                qps,
+                neutral_baseline_ms > 0.0 ?
+                    avg_ms / neutral_baseline_ms :
+                    0.0,
                 baseline_ms > 0.0 ? avg_ms / baseline_ms : 0.0,
                 checksum
             );

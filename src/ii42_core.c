@@ -2941,9 +2941,104 @@ ii42_scores_from_ids_extents(
     );
 }
 
-ii42_status
-ii42_scores_from_ids_exact_stats(
+#define II42_TFC_CACHE_SIZE 256U
+
+typedef struct ii42_tfc_cache
+{
+    uint64_t keys[II42_TFC_CACHE_SIZE];
+    double values[II42_TFC_CACHE_SIZE];
+    uint8_t occupied[II42_TFC_CACHE_SIZE];
+} ii42_tfc_cache;
+
+static inline double
+ii42_score_tfc_cached(
     const ii42_index *index,
+    ii42_tfc_cache *cache,
+    uint32_t term_frequency,
+    uint32_t doc_length,
+    double average_doc_length
+)
+{
+    uint64_t key =
+        ((uint64_t) term_frequency << 32) | (uint64_t) doc_length;
+    size_t slot = (size_t) (
+        (key * UINT64_C(11400714819323198485)) >>
+        (64U - 8U)
+    );
+
+    if (cache->occupied[slot] != 0 && cache->keys[slot] == key)
+    {
+        return cache->values[slot];
+    }
+
+    cache->keys[slot] = key;
+    cache->values[slot] = ii42_score_tfc(
+        index->params.method,
+        (double) term_frequency,
+        (double) doc_length,
+        average_doc_length,
+        index->params.k1,
+        index->params.b,
+        index->params.delta
+    );
+    cache->occupied[slot] = 1;
+    return cache->values[slot];
+}
+
+static inline ii42_status
+ii42_accumulate_neutral_extent(
+    const ii42_index *index,
+    const ii42_posting_extent *extent,
+    double idf,
+    double nonoccurrence,
+    double average_doc_length,
+    ii42_tfc_cache *tfc_cache,
+    float *scores
+)
+{
+    uint64_t i;
+
+    if (extent->len > 0 &&
+        (extent->indices == NULL || extent->term_frequencies == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+
+    for (i = 0; i < extent->len; i++)
+    {
+        uint32_t doc_id = extent->indices[i];
+        double tfc;
+        double score;
+
+        if (doc_id >= index->num_docs)
+        {
+            return II42_ERR_RANGE;
+        }
+
+        tfc = ii42_score_tfc_cached(
+            index,
+            tfc_cache,
+            extent->term_frequencies[i],
+            index->doc_lengths[doc_id],
+            average_doc_length
+        );
+        score = idf * tfc;
+        if (ii42_method_requires_nonoccurrence(index->params.method))
+        {
+            score -= nonoccurrence;
+        }
+        scores[doc_id] += (float) score;
+    }
+
+    return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids_neutral(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
     const uint32_t *query_ids,
     size_t query_len,
     const float *weight_mask,
@@ -2955,10 +3050,10 @@ ii42_scores_from_ids_exact_stats(
     size_t filtered_len = 0;
     size_t i;
     size_t bytes;
-    double total_doc_len = 0.0;
-    double avg_doc_len = 0.0;
+    double avg_doc_len;
+    ii42_tfc_cache tfc_cache;
 
-    if (index == NULL || scores_out == NULL)
+    if (index == NULL || stats == NULL || scores_out == NULL)
     {
         return II42_ERR_INVALID;
     }
@@ -2967,9 +3062,23 @@ ii42_scores_from_ids_exact_stats(
     {
         return II42_OK;
     }
-    if (index->term_frequencies == NULL ||
-        index->doc_lengths == NULL ||
-        index->doc_frequencies == NULL)
+    if (stats->document_count == 0 ||
+        stats->doc_frequencies == NULL ||
+        stats->vocab_size < (size_t) index->vocab_size ||
+        index->doc_lengths == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (term_extents == NULL)
+    {
+        if (index->term_frequencies == NULL ||
+            index->indices == NULL ||
+            index->indptr == NULL)
+        {
+            return II42_ERR_INVALID;
+        }
+    }
+    else if (num_term_extent_lists < (size_t) index->vocab_size)
     {
         return II42_ERR_INVALID;
     }
@@ -3028,24 +3137,18 @@ ii42_scores_from_ids_exact_stats(
         filtered_len = 1;
     }
 
-    for (i = 0; i < index->num_docs; i++)
-    {
-        total_doc_len += (double) index->doc_lengths[i];
-    }
-    if (index->num_docs > 0)
-    {
-        avg_doc_len = total_doc_len / (double) index->num_docs;
-    }
+    avg_doc_len =
+        (double) stats->total_document_length /
+        (double) stats->document_count;
+    memset(&tfc_cache, 0, sizeof(tfc_cache));
 
     for (i = 0; i < filtered_len; i++)
     {
         uint32_t token_id = filtered_ids[i];
-        uint32_t df = index->doc_frequencies[token_id];
-        double idf = 0.0;
+        uint32_t df = stats->doc_frequencies[token_id];
+        double idf;
         double nonocc = 0.0;
-        uint64_t start;
-        uint64_t end;
-        uint64_t j;
+        ii42_status status;
 
         if (df == 0)
         {
@@ -3055,7 +3158,7 @@ ii42_scores_from_ids_exact_stats(
         idf = ii42_score_idf(
             index->params.idf_method,
             (double) df,
-            (double) index->num_docs
+            (double) stats->document_count
         );
         if (ii42_method_requires_nonoccurrence(index->params.method))
         {
@@ -3070,29 +3173,59 @@ ii42_scores_from_ids_exact_stats(
             );
         }
 
-        start = index->indptr[token_id];
-        end = index->indptr[token_id + 1];
-        for (j = start; j < end; j++)
+        if (term_extents == NULL)
         {
-            uint32_t doc_id = index->indices[j];
-            double tf = (double) index->term_frequencies[j];
-            double doc_len = (double) index->doc_lengths[doc_id];
-            double tfc = ii42_score_tfc(
-                index->params.method,
-                tf,
-                doc_len,
-                avg_doc_len,
-                index->params.k1,
-                index->params.b,
-                index->params.delta
-            );
-            double score = idf * tfc;
+            uint64_t start = index->indptr[token_id];
+            uint64_t end = index->indptr[token_id + 1];
+            ii42_posting_extent extent = {
+                .data = NULL,
+                .indices = &index->indices[start],
+                .term_frequencies = &index->term_frequencies[start],
+                .len = end - start
+            };
 
-            if (ii42_method_requires_nonoccurrence(index->params.method))
+            status = ii42_accumulate_neutral_extent(
+                index,
+                &extent,
+                idf,
+                nonocc,
+                avg_doc_len,
+                &tfc_cache,
+                scores
+            );
+        }
+        else
+        {
+            const ii42_term_extent_list *list = &term_extents[token_id];
+            size_t extent_index;
+
+            if (list->len > 0 && list->extents == NULL)
             {
-                score -= nonocc;
+                free(filtered_ids);
+                free(scores);
+                return II42_ERR_INVALID;
             }
-            scores[doc_id] += (float) score;
+            status = II42_OK;
+            for (extent_index = 0;
+                 extent_index < list->len && status == II42_OK;
+                 extent_index++)
+            {
+                status = ii42_accumulate_neutral_extent(
+                    index,
+                    &list->extents[extent_index],
+                    idf,
+                    nonocc,
+                    avg_doc_len,
+                    &tfc_cache,
+                    scores
+                );
+            }
+        }
+        if (status != II42_OK)
+        {
+            free(filtered_ids);
+            free(scores);
+            return status;
         }
     }
 
@@ -3105,7 +3238,7 @@ ii42_scores_from_ids_exact_stats(
         for (i = 0; i < filtered_len; i++)
         {
             uint32_t token_id = filtered_ids[i];
-            uint32_t df = index->doc_frequencies[token_id];
+            uint32_t df = stats->doc_frequencies[token_id];
             double idf;
             double nonocc;
 
@@ -3117,7 +3250,7 @@ ii42_scores_from_ids_exact_stats(
             idf = ii42_score_idf(
                 index->params.idf_method,
                 (double) df,
-                (double) index->num_docs
+                (double) stats->document_count
             );
             nonocc = idf * ii42_score_tfc(
                 index->params.method,
@@ -3141,6 +3274,58 @@ ii42_scores_from_ids_exact_stats(
     free(filtered_ids);
     *scores_out = scores;
     return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids_exact_stats(
+    const ii42_index *index,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    ii42_corpus_stats stats;
+    uint64_t total_document_length = 0;
+    uint32_t i;
+
+    if (index == NULL || scores_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *scores_out = NULL;
+    if (index->num_docs == 0)
+    {
+        return II42_OK;
+    }
+    if (index->doc_lengths == NULL || index->doc_frequencies == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+
+    for (i = 0; i < index->num_docs; i++)
+    {
+        if (UINT64_MAX - total_document_length < index->doc_lengths[i])
+        {
+            return II42_ERR_RANGE;
+        }
+        total_document_length += index->doc_lengths[i];
+    }
+
+    stats.document_count = index->num_docs;
+    stats.total_document_length = total_document_length;
+    stats.doc_frequencies = index->doc_frequencies;
+    stats.vocab_size = index->vocab_size;
+    return ii42_scores_from_ids_neutral(
+        index,
+        &stats,
+        NULL,
+        0,
+        query_ids,
+        query_len,
+        weight_mask,
+        scores_out
+    );
 }
 
 static bool

@@ -50,18 +50,23 @@ performance remains part of CSG-0/10, but the representation gate passes.
 
 ### CSG-2: Exact Statistics-Neutral BM25
 
-- [ ] Factor lexical payload into neutral TF/document-length facts and global
+- [x] Factor the core lexical payload into neutral TF/document-length facts and
+  an explicit global
   statistics.
-- [ ] Implement the exact dynamic scorer and bounded lookup-table fast path.
-- [ ] Compare dynamic exact scores and ranking with current materialized
+- [x] Implement the exact dynamic scorer and bounded lookup-table fast path.
+- [x] Compare dynamic exact scores and ranking with current materialized
   impacts across corpus-statistics changes.
-- [ ] Measure the neutral-path cost and identify the specialization needed to
+- [x] Measure the neutral-path cost and identify the specialization needed to
   recover the current hot loop.
-- [ ] Keep semantic posting weights independent of lexical statistics.
+- [x] Keep semantic posting weights independent of lexical statistics.
 
 Acceptance: exact ranking parity after insert/delete statistics changes without
-rewriting unchanged postings. The measured path must make the fully folded
-performance contract feasible.
+rewriting unchanged postings. The core representation gate passes: base
+postings plus an added-document extent reproduce the expanded index exactly.
+At 250,000 documents, neutral contiguous is `1.0966x` the materialized-impact
+path and neutral eight-extent scoring is `1.1051x`. Persistent neutral segment
+serialization moves to CSG-3; the epoch-specialized `1.00x` path moves to
+CSG-7.
 
 ### CSG-3: Native Segment And Manifest Format
 
@@ -200,3 +205,5 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-0 milestone | `git show ii42-pre-convergent-segments-20260730^{}` | `9cdeb73149d878e8982f06b164c46a8e85904229` |
 | 2026-07-30 | CSG-1 exactness | `ctest --test-dir build --output-on-failure` | Unit score and top-k parity passed. |
 | 2026-07-30 | CSG-1 extent cost | `./build/ii42_extent_bench 250000 300 50` | Ratios for 1/2/4/8 extents: `0.9997x`, `0.9971x`, `1.0062x`, `1.0013x`; exact checksums. |
+| 2026-07-30 | CSG-2 statistics change | `ctest --test-dir build --output-on-failure` | Old base postings plus a new extent exactly reproduced the expanded corpus; all five methods matched. |
+| 2026-07-30 | CSG-2 neutral cost | `./build/ii42_extent_bench 250000 300 50` | Neutral contiguous `1.0966x`; neutral 8-extents `1.1051x`; impact specialization remains `1.00x`. |
