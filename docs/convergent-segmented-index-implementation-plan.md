@@ -173,9 +173,10 @@ independent of corpus size.
     exposed as a complete mutable query view until active and pending linked-L0
     frontiers are attached.
   - Ordered and field-aware full scoring now dispatch through one wrapper to
-    the canonical mixed read view. Legacy matrix-based sparse and candidate
-    paths fail closed for v3 until directory-native traversal is connected;
-    builders therefore still cannot publish v3.
+    the canonical mixed read view. One posting cursor now drives legacy CSC or
+    segmented extents for filtered, boolean, and phrase candidate generation.
+    V3 still uses a complete mixed ranking rather than a specialized sparse
+    hot path, so builders remain unpublished until native parity is proven.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -311,6 +312,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 read-root codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Manifest ref, active/pending L0 frontiers, sequence, and high-water round-tripped through a fixed checksummed blob; corruption and truncation failed closed. |
 | 2026-07-30 | CSG-3 metapage root read | PG18 PGXS build and `git diff --check` | V3 reads use only the checked root blob, reject relation high-water overflow, and fail closed when legacy physical fields coexist. V2 remains unchanged. |
 | 2026-07-30 | CSG-5 sealed AM attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Backend-local cache identity uses the checked root; sealed metadata, TIDs, and directory-backed mixed scoring attach without changing v2 DSM behavior. Nonempty linked L0 and legacy-matrix candidate paths fail closed pending native traversal. |
+| 2026-07-30 | CSG-5 directory-native candidates | CMake build, PG18 PGXS build, and direct legacy-matrix reference audit | Ordered scans use canonical mixed scoring and filtered/boolean/phrase candidate generation traverses one legacy-or-segmented cursor. Remaining raw CSC reads are confined to guarded v2 sparse hot paths. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |

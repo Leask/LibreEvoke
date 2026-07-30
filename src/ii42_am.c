@@ -36348,6 +36348,136 @@ ii42_am_scores_from_ids(
     );
 }
 
+typedef struct ii42_am_posting_cursor
+{
+    const ii42_am_cache_entry *entry;
+    const ii42_term_extent_list *term;
+    uint64 legacy_pos;
+    uint64 legacy_end;
+    size_t extent_index;
+    uint64 extent_pos;
+    bool segmented;
+} ii42_am_posting_cursor;
+
+static void
+ii42_am_posting_cursor_init(
+    const ii42_am_cache_entry *entry,
+    uint32_t token_id,
+    ii42_am_posting_cursor *cursor
+)
+{
+    memset(cursor, 0, sizeof(*cursor));
+    cursor->entry = entry;
+    if (entry == NULL ||
+        token_id >= entry->generation.index.vocab_size)
+    {
+        return;
+    }
+    if (entry->generation.segment_snapshot != NULL)
+    {
+        const ii42_segment_storage_snapshot *snapshot =
+            entry->generation.segment_snapshot;
+
+        cursor->segmented = true;
+        cursor->term = &snapshot->read_view.terms[token_id];
+        return;
+    }
+    cursor->legacy_pos = entry->generation.index.indptr[token_id];
+    cursor->legacy_end = entry->generation.index.indptr[token_id + 1];
+}
+
+static bool
+ii42_am_posting_cursor_next(
+    ii42_am_posting_cursor *cursor,
+    uint32_t *doc_id_out
+)
+{
+    if (cursor == NULL || doc_id_out == NULL || cursor->entry == NULL)
+    {
+        return false;
+    }
+    if (!cursor->segmented)
+    {
+        if (cursor->legacy_pos >= cursor->legacy_end)
+        {
+            return false;
+        }
+        *doc_id_out = cursor->entry->generation.index.indices[
+            cursor->legacy_pos++
+        ];
+        return true;
+    }
+
+    while (cursor->term != NULL &&
+           cursor->extent_index < cursor->term->len)
+    {
+        const ii42_posting_extent *extent =
+            &cursor->term->extents[cursor->extent_index];
+
+        if (cursor->extent_pos < extent->len)
+        {
+            uint32_t local_id = extent->indices[cursor->extent_pos++];
+
+            if (extent->document_id_map != NULL)
+            {
+                *doc_id_out = extent->document_id_map[local_id];
+            }
+            else
+            {
+                *doc_id_out = extent->document_id_base + local_id;
+            }
+            return true;
+        }
+        cursor->extent_index++;
+        cursor->extent_pos = 0;
+    }
+    return false;
+}
+
+static size_t
+ii42_am_term_posting_count(
+    const ii42_am_cache_entry *entry,
+    uint32_t token_id
+)
+{
+    size_t count = 0;
+
+    if (entry == NULL ||
+        token_id >= entry->generation.index.vocab_size)
+    {
+        return 0;
+    }
+    if (entry->generation.segment_snapshot == NULL)
+    {
+        uint64 start = entry->generation.index.indptr[token_id];
+        uint64 end = entry->generation.index.indptr[token_id + 1];
+
+        return end - start > SIZE_MAX
+            ? SIZE_MAX
+            : (size_t) (end - start);
+    }
+
+    {
+        const ii42_segment_storage_snapshot *snapshot =
+            entry->generation.segment_snapshot;
+        const ii42_term_extent_list *term =
+            &snapshot->read_view.terms[token_id];
+        size_t extent_index;
+
+        for (extent_index = 0; extent_index < term->len; extent_index++)
+        {
+            uint64 extent_len = term->extents[extent_index].len;
+
+            if (extent_len > SIZE_MAX - count)
+            {
+                return SIZE_MAX;
+            }
+            count += (size_t) extent_len;
+        }
+    }
+    return count;
+}
+
 static inline void
 ii42_am_sparse_add_score(
     ii42_am_cache_entry *entry,
@@ -38715,17 +38845,56 @@ ii42_am_scan_init(IndexScanDesc scan, ii42_am_scan_opaque *opaque)
     }
     else
     {
-        /*
-         * BM25+ non-occurrence gives every untouched document a shared base
-         * score. Build a complete signed sparse ranking and disable the old
-         * zero-tail iterator so the scan does not duplicate base-score docs.
-         */
-        ii42_am_rank_all_signed_sparse(
-            opaque->entry,
-            query_ids,
-            query_len,
-            &opaque->ranked
-        );
+        if (opaque->entry->generation.segment_snapshot != NULL)
+        {
+            float *scores = NULL;
+
+            status = ii42_am_scores_from_ids(
+                opaque->entry,
+                query_ids,
+                query_len,
+                NULL,
+                &scores
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_topk(
+                    scores,
+                    opaque->entry->generation.index.num_docs,
+                    opaque->entry->generation.index.num_docs,
+                    true,
+                    &opaque->ranked
+                );
+            }
+            free(scores);
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to compute ordered segment scan: %s",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+        }
+        else
+        {
+            /*
+             * BM25+ non-occurrence gives every untouched document a shared
+             * base score. Build a complete signed sparse ranking and disable
+             * the old zero-tail iterator so the scan does not duplicate
+             * base-score docs.
+             */
+            ii42_am_rank_all_signed_sparse(
+                opaque->entry,
+                query_ids,
+                query_len,
+                &opaque->ranked
+            );
+        }
     }
 
     if (query_tokens != NULL)
@@ -43031,19 +43200,6 @@ ii42_am_collect_phrase_term_candidate_ids(
     {
         return;
     }
-    if (!ii42_am_can_use_legacy_sparse_path(entry))
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                errmsg(
-                    "phrase candidate extraction is not yet available "
-                    "for convergent segment storage"
-                )
-            )
-        );
-    }
 
     ii42_am_cache_ensure_sparse_workspace(entry);
     ii42_am_cache_ensure_candidate_workspace(entry);
@@ -43105,19 +43261,19 @@ ii42_am_collect_phrase_term_candidate_ids(
         for (i = 1; i < token_len; i++)
         {
             uint32_t token_id = ordered_token_ids[i];
-            uint64_t token_span = token_id < entry->generation.index.vocab_size ?
-                (entry->generation.index.indptr[token_id + 1] -
-                 entry->generation.index.indptr[token_id]) :
-                UINT64_MAX;
+            size_t token_span = ii42_am_term_posting_count(
+                entry,
+                token_id
+            );
             size_t j = i;
 
             while (j > 0)
             {
                 uint32_t prev_id = ordered_token_ids[j - 1];
-                uint64_t prev_span = prev_id < entry->generation.index.vocab_size ?
-                    (entry->generation.index.indptr[prev_id + 1] -
-                     entry->generation.index.indptr[prev_id]) :
-                    UINT64_MAX;
+                size_t prev_span = ii42_am_term_posting_count(
+                    entry,
+                    prev_id
+                );
 
                 if (prev_span <= token_span)
                 {
@@ -43141,9 +43297,9 @@ ii42_am_collect_phrase_term_candidate_ids(
         for (i = 1; i < token_len && candidate_len > 0; i++)
         {
             uint32_t token_id = ordered_token_ids[i];
-            uint64_t start;
-            uint64_t end;
-            uint64_t j;
+            ii42_am_posting_cursor cursor;
+            uint32_t doc_id;
+            size_t j;
             size_t write_len = 0;
 
             if (token_id >= entry->generation.index.vocab_size)
@@ -43152,22 +43308,21 @@ ii42_am_collect_phrase_term_candidate_ids(
                 break;
             }
 
-            start = entry->generation.index.indptr[token_id];
-            end = entry->generation.index.indptr[token_id + 1];
-            if (start == end)
+            if (ii42_am_term_posting_count(entry, token_id) == 0)
             {
                 candidate_len = 0;
                 break;
             }
 
             ii42_am_cache_ensure_candidate_workspace(entry);
-            for (j = start; j < end; j++)
+            ii42_am_posting_cursor_init(entry, token_id, &cursor);
+            while (ii42_am_posting_cursor_next(&cursor, &doc_id))
             {
-                entry->workspace.candidate_workspace[entry->generation.index.indices[j]] = 1;
+                entry->workspace.candidate_workspace[doc_id] = 1;
             }
             for (j = 0; j < candidate_len; j++)
             {
-                uint32_t doc_id = candidate_ids[j];
+                doc_id = candidate_ids[j];
 
                 if (entry->workspace.candidate_workspace[doc_id] == 0)
                 {
@@ -43175,9 +43330,10 @@ ii42_am_collect_phrase_term_candidate_ids(
                 }
                 candidate_ids[write_len++] = doc_id;
             }
-            for (j = start; j < end; j++)
+            ii42_am_posting_cursor_init(entry, token_id, &cursor);
+            while (ii42_am_posting_cursor_next(&cursor, &doc_id))
             {
-                entry->workspace.candidate_workspace[entry->generation.index.indices[j]] = 0;
+                entry->workspace.candidate_workspace[doc_id] = 0;
             }
             candidate_len = write_len;
         }
@@ -44967,41 +45123,23 @@ ii42_am_collect_candidate_ids_from_query_ids(
         *candidate_len_out = entry->generation.index.num_docs;
         return;
     }
-    if (!ii42_am_can_use_legacy_sparse_path(entry))
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                errmsg(
-                    "filtered candidate extraction is not yet available "
-                    "for convergent segment storage"
-                )
-            )
-        );
-    }
-
     ii42_am_cache_ensure_sparse_workspace(entry);
     ii42_am_cache_reset_sparse_workspace(entry);
 
     for (i = 0; i < query_len; i++)
     {
         uint32_t token_id = query_ids[i];
-        uint64_t start;
-        uint64_t end;
-        uint64_t pos;
+        ii42_am_posting_cursor cursor;
+        uint32_t doc_id;
 
         if (token_id >= entry->generation.index.vocab_size)
         {
             continue;
         }
 
-        start = entry->generation.index.indptr[token_id];
-        end = entry->generation.index.indptr[token_id + 1];
-        for (pos = start; pos < end; pos++)
+        ii42_am_posting_cursor_init(entry, token_id, &cursor);
+        while (ii42_am_posting_cursor_next(&cursor, &doc_id))
         {
-            uint32_t doc_id = entry->generation.index.indices[pos];
-
             if (entry->workspace.score_workspace[doc_id] != 0.0f)
             {
                 continue;
@@ -45178,14 +45316,18 @@ ii42_am_collect_query_candidate_ids(
                 for (j = 0; j < clause->len; j++)
                 {
                     uint32_t token_id = clause->token_ids[j];
-                    uint64_t start = entry->generation.index.indptr[token_id];
-                    uint64_t end = entry->generation.index.indptr[token_id + 1];
-                    uint64_t pos;
+                    ii42_am_posting_cursor cursor;
+                    uint32_t doc_id;
 
-                    for (pos = start; pos < end; pos++)
+                    ii42_am_posting_cursor_init(
+                        entry,
+                        token_id,
+                        &cursor
+                    );
+                    while (ii42_am_posting_cursor_next(
+                            &cursor,
+                            &doc_id))
                     {
-                        uint32_t doc_id = entry->generation.index.indices[pos];
-
                         if (entry->workspace.candidate_workspace[doc_id] == 1)
                         {
                             entry->workspace.candidate_workspace[doc_id] = 2;
@@ -45243,9 +45385,16 @@ ii42_am_collect_query_candidate_ids(
                 {
                     continue;
                 }
-                clause_span += (size_t)
-                    (entry->generation.index.indptr[token_id + 1] -
-                     entry->generation.index.indptr[token_id]);
+                if (ii42_am_term_posting_count(entry, token_id) >
+                    SIZE_MAX - clause_span)
+                {
+                    clause_span = SIZE_MAX;
+                    break;
+                }
+                clause_span += ii42_am_term_posting_count(
+                    entry,
+                    token_id
+                );
             }
 
             if (first_must == NULL)
@@ -45299,21 +45448,19 @@ ii42_am_collect_query_candidate_ids(
             for (j = 0; j < probe_clause->len; j++)
             {
                 uint32_t token_id = probe_clause->token_ids[j];
-                uint64_t start;
-                uint64_t end;
-                uint64_t pos;
+                ii42_am_posting_cursor cursor;
+                uint32_t doc_id;
 
                 if (token_id >= entry->generation.index.vocab_size)
                 {
                     continue;
                 }
 
-                start = entry->generation.index.indptr[token_id];
-                end = entry->generation.index.indptr[token_id + 1];
-                for (pos = start; pos < end; pos++)
+                ii42_am_posting_cursor_init(entry, token_id, &cursor);
+                while (ii42_am_posting_cursor_next(
+                        &cursor,
+                        &doc_id))
                 {
-                    uint32_t doc_id = entry->generation.index.indices[pos];
-
                     if (entry->workspace.candidate_workspace[doc_id] == 1)
                     {
                         entry->workspace.candidate_workspace[doc_id] = 2;
@@ -45398,9 +45545,16 @@ ii42_am_collect_query_candidate_ids(
                 {
                     continue;
                 }
-                clause_span += (size_t)
-                    (entry->generation.index.indptr[token_id + 1] -
-                     entry->generation.index.indptr[token_id]);
+                if (ii42_am_term_posting_count(entry, token_id) >
+                    SIZE_MAX - clause_span)
+                {
+                    clause_span = SIZE_MAX;
+                    break;
+                }
+                clause_span += ii42_am_term_posting_count(
+                    entry,
+                    token_id
+                );
             }
 
             must_clauses[must_index] = clause;
@@ -45473,21 +45627,23 @@ ii42_am_collect_query_candidate_ids(
                     for (j = 0; j < clause->len; j++)
                     {
                         uint32_t token_id = clause->token_ids[j];
-                        uint64_t start;
-                        uint64_t end;
-                        uint64_t pos;
+                        ii42_am_posting_cursor cursor;
+                        uint32_t doc_id;
 
                         if (token_id >= entry->generation.index.vocab_size)
                         {
                             continue;
                         }
 
-                        start = entry->generation.index.indptr[token_id];
-                        end = entry->generation.index.indptr[token_id + 1];
-                        for (pos = start; pos < end; pos++)
+                        ii42_am_posting_cursor_init(
+                            entry,
+                            token_id,
+                            &cursor
+                        );
+                        while (ii42_am_posting_cursor_next(
+                                &cursor,
+                                &doc_id))
                         {
-                            uint32_t doc_id = entry->generation.index.indices[pos];
-
                             if (entry->workspace.candidate_workspace[doc_id] == 1)
                             {
                                 entry->workspace.candidate_workspace[doc_id] = 2;
@@ -45582,14 +45738,12 @@ ii42_am_collect_query_candidate_ids(
         for (j = 0; j < clause->len; j++)
         {
             uint32_t token_id = clause->token_ids[j];
-            uint64_t start = entry->generation.index.indptr[token_id];
-            uint64_t end = entry->generation.index.indptr[token_id + 1];
-            uint64_t pos;
+            ii42_am_posting_cursor cursor;
+            uint32_t doc_id;
 
-            for (pos = start; pos < end; pos++)
+            ii42_am_posting_cursor_init(entry, token_id, &cursor);
+            while (ii42_am_posting_cursor_next(&cursor, &doc_id))
             {
-                uint32_t doc_id = entry->generation.index.indices[pos];
-
                 if (clause->occur != II42_QUERY_MUST_NOT &&
                     entry->workspace.score_workspace[doc_id] == 0.0f)
                 {
