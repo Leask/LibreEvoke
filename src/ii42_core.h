@@ -134,6 +134,7 @@ ii42_status ii42_posting_extent_validate_layout(
 );
 
 const char *ii42_strerror(ii42_status status);
+bool ii42_params_are_valid(const ii42_params *params);
 bool ii42_parse_method(
     const char *name,
     ii42_method *method_out

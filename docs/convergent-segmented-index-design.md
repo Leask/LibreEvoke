@@ -187,6 +187,7 @@ ii42 index relation
   |
   +-- immutable manifest
   |     segment descriptors
+  |     lexical query-contract root
   |     global term directory root
   |     document identity/version table
   |     global BM25 statistics
@@ -241,6 +242,11 @@ No reader discovers segments by scanning relation pages. Sealed-segment
 discovery is bounded by the manifest and global term directory; the metapage
 names the one active linked L0 chain and the immutable frontier visible to that
 reader.
+
+The manifest also owns one small query-contract object containing BM25
+parameters, empty-token identity, and the optional text vocabulary. It is
+metadata needed to compile a query, not a second posting index. The old
+serialized matrix is not retained beside canonical segments.
 
 ### Canonical segment payload
 

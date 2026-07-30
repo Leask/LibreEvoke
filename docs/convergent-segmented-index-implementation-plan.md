@@ -92,6 +92,9 @@ CSG-7.
   - A published-closure validator now proves that the manifest object, every
     derived surface, and every segment payload are owned by the same manifest,
     lie below one block high-water mark, and do not overlap.
+  - Manifest v5 requires one immutable query-contract object. Its checked
+    codec preserves BM25 parameters, empty-token identity, and the optional
+    text vocabulary without retaining a duplicate legacy posting matrix.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -234,6 +237,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I15 | P0 | Independent valid checksums did not prove that a directory term actually referenced the matching payload run, allowing a term/kind permutation to preserve byte coverage. | At attach, match every directory extent to the next canonical run by term, kind, offset, and count. | Resolved |
 | CSG-I16 | P0 | A crash after appending immutable object pages but before publishing their manifest pointer leaves an unreachable tail unless the metapage records a published block high-water mark. | Serialize object writes, publish an exact high-water mark with the manifest pointer, and reclaim only trailing unpublished pages during recovery. | Open |
 | CSG-I17 | P0 | Listing a mutable active L0 descriptor inside the immutable manifest would require rewriting the manifest for every foreground append. | Keep sealed segments in the immutable manifest; atomically snapshot the active linked-L0 identity/frontier beside the manifest reference in the metapage read root. | Resolved |
+| CSG-I18 | P0 | Removing the legacy serialized index would also remove BM25 parameters and the text vocabulary needed to compile queries. | Store a checksummed manifest-owned query contract containing only global scorer and vocabulary metadata, never duplicate postings. | Resolved |
 
 ## Decision Log
 
@@ -249,6 +253,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Store one tagged-by-extent four-byte value per posting. | Explicit run kinds preserve neutral lexical TF and direct semantic impacts without duplicating value arrays or branching per posting. |
 | 2026-07-30 | Keep the active L0 frontier in the metapage read root, outside the immutable manifest. | Foreground O(row) appends must not republish a corpus metadata object; one metapage snapshot still binds a reader to an exact sealed and active view. |
 | 2026-07-30 | Store complete object references for every manifest-owned derived surface. | A block range alone cannot prove object completeness, ownership, or checksum before recovery or attach. |
+| 2026-07-30 | Persist query metadata separately from posting payloads. | Text lookup and BM25 parameters are required at read time, but retaining the legacy serialized posting matrix would duplicate index authority and storage. |
 
 ## Evidence Log
 

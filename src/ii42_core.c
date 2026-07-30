@@ -417,7 +417,7 @@ ii42_method_is_valid(ii42_method method)
     return false;
 }
 
-static bool
+bool
 ii42_params_are_valid(const ii42_params *params)
 {
     return params != NULL &&

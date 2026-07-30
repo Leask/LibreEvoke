@@ -251,6 +251,14 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     manifest->impact_statistics_epoch = 7;
     manifest->vocab_size = 4;
     initialize_test_object_ref(
+        &manifest->query_contract,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        24,
+        2,
+        manifest->manifest_id,
+        100
+    );
+    initialize_test_object_ref(
         &manifest->term_directory,
         II42_SEGMENT_OBJECT_TERM_DIRECTORY,
         30,
@@ -640,7 +648,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 320);
+    ASSERT_TRUE(size > 368);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -773,6 +781,102 @@ test_segment_manifest_published_closure(void)
     ) == II42_ERR_FORMAT);
 
     ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_segment_query_contract_roundtrip(void)
+{
+    const char *doc0[] = {"cat", "cat", "feline"};
+    const char *doc1[] = {"dog", "friend"};
+    const char *doc2[] = {"cat", "bird", "bird"};
+    ii42_doc_tokens docs[] = {
+        {.tokens = doc0, .len = 3},
+        {.tokens = doc1, .len = 2},
+        {.tokens = doc2, .len = 3}
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_segment_manifest manifest;
+    ii42_segment_query_contract contract;
+    ii42_segment_query_contract restored;
+    ii42_index index;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+
+    ii42_index_init(&index);
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_query_contract_init(&contract);
+    ii42_segment_query_contract_init(&restored);
+    ASSERT_STATUS_OK(ii42_build_index_from_tokens(
+        docs,
+        3,
+        &params,
+        &index
+    ));
+
+    manifest.manifest_id = 7;
+    manifest.vocab_size = index.vocab_size;
+    ASSERT_STATUS_OK(ii42_segment_query_contract_build(
+        &index,
+        &manifest,
+        &contract
+    ));
+    ASSERT_TRUE(
+        (contract.flags &
+         II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0
+    );
+    ASSERT_TRUE(contract.vocab_size == index.vocab_size);
+    ASSERT_TRUE(contract.params.method == params.method);
+    ASSERT_STATUS_OK(ii42_segment_query_contract_serialize(
+        &contract,
+        &manifest,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(bytes != NULL);
+    ASSERT_TRUE(size > 96);
+    ASSERT_STATUS_OK(ii42_segment_query_contract_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &restored
+    ));
+    ASSERT_TRUE(restored.params.idf_method == params.idf_method);
+    ASSERT_TRUE(restored.vocab_size == index.vocab_size);
+    for (uint32_t i = 0; i < index.vocab_size; i++)
+    {
+        ASSERT_TRUE(strcmp(restored.vocab[i], index.vocab[i]) == 0);
+    }
+
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_segment_query_contract_deserialize(
+        mutated,
+        size,
+        &manifest,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_query_contract_deserialize(
+        bytes,
+        size - 1,
+        &manifest,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    free(mutated);
+    ii42_segment_query_contract_free(&restored);
+    ii42_segment_query_contract_free(&contract);
+    ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&index);
 }
 
 static void
@@ -1278,6 +1382,14 @@ test_lexical_index_builds_canonical_segment(void)
     manifest.document_slot_count = index.num_docs;
     manifest.total_document_length = total_document_length;
     manifest.vocab_size = index.vocab_size;
+    initialize_test_object_ref(
+        &manifest.query_contract,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        3,
+        1,
+        manifest.manifest_id,
+        100
+    );
     initialize_test_object_ref(
         &manifest.term_directory,
         II42_SEGMENT_OBJECT_TERM_DIRECTORY,
@@ -4113,6 +4225,7 @@ main(void)
     test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_segment_manifest_published_closure();
+    test_segment_query_contract_roundtrip();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
     test_segment_payload_roundtrip_and_validation();

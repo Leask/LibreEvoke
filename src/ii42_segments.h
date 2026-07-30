@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(4)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(5)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
@@ -36,6 +36,8 @@
 #define II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID UINT16_C(0x0001)
 
 #define II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP UINT32_C(0x0001)
+#define II42_QUERY_CONTRACT_FLAG_VOCABULARY UINT32_C(0x0001)
+#define II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN UINT32_C(0x0002)
 
 typedef enum ii42_segment_object_kind
 {
@@ -44,7 +46,8 @@ typedef enum ii42_segment_object_kind
     II42_SEGMENT_OBJECT_TERM_DIRECTORY = 2,
     II42_SEGMENT_OBJECT_PAYLOAD = 3,
     II42_SEGMENT_OBJECT_NEUTRAL_FOLD = 4,
-    II42_SEGMENT_OBJECT_IMPACT_FOLD = 5
+    II42_SEGMENT_OBJECT_IMPACT_FOLD = 5,
+    II42_SEGMENT_OBJECT_QUERY_CONTRACT = 6
 } ii42_segment_object_kind;
 
 /*
@@ -144,6 +147,7 @@ typedef struct ii42_segment_manifest
     uint64_t impact_fold_coverage;
     uint64_t impact_statistics_epoch;
     uint32_t vocab_size;
+    ii42_segment_object_ref query_contract;
     ii42_segment_object_ref term_directory;
     ii42_segment_object_ref neutral_fold;
     ii42_segment_object_ref impact_fold;
@@ -160,6 +164,15 @@ typedef struct ii42_term_extent_descriptor
     uint64_t posting_offset;
     uint64_t posting_count;
 } ii42_term_extent_descriptor;
+
+typedef struct ii42_segment_query_contract
+{
+    ii42_params params;
+    uint32_t vocab_size;
+    uint32_t flags;
+    uint32_t empty_token_id;
+    char **vocab;
+} ii42_segment_query_contract;
 
 typedef struct ii42_term_directory
 {
@@ -341,6 +354,38 @@ ii42_status ii42_segment_manifest_deserialize(
     const uint8_t *bytes,
     size_t size,
     ii42_segment_manifest *manifest_out
+);
+
+void ii42_segment_query_contract_init(
+    ii42_segment_query_contract *contract
+);
+void ii42_segment_query_contract_free(
+    ii42_segment_query_contract *contract
+);
+
+ii42_status ii42_segment_query_contract_build(
+    const ii42_index *index,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract_out
+);
+
+ii42_status ii42_segment_query_contract_validate(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest
+);
+
+ii42_status ii42_segment_query_contract_serialize(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_segment_query_contract_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract_out
 );
 
 void ii42_term_directory_init(ii42_term_directory *directory);

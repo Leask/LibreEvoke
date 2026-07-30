@@ -6,10 +6,14 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 320U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 368U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 104U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
-#define II42_SEGMENT_CHECKSUM_OFFSET 312U
+#define II42_SEGMENT_CHECKSUM_OFFSET 360U
+#define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
+#define II42_QUERY_CONTRACT_VERSION UINT16_C(1)
+#define II42_QUERY_CONTRACT_HEADER_SIZE 96U
+#define II42_QUERY_CONTRACT_CHECKSUM_OFFSET 88U
 #define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
 #define II42_TERM_DIRECTORY_VERSION UINT16_C(2)
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
@@ -54,6 +58,10 @@
 
 #define II42_SEGMENT_PAYLOAD_KNOWN_FLAGS                              \
     II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP
+
+#define II42_QUERY_CONTRACT_KNOWN_FLAGS                               \
+    (II42_QUERY_CONTRACT_FLAG_VOCABULARY |                            \
+     II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN)
 
 _Static_assert(
     sizeof(ii42_posting_value) == sizeof(uint32_t),
@@ -258,7 +266,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_IMPACT_FOLD;
+           kind <= II42_SEGMENT_OBJECT_QUERY_CONTRACT;
 }
 
 static bool
@@ -877,7 +885,15 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     {
         return II42_ERR_FORMAT;
     }
-    if (!ii42_flag_matches_object_ref(
+    if (manifest->query_contract.object_kind !=
+            II42_SEGMENT_OBJECT_QUERY_CONTRACT ||
+        manifest->query_contract.object_id != manifest->manifest_id ||
+        manifest->query_contract.owner_manifest_id !=
+            manifest->manifest_id ||
+        ii42_segment_object_ref_validate(
+            &manifest->query_contract,
+            UINT32_MAX) != II42_OK ||
+        !ii42_flag_matches_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY,
             &manifest->term_directory,
@@ -913,6 +929,15 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         return II42_ERR_FORMAT;
     }
     if (ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->term_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->neutral_fold) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->impact_fold) ||
+        ii42_segment_object_refs_overlap(
             &manifest->term_directory,
             &manifest->neutral_fold) ||
         ii42_segment_object_refs_overlap(
@@ -965,6 +990,11 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         }
 
         if (ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->query_contract.start_block,
+                manifest->query_contract.page_count) ||
+            ii42_block_ranges_overlap(
                 segment->start_block,
                 segment->block_count,
                 manifest->term_directory.start_block,
@@ -1046,7 +1076,7 @@ ii42_segment_manifest_validate_published(
     uint32_t published_block_high_watermark
 )
 {
-    const ii42_segment_object_ref *owned_refs[3];
+    const ii42_segment_object_ref *owned_refs[4];
     ii42_status status;
     uint32_t i;
 
@@ -1071,10 +1101,11 @@ ii42_segment_manifest_validate_published(
         return status;
     }
 
-    owned_refs[0] = &manifest->term_directory;
-    owned_refs[1] = &manifest->neutral_fold;
-    owned_refs[2] = &manifest->impact_fold;
-    for (i = 0; i < 3; i++)
+    owned_refs[0] = &manifest->query_contract;
+    owned_refs[1] = &manifest->term_directory;
+    owned_refs[2] = &manifest->neutral_fold;
+    owned_refs[3] = &manifest->impact_fold;
+    for (i = 0; i < 4; i++)
     {
         if (ii42_segment_object_ref_is_absent(owned_refs[i]))
         {
@@ -1117,7 +1148,7 @@ ii42_segment_manifest_validate_published(
         {
             return II42_ERR_FORMAT;
         }
-        for (owned_index = 0; owned_index < 3; owned_index++)
+        for (owned_index = 0; owned_index < 4; owned_index++)
         {
             if (!ii42_segment_object_ref_is_absent(
                     owned_refs[owned_index]) &&
@@ -1269,15 +1300,16 @@ ii42_segment_manifest_serialize(
     ii42_write_u64_le(bytes + 88, manifest->impact_statistics_epoch);
     ii42_write_u32_le(bytes + 96, manifest->vocab_size);
     ii42_write_u32_le(bytes + 100, manifest->segment_count);
-    ii42_serialize_object_ref(bytes + 104, &manifest->term_directory);
-    ii42_serialize_object_ref(bytes + 152, &manifest->neutral_fold);
-    ii42_serialize_object_ref(bytes + 200, &manifest->impact_fold);
-    ii42_write_u64_le(bytes + 248, frequency_offset);
-    ii42_write_u64_le(bytes + 256, segment_offset);
-    ii42_write_u64_le(bytes + 264, total_size);
-    ii42_write_u64_le(bytes + 272, manifest->document_slot_count);
+    ii42_serialize_object_ref(bytes + 104, &manifest->query_contract);
+    ii42_serialize_object_ref(bytes + 152, &manifest->term_directory);
+    ii42_serialize_object_ref(bytes + 200, &manifest->neutral_fold);
+    ii42_serialize_object_ref(bytes + 248, &manifest->impact_fold);
+    ii42_write_u64_le(bytes + 296, frequency_offset);
+    ii42_write_u64_le(bytes + 304, segment_offset);
+    ii42_write_u64_le(bytes + 312, total_size);
+    ii42_write_u64_le(bytes + 320, manifest->document_slot_count);
     memcpy(
-        bytes + 280,
+        bytes + 328,
         manifest->contract_hash,
         sizeof(manifest->contract_hash)
     );
@@ -1376,14 +1408,15 @@ ii42_segment_manifest_deserialize(
         ii42_read_u16_le(bytes + 10) != 0 ||
         ii42_read_u32_le(bytes + 108) != 0 ||
         ii42_read_u32_le(bytes + 156) != 0 ||
-        ii42_read_u32_le(bytes + 204) != 0)
+        ii42_read_u32_le(bytes + 204) != 0 ||
+        ii42_read_u32_le(bytes + 252) != 0)
     {
         return II42_ERR_FORMAT;
     }
 
-    total_size = ii42_read_u64_le(bytes + 264);
-    segment_offset = ii42_read_u64_le(bytes + 256);
-    frequency_offset = ii42_read_u64_le(bytes + 248);
+    total_size = ii42_read_u64_le(bytes + 312);
+    segment_offset = ii42_read_u64_le(bytes + 304);
+    frequency_offset = ii42_read_u64_le(bytes + 296);
     expected_checksum =
         ii42_read_u64_le(bytes + II42_SEGMENT_CHECKSUM_OFFSET);
     if (total_size != size ||
@@ -1400,7 +1433,7 @@ ii42_segment_manifest_deserialize(
     manifest.max_sequence = ii42_read_u64_le(bytes + 32);
     manifest.statistics_epoch = ii42_read_u64_le(bytes + 40);
     manifest.visible_document_count = ii42_read_u64_le(bytes + 48);
-    manifest.document_slot_count = ii42_read_u64_le(bytes + 272);
+    manifest.document_slot_count = ii42_read_u64_le(bytes + 320);
     manifest.total_document_length = ii42_read_u64_le(bytes + 56);
     manifest.reclaim_before_sequence = ii42_read_u64_le(bytes + 64);
     manifest.neutral_fold_coverage = ii42_read_u64_le(bytes + 72);
@@ -1410,19 +1443,23 @@ ii42_segment_manifest_deserialize(
     manifest.segment_count = ii42_read_u32_le(bytes + 100);
     ii42_deserialize_object_ref(
         bytes + 104,
-        &manifest.term_directory
+        &manifest.query_contract
     );
     ii42_deserialize_object_ref(
         bytes + 152,
-        &manifest.neutral_fold
+        &manifest.term_directory
     );
     ii42_deserialize_object_ref(
         bytes + 200,
+        &manifest.neutral_fold
+    );
+    ii42_deserialize_object_ref(
+        bytes + 248,
         &manifest.impact_fold
     );
     memcpy(
         manifest.contract_hash,
-        bytes + 280,
+        bytes + 328,
         sizeof(manifest.contract_hash)
     );
 
@@ -1494,6 +1531,458 @@ ii42_segment_manifest_deserialize(
 
     ii42_segment_manifest_free(manifest_out);
     *manifest_out = manifest;
+    return II42_OK;
+}
+
+void
+ii42_segment_query_contract_init(ii42_segment_query_contract *contract)
+{
+    if (contract != NULL)
+    {
+        memset(contract, 0, sizeof(*contract));
+    }
+}
+
+void
+ii42_segment_query_contract_free(ii42_segment_query_contract *contract)
+{
+    uint32_t i;
+
+    if (contract == NULL)
+    {
+        return;
+    }
+    if (contract->vocab != NULL)
+    {
+        for (i = 0; i < contract->vocab_size; i++)
+        {
+            free(contract->vocab[i]);
+        }
+    }
+    free(contract->vocab);
+    memset(contract, 0, sizeof(*contract));
+}
+
+ii42_status
+ii42_segment_query_contract_validate(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest
+)
+{
+    bool has_vocabulary;
+    bool has_empty_token;
+    uint32_t i;
+
+    if (contract == NULL || manifest == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    has_vocabulary =
+        (contract->flags & II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0;
+    has_empty_token =
+        (contract->flags & II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN) != 0;
+    if ((contract->flags & ~II42_QUERY_CONTRACT_KNOWN_FLAGS) != 0 ||
+        contract->vocab_size != manifest->vocab_size ||
+        !ii42_params_are_valid(&contract->params) ||
+        has_vocabulary != (contract->vocab != NULL) ||
+        (has_vocabulary && contract->vocab_size == 0) ||
+        (has_empty_token &&
+         contract->empty_token_id >= contract->vocab_size) ||
+        (!has_empty_token && contract->empty_token_id != 0))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (has_vocabulary)
+    {
+        for (i = 0; i < contract->vocab_size; i++)
+        {
+            if (contract->vocab[i] == NULL)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_query_contract_build(
+    const ii42_index *index,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract_out
+)
+{
+    ii42_segment_query_contract contract;
+    uint32_t i;
+    ii42_status status;
+
+    if (index == NULL || manifest == NULL || contract_out == NULL ||
+        index->vocab_size != manifest->vocab_size ||
+        !ii42_params_are_valid(&index->params) ||
+        (index->has_empty_token &&
+         index->empty_token_id >= index->vocab_size))
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_segment_query_contract_init(&contract);
+    contract.params = index->params;
+    contract.vocab_size = index->vocab_size;
+    if (index->has_empty_token)
+    {
+        contract.flags |= II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN;
+        contract.empty_token_id = index->empty_token_id;
+    }
+    if (index->vocab != NULL)
+    {
+        contract.flags |= II42_QUERY_CONTRACT_FLAG_VOCABULARY;
+        contract.vocab = calloc(
+            contract.vocab_size,
+            sizeof(*contract.vocab)
+        );
+        if (contract.vocab == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        for (i = 0; i < contract.vocab_size; i++)
+        {
+            size_t length;
+
+            if (index->vocab[i] == NULL)
+            {
+                ii42_segment_query_contract_free(&contract);
+                return II42_ERR_FORMAT;
+            }
+            length = strlen(index->vocab[i]);
+            contract.vocab[i] = malloc(length + 1);
+            if (contract.vocab[i] == NULL)
+            {
+                ii42_segment_query_contract_free(&contract);
+                return II42_ERR_NOMEM;
+            }
+            memcpy(
+                contract.vocab[i],
+                index->vocab[i],
+                length + 1
+            );
+        }
+    }
+    status = ii42_segment_query_contract_validate(
+        &contract,
+        manifest
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_query_contract_free(&contract);
+        return status;
+    }
+    ii42_segment_query_contract_free(contract_out);
+    *contract_out = contract;
+    return II42_OK;
+}
+
+static uint32_t
+ii42_float_bits(float value)
+{
+    uint32_t bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static float
+ii42_float_from_bits(uint32_t bits)
+{
+    float value;
+
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+ii42_status
+ii42_segment_query_contract_serialize(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    uint8_t *bytes;
+    size_t offsets_bytes = 0;
+    size_t vocabulary_bytes = 0;
+    size_t offsets_offset = 0;
+    size_t vocabulary_offset = 0;
+    size_t total_size = II42_QUERY_CONTRACT_HEADER_SIZE;
+    size_t vocabulary_cursor = 0;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_segment_query_contract_validate(contract, manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if ((contract->flags &
+         II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0)
+    {
+        if (!ii42_checked_mul_size(
+                (size_t) contract->vocab_size + 1,
+                sizeof(uint64_t),
+                &offsets_bytes))
+        {
+            return II42_ERR_RANGE;
+        }
+        for (i = 0; i < contract->vocab_size; i++)
+        {
+            size_t length = strlen(contract->vocab[i]);
+
+            if (!ii42_checked_add_size(
+                    vocabulary_bytes,
+                    length,
+                    &vocabulary_bytes))
+            {
+                return II42_ERR_RANGE;
+            }
+        }
+        offsets_offset = total_size;
+        if (!ii42_checked_add_size(
+                total_size,
+                offsets_bytes,
+                &vocabulary_offset) ||
+            !ii42_checked_add_size(
+                vocabulary_offset,
+                vocabulary_bytes,
+                &total_size))
+        {
+            return II42_ERR_RANGE;
+        }
+    }
+
+    bytes = calloc(total_size, 1);
+    if (bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    ii42_write_u32_le(bytes + 0, II42_QUERY_CONTRACT_MAGIC);
+    ii42_write_u16_le(bytes + 4, II42_QUERY_CONTRACT_VERSION);
+    ii42_write_u16_le(bytes + 6, II42_QUERY_CONTRACT_HEADER_SIZE);
+    ii42_write_u32_le(bytes + 8, contract->flags);
+    ii42_write_u32_le(bytes + 12, contract->vocab_size);
+    ii42_write_u32_le(bytes + 16, (uint32_t) contract->params.method);
+    ii42_write_u32_le(
+        bytes + 20,
+        (uint32_t) contract->params.idf_method
+    );
+    ii42_write_u32_le(bytes + 24, ii42_float_bits(contract->params.k1));
+    ii42_write_u32_le(bytes + 28, ii42_float_bits(contract->params.b));
+    ii42_write_u32_le(
+        bytes + 32,
+        ii42_float_bits(contract->params.delta)
+    );
+    ii42_write_u32_le(bytes + 36, contract->empty_token_id);
+    ii42_write_u64_le(bytes + 40, offsets_offset);
+    ii42_write_u64_le(bytes + 48, vocabulary_offset);
+    ii42_write_u64_le(bytes + 56, vocabulary_bytes);
+    ii42_write_u64_le(bytes + 64, total_size);
+    ii42_write_u64_le(bytes + 72, manifest->manifest_id);
+
+    if (offsets_offset != 0)
+    {
+        for (i = 0; i < contract->vocab_size; i++)
+        {
+            size_t length = strlen(contract->vocab[i]);
+
+            ii42_write_u64_le(
+                bytes + offsets_offset +
+                    (size_t) i * sizeof(uint64_t),
+                vocabulary_cursor
+            );
+            memcpy(
+                bytes + vocabulary_offset + vocabulary_cursor,
+                contract->vocab[i],
+                length
+            );
+            vocabulary_cursor += length;
+        }
+        ii42_write_u64_le(
+            bytes + offsets_offset +
+                (size_t) contract->vocab_size * sizeof(uint64_t),
+            vocabulary_cursor
+        );
+    }
+    ii42_write_u64_le(
+        bytes + II42_QUERY_CONTRACT_CHECKSUM_OFFSET,
+        ii42_checksum_with_zero_range(
+            bytes,
+            total_size,
+            II42_QUERY_CONTRACT_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        )
+    );
+    *bytes_out = bytes;
+    *size_out = total_size;
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_query_contract_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract_out
+)
+{
+    ii42_segment_query_contract contract;
+    uint64_t offsets_offset;
+    uint64_t vocabulary_offset;
+    uint64_t vocabulary_bytes;
+    uint64_t total_size;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes == NULL || manifest == NULL || contract_out == NULL ||
+        size < II42_QUERY_CONTRACT_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) != II42_QUERY_CONTRACT_MAGIC ||
+        ii42_read_u16_le(bytes + 4) != II42_QUERY_CONTRACT_VERSION ||
+        ii42_read_u16_le(bytes + 6) !=
+            II42_QUERY_CONTRACT_HEADER_SIZE ||
+        ii42_read_u64_le(bytes + 72) != manifest->manifest_id ||
+        ii42_read_u64_le(bytes + 80) != 0 ||
+        ii42_read_u64_le(bytes + II42_QUERY_CONTRACT_CHECKSUM_OFFSET) !=
+            ii42_checksum_with_zero_range(
+                bytes,
+                size,
+                II42_QUERY_CONTRACT_CHECKSUM_OFFSET,
+                sizeof(uint64_t)))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    ii42_segment_query_contract_init(&contract);
+    contract.flags = ii42_read_u32_le(bytes + 8);
+    contract.vocab_size = ii42_read_u32_le(bytes + 12);
+    contract.params.method =
+        (ii42_method) ii42_read_u32_le(bytes + 16);
+    contract.params.idf_method =
+        (ii42_method) ii42_read_u32_le(bytes + 20);
+    contract.params.k1 = ii42_float_from_bits(
+        ii42_read_u32_le(bytes + 24)
+    );
+    contract.params.b = ii42_float_from_bits(
+        ii42_read_u32_le(bytes + 28)
+    );
+    contract.params.delta = ii42_float_from_bits(
+        ii42_read_u32_le(bytes + 32)
+    );
+    contract.empty_token_id = ii42_read_u32_le(bytes + 36);
+    offsets_offset = ii42_read_u64_le(bytes + 40);
+    vocabulary_offset = ii42_read_u64_le(bytes + 48);
+    vocabulary_bytes = ii42_read_u64_le(bytes + 56);
+    total_size = ii42_read_u64_le(bytes + 64);
+    if (contract.vocab_size != manifest->vocab_size ||
+        total_size != size)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    if ((contract.flags &
+         II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0)
+    {
+        if (offsets_offset != 0 || vocabulary_offset != 0 ||
+            vocabulary_bytes != 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else
+    {
+        uint64_t expected_vocabulary_offset;
+        uint64_t previous_offset = 0;
+
+        if ((uint64_t) contract.vocab_size + 1 >
+                (UINT64_MAX - II42_QUERY_CONTRACT_HEADER_SIZE) /
+                    sizeof(uint64_t))
+        {
+            return II42_ERR_FORMAT;
+        }
+        expected_vocabulary_offset =
+            II42_QUERY_CONTRACT_HEADER_SIZE +
+            ((uint64_t) contract.vocab_size + 1) * sizeof(uint64_t);
+        if (offsets_offset != II42_QUERY_CONTRACT_HEADER_SIZE ||
+            vocabulary_offset != expected_vocabulary_offset ||
+            vocabulary_offset > size ||
+            vocabulary_bytes != size - (size_t) vocabulary_offset)
+        {
+            return II42_ERR_FORMAT;
+        }
+        contract.vocab = calloc(
+            contract.vocab_size,
+            sizeof(*contract.vocab)
+        );
+        if (contract.vocab == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        for (i = 0; i <= contract.vocab_size; i++)
+        {
+            uint64_t offset = ii42_read_u64_le(
+                bytes + (size_t) offsets_offset +
+                    (size_t) i * sizeof(uint64_t)
+            );
+
+            if (offset < previous_offset || offset > vocabulary_bytes)
+            {
+                ii42_segment_query_contract_free(&contract);
+                return II42_ERR_FORMAT;
+            }
+            if (i > 0)
+            {
+                size_t length = (size_t) (offset - previous_offset);
+                const uint8_t *source =
+                    bytes + (size_t) vocabulary_offset +
+                    (size_t) previous_offset;
+
+                if (memchr(source, '\0', length) != NULL)
+                {
+                    ii42_segment_query_contract_free(&contract);
+                    return II42_ERR_FORMAT;
+                }
+                contract.vocab[i - 1] = malloc(length + 1);
+                if (contract.vocab[i - 1] == NULL)
+                {
+                    ii42_segment_query_contract_free(&contract);
+                    return II42_ERR_NOMEM;
+                }
+                memcpy(contract.vocab[i - 1], source, length);
+                contract.vocab[i - 1][length] = '\0';
+            }
+            previous_offset = offset;
+        }
+        if (previous_offset != vocabulary_bytes)
+        {
+            ii42_segment_query_contract_free(&contract);
+            return II42_ERR_FORMAT;
+        }
+    }
+    status = ii42_segment_query_contract_validate(
+        &contract,
+        manifest
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_query_contract_free(&contract);
+        return status;
+    }
+    ii42_segment_query_contract_free(contract_out);
+    *contract_out = contract;
     return II42_OK;
 }
 
