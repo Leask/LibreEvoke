@@ -902,7 +902,10 @@ test_segment_read_root_validation(void)
 
     {
         ii42_active_l0_frontier active;
+        ii42_active_l0_frontier pending;
+        ii42_segment_object_ref compaction_ref;
         ii42_segment_object_ref manifest_ref;
+        uint32_t published_block_high_watermark;
 
         root.active_l0.min_sequence = 13;
         root.active_l0.max_sequence = 14;
@@ -913,6 +916,44 @@ test_segment_read_root_validation(void)
         root.active_l0.record_count = 2;
         root.next_sequence = 15;
         active = root.active_l0;
+        pending = root.pending_l0;
+        initialize_test_object_ref(
+            &compaction_ref,
+            II42_SEGMENT_OBJECT_MANIFEST,
+            root.published_block_high_watermark,
+            2,
+            root.next_segment_id,
+            0x1233
+        );
+        ASSERT_TRUE(
+            ii42_segment_read_root_replace_manifest(
+                &root,
+                &compaction_ref,
+                root.published_block_high_watermark - 1
+            ) == II42_ERR_FORMAT
+        );
+        published_block_high_watermark =
+            root.published_block_high_watermark + 2;
+        ASSERT_STATUS_OK(ii42_segment_read_root_replace_manifest(
+            &root,
+            &compaction_ref,
+            published_block_high_watermark
+        ));
+        ASSERT_TRUE(root.root_id == compaction_ref.object_id);
+        ASSERT_TRUE(
+            root.next_segment_id == compaction_ref.object_id + 1
+        );
+        ASSERT_TRUE(memcmp(
+            &root.pending_l0,
+            &pending,
+            sizeof(pending)
+        ) == 0);
+        ASSERT_TRUE(memcmp(
+            &root.active_l0,
+            &active,
+            sizeof(active)
+        ) == 0);
+
         initialize_test_object_ref(
             &manifest_ref,
             II42_SEGMENT_OBJECT_MANIFEST,
@@ -929,11 +970,12 @@ test_segment_read_root_validation(void)
             ) == II42_ERR_FORMAT
         );
 
-        root.published_block_high_watermark += 3;
+        published_block_high_watermark =
+            root.published_block_high_watermark + 3;
         ASSERT_STATUS_OK(ii42_segment_read_root_seal_pending(
             &root,
             &manifest_ref,
-            root.published_block_high_watermark
+            published_block_high_watermark
         ));
         ASSERT_TRUE(root.root_id == manifest_ref.object_id);
         ASSERT_TRUE(root.next_segment_id == manifest_ref.object_id + 1);

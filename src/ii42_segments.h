@@ -452,6 +452,16 @@ ii42_status ii42_segment_read_root_seal_pending(
     uint32_t published_block_high_watermark
 );
 
+/*
+ * Publish a physical-only descendant manifest while preserving both linked
+ * L0 frontiers byte-for-byte.
+ */
+ii42_status ii42_segment_read_root_replace_manifest(
+    ii42_segment_read_root *root,
+    const ii42_segment_object_ref *manifest_ref,
+    uint32_t published_block_high_watermark
+);
+
 ii42_status ii42_segment_read_root_serialize(
     const ii42_segment_read_root *root,
     uint8_t *bytes_out,

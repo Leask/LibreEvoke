@@ -294,8 +294,13 @@ oracle and the bounded fanout performance matrix.
   snapshot horizon.
   - The logical directory replacement is complete: selected extents are
     removed, one replacement run set is inserted, and unchanged prefix/suffix
-    descriptors are reused with remapped segment indices. Page-level COW and
-    the root compare-and-publish step remain open.
+    descriptors are reused with remapped segment indices. AM-level selection,
+    the latest-root compare-and-publish step, and safe reclamation remain open.
+  - The page-level COW writer now loads only a selected payload range, reuses
+    all other immutable payloads and the query contract, and writes one merged
+    payload, replacement directory, and descendant manifest. Its generic root
+    transition preserves active and pending L0 frontiers byte-for-byte; AM
+    selection and latest-root publication remain open.
 - [ ] Prove sustained writes converge without merging the largest segment for
   every small update.
 
@@ -412,6 +417,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I48 | P0 | Immutable retirement payloads dropped the exact retired document length carried by L0, so later selective compaction could not reconstruct live-length changes from the selected segments alone. | Persist length in the fixed-width retirement record, validate all reserved bytes, and bump the rebuild-only segment payload format to v2. | Resolved |
 | CSG-I49 | P0 | Rotation creates an immutable pending L0, but no worker path yet classifies its XIDs at PostgreSQL's safe horizon, compiles one descendant segment, and atomically clears only that exact pending frontier. A second rotation therefore reaches bounded foreground backpressure. | Build unreachable COW objects from a pending-only snapshot, defer the complete seal on unsafe transaction state, then compare the latest root under the short append lock and publish only if its ancestor and pending identities still match. Preserve concurrent active L0 byte-for-byte. | Resolved |
 | CSG-I50 | P0 | A selective merge that rebuilds the complete directory or normalizes posting values would turn physical maintenance into a semantic rewrite and reopen every historical payload. | Merge only one contiguous selected range, preserve every MVCC and posting value byte, reuse unselected descriptors, and replace only selected directory extents. | Resolved |
+| CSG-I51 | P0 | Reusing the pending-seal root transition for compaction would clear an unrelated immutable pending frontier, while a full-snapshot writer would reopen every payload. | Add a range-only loader, COW replacement writer, and physical-only root transition that preserves both linked L0 frontiers exactly. | Resolved |
 
 ## Decision Log
 
@@ -494,3 +500,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I48 self-contained retirements | Core tests, PG18 PGXS build, `git diff --check`, and isolated v3 lifecycle smoke | Segment payload v2 round-tripped exact retired length in a fixed 32-byte record, rejected nonzero reserved state, and retained rebuild-only storage semantics. |
 | 2026-07-30 | CSG-I49 pending seal publication | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-pending-seal-postfix.json` | The worker safely classified pending XIDs, compiled only that frontier, reused ancestor payloads, extended the vocabulary without invalidating immutable payloads, and atomically published a second sealed segment while preserving the two-record active L0. All 13 CRUD, MVCC, 2PC, rotation, restart, and query gates passed. |
 | 2026-07-30 | CSG-I50 exact selective merge core | `cmake --build build --parallel 8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Two selected payloads consolidated without opening an unselected payload path. The oracle preserved lexical-neutral, semantic-impact, lexical-impact, aborted-hole, and retirement data exactly; directory replacement reduced selected extents while keeping one global read directory. |
+| 2026-07-30 | CSG-I51 bounded replacement COW | Core root-transition tests, PG18 PGXS build, and `git diff --check` | A bounded loader opens only the selected descriptor range. The writer reuses unselected payload/query-contract objects and emits only replacement payload, directory, and manifest objects; physical-only publication preserves concurrent active and immutable pending L0 frontiers exactly. |

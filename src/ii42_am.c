@@ -33197,7 +33197,7 @@ ii42_am_publish_pending_seal(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *next_manifest,
-    const ii42_segment_cow_append_result *cow_result
+    const ii42_segment_cow_result *cow_result
 )
 {
     ii42_am_meta_page latest_meta;
@@ -33341,7 +33341,7 @@ ii42_am_try_seal_pending_l0(
     ii42_am_pending_seal_cleanup *cleanup;
     ii42_am_meta_page build_meta;
     ii42_segment_read_root build_root;
-    ii42_segment_cow_append_result cow_result;
+    ii42_segment_cow_result cow_result;
     ii42_am_pending_seal_outcome outcome =
         II42_AM_PENDING_SEAL_NONE;
     ii42_status status;

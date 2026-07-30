@@ -14,11 +14,11 @@ typedef struct ii42_l0_chain_write_result
     uint32 page_count;
 } ii42_l0_chain_write_result;
 
-typedef struct ii42_segment_cow_append_result
+typedef struct ii42_segment_cow_result
 {
     ii42_segment_object_ref manifest;
     uint32 published_block_high_watermark;
-} ii42_segment_cow_append_result;
+} ii42_segment_cow_result;
 
 typedef struct ii42_l0_stored_record
 {
@@ -119,6 +119,24 @@ void ii42_segment_pages_load_term_directory(
 );
 
 /*
+ * Load only one contiguous immutable payload range for bounded maintenance.
+ * The caller releases the returned array with
+ * ii42_segment_pages_free_payloads().
+ */
+void ii42_segment_pages_load_payload_range(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    uint32 segment_count,
+    ii42_segment_payload **payloads_out
+);
+
+void ii42_segment_pages_free_payloads(
+    ii42_segment_payload *payloads,
+    uint32 payload_count
+);
+
+/*
  * Read and attach every manifest-owned immutable object. Active and pending
  * L0 frontiers remain described by snapshot->root and must be attached before
  * this snapshot can serve as a complete mutable-index query view.
@@ -168,7 +186,25 @@ void ii42_segment_pages_write_cow_append(
     ii42_segment_manifest *next_manifest,
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *new_payload,
-    ii42_segment_cow_append_result *result_out
+    ii42_segment_cow_result *result_out
+);
+
+/*
+ * Replace one contiguous immutable descriptor range with one exact merged
+ * payload. Unselected payload objects and the query contract are reused.
+ * The returned descendant manifest remains unreachable until the caller
+ * performs a latest-root compare-and-publish.
+ */
+void ii42_segment_pages_write_cow_replace(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_term_directory *old_directory,
+    ii42_segment_manifest *next_manifest,
+    uint32 first_segment_index,
+    uint32 replaced_segment_count,
+    const ii42_segment_payload *replacement_payload,
+    ii42_segment_cow_result *result_out
 );
 
 /*

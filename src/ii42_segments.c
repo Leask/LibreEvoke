@@ -1616,6 +1616,58 @@ ii42_segment_read_root_seal_pending(
     return II42_OK;
 }
 
+ii42_status
+ii42_segment_read_root_replace_manifest(
+    ii42_segment_read_root *root,
+    const ii42_segment_object_ref *manifest_ref,
+    uint32_t published_block_high_watermark
+)
+{
+    ii42_segment_read_root next;
+    ii42_status status;
+
+    if (root == NULL || manifest_ref == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (root->next_segment_id == UINT64_MAX ||
+        manifest_ref->object_kind != II42_SEGMENT_OBJECT_MANIFEST ||
+        manifest_ref->object_id != root->next_segment_id ||
+        manifest_ref->owner_manifest_id != root->next_segment_id ||
+        published_block_high_watermark <
+            root->published_block_high_watermark)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_segment_object_ref_validate(
+        manifest_ref,
+        published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    next = *root;
+    next.root_id = manifest_ref->object_id;
+    next.manifest = *manifest_ref;
+    next.next_segment_id++;
+    next.published_block_high_watermark =
+        published_block_high_watermark;
+    status = ii42_segment_read_root_validate(&next);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *root = next;
+    return II42_OK;
+}
+
 void
 ii42_segment_manifest_init(ii42_segment_manifest *manifest)
 {
