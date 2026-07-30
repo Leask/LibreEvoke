@@ -337,6 +337,21 @@ def fetch_status(
     return row[0]
 
 
+def fetch_generation_cache_state(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> str:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_generation_cache_state(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], str):
+        raise AssertionError(f'invalid cache state for {index_name}')
+    return row[0]
+
+
 def try_maintain(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -471,6 +486,15 @@ def exercise_extent_pressure(
     checks = {
         'all_rows_searchable': len(positive_result_ids(v3_hits)) == 7,
         'extent_compaction_exercised': len(compactions) >= 1,
+        'active_debt_visible': (
+            status['details']['pending_writes'] == 1
+            and status['details']['pending_deletes'] == 0
+            and status['details']['delta_records'] == 1
+            and status['details']['delta_bytes']
+            == status['generation']['delta']['bytes']
+            and status['generation']['delta']['upserts'] == 1
+            and status['generation']['delta']['retirements'] == 0
+        ),
         'pending_drained': (
             status['generation']['delta']['pending']['records'] == 0
         ),
@@ -841,6 +865,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         docs_l0_status = fetch_status(connection, 'parity.docs_v3_idx')
         ids_l0_status = fetch_status(connection, 'parity.ids_v3_idx')
+        docs_l0_cache_state = fetch_generation_cache_state(
+            connection,
+            'parity.docs_v3_idx',
+        )
         connection.close()
         connection = None
         stop_cluster(pg_ctl, data_dir)
@@ -921,6 +949,45 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'numeric_pages': (
                 ids_l0_status['generation']['delta']['pages'] == 1
+            ),
+            'text_debt_exact': (
+                docs_l0_status['details']['pending_writes'] == 3
+                and docs_l0_status['details']['pending_deletes'] == 0
+                and docs_l0_status['details']['delta_records'] == 3
+                and docs_l0_status['details']['delta_bytes']
+                == docs_l0_status['generation']['delta']['bytes']
+                and docs_l0_status['generation']['delta']['upserts'] == 3
+                and docs_l0_status['generation']['delta'][
+                    'retirements'
+                ]
+                == 0
+            ),
+            'numeric_debt_exact': (
+                ids_l0_status['details']['pending_writes'] == 1
+                and ids_l0_status['details']['pending_deletes'] == 0
+                and ids_l0_status['details']['delta_records'] == 1
+                and ids_l0_status['details']['delta_bytes']
+                == ids_l0_status['generation']['delta']['bytes']
+                and ids_l0_status['generation']['delta']['upserts'] == 1
+                and ids_l0_status['generation']['delta'][
+                    'retirements'
+                ]
+                == 0
+            ),
+            'sealed_docs_are_explicit': (
+                docs_l0_status['generation']['docs_scope']
+                == 'sealed_generation'
+                and docs_l0_status['generation']['sealed_docs']
+                == docs_l0_status['generation']['docs']
+            ),
+            'raw_debt_exact': (
+                'pending_writes=3' in docs_l0_cache_state
+                and 'pending_deletes=0' in docs_l0_cache_state
+                and 'delta_records=3' in docs_l0_cache_state
+                and (
+                    f"delta_bytes={docs_l0_status['generation']['delta']['bytes']}"
+                    in docs_l0_cache_state
+                )
             ),
             'query_ready': docs_l0_status['query_ready'] is True,
             'no_blocker': docs_l0_status['blocker'] == 'none',
@@ -1713,6 +1780,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'all_rows_searchable': (
                 len(positive_result_ids(sustained_v3_hits)) == 33
             ),
+            'active_debt_visible': (
+                sustained_status['details']['pending_writes'] == 1
+                and sustained_status['details']['pending_deletes'] == 0
+                and sustained_status['details']['delta_records'] == 1
+                and sustained_status['details']['delta_bytes']
+                == sustained_status['generation']['delta']['bytes']
+                and sustained_status['generation']['delta']['upserts'] == 1
+                and sustained_status['generation']['delta'][
+                    'retirements'
+                ]
+                == 0
+            ),
             'pending_drained': (
                 sustained_status['generation']['delta']['pending'][
                     'records'
@@ -1840,6 +1919,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['extent_pressure'] = extent_evidence
         evidence['restarted_extent_status'] = restarted_extent_status
         evidence['docs_l0_status'] = docs_l0_status
+        evidence['docs_l0_cache_state'] = docs_l0_cache_state
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
         evidence['ids_l0_status'] = ids_l0_status

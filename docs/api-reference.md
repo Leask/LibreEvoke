@@ -380,6 +380,11 @@ including its primary, optional posting, unified mutation delta, tombstone
 state, and build contract signature. `query_ready` is false when the current
 scorer, tokenizer, index type, or model checkout does not match the physical
 generation.
+On convergent segmented storage, `generation.docs_scope` is
+`sealed_generation`; `generation.sealed_docs` is the immutable live count.
+The linked mutation layer is reported independently through exact
+`delta.records`, `delta.bytes`, `delta.upserts`, and `delta.retirements`, with
+the same debt reflected by `details.pending_*` and `details.delta_*`.
 For SAE eventual indexes,
 `generation.delta.semantic_completion` reports whether completion is enabled,
 pending records and bytes, oldest pending age, convergence, the fixed batch

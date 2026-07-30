@@ -29324,6 +29324,84 @@ ii42_am_segment_object_bytes_add(uint64 left, uint64 right)
     return left + right;
 }
 
+typedef struct ii42_am_convergent_mutation_debt
+{
+    uint32 upserts;
+    uint32 retirements;
+    uint32 records;
+    uint64 bytes;
+} ii42_am_convergent_mutation_debt;
+
+static void
+ii42_am_convergent_mutation_debt_read(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    ii42_am_convergent_mutation_debt *debt_out
+)
+{
+    ii42_segment_read_root root;
+    ii42_l0_storage_snapshot snapshot;
+    ii42_status status;
+
+    if (index_relation == NULL || meta == NULL || debt_out == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 linked L0 debt request")));
+    }
+    memset(debt_out, 0, sizeof(*debt_out));
+    status = ii42_am_segment_read_root_from_meta(meta, &root);
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 linked L0 debt root"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+
+    ii42_l0_storage_snapshot_init(&snapshot);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_l0_snapshot(
+            index_relation,
+            &root,
+            &snapshot
+        );
+        for (uint32 record_index = 0;
+             record_index < snapshot.record_count;
+             record_index++)
+        {
+            switch (snapshot.records[record_index].view.kind)
+            {
+                case II42_L0_RECORD_UPSERT:
+                    debt_out->upserts++;
+                    break;
+                case II42_L0_RECORD_RETIRE:
+                    debt_out->retirements++;
+                    break;
+                case II42_L0_RECORD_INVALID:
+                default:
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 linked L0 debt record"))
+                    );
+            }
+        }
+        debt_out->records = snapshot.record_count;
+        debt_out->bytes = snapshot.payload_bytes;
+    }
+    PG_FINALLY();
+    {
+        ii42_l0_storage_snapshot_free(&snapshot);
+    }
+    PG_END_TRY();
+}
+
 static uint64
 ii42_am_segment_manifest_object_bytes(
     const ii42_segment_read_root *root,
@@ -52441,6 +52519,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     text *result;
     char *state;
     TimestampTz state_now;
+    ii42_am_convergent_mutation_debt debt = {0};
 
     ii42_init_reloptions();
     ii42_unified_local_delta_cache_stats(
@@ -52455,6 +52534,18 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
+    debt.upserts = meta.pending_write_tuples;
+    debt.retirements = meta.pending_delete_tuples;
+    debt.records = meta.delta_record_count;
+    debt.bytes = meta.delta_bytes_len;
+    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        ii42_am_convergent_mutation_debt_read(
+            indexRelation,
+            &meta,
+            &debt
+        );
+    }
     ii42_am_payload_health(indexRelation, &meta, &health);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
@@ -53237,10 +53328,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (unsigned long long) preload_reconcile_max_duration_us,
         shared_preload_resident ? "true" : "false",
         shared_preload_loading ? "true" : "false",
-        meta.pending_write_tuples,
-        meta.pending_delete_tuples,
-        meta.delta_record_count,
-        (unsigned long long) meta.delta_bytes_len,
+        debt.upserts,
+        debt.retirements,
+        debt.records,
+        (unsigned long long) debt.bytes,
         meta.flags,
         meta.active_start_blkno,
         meta.active_data_pages,
@@ -53788,6 +53879,7 @@ ii42_index_details(PG_FUNCTION_ARGS)
     int consistency;
     bool sae_enabled;
     uint64 index_bytes;
+    ii42_am_convergent_mutation_debt debt = {0};
 
     ii42_init_reloptions();
     if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
@@ -53803,11 +53895,20 @@ ii42_index_details(PG_FUNCTION_ARGS)
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
+    debt.upserts = meta.pending_write_tuples;
+    debt.retirements = meta.pending_delete_tuples;
+    debt.records = meta.delta_record_count;
+    debt.bytes = meta.delta_bytes_len;
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
         index_bytes = ii42_am_convergent_object_bytes(
             indexRelation,
             &meta
+        );
+        ii42_am_convergent_mutation_debt_read(
+            indexRelation,
+            &meta,
+            &debt
         );
     }
     else
@@ -53838,10 +53939,10 @@ ii42_index_details(PG_FUNCTION_ARGS)
         cstring_to_text(ii42_am_consistency_name(consistency))
     );
     values[7] = Int64GetDatum((int64) meta.rebuild_count);
-    values[8] = Int64GetDatum((int64) meta.pending_write_tuples);
-    values[9] = Int64GetDatum((int64) meta.pending_delete_tuples);
-    values[10] = Int64GetDatum((int64) meta.delta_record_count);
-    values[11] = Int64GetDatum((int64) meta.delta_bytes_len);
+    values[8] = Int64GetDatum((int64) debt.upserts);
+    values[9] = Int64GetDatum((int64) debt.retirements);
+    values[10] = Int64GetDatum((int64) debt.records);
+    values[11] = Int64GetDatum((int64) debt.bytes);
 
     if (consistency == II42_AM_CONSISTENCY_MANUAL)
     {

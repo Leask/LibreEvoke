@@ -86,6 +86,12 @@ primary has `payload_bytes = 0` because no duplicate exact-BM25 index exists.
 `generation.contract_signature` identifies the physical build contract.
 `runtime_signature_matches` proves that current BM25 scorer/tokenizer options,
 or the configured digest-validated SAE checkout, match that active generation.
+For convergent segmented storage, `generation.docs` and
+`generation.sealed_docs` are explicitly scoped to the sealed generation.
+`generation.delta.upserts`, `generation.delta.retirements`, and the matching
+`details.pending_*`/`details.delta_*` fields report the exact bounded linked-L0
+physical debt. Query visibility still follows PostgreSQL transaction and heap
+visibility rules rather than treating every debt record as a visible row.
 
 ### Maintenance
 

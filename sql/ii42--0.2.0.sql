@@ -5006,6 +5006,31 @@ BEGIN
     EXCEPTION WHEN others THEN
         generation := jsonb_build_object('error', SQLERRM);
     END;
+    IF generation#>>'{layout,storage}' = 'convergent_segments' THEN
+        generation := generation || jsonb_build_object(
+            'sealed_docs',
+                COALESCE((generation->>'docs')::int8, 0),
+            'docs_scope',
+                'sealed_generation'
+        );
+        generation := jsonb_set(
+            generation,
+            '{delta}',
+            COALESCE(generation->'delta', '{}'::jsonb)
+                || jsonb_build_object(
+                    'upserts',
+                        COALESCE(
+                            (details->>'pending_writes')::int8,
+                            0
+                        ),
+                    'retirements',
+                        COALESCE(
+                            (details->>'pending_deletes')::int8,
+                            0
+                        )
+                )
+        );
+    END IF;
     IF COALESCE((options->>'sae_enabled')::boolean, false) THEN
         BEGIN
             cache_state := ii42_generation_cache_state_json(index_name);
