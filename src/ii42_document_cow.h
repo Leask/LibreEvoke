@@ -157,6 +157,17 @@ ii42_status ii42_document_cow_find_actionable_external(
     bool *found_out
 );
 
+ii42_status ii42_document_cow_find_actionable_external_from(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    int64_t now,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+);
+
 ii42_status ii42_document_cow_build_external_patch(
     const ii42_document_cow_ref *old_root,
     uint64_t old_document_slot_count,

@@ -1426,6 +1426,7 @@ static ii42_status
 ii42_document_cow_find_actionable_ref(
     const ii42_document_cow_ref *ref,
     uint16_t expected_level,
+    uint64_t first_document_slot,
     int64_t now,
     ii42_document_cow_object_loader loader,
     void *loader_context,
@@ -1434,11 +1435,19 @@ ii42_document_cow_find_actionable_ref(
 )
 {
     ii42_document_cow_object object;
+    uint64_t ref_end;
     ii42_status status;
 
     *found_out = false;
+    if (ref->first_document_slot >
+        UINT64_MAX - ref->document_slot_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    ref_end = ref->first_document_slot + ref->document_slot_count;
     if (ref->semantic_pending_count == 0 ||
-        ref->earliest_retry_after > now)
+        ref->earliest_retry_after > now ||
+        ref_end <= first_document_slot)
     {
         return II42_OK;
     }
@@ -1457,6 +1466,11 @@ ii42_document_cow_find_actionable_ref(
              index < object.value.leaf.record_count;
              index++)
         {
+            if (object.value.leaf.records[index].
+                    version.document_slot < first_document_slot)
+            {
+                continue;
+            }
             if (ii42_document_cow_record_is_actionable(
                     &object.value.leaf.records[index],
                     now))
@@ -1466,7 +1480,9 @@ ii42_document_cow_find_actionable_ref(
                 return II42_OK;
             }
         }
-        return II42_ERR_FORMAT;
+        return first_document_slot > ref->first_document_slot
+            ? II42_OK
+            : II42_ERR_FORMAT;
     }
     if (object.value.node.level != expected_level)
     {
@@ -1487,6 +1503,7 @@ ii42_document_cow_find_actionable_ref(
         status = ii42_document_cow_find_actionable_ref(
             child,
             expected_level == 0 ? 0 : expected_level - 1,
+            first_document_slot,
             now,
             loader,
             loader_context,
@@ -1498,7 +1515,9 @@ ii42_document_cow_find_actionable_ref(
             return status;
         }
     }
-    return II42_ERR_FORMAT;
+    return first_document_slot > ref->first_document_slot
+        ? II42_OK
+        : II42_ERR_FORMAT;
 }
 
 ii42_status
@@ -1512,15 +1531,41 @@ ii42_document_cow_find_actionable_external(
     bool *found_out
 )
 {
+    return ii42_document_cow_find_actionable_external_from(
+        root,
+        document_slot_count,
+        0,
+        now,
+        loader,
+        loader_context,
+        record_out,
+        found_out
+    );
+}
+
+ii42_status
+ii42_document_cow_find_actionable_external_from(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    int64_t now,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+)
+{
     if (root == NULL || loader == NULL ||
         record_out == NULL || found_out == NULL ||
         root->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
-        root->document_slot_count != document_slot_count)
+        root->document_slot_count != document_slot_count ||
+        first_document_slot > document_slot_count)
     {
         return II42_ERR_INVALID;
     }
     *found_out = false;
-    if (root->semantic_pending_count == 0 ||
+    if (first_document_slot == document_slot_count ||
+        root->semantic_pending_count == 0 ||
         root->earliest_retry_after > now)
     {
         return II42_OK;
@@ -1528,6 +1573,7 @@ ii42_document_cow_find_actionable_external(
     return ii42_document_cow_find_actionable_ref(
         root,
         II42_DOCUMENT_COW_RADIX_LEVELS - 1,
+        first_document_slot,
         now,
         loader,
         loader_context,

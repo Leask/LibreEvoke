@@ -1437,12 +1437,33 @@ ii42_segment_pages_find_actionable_document(
     ii42_document_cow_record *record_out
 )
 {
+    return ii42_segment_pages_find_actionable_document_from(
+        index_relation,
+        root,
+        manifest,
+        0,
+        now,
+        record_out
+    );
+}
+
+bool
+ii42_segment_pages_find_actionable_document_from(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 first_document_slot,
+    int64 now,
+    ii42_document_cow_record *record_out
+)
+{
     ii42_document_cow_page_loader_context loader;
     bool found = false;
     ii42_status status;
 
     if (index_relation == NULL || root == NULL || manifest == NULL ||
-        record_out == NULL || manifest->document_slot_count == 0)
+        record_out == NULL ||
+        first_document_slot >= manifest->document_slot_count)
     {
         return false;
     }
@@ -1455,9 +1476,10 @@ ii42_segment_pages_find_actionable_document(
     );
     if (status == II42_OK)
     {
-        status = ii42_document_cow_find_actionable_external(
+        status = ii42_document_cow_find_actionable_external_from(
             &loader.root_object.ref,
             manifest->document_slot_count,
+            first_document_slot,
             now,
             ii42_segment_pages_load_document_cow_object,
             &loader,

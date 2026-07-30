@@ -18844,13 +18844,15 @@ ii42_am_l0_advance_root(
 )
 {
     ii42_active_l0_frontier *frontier;
-    bool is_upsert;
+    bool allocates_document_slot;
     bool was_empty;
     ii42_status status;
 
     if (root == NULL || record == NULL ||
         (record->kind != II42_L0_RECORD_UPSERT &&
-         record->kind != II42_L0_RECORD_RETIRE) ||
+         record->kind != II42_L0_RECORD_RETIRE &&
+         record->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+         record->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE) ||
         record->sequence != root->next_sequence ||
         root->next_sequence == UINT64_MAX ||
         record_size == 0 ||
@@ -18858,11 +18860,12 @@ ii42_am_l0_advance_root(
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 root advance")));
     }
-    is_upsert = record->kind == II42_L0_RECORD_UPSERT;
-    if ((is_upsert &&
+    allocates_document_slot =
+        record->kind == II42_L0_RECORD_UPSERT;
+    if ((allocates_document_slot &&
          (record->document_slot != root->next_document_slot ||
           root->next_document_slot >= UINT32_MAX)) ||
-        (!is_upsert &&
+        (!allocates_document_slot &&
          record->document_slot >= root->next_document_slot))
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 document slot")));
@@ -18909,7 +18912,7 @@ ii42_am_l0_advance_root(
     frontier->record_count++;
     frontier->payload_bytes += (uint64) record_size;
     root->next_sequence++;
-    if (is_upsert)
+    if (allocates_document_slot)
     {
         root->next_document_slot++;
     }
@@ -19335,7 +19338,9 @@ ii42_am_append_convergent_l0_record(
 
     if (indexRelation == NULL || record == NULL ||
         (record->kind != II42_L0_RECORD_UPSERT &&
-         record->kind != II42_L0_RECORD_RETIRE))
+         record->kind != II42_L0_RECORD_RETIRE &&
+         record->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+         record->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE))
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 record")));
     }

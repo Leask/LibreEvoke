@@ -6469,6 +6469,41 @@ test_document_cow_pending_frontier_and_patch(void)
     ASSERT_TRUE(found.version.document_slot == 33);
     ASSERT_TRUE(ancestor_store.load_count <=
         II42_DOCUMENT_COW_RADIX_LEVELS + 1);
+    ancestor_store.load_count = 0;
+    actionable = false;
+    ASSERT_STATUS_OK(
+        ii42_document_cow_find_actionable_external_from(
+            &ancestor.root,
+            ancestor.document_slot_count,
+            19,
+            1000,
+            load_document_cow_fake_object,
+            &ancestor_store,
+            &found,
+            &actionable
+        )
+    );
+    ASSERT_TRUE(actionable);
+    ASSERT_TRUE(found.version.document_slot == 33);
+    ASSERT_TRUE(ancestor_store.load_count <=
+        2 * (II42_DOCUMENT_COW_RADIX_LEVELS + 1));
+    ancestor_store.load_count = 0;
+    actionable = true;
+    ASSERT_STATUS_OK(
+        ii42_document_cow_find_actionable_external_from(
+            &ancestor.root,
+            ancestor.document_slot_count,
+            34,
+            1000,
+            load_document_cow_fake_object,
+            &ancestor_store,
+            &found,
+            &actionable
+        )
+    );
+    ASSERT_TRUE(!actionable);
+    ASSERT_TRUE(ancestor_store.load_count <=
+        2 * (II42_DOCUMENT_COW_RADIX_LEVELS + 1));
 
     updates[0] = records[18];
     quarantine_document_cow_record(&updates[0], 101, INT64_MAX);

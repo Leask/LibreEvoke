@@ -139,6 +139,15 @@ bool ii42_segment_pages_find_actionable_document(
     ii42_document_cow_record *record_out
 );
 
+bool ii42_segment_pages_find_actionable_document_from(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 first_document_slot,
+    int64 now,
+    ii42_document_cow_record *record_out
+);
+
 /*
  * Resolve one term directly from a physical COW root. The cold path reads only
  * one bounded radix path and validates both page envelopes and object codecs.
