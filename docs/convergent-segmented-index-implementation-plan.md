@@ -208,9 +208,10 @@ relation.
     owner identity to that reference and still rejects vocabulary drift, so a
     seal with no new terms does not rewrite the complete vocabulary.
   - Pending seal publication now has one checked root transition. It consumes
-    the exact monotonic manifest identity, requires append-only page ownership,
-    clears only pending, and preserves the concurrent active frontier
-    byte-for-byte.
+    the exact monotonic manifest identity, requires a nondecreasing physical
+    high-water mark, clears only pending, and preserves the concurrent active
+    frontier byte-for-byte. Exact object closure permits immutable and active
+    pages to interleave without blocking foreground appends.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -381,6 +382,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I41 | P0 | Sealing a pending RETIRE into an immutable payload without replaying immutable retirement metadata would make its old tuple version searchable again after the L0 frontier is cleared. | Collect only frozen payload retirements into the same sorted read-side set as L0 retirements, reject duplicates/non-frozen records, invalidate TIDs, and verify manifest live statistics without reopening posting runs. | Resolved |
 | CSG-I42 | P0 | Query contracts were owned only by the current manifest, forcing every pending seal to rewrite the complete vocabulary even when no query metadata changed. | Permit exact ancestor-owned query-contract references, bind the serialized owner identity during decode, and require current vocabulary compatibility. | Resolved |
 | CSG-I43 | P0 | A seal that rebuilt the read root ad hoc could clear or roll back the active frontier written after rotation, even when all new objects were valid. | Centralize the root transition: require the exact monotonic manifest identity, preserve active byte-for-byte, clear only pending, and advance one append-only high-water mark. | Resolved |
+| CSG-I44 | P0 | Requiring a new manifest page to begin after the latest root high-water mark would make any concurrent active-L0 append invalidate the worker build or force foreground writes to block for the full seal. | Permit physical page interleaving; publish by unique manifest identity, exact checked object closure, preserved active frontier, and a nondecreasing relation high-water mark. | Resolved |
 
 ## Decision Log
 

@@ -295,7 +295,10 @@ The pending-to-immutable publication transition preserves the active frontier
 byte-for-byte. It replaces only the manifest reference, clears only the fully
 sealed pending frontier, advances the published page high-water mark, and
 consumes exactly one manifest identity. Publication cannot silently discard
-writes that arrived after rotation.
+writes that arrived after rotation. Immutable-object pages and active-L0 pages
+may interleave in the relation while the worker builds. Safety comes from exact
+object identity and checksums plus a nondecreasing high-water mark, not from
+blocking foreground append until every immutable object has been written.
 
 No reader discovers segments by scanning relation pages. Sealed-segment
 discovery is bounded by the manifest and global term directory; the metapage

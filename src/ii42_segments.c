@@ -1588,9 +1588,7 @@ ii42_segment_read_root_seal_pending(
         manifest_ref->object_kind != II42_SEGMENT_OBJECT_MANIFEST ||
         manifest_ref->object_id != root->next_segment_id ||
         manifest_ref->owner_manifest_id != root->next_segment_id ||
-        manifest_ref->start_block <
-            root->published_block_high_watermark ||
-        published_block_high_watermark <=
+        published_block_high_watermark <
             root->published_block_high_watermark)
     {
         return II42_ERR_FORMAT;

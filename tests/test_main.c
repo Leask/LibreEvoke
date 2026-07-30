@@ -914,7 +914,7 @@ test_segment_read_root_validation(void)
         initialize_test_object_ref(
             &manifest_ref,
             II42_SEGMENT_OBJECT_MANIFEST,
-            root.published_block_high_watermark - 1,
+            root.published_block_high_watermark,
             2,
             root.next_segment_id,
             0x1234
@@ -923,16 +923,15 @@ test_segment_read_root_validation(void)
             ii42_segment_read_root_seal_pending(
                 &root,
                 &manifest_ref,
-                root.published_block_high_watermark + 2
+                root.published_block_high_watermark - 1
             ) == II42_ERR_FORMAT
         );
 
-        manifest_ref.start_block =
-            root.published_block_high_watermark;
+        root.published_block_high_watermark += 3;
         ASSERT_STATUS_OK(ii42_segment_read_root_seal_pending(
             &root,
             &manifest_ref,
-            root.published_block_high_watermark + 2
+            root.published_block_high_watermark
         ));
         ASSERT_TRUE(root.root_id == manifest_ref.object_id);
         ASSERT_TRUE(root.next_segment_id == manifest_ref.object_id + 1);
