@@ -103,6 +103,9 @@ relation.
 
 - [ ] Replace durable "temporary delta" authority with an active first-class L0
   segment.
+  - The read root is now specified as one metapage snapshot containing the
+    sealed-manifest reference plus the active linked-L0 frontier. The
+    immutable manifest is not rewritten for every foreground mutation.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -213,6 +216,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I14 | P1 | The first canonical four-byte value scorer selected TF/impact storage inside every posting iteration and exceeded the local eight-extent latency target. | Hoist value-source and document-map selection to the extent boundary, leaving branch-free posting loops. | Resolved |
 | CSG-I15 | P0 | Independent valid checksums did not prove that a directory term actually referenced the matching payload run, allowing a term/kind permutation to preserve byte coverage. | At attach, match every directory extent to the next canonical run by term, kind, offset, and count. | Resolved |
 | CSG-I16 | P0 | A crash after appending immutable object pages but before publishing their manifest pointer leaves an unreachable tail unless the metapage records a published block high-water mark. | Serialize object writes, publish an exact high-water mark with the manifest pointer, and reclaim only trailing unpublished pages during recovery. | Open |
+| CSG-I17 | P0 | Listing a mutable active L0 descriptor inside the immutable manifest would require rewriting the manifest for every foreground append. | Keep sealed segments in the immutable manifest; atomically snapshot the active linked-L0 identity/frontier beside the manifest reference in the metapage read root. | Resolved |
 
 ## Decision Log
 
@@ -226,6 +230,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep score slots monotonic across ordinary maintenance. | Retiring a tuple version must not renumber unchanged postings or force a whole-index rewrite. |
 | 2026-07-30 | Assign one score slot to one immutable heap tuple version. | Reusing a logical slot would mix old and replacement term weights and break old-snapshot semantics. |
 | 2026-07-30 | Store one tagged-by-extent four-byte value per posting. | Explicit run kinds preserve neutral lexical TF and direct semantic impacts without duplicating value arrays or branching per posting. |
+| 2026-07-30 | Keep the active L0 frontier in the metapage read root, outside the immutable manifest. | Foreground O(row) appends must not republish a corpus metadata object; one metapage snapshot still binds a reader to an exact sealed and active view. |
 
 ## Evidence Log
 

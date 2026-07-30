@@ -177,7 +177,10 @@ fanout can grow without bound.
 ii42 index relation
   |
   +-- metapage
-  |     active_manifest_id
+  |     active_manifest_ref
+  |     active_l0_id
+  |     active_l0_head/tail/frontier
+  |     published_block_high_watermark
   |     storage_version
   |     statistics_epoch
   |     model_contract
@@ -224,12 +227,20 @@ Each immutable segment descriptor contains at least:
 - term-directory contribution;
 - oldest snapshot or transaction dependency.
 
-The active manifest lists the exact segment set. Publication writes all new
-pages first, validates them, WAL-logs the manifest and metapage switch, then
-makes the new set visible atomically.
+The immutable manifest lists the exact sealed segment set. The metapage is the
+single read root: one snapshot binds that manifest reference to the active L0
+identity and its exact record/sequence frontier. Foreground appends therefore
+update only the bounded L0 tail and metapage frontier; they do not rewrite the
+manifest.
 
-No reader discovers segments by scanning relation pages. Segment discovery is
-bounded by the manifest and global term directory.
+Publication writes all new pages first, validates them, WAL-logs the manifest
+reference, L0 frontier, and published block high-water mark as one metapage
+switch, then makes the new read root visible atomically.
+
+No reader discovers segments by scanning relation pages. Sealed-segment
+discovery is bounded by the manifest and global term directory; the metapage
+names the one active linked L0 chain and the immutable frontier visible to that
+reader.
 
 ### Canonical segment payload
 

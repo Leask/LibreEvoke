@@ -32,8 +32,7 @@
      II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD)
 
 #define II42_SEGMENT_KNOWN_FLAGS                                       \
-    (II42_SEGMENT_FLAG_ACTIVE |                                       \
-     II42_SEGMENT_FLAG_SEALED |                                       \
+    (II42_SEGMENT_FLAG_SEALED |                                       \
      II42_SEGMENT_FLAG_LEXICAL |                                      \
      II42_SEGMENT_FLAG_SEMANTIC |                                     \
      II42_SEGMENT_FLAG_PENDING |                                      \
@@ -485,7 +484,6 @@ ii42_segment_manifest_free(ii42_segment_manifest *manifest)
 ii42_status
 ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 {
-    uint32_t active_segments = 0;
     uint32_t i;
 
     if (manifest == NULL)
@@ -597,23 +595,10 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
              (II42_SEGMENT_FLAG_LEXICAL |
               II42_SEGMENT_FLAG_SEMANTIC |
               II42_SEGMENT_FLAG_RETIREMENTS)) == 0 ||
+            (segment->flags & II42_SEGMENT_FLAG_SEALED) == 0 ||
             !ii42_block_range_is_valid(
                 segment->start_block,
                 segment->block_count))
-        {
-            return II42_ERR_FORMAT;
-        }
-        if ((segment->flags & II42_SEGMENT_FLAG_ACTIVE) != 0)
-        {
-            active_segments++;
-            if (i + 1 != manifest->segment_count ||
-                segment->size_class != 0 ||
-                (segment->flags & II42_SEGMENT_FLAG_SEALED) != 0)
-            {
-                return II42_ERR_FORMAT;
-            }
-        }
-        else if ((segment->flags & II42_SEGMENT_FLAG_SEALED) == 0)
         {
             return II42_ERR_FORMAT;
         }
@@ -657,10 +642,6 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
                 return II42_ERR_FORMAT;
             }
         }
-    }
-    if (active_segments > 1)
-    {
-        return II42_ERR_FORMAT;
     }
     if (manifest->segment_count > 0 &&
         manifest->segments[manifest->segment_count - 1].max_sequence !=

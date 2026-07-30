@@ -285,7 +285,7 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     manifest->segments[1].start_block = 20;
     manifest->segments[1].block_count = 2;
     manifest->segments[1].flags =
-        II42_SEGMENT_FLAG_ACTIVE |
+        II42_SEGMENT_FLAG_SEALED |
         II42_SEGMENT_FLAG_LEXICAL |
         II42_SEGMENT_FLAG_PENDING |
         II42_SEGMENT_FLAG_RETIREMENTS;
@@ -480,9 +480,9 @@ test_segment_manifest_roundtrip_and_validation(void)
     manifest.impact_statistics_epoch = 6;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.impact_statistics_epoch = 7;
-    manifest.segments[1].size_class = 1;
+    manifest.segments[1].flags &= ~II42_SEGMENT_FLAG_SEALED;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
-    manifest.segments[1].size_class = 0;
+    manifest.segments[1].flags |= II42_SEGMENT_FLAG_SEALED;
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
@@ -802,7 +802,7 @@ test_segment_payload_roundtrip_and_validation(void)
 
     initialize_test_segment_manifest(&manifest);
     manifest.segments[1].flags =
-        II42_SEGMENT_FLAG_ACTIVE |
+        II42_SEGMENT_FLAG_SEALED |
         II42_SEGMENT_FLAG_LEXICAL |
         II42_SEGMENT_FLAG_SEMANTIC |
         II42_SEGMENT_FLAG_RETIREMENTS;
