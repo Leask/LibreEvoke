@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.24
+Design version: 1.25
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -891,6 +891,16 @@ seal in semantic-only segments that reference existing global slots through a
 sparse document map; they do not duplicate tuple-version metadata. Thus model
 throughput can affect semantic freshness but cannot prevent structural L0
 sealing or force foreground writers to wait for inference.
+
+The first implementation checkpoint for this contract is intentionally
+one-way. A convergent eventual-SAE foreground UPSERT now persists its semantic
+input fingerprint, and pending seal publishes the committed lexical version
+plus `SEMANTIC_PENDING` state into the manifest-owned document COW tree.
+Realtime convergent-SAE writes fail closed. The initial semantic v3 build,
+bounded worker completion, semantic transition sealing, and migration from
+the previous generation format remain separate acceptance gates; this
+checkpoint does not claim that discarding or translating the old semantic
+payload is safe.
 
 Each L0 and immutable RETIRE record carries the retired version's exact
 document length. The worker can therefore update live document count and total

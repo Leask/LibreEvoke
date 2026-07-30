@@ -19565,10 +19565,15 @@ ii42_am_append_convergent_l0_upsert(
     Datum *numeric_datums = NULL;
     bool *numeric_nulls = NULL;
     uint32 *numeric_ids = NULL;
+    char *semantic_input_text = NULL;
+    uint8 semantic_input_fingerprint[
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    ] = {0};
     Oid source_type;
     int numeric_len = 0;
     int natts;
     uint32 atom_count = 0;
+    bool sae_enabled;
 
     if (indexRelation == NULL || values == NULL || isnull == NULL ||
         heap_tid == NULL || !ItemPointerIsValid(heap_tid))
@@ -19577,6 +19582,24 @@ ii42_am_append_convergent_l0_upsert(
     }
     natts = ii42_am_index_natts(indexRelation);
     source_type = ii42_am_source_type(indexRelation);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    if (sae_enabled &&
+        !ii42_am_eventual_policy_enabled(indexRelation))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "convergent ii42 SAE writes require eventual "
+                    "consistency"
+                ),
+                errhint(
+                    "Use consistency='eventual' so lexical data can be "
+                    "published before background semantic completion."
+                )
+            )
+        );
+    }
     memset(&record, 0, sizeof(record));
     record.kind = II42_L0_RECORD_UPSERT;
     record.record_xid = GetCurrentTransactionId();
@@ -19585,6 +19608,21 @@ ii42_am_append_convergent_l0_upsert(
 
     PG_TRY();
     {
+        if (sae_enabled)
+        {
+            semantic_input_text =
+                ii42_am_semantic_input_text_from_values(
+                    indexRelation,
+                    values,
+                    isnull
+                );
+            ii42_am_semantic_input_fingerprint(
+                semantic_input_text,
+                semantic_input_fingerprint
+            );
+            record.semantic_input_fingerprint =
+                semantic_input_fingerprint;
+        }
         if (source_type == INT4ARRAYOID)
         {
             ArrayType *array;
@@ -19768,6 +19806,10 @@ ii42_am_append_convergent_l0_upsert(
         if (numeric_nulls != NULL)
         {
             pfree(numeric_nulls);
+        }
+        if (semantic_input_text != NULL)
+        {
+            pfree(semantic_input_text);
         }
         ii42_am_free_token_doc(&text_doc);
         ii42_am_free_query_tokens(
@@ -32640,6 +32682,25 @@ ii42_am_cmp_document_retirement(const void *left, const void *right)
 }
 
 static bool
+ii42_am_document_fingerprint_is_zero(const uint8 *fingerprint)
+{
+    if (fingerprint == NULL)
+    {
+        return true;
+    }
+    for (size_t index = 0;
+         index < II42_DOCUMENT_FINGERPRINT_BYTES;
+         index++)
+    {
+        if (fingerprint[index] != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
 ii42_am_pending_l0_xids_are_safe(
     Relation index_relation,
     const ii42_l0_storage_snapshot *pending,
@@ -32793,6 +32854,7 @@ ii42_am_pending_seal_build(
     size_t atom_cursor = 0;
     size_t retirement_cursor = 0;
     bool numeric_source = source_type == INT4ARRAYOID;
+    bool semantic_manifest;
     ii42_status status;
 
     if (build_root == NULL || cleanup == NULL ||
@@ -32807,13 +32869,8 @@ ii42_am_pending_seal_build(
     {
         ereport(ERROR, (errmsg("unsupported ii42 pending L0 source")));
     }
-    if ((old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 semantic pending sealing is not yet available"))
-        );
-    }
+    semantic_manifest =
+        (old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
 
     ii42_am_pending_seal_clone_contract_index(
         &cleanup->old_contract,
@@ -32844,6 +32901,20 @@ ii42_am_pending_seal_build(
             if (!committed)
             {
                 continue;
+            }
+            if (semantic_manifest &&
+                ii42_am_document_fingerprint_is_zero(
+                    view->semantic_input_fingerprint))
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "ii42 semantic pending upsert has no input "
+                            "fingerprint"
+                        )
+                    )
+                );
             }
             if (total_atom_count >
                     UINT64_MAX - view->atom_count ||
@@ -32987,6 +33058,11 @@ ii42_am_pending_seal_build(
             version->heap_block = view->heap_block;
             version->heap_offset = view->heap_offset;
             version->document_length = view->document_length;
+            if (semantic_manifest)
+            {
+                version->flags |=
+                    II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING;
+            }
             memcpy(
                 version->semantic_input_fingerprint,
                 view->semantic_input_fingerprint,
@@ -33255,6 +33331,10 @@ ii42_am_pending_seal_build(
     {
         descriptor->flags |= II42_SEGMENT_FLAG_RETIREMENTS;
     }
+    if (semantic_manifest && committed_document_count > 0)
+    {
+        descriptor->flags |= II42_SEGMENT_FLAG_PENDING;
+    }
     if ((descriptor->flags &
          (II42_SEGMENT_FLAG_LEXICAL |
           II42_SEGMENT_FLAG_RETIREMENTS)) == 0)
@@ -33477,13 +33557,7 @@ ii42_am_try_seal_pending_l0(
                 &build_root,
                 &cleanup->pending
             );
-            if ((cleanup->old_manifest.flags &
-                 II42_SEGMENT_MANIFEST_FLAG_SAE) != 0)
-            {
-                outcome = II42_AM_PENDING_SEAL_DEFERRED;
-                *reason_out = "semantic_completion_required";
-            }
-            else if (cleanup->old_manifest.segment_count >=
+            if (cleanup->old_manifest.segment_count >=
                 II42_SEGMENT_MANIFEST_MAX_SEGMENTS)
             {
                 outcome =
@@ -40725,23 +40799,36 @@ ii42_aminsert(
         natts = ii42_am_index_natts(indexRelation);
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
 
+        ii42_am_read_meta(indexRelation, &meta);
+        if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+        {
+            if (ii42_am_sae_enabled(indexRelation) &&
+                !ii42_am_eventual_policy_enabled(indexRelation))
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "convergent ii42 SAE writes require eventual "
+                            "consistency"
+                        )
+                    )
+                );
+            }
+            if (has_index_values)
+            {
+                ii42_am_append_convergent_l0_upsert(
+                    indexRelation,
+                    values,
+                    isnull,
+                    heap_tid
+                );
+                ii42_am_schedule_background_maintenance(indexRelation);
+            }
+            return false;
+        }
         if (!ii42_am_sae_enabled(indexRelation))
         {
-            ii42_am_read_meta(indexRelation, &meta);
-            if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-            {
-                if (has_index_values)
-                {
-                    ii42_am_append_convergent_l0_upsert(
-                        indexRelation,
-                        values,
-                        isnull,
-                        heap_tid
-                    );
-                    ii42_am_schedule_background_maintenance(indexRelation);
-                }
-                return false;
-            }
             if (!ii42_am_bm25_generation_contract_matches(
                     indexRelation,
                     &meta))
