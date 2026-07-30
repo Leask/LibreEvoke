@@ -126,6 +126,10 @@ CSG-7.
     against the physical relation high-water mark. V3 also rejects any
     simultaneous legacy base/delta/semantic physical authority. The atomic
     writer-side metapage switch remains open.
+  - AM payload health and backend-local cache identity now treat the checked
+    root blob as the sole v3 generation identity. Sealed snapshots are freed
+    before their owning memory context, while the existing v2 DSM identity is
+    unchanged.
 - [ ] Fail old native formats with `rebuild_required`; do not add experimental
   compatibility translation.
 
@@ -168,6 +172,10 @@ independent of corpus size.
     It includes scorer metadata and the tuple TID map, but is intentionally not
     exposed as a complete mutable query view until active and pending linked-L0
     frontiers are attached.
+  - Ordered and field-aware full scoring now dispatch through one wrapper to
+    the canonical mixed read view. Legacy matrix-based sparse and candidate
+    paths fail closed for v3 until directory-native traversal is connected;
+    builders therefore still cannot publish v3.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -302,6 +310,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 sealed bundle write | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and unpublished-directory unit case | Logical directory serialization no longer has a physical-ref cycle; the native writer emits objects in dependency order and validates one unpublished read root before AM publication. |
 | 2026-07-30 | CSG-3 read-root codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Manifest ref, active/pending L0 frontiers, sequence, and high-water round-tripped through a fixed checksummed blob; corruption and truncation failed closed. |
 | 2026-07-30 | CSG-3 metapage root read | PG18 PGXS build and `git diff --check` | V3 reads use only the checked root blob, reject relation high-water overflow, and fail closed when legacy physical fields coexist. V2 remains unchanged. |
+| 2026-07-30 | CSG-5 sealed AM attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Backend-local cache identity uses the checked root; sealed metadata, TIDs, and directory-backed mixed scoring attach without changing v2 DSM behavior. Nonempty linked L0 and legacy-matrix candidate paths fail closed pending native traversal. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |

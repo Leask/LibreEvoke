@@ -1131,6 +1131,7 @@ typedef struct ii42_am_cache_generation
     ii42_am_meta_page meta;
     void *block;
     dsm_segment *segment;
+    ii42_segment_storage_snapshot *segment_snapshot;
     ItemPointerData *doc_tids;
     ii42_index index;
     size_t *vocab_offsets;
@@ -2586,6 +2587,12 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
          */
         dsm_detach(entry->generation.segment);
     }
+    if (entry->generation.segment_snapshot != NULL)
+    {
+        ii42_segment_storage_snapshot_free(
+            entry->generation.segment_snapshot
+        );
+    }
     if (entry->mcxt != NULL)
     {
         MemoryContextDelete(entry->mcxt);
@@ -2603,6 +2610,7 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
     entry->mcxt = NULL;
     entry->generation.block = NULL;
     entry->generation.segment = NULL;
+    entry->generation.segment_snapshot = NULL;
     entry->generation.doc_tids = NULL;
     entry->generation.vocab_offsets = NULL;
     entry->generation.sorted_vocab_ids = NULL;
@@ -3442,14 +3450,36 @@ ii42_am_generation_identity_matches(
         return false;
     }
 
+    if (cached->magic != current->magic ||
+        cached->version != current->version ||
+        cached->page_kind != current->page_kind ||
+        cached->cache_epoch != current->cache_epoch ||
+        cached->storage_version != current->storage_version ||
+        cached->source_type != current->source_type)
+    {
+        return false;
+    }
+
     /*
-     * Shared generation entries represent either the immutable BM25 payload
-     * or the relation-owned unified posting generation. Eventual-consistency
-     * debt is intentionally excluded because it may change on every write;
-     * the published base identity and posting signature are immutable.
-     *
-     * Storage version is part of the identity because a resident payload must
-     * never be reused across on-disk generation layout changes.
+     * In v3 the checked read-root blob is the complete physical identity.
+     * Legacy base/delta fields are deliberately zero and must not become a
+     * second source of cache authority.
+     */
+    if (ii42_am_meta_uses_convergent_segment_storage(current))
+    {
+        return memcmp(
+            cached->segment_read_root_bytes,
+            current->segment_read_root_bytes,
+            sizeof(current->segment_read_root_bytes)
+        ) == 0;
+    }
+
+    /*
+     * V2 shared generation entries represent either the immutable BM25
+     * payload or the relation-owned unified posting generation.
+     * Eventual-consistency debt is intentionally excluded because it may
+     * change on every write; the published base identity and posting
+     * signature are immutable.
      */
     return cached->magic == current->magic &&
         cached->version == current->version &&
@@ -3535,6 +3565,16 @@ ii42_am_shared_preload_entry_key_hash(
     hash = ii42_am_shared_preload_hash_mix(hash, meta->cache_epoch);
     hash = ii42_am_shared_preload_hash_mix(hash, meta->storage_version);
     hash = ii42_am_shared_preload_hash_mix(hash, meta->source_type);
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        signature = (const unsigned char *)
+            meta->segment_read_root_bytes;
+        for (i = 0; i < sizeof(meta->segment_read_root_bytes); i++)
+        {
+            hash = ii42_am_shared_preload_hash_mix(hash, signature[i]);
+        }
+        return hash == 0 ? UINT64_C(1) : hash;
+    }
     hash = ii42_am_shared_preload_hash_mix(hash, meta->active_generation);
     hash = ii42_am_shared_preload_hash_mix(hash, meta->active_start_blkno);
     hash = ii42_am_shared_preload_hash_mix(hash, meta->active_data_pages);
@@ -28482,6 +28522,58 @@ ii42_am_payload_health(
         return;
     }
 
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ii42_segment_read_root root;
+        ii42_status status;
+
+        nblocks = ii42_am_relation_nblocks(indexRelation);
+        status = ii42_am_segment_read_root_from_meta(meta, &root);
+        health_out->capacity_bytes =
+            (uint64) nblocks * (uint64) BLCKSZ;
+        if (status != II42_OK)
+        {
+            health_out->corrupt = true;
+            health_out->rebuild_required = true;
+            health_out->status = "corrupt";
+            health_out->reason = "invalid_segment_read_root";
+            return;
+        }
+        health_out->expected_bytes =
+            (uint64) root.published_block_high_watermark *
+            (uint64) BLCKSZ;
+        if (root.published_block_high_watermark > (uint32) nblocks)
+        {
+            health_out->corrupt = true;
+            health_out->rebuild_required = true;
+            health_out->status = "corrupt";
+            health_out->reason = "segment_root_out_of_bounds";
+            return;
+        }
+        if ((meta->flags & II42_AM_FLAG_CORRUPT) != 0)
+        {
+            health_out->corrupt = true;
+            health_out->rebuild_required = true;
+            health_out->status = "corrupt";
+            health_out->reason = "marked_corrupt";
+            return;
+        }
+        if ((meta->flags & II42_AM_FLAG_REBUILD_REQUIRED) != 0)
+        {
+            health_out->rebuild_required = true;
+            health_out->status = "rebuild_required";
+            health_out->reason = "marked_rebuild_required";
+            return;
+        }
+        if ((meta->flags & II42_AM_FLAG_STALE) != 0)
+        {
+            health_out->rebuild_required = true;
+            health_out->status = "stale";
+            health_out->reason = "stale";
+        }
+        return;
+    }
+
     if (meta->tid_bytes_len !=
         (uint64) meta->num_docs * sizeof(ItemPointerData))
     {
@@ -29539,6 +29631,172 @@ ii42_am_background_maintenance_due(
 }
 
 static ii42_am_cache_entry *
+ii42_am_get_cached_segment_index(
+    Relation indexRelation,
+    Oid expected_source_type,
+    const ii42_am_meta_page *initial_meta
+)
+{
+    ii42_am_payload_health_state health;
+    ii42_am_cache_entry *entry;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    ii42_status status;
+    MemoryContext oldcontext;
+    volatile bool relation_locked = false;
+
+    if (initial_meta == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(initial_meta))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent segment root is missing"))
+        );
+    }
+    if (initial_meta->source_type != expected_source_type)
+    {
+        ereport(
+            ERROR,
+            (errmsg("query function does not match indexed column type"))
+        );
+    }
+
+    entry = ii42_am_cache_get_entry(
+        RelationGetRelid(indexRelation),
+        indexRelation,
+        initial_meta
+    );
+    if (ii42_am_cache_entry_matches(
+            entry,
+            indexRelation,
+            initial_meta))
+    {
+        ii42_am_cache_maybe_shrink_idle_workspace(entry);
+        ii42_am_cache_acquire_lease(entry);
+        return entry;
+    }
+
+    ii42_am_cache_entry_reset(entry);
+    LockRelation(indexRelation, AccessShareLock);
+    relation_locked = true;
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            meta.source_type != expected_source_type)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 segment root changed during cache attach"
+                    )
+                )
+            );
+        }
+        ii42_am_payload_health(indexRelation, &meta, &health);
+        if (health.corrupt ||
+            (meta.flags & II42_AM_FLAG_REBUILD_REQUIRED) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid ii42 convergent segment payload"),
+                    errdetail("Validation failed: %s.", health.reason),
+                    errhint("REINDEX the relation to rebuild the index.")
+                )
+            );
+        }
+        if ((meta.flags & II42_AM_FLAG_STALE) != 0)
+        {
+            ereport(
+                NOTICE,
+                (
+                    errmsg("ii42 index is stale"),
+                    errhint(
+                        "Run ii42_index_maintain or REINDEX INDEX "
+                        "to refresh it."
+                    )
+                )
+            );
+        }
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid ii42 convergent segment root"),
+                    errdetail("Validation failed: %s.",
+                              ii42_strerror(status))
+                )
+            );
+        }
+        if (root.active_l0.record_count != 0 ||
+            root.pending_l0.record_count != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg(
+                        "ii42 linked L0 query attachment is not available"
+                    ),
+                    errdetail(
+                        "The published root contains active or pending "
+                        "records that cannot be ignored safely."
+                    )
+                )
+            );
+        }
+
+        entry->mcxt = AllocSetContextCreate(
+            ii42_am_cache.mcxt,
+            "ii42 segment cache entry",
+            ALLOCSET_START_SMALL_SIZES
+        );
+        oldcontext = MemoryContextSwitchTo(entry->mcxt);
+        entry->generation.segment_snapshot =
+            palloc0(sizeof(*entry->generation.segment_snapshot));
+        ii42_segment_storage_snapshot_init(
+            entry->generation.segment_snapshot
+        );
+        ii42_segment_pages_load_sealed_snapshot(
+            indexRelation,
+            &root,
+            entry->generation.segment_snapshot
+        );
+        entry->generation.index =
+            entry->generation.segment_snapshot->index_metadata;
+        entry->generation.doc_tids =
+            entry->generation.segment_snapshot->doc_tids;
+        entry->generation.locator = indexRelation->rd_locator;
+        entry->generation.meta = meta;
+        entry->generation.index_owns_allocations = false;
+        entry->generation.delta_overlay_materialized = false;
+        ii42_am_cache_build_sorted_vocab(entry);
+        MemoryContextSwitchTo(oldcontext);
+
+        UnlockRelation(indexRelation, AccessShareLock);
+        relation_locked = false;
+    }
+    PG_CATCH();
+    {
+        ii42_am_cache_entry_reset(entry);
+        if (relation_locked)
+        {
+            UnlockRelation(indexRelation, AccessShareLock);
+            relation_locked = false;
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    ii42_am_cache_acquire_lease(entry);
+    return entry;
+}
+
+static ii42_am_cache_entry *
 ii42_am_get_cached_index_internal(
     Relation indexRelation,
     Oid expected_source_type,
@@ -29580,6 +29838,14 @@ ii42_am_get_cached_index_internal(
         ? GetActiveSnapshot()
         : GetTransactionSnapshot();
     ii42_am_read_meta(indexRelation, &meta);
+    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        return ii42_am_get_cached_segment_index(
+            indexRelation,
+            expected_source_type,
+            &meta
+        );
+    }
     ii42_am_payload_health(indexRelation, &meta, &health);
     defer_lexical_delta_to_shared = prefer_shared_lexical_delta &&
         ii42_am_should_defer_lexical_delta_to_shared_worker_meta(
@@ -36020,12 +36286,66 @@ ii42_am_can_use_unsigned_sparse_path(
     const float *weight_mask
 )
 {
-    return entry->generation.index.nonoccurrence == NULL &&
+    return entry->generation.segment_snapshot == NULL &&
+        entry->generation.index.indptr != NULL &&
+        entry->generation.index.indices != NULL &&
+        entry->generation.index.data != NULL &&
+        entry->generation.index.nonoccurrence == NULL &&
         ii42_am_sparse_posting_scores_strictly_positive(entry) &&
         ii42_am_sparse_weight_mask_nonnegative(
             weight_mask,
             entry->generation.index.num_docs
         );
+}
+
+static bool
+ii42_am_can_use_legacy_sparse_path(
+    const ii42_am_cache_entry *entry
+)
+{
+    return entry != NULL &&
+        entry->generation.segment_snapshot == NULL &&
+        entry->generation.index.indptr != NULL &&
+        entry->generation.index.indices != NULL &&
+        entry->generation.index.data != NULL;
+}
+
+static ii42_status
+ii42_am_scores_from_ids(
+    const ii42_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    if (entry == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (entry->generation.segment_snapshot != NULL)
+    {
+        const ii42_segment_storage_snapshot *snapshot =
+            entry->generation.segment_snapshot;
+
+        return ii42_scores_from_ids_mixed(
+            &snapshot->index_metadata,
+            &snapshot->corpus_stats,
+            snapshot->read_view.terms,
+            snapshot->read_view.vocab_size,
+            query_ids,
+            query_len,
+            weight_mask,
+            scores_out
+        );
+    }
+    return ii42_scores_from_ids(
+        &entry->generation.index,
+        query_ids,
+        query_len,
+        weight_mask,
+        scores_out
+    );
 }
 
 static inline void
@@ -39635,7 +39955,8 @@ ii42_am_prepare_search_state(
             entry->generation.index.num_docs
         );
         cleanup->managed[0] = weight_mask;
-        if (ii42_am_sparse_weight_mask_supported(
+        if (ii42_am_can_use_legacy_sparse_path(entry) &&
+            ii42_am_sparse_weight_mask_supported(
                 weight_mask,
                 entry->generation.index.num_docs))
         {
@@ -39666,8 +39987,8 @@ ii42_am_prepare_search_state(
         }
         else
         {
-            status = ii42_scores_from_ids(
-                &entry->generation.index,
+            status = ii42_am_scores_from_ids(
+                entry,
                 query_ids,
                 query_len,
                 weight_mask,
@@ -40048,7 +40369,8 @@ ii42_am_prepare_field_tokens_search_state(
             entry->generation.index.num_docs
         );
         cleanup->managed[0] = weight_mask;
-        if (ii42_am_sparse_weight_mask_supported(
+        if (ii42_am_can_use_legacy_sparse_path(entry) &&
+            ii42_am_sparse_weight_mask_supported(
                 weight_mask,
                 entry->generation.index.num_docs) &&
             ii42_am_field_weights_supported(field_weights, num_fields))
@@ -40152,8 +40474,8 @@ ii42_am_prepare_field_tokens_search_state(
                     );
                 }
 
-                status = ii42_scores_from_ids(
-                    &entry->generation.index,
+                status = ii42_am_scores_from_ids(
+                    entry,
                     query_ids,
                     query_id_len,
                     weight_mask,
@@ -42709,6 +43031,19 @@ ii42_am_collect_phrase_term_candidate_ids(
     {
         return;
     }
+    if (!ii42_am_can_use_legacy_sparse_path(entry))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "phrase candidate extraction is not yet available "
+                    "for convergent segment storage"
+                )
+            )
+        );
+    }
 
     ii42_am_cache_ensure_sparse_workspace(entry);
     ii42_am_cache_ensure_candidate_workspace(entry);
@@ -43009,10 +43344,12 @@ ii42_am_prepare_filtered_query_search_state(
             );
             cleanup->managed[0] = weight_mask;
             rank_k = Min(candidate_len, Max(requested_k, (size_t) 1));
-            use_sparse_scores = ii42_am_sparse_weight_mask_supported(
-                weight_mask,
-                entry->generation.index.num_docs
-            );
+            use_sparse_scores =
+                ii42_am_can_use_legacy_sparse_path(entry) &&
+                ii42_am_sparse_weight_mask_supported(
+                    weight_mask,
+                    entry->generation.index.num_docs
+                );
             if (use_sparse_scores)
             {
                 ii42_am_rank_signed_sparse_candidates(
@@ -43029,8 +43366,8 @@ ii42_am_prepare_filtered_query_search_state(
             }
             else
             {
-                status = ii42_scores_from_ids(
-                    &entry->generation.index,
+                status = ii42_am_scores_from_ids(
+                    entry,
                     plan->positive_ids,
                     plan->positive_len,
                     weight_mask,
@@ -44182,10 +44519,12 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
         );
         cleanup->managed[0] = weight_mask;
         rank_k = Min(candidate_len, Max(requested_k, (size_t) 1));
-        use_sparse_scores = ii42_am_sparse_weight_mask_supported(
-            weight_mask,
-            entry->generation.index.num_docs
-        );
+        use_sparse_scores =
+            ii42_am_can_use_legacy_sparse_path(entry) &&
+            ii42_am_sparse_weight_mask_supported(
+                weight_mask,
+                entry->generation.index.num_docs
+            );
         if (use_sparse_scores)
         {
             if (ii42_am_can_use_unsigned_sparse_path(entry, weight_mask))
@@ -44219,8 +44558,8 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
         }
         else
         {
-            status = ii42_scores_from_ids(
-                &entry->generation.index,
+            status = ii42_am_scores_from_ids(
+                entry,
                 query_ids,
                 query_len,
                 weight_mask,
@@ -44627,6 +44966,19 @@ ii42_am_collect_candidate_ids_from_query_ids(
         *candidate_ids_out = candidate_ids;
         *candidate_len_out = entry->generation.index.num_docs;
         return;
+    }
+    if (!ii42_am_can_use_legacy_sparse_path(entry))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "filtered candidate extraction is not yet available "
+                    "for convergent segment storage"
+                )
+            )
+        );
     }
 
     ii42_am_cache_ensure_sparse_workspace(entry);
