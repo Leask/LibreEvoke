@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.16
+Design version: 1.17
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -134,6 +134,14 @@ architecture.
 supports selecting similarly sized segments, bounding segments per tier, and
 avoiding over-large merges. II-42 uses the same scheduling principle with
 relation-local PostgreSQL pages.
+
+[Lucene's merged-segment warmer](https://lucene.apache.org/core/10_2_0/core/org/apache/lucene/index/IndexWriter.IndexReaderWarmer.html)
+shows a useful publication detail: a replacement immutable read surface may
+be initialized before readers switch to it. II-42 applies that only to
+optional hot folds. The prior fold remains authoritative while a replacement
+is built and selectively prefetched; the COW term root is published only
+after validation. Warming is bounded and disposable, and a failure to warm
+cannot delay structural convergence or change query correctness.
 
 [Constructing and Analyzing the LSM Compaction Design Space](https://arxiv.org/abs/2202.04522)
 separates compaction into trigger, layout, granularity, and data-movement
@@ -751,6 +759,28 @@ Fold bundles and term-local coverage persist across restart and physical
 replication. Volatile heat counters may be lost; correctness and previously
 materialized locality may not. Existing fold descriptors also provide a
 bounded preload list for the shared cache after restart.
+
+### Persistent fold and volatile warming
+
+A persistent fold and a cache entry are intentionally different:
+
+- the fold is a checksummed immutable reduction of one posting key's exact
+  event prefix and is referenced by the COW term catalog;
+- warming is a best-effort request to retain the fold's hottest blocks in the
+  shared arena or PostgreSQL buffer cache;
+- eviction of warmed pages changes latency only;
+- loss or corruption of a fold object prevents publication or falls back to
+  the prior checked root; it never falls back to an approximate result;
+- query strings and result lists are never persisted as fold state.
+
+Because workload folding is optional, the worker may build and warm a new
+fold while foreground writes continue. The old fold plus its visible tail
+remains exact until one short root publication switches to the new coverage.
+After a quiet interval, repeatedly used posting keys therefore reach the same
+contiguous scoring path as a static index without requiring a complete-corpus
+fold. During sustained writes they use the same mathematical input through a
+bounded fold-plus-tail path and may pay only the documented read-amplification
+penalty.
 
 ### Working-set convergence
 

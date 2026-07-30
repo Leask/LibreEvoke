@@ -3910,7 +3910,7 @@ ii42_segment_frozen_retirement_ids_build(
     return II42_OK;
 }
 
-static ii42_status
+ii42_status
 ii42_segment_posting_payload_validate(
     const ii42_segment_manifest *manifest,
     const ii42_segment_descriptor *segment,

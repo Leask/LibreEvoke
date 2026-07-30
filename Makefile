@@ -83,6 +83,7 @@ OBJS = \
     src/ii42_p2_runtime.o \
     src/ii42_segment_pages.o \
     src/ii42_segments.o \
+    src/ii42_term_cow.o \
     src/ii42_storage.o \
     src/ii42_stem.o
 OBJS += src/ii42_text.o
@@ -93,6 +94,10 @@ src/ii42_am.o src/ii42_semantic.o: \
 
 src/ii42_segment_pages.o: \
     src/ii42_segment_pages.h \
+    src/ii42_segments.h
+
+src/ii42_term_cow.o: \
+    src/ii42_term_cow.h \
     src/ii42_segments.h
 
 II42_EXTENSION_VERSION := $(shell sed -n \

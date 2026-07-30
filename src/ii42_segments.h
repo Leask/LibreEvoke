@@ -727,6 +727,17 @@ ii42_status ii42_segment_payload_build_lexical(
     ii42_segment_payload *payload_out
 );
 
+/*
+ * Validate only the posting/run projection of a payload. Incremental
+ * metadata publication uses this before immutable version/state records are
+ * attached by the page writer.
+ */
+ii42_status ii42_segment_posting_payload_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    const ii42_segment_payload_view *payload
+);
+
 ii42_status ii42_segment_payload_validate(
     const ii42_segment_payload *payload,
     const ii42_segment_manifest *manifest,

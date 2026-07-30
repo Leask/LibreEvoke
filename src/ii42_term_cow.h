@@ -1,0 +1,177 @@
+#ifndef II42_TERM_COW_H
+#define II42_TERM_COW_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ii42_segments.h"
+
+#define II42_TERM_COW_LEAF_TERMS UINT32_C(16)
+#define II42_TERM_COW_RADIX_BITS UINT32_C(6)
+#define II42_TERM_COW_RADIX_FANOUT UINT32_C(64)
+#define II42_TERM_COW_RADIX_LEVELS UINT32_C(5)
+
+#define II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD UINT32_C(0x0001)
+#define II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD UINT32_C(0x0002)
+
+typedef enum ii42_term_cow_object_kind
+{
+    II42_TERM_COW_OBJECT_INVALID = 0,
+    II42_TERM_COW_OBJECT_NODE = 1,
+    II42_TERM_COW_OBJECT_LEAF = 2
+} ii42_term_cow_object_kind;
+
+typedef struct ii42_term_cow_ref
+{
+    ii42_term_cow_object_kind kind;
+    uint64_t object_id;
+    uint64_t checksum;
+} ii42_term_cow_ref;
+
+typedef struct ii42_term_cow_fold_ref
+{
+    uint64_t object_id;
+    uint64_t checksum;
+} ii42_term_cow_fold_ref;
+
+typedef struct ii42_stable_term_extent
+{
+    uint64_t segment_id;
+    ii42_posting_extent_kind kind;
+    uint64_t posting_offset;
+    uint64_t posting_count;
+} ii42_stable_term_extent;
+
+typedef struct ii42_term_cow_record
+{
+    uint32_t term_id;
+    uint32_t raw_document_frequency;
+    uint32_t flags;
+    uint32_t extent_count;
+    uint64_t neutral_fold_coverage;
+    uint64_t impact_fold_coverage;
+    uint64_t impact_statistics_epoch;
+    ii42_term_cow_fold_ref neutral_fold;
+    ii42_term_cow_fold_ref impact_fold;
+    ii42_stable_term_extent extents[
+        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM
+    ];
+} ii42_term_cow_record;
+
+typedef struct ii42_term_cow_child
+{
+    uint16_t slot;
+    uint16_t reserved;
+    uint32_t reserved2;
+    ii42_term_cow_ref ref;
+} ii42_term_cow_child;
+
+typedef struct ii42_term_cow_node
+{
+    uint16_t level;
+    uint16_t reserved;
+    uint32_t child_count;
+    uint64_t prefix;
+    ii42_term_cow_child children[II42_TERM_COW_RADIX_FANOUT];
+} ii42_term_cow_node;
+
+typedef struct ii42_term_cow_leaf
+{
+    uint32_t base_term_id;
+    uint32_t record_count;
+    ii42_term_cow_record records[II42_TERM_COW_LEAF_TERMS];
+} ii42_term_cow_leaf;
+
+typedef struct ii42_term_cow_object
+{
+    ii42_term_cow_ref ref;
+    union
+    {
+        ii42_term_cow_node node;
+        ii42_term_cow_leaf leaf;
+    } value;
+} ii42_term_cow_object;
+
+typedef struct ii42_term_cow_tree
+{
+    uint32_t vocab_size;
+    uint64_t next_object_id;
+    ii42_term_cow_ref root;
+    ii42_term_cow_object *objects;
+    size_t object_count;
+    size_t object_capacity;
+} ii42_term_cow_tree;
+
+typedef struct ii42_term_cow_update_stats
+{
+    uint32_t changed_terms;
+    uint32_t changed_leaves;
+    uint32_t written_nodes;
+    uint32_t written_leaves;
+    uint64_t written_bytes;
+} ii42_term_cow_update_stats;
+
+void ii42_term_cow_tree_init(ii42_term_cow_tree *tree);
+void ii42_term_cow_tree_free(ii42_term_cow_tree *tree);
+
+ii42_status ii42_term_cow_tree_build(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    ii42_term_cow_tree *tree_out
+);
+
+ii42_status ii42_term_cow_tree_validate(
+    const ii42_term_cow_tree *tree
+);
+
+ii42_status ii42_term_cow_tree_lookup(
+    const ii42_term_cow_tree *tree,
+    uint32_t term_id,
+    ii42_term_cow_record *record_out
+);
+
+ii42_status ii42_term_cow_tree_lookup_at(
+    const ii42_term_cow_tree *tree,
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    uint32_t term_id,
+    ii42_term_cow_record *record_out
+);
+
+/*
+ * Append one immutable payload by writing only touched leaves and their radix
+ * paths. The object store is append-only, so a saved prior root remains valid.
+ */
+ii42_status ii42_term_cow_tree_append_payload(
+    ii42_term_cow_tree *tree,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_payload_view *new_payload,
+    ii42_term_cow_update_stats *stats_out
+);
+
+/*
+ * Reconstruct the transitional flat directory and DF array for differential
+ * tests or migration. This is deliberately not a normal publication path.
+ */
+ii42_status ii42_term_cow_tree_materialize_flat(
+    const ii42_term_cow_tree *tree,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory_out,
+    uint32_t **doc_frequencies_out
+);
+
+ii42_status ii42_term_cow_tree_object_serialize(
+    const ii42_term_cow_tree *tree,
+    const ii42_term_cow_ref *ref,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_term_cow_object_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_term_cow_object *object_out
+);
+
+#endif

@@ -90,6 +90,7 @@ add_library(
     src/ii42_core.c
     src/ii42_query.c
     src/ii42_segments.c
+    src/ii42_term_cow.c
     src/ii42_stem.c
     src/ii42_storage.c
     src/ii42_text.c

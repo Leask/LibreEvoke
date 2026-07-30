@@ -2,6 +2,7 @@
 #include "ii42_query.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
+#include "ii42_term_cow.h"
 #include "ii42_text.h"
 
 #include <math.h>
@@ -3529,6 +3530,433 @@ test_segment_read_view_matches_expanded_index(void)
 }
 
 static void
+initialize_term_cow_test_manifests(
+    ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest
+)
+{
+    ii42_segment_manifest_init(old_manifest);
+    ii42_segment_manifest_init(next_manifest);
+
+    old_manifest->flags = II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    old_manifest->manifest_id = 10;
+    old_manifest->parent_manifest_id = 9;
+    old_manifest->max_sequence = 10;
+    old_manifest->statistics_epoch = 1;
+    old_manifest->visible_document_count = 2;
+    old_manifest->document_slot_count = 2;
+    old_manifest->total_document_length = 5;
+    old_manifest->vocab_size = 80;
+    initialize_test_object_ref(
+        &old_manifest->query_contract,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        100,
+        1,
+        old_manifest->manifest_id,
+        501
+    );
+    initialize_test_object_ref(
+        &old_manifest->term_directory,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        110,
+        1,
+        old_manifest->manifest_id,
+        502
+    );
+    old_manifest->segment_count = 1;
+    old_manifest->segments = calloc(
+        old_manifest->segment_count,
+        sizeof(*old_manifest->segments)
+    );
+    old_manifest->doc_frequencies = calloc(
+        old_manifest->vocab_size,
+        sizeof(*old_manifest->doc_frequencies)
+    );
+    ASSERT_TRUE(old_manifest->segments != NULL);
+    ASSERT_TRUE(old_manifest->doc_frequencies != NULL);
+    memset(
+        old_manifest->contract_hash,
+        0x51,
+        sizeof(old_manifest->contract_hash)
+    );
+    old_manifest->doc_frequencies[1] = 1;
+    old_manifest->doc_frequencies[17] = 1;
+    old_manifest->doc_frequencies[33] = 1;
+    old_manifest->segments[0].segment_id = 100;
+    old_manifest->segments[0].min_sequence = 1;
+    old_manifest->segments[0].max_sequence = 10;
+    old_manifest->segments[0].posting_count = 3;
+    old_manifest->segments[0].document_count = 2;
+    old_manifest->segments[0].total_document_length = 5;
+    old_manifest->segments[0].first_document_slot = 0;
+    old_manifest->segments[0].document_slot_count = 2;
+    old_manifest->segments[0].payload_checksum = 601;
+    old_manifest->segments[0].start_block = 1;
+    old_manifest->segments[0].block_count = 1;
+    old_manifest->segments[0].flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL;
+    old_manifest->segments[0].payload_bytes = 256;
+    old_manifest->segments[0].payload_owner_manifest_id =
+        old_manifest->manifest_id;
+
+    next_manifest->flags = old_manifest->flags;
+    next_manifest->manifest_id = 11;
+    next_manifest->parent_manifest_id = old_manifest->manifest_id;
+    next_manifest->max_sequence = 11;
+    next_manifest->statistics_epoch = 2;
+    next_manifest->visible_document_count = 3;
+    next_manifest->document_slot_count = 3;
+    next_manifest->total_document_length = 7;
+    next_manifest->vocab_size = old_manifest->vocab_size;
+    next_manifest->query_contract = old_manifest->query_contract;
+    initialize_test_object_ref(
+        &next_manifest->term_directory,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        120,
+        1,
+        next_manifest->manifest_id,
+        503
+    );
+    next_manifest->segment_count = 2;
+    next_manifest->segments = calloc(
+        next_manifest->segment_count,
+        sizeof(*next_manifest->segments)
+    );
+    next_manifest->doc_frequencies = calloc(
+        next_manifest->vocab_size,
+        sizeof(*next_manifest->doc_frequencies)
+    );
+    ASSERT_TRUE(next_manifest->segments != NULL);
+    ASSERT_TRUE(next_manifest->doc_frequencies != NULL);
+    memcpy(
+        next_manifest->contract_hash,
+        old_manifest->contract_hash,
+        sizeof(next_manifest->contract_hash)
+    );
+    memcpy(
+        next_manifest->segments,
+        old_manifest->segments,
+        sizeof(*next_manifest->segments)
+    );
+    memcpy(
+        next_manifest->doc_frequencies,
+        old_manifest->doc_frequencies,
+        (size_t) next_manifest->vocab_size *
+            sizeof(*next_manifest->doc_frequencies)
+    );
+    next_manifest->doc_frequencies[17]++;
+    next_manifest->doc_frequencies[50]++;
+    next_manifest->doc_frequencies[70]++;
+    next_manifest->segments[1].segment_id = 101;
+    next_manifest->segments[1].min_sequence = 11;
+    next_manifest->segments[1].max_sequence = 11;
+    next_manifest->segments[1].posting_count = 3;
+    next_manifest->segments[1].document_count = 1;
+    next_manifest->segments[1].total_document_length = 2;
+    next_manifest->segments[1].first_document_slot = 2;
+    next_manifest->segments[1].document_slot_count = 1;
+    next_manifest->segments[1].payload_checksum = 602;
+    next_manifest->segments[1].start_block = 2;
+    next_manifest->segments[1].block_count = 1;
+    next_manifest->segments[1].flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL;
+    next_manifest->segments[1].payload_bytes = 256;
+    next_manifest->segments[1].payload_owner_manifest_id =
+        next_manifest->manifest_id;
+
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(old_manifest));
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(next_manifest));
+}
+
+static void
+test_term_cow_tree_incremental_append(void)
+{
+    ii42_segment_manifest old_manifest;
+    ii42_segment_manifest next_manifest;
+    ii42_term_directory old_directory;
+    ii42_term_directory expected_directory;
+    ii42_term_directory materialized_directory;
+    ii42_term_cow_tree tree;
+    ii42_term_cow_update_stats stats;
+    ii42_term_cow_ref old_root;
+    ii42_term_cow_record old_record;
+    ii42_term_cow_record next_record;
+    ii42_segment_term_run new_runs[] = {
+        {
+            .term_id = 17,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 1
+        },
+        {
+            .term_id = 50,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 1,
+            .posting_count = 1
+        },
+        {
+            .term_id = 70,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 2,
+            .posting_count = 1
+        }
+    };
+    uint32_t new_indices[] = {0, 0, 0};
+    ii42_posting_value new_values[] = {
+        {.term_frequency = 1},
+        {.term_frequency = 1},
+        {.term_frequency = 1}
+    };
+    ii42_segment_payload_view new_payload = {
+        .segment_id = 101,
+        .posting_count = 3,
+        .runs = new_runs,
+        .run_count = 3,
+        .values = new_values,
+        .indices = new_indices,
+        .document_id_base = 2,
+        .local_document_count = 1
+    };
+    uint32_t *materialized_frequencies = NULL;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+    size_t old_object_count;
+    ii42_term_cow_object restored;
+    const ii42_term_cow_ref *leaf_ref = NULL;
+
+    initialize_term_cow_test_manifests(
+        &old_manifest,
+        &next_manifest
+    );
+    ii42_term_directory_init(&old_directory);
+    ii42_term_directory_init(&expected_directory);
+    ii42_term_directory_init(&materialized_directory);
+    ii42_term_cow_tree_init(&tree);
+    old_directory.vocab_size = old_manifest.vocab_size;
+    old_directory.extent_count = 3;
+    old_directory.term_offsets = calloc(
+        (size_t) old_directory.vocab_size + 1,
+        sizeof(*old_directory.term_offsets)
+    );
+    old_directory.extents = calloc(
+        old_directory.extent_count,
+        sizeof(*old_directory.extents)
+    );
+    ASSERT_TRUE(old_directory.term_offsets != NULL);
+    ASSERT_TRUE(old_directory.extents != NULL);
+    {
+        uint32_t extent_cursor = 0;
+
+        for (uint32_t term_id = 0;
+             term_id < old_directory.vocab_size;
+             term_id++)
+        {
+            old_directory.term_offsets[term_id] = extent_cursor;
+            if (term_id == 1 || term_id == 17 || term_id == 33)
+            {
+                old_directory.extents[extent_cursor].segment_index = 0;
+                old_directory.extents[extent_cursor].kind =
+                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+                old_directory.extents[extent_cursor].posting_offset =
+                    extent_cursor;
+                old_directory.extents[extent_cursor].posting_count = 1;
+                extent_cursor++;
+            }
+        }
+        old_directory.term_offsets[old_directory.vocab_size] =
+            extent_cursor;
+        ASSERT_TRUE(extent_cursor == old_directory.extent_count);
+    }
+    ASSERT_STATUS_OK(ii42_term_directory_validate(
+        &old_directory,
+        &old_manifest
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_build(
+        &old_directory,
+        &old_manifest,
+        &tree
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_validate(&tree));
+    old_root = tree.root;
+    old_object_count = tree.object_count;
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(
+        &tree,
+        17,
+        &old_record
+    ));
+    ASSERT_TRUE(old_record.raw_document_frequency == 1);
+    ASSERT_TRUE(old_record.extent_count == 1);
+    ASSERT_TRUE(old_record.extents[0].segment_id == 100);
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(
+        &tree,
+        50,
+        &old_record
+    ));
+    ASSERT_TRUE(old_record.raw_document_frequency == 0);
+    ASSERT_TRUE(old_record.extent_count == 0);
+
+    ASSERT_STATUS_OK(ii42_term_cow_tree_append_payload(
+        &tree,
+        &old_manifest,
+        &next_manifest,
+        &new_payload,
+        &stats
+    ));
+    ASSERT_TRUE(stats.changed_terms == 3);
+    ASSERT_TRUE(stats.changed_leaves == 3);
+    ASSERT_TRUE(stats.written_leaves == 3);
+    ASSERT_TRUE(
+        stats.written_nodes ==
+        3 * II42_TERM_COW_RADIX_LEVELS
+    );
+    ASSERT_TRUE(tree.object_count == old_object_count + 18);
+    ASSERT_TRUE(stats.written_bytes > 0);
+    ASSERT_TRUE(tree.root.object_id != old_root.object_id);
+    ASSERT_STATUS_OK(ii42_term_cow_tree_validate(&tree));
+
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup_at(
+        &tree,
+        &old_root,
+        old_manifest.vocab_size,
+        17,
+        &old_record
+    ));
+    ASSERT_TRUE(old_record.raw_document_frequency == 1);
+    ASSERT_TRUE(old_record.extent_count == 1);
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup_at(
+        &tree,
+        &old_root,
+        old_manifest.vocab_size,
+        50,
+        &old_record
+    ));
+    ASSERT_TRUE(old_record.raw_document_frequency == 0);
+    ASSERT_TRUE(old_record.extent_count == 0);
+
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(
+        &tree,
+        17,
+        &next_record
+    ));
+    ASSERT_TRUE(next_record.raw_document_frequency == 2);
+    ASSERT_TRUE(next_record.extent_count == 2);
+    ASSERT_TRUE(next_record.extents[0].segment_id == 100);
+    ASSERT_TRUE(next_record.extents[1].segment_id == 101);
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(
+        &tree,
+        50,
+        &next_record
+    ));
+    ASSERT_TRUE(next_record.raw_document_frequency == 1);
+    ASSERT_TRUE(next_record.extent_count == 1);
+    ASSERT_TRUE(next_record.extents[0].segment_id == 101);
+
+    ASSERT_STATUS_OK(ii42_term_directory_append_payload(
+        &old_directory,
+        &old_manifest,
+        &next_manifest,
+        &new_payload,
+        &expected_directory
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_materialize_flat(
+        &tree,
+        &next_manifest,
+        &materialized_directory,
+        &materialized_frequencies
+    ));
+    ASSERT_TRUE(
+        expected_directory.vocab_size ==
+        materialized_directory.vocab_size
+    );
+    ASSERT_TRUE(
+        expected_directory.extent_count ==
+        materialized_directory.extent_count
+    );
+    assert_uint64_array(
+        expected_directory.term_offsets,
+        materialized_directory.term_offsets,
+        (size_t) expected_directory.vocab_size + 1
+    );
+    ASSERT_TRUE(memcmp(
+        expected_directory.extents,
+        materialized_directory.extents,
+        (size_t) expected_directory.extent_count *
+            sizeof(*expected_directory.extents)
+    ) == 0);
+    assert_uint32_array(
+        materialized_frequencies,
+        next_manifest.doc_frequencies,
+        next_manifest.vocab_size
+    );
+
+    ASSERT_STATUS_OK(ii42_term_cow_tree_object_serialize(
+        &tree,
+        &tree.root,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(restored.ref.object_id == tree.root.object_id);
+    ASSERT_TRUE(
+        restored.ref.kind == II42_TERM_COW_OBJECT_NODE
+    );
+    free(bytes);
+    bytes = NULL;
+    for (size_t object_index = tree.object_count;
+         object_index > 0;
+         object_index--)
+    {
+        if (tree.objects[object_index - 1].ref.kind ==
+            II42_TERM_COW_OBJECT_LEAF)
+        {
+            leaf_ref = &tree.objects[object_index - 1].ref;
+            break;
+        }
+    }
+    ASSERT_TRUE(leaf_ref != NULL);
+    ASSERT_STATUS_OK(ii42_term_cow_tree_object_serialize(
+        &tree,
+        leaf_ref,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(
+        restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
+    );
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_term_cow_object_deserialize(
+        mutated,
+        size,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    free(mutated);
+    free(materialized_frequencies);
+    ii42_term_cow_tree_free(&tree);
+    ii42_term_directory_free(&materialized_directory);
+    ii42_term_directory_free(&expected_directory);
+    ii42_term_directory_free(&old_directory);
+    ii42_segment_manifest_free(&next_manifest);
+    ii42_segment_manifest_free(&old_manifest);
+}
+
+static void
 test_mixed_extent_scoring_combines_lexical_and_semantic(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -6192,6 +6620,7 @@ main(void)
     test_lexical_index_builds_canonical_segment();
     test_segment_payload_merge_and_directory_replacement();
     test_segment_read_view_matches_expanded_index();
+    test_term_cow_tree_incremental_append();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();
     test_retired_mixed_scoring_matches_live_rebuild();
