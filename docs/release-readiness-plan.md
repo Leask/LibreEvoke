@@ -150,27 +150,30 @@ Implementation order is fixed:
 The current tree implements the basic single-relation contract shape without
 adding another relation, scheduler, cache policy, or public API:
 
-- native unified-delta format version 3 distinguishes complete, lexical-pending,
-  semantic-completion, and tombstone records;
-- a pending record stores the exact heap TID, raw tuple xmin, lexical posting
-  map, model contract, and pending timestamp. Completion re-fetches that exact
-  visible tuple and rejects it if its mutation identity no longer matches;
+- native unified-delta format version 5 distinguishes complete,
+  lexical-pending, semantic-completion, quarantine, frontier, and tombstone
+  records;
+- a pending record stores the exact heap TID, raw tuple xmin, semantic-input
+  fingerprint, lexical posting map, model contract, and pending timestamp.
+  Completion follows a HOT chain and accepts a visible descendant only when
+  the semantic-input fingerprint still matches;
 - a completion appends the full posting record and retires its exact pending
   record. Heap MVCC, mutation identity, and generation/runtime contracts reject
-  ordinary non-HOT supersession; EVT-1 must close the HOT-chain identity gap;
+  stale HOT descendants, non-HOT supersession, CTID reuse, and deletes;
 - query composition treats base, lexical-pending records, completions, and
   tombstones as one surface. No path drops a pending lexical record or publishes
   a semantic-only generation;
 - completion runs in batches of at most 256 rows and is ordered ahead of larger
-  compaction. One maintenance call may complete a batch and a later call may
-  publish or fold the completed prefix; EVT-5 must prove that both phases make
-  progress under sustained ingress;
+  compaction. The phase policy forces periodic compaction after bounded
+  completion debt, carries unresolved pending tail records, and re-arms work
+  after concurrent ingress;
 - `ii42_index_status(...)` exposes pending count and bytes, oldest age,
   convergence, batch limit, foreground record/byte admission limits, attempts,
-  completions, retirements, retries, failures, throughput, and last error under
+  completions, retirements, retries, failures, quarantine, frontier scan cost,
+  throughput, and last error under
   `generation.delta.semantic_completion`.
 
-The staged PostgreSQL 18 mutable lifecycle passes 70/70 gates, including zero
+The staged PostgreSQL 18 mutable lifecycle passes 75/75 gates, including zero
 foreground inference for eventual `INSERT` and changed `UPDATE`, exactly one
 applicable background completion, completion-before-compaction ordering,
 bounded telemetry, single-writer backlog admission, VACUUM/CTID reuse,
@@ -181,18 +184,16 @@ transaction/2PC suite passes 21/21, physical replication preserves and resumes
 pending work, and the runtime product smoke proves progressive maintenance
 instead of assuming one call always publishes a replacement generation.
 
-These gates do not qualify the adversarial eventual-convergence boundaries
-below. In particular, they do not cover a HOT update before semantic
-completion, a permanently unencodable row, concurrent writers crossing the
-admission threshold, sustained ingress while compaction is due, or fairness
-between several continuously active indexes.
+The focused adversarial gates now cover HOT update before completion, poison
+rows, concurrent threshold crossing, sustained ingress, cross-index fairness,
+temporary relations, and aggregate transaction memory. Final publication still
+requires the clean-package execution matrix below.
 
-## Residual Eventual Convergence Plan
+## Eventual Convergence Closure Ledger
 
-This queue is the remaining first-beta lifecycle work. It preserves one index
-relation, one unified delta, one scheduler, and one public query API. No item
-may introduce a semantic side table, a second publication generation, or a
-separate model-index lifecycle.
+This ledger preserves the original first-beta gaps and their acceptance
+criteria. All items were closed without adding a semantic side table, second
+publication generation, or separate model-index lifecycle.
 
 | ID | Priority | Confirmed gap | Required closure | Acceptance evidence |
 | --- | --- | --- | --- | --- |
@@ -205,35 +206,35 @@ separate model-index lifecycle.
 | EVT-7 | P1 | There is no explicit product contract for temporary-table indexes. A background worker cannot safely own another backend's temporary relation, but build and reloption validation do not reject an automatic eventual lifecycle. | Define and enforce the beta boundary at build and reloption validation. Recommended closure is to reject `sae=true, consistency=eventual` on temporary relations with an actionable error; any supported temporary route must use same-backend explicit maintenance and must never advertise background convergence. Keep UNLOGGED behavior unchanged. | Add temporary BM25 and SAE policy tests for create, DML, query, maintenance, drop, and backend exit. Unsupported combinations must fail at definition time rather than later in a worker. Supported combinations must be exact and leave no shared registry or work-hint residue. |
 | EVT-8 | P2 | Transaction-local SAE mutation memory is bounded per index at 256 rows or 8 MiB, but the transaction can retain one batch for every touched SAE index. A transaction spanning many indexes therefore has no aggregate retained-memory bound. | Add one transaction-wide retained-byte budget. Flush the largest or oldest active batch before accepting a mutation that would cross it, while preserving subtransaction cleanup and the per-index limits. Expose only a configuration/status value if an operator can act on it. | In one transaction, write through enough SAE indexes to exceed the aggregate budget, including savepoint aborts and an injected late failure. Peak backend RSS and retained accounting must stay bounded, read-your-writes must remain exact, and commit/abort/prepare cleanup must leave no batch state. |
 
-### Fixed Implementation Order
+### Implemented Dependency Order
 
-1. Close EVT-1 before changing queue layout. This is a live-row correctness
+1. EVT-1 closed before changing queue layout. This was a live-row correctness
    blocker and requires a versioned pending identity.
-2. Build EVT-2 on that versioned record format. The work frontier is the common
+2. EVT-2 was built on that versioned record format. The work frontier is the common
    foundation for efficient retries, status, scheduling, and phase decisions.
-3. Close EVT-3 using the frontier. Do not add a post-hoc skip list or a second
+3. EVT-3 closed using the frontier, without a post-hoc skip list or a second
    relation.
-4. Close EVT-4 at the physical append boundary. An early foreground check may
+4. EVT-4 closed at the physical append boundary. An early foreground check may
    remain advisory, but only append-time admission is authoritative.
-5. Close EVT-5 and EVT-6 together so per-index phase fairness and cross-index
+5. EVT-5 and EVT-6 closed together so per-index phase fairness and cross-index
    service fairness use one scheduling model.
-6. Close EVT-7 and EVT-8 as explicit support and capacity boundaries.
-7. Rerun the complete clean-package matrix, then add sustained high-churn,
+6. EVT-7 and EVT-8 closed as explicit support and capacity boundaries.
+7. Rerun the complete clean-package matrix and add sustained high-churn,
    multi-index, and concurrent-admission evidence to the release artifact.
 
 ### Current Closure State
 
-The 2026-07-29 implementation is being closed in dependency order. A code
+The 2026-07-29 implementation was closed in dependency order. A code
 change is not treated as closed until its focused gate and the complete mutable
 lifecycle both pass.
 
 | ID | State | Current evidence |
 | --- | --- | --- |
 | EVT-1 | Closed | Unified pending payload v4 fingerprints the semantic input, completion follows the HOT chain through table index-fetch semantics, and accepts a descendant only when the fingerprint is unchanged. The HOT/VACUUM/CTID-reuse gate and the complete mutable lifecycle pass. |
-| EVT-2 | In qualification | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes whether the pending count is exact plus actual records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes at 1K and 10K rows: 10K drains in 39 semantic batches with 46,049 total scanned records against a 64,096 linear bound, a 603-record non-terminal steady maximum, restart resume without reconstruction, and exact normal/oracle results. The 50K and 200K remote capacity rows remain required. |
+| EVT-2 | Closed | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes exactness, records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes 1K/10K locally and 50K/200K remotely. The 50K row drains at 168.668 rows/s in 195 semantic batches with a 579-record steady scan maximum and 134,333 total scans against a 304,096 linear bound. The 200K row drains at 130.705 rows/s in 782 batches with a 578-record steady maximum and 520,256 total scans against a 1,204,096 bound. Both restart, resume without stale state, and finish with exact pending/oracle state and zero delta debt. |
 | EVT-3 | Closed | Unified payload v5 records durable row-local quarantine state, bounded exponential retry, SQLSTATE/error hash, and semantic-input identity in the same delta lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The dedicated gate proves repeated retry accounting, aggregate public status, owner-only identity diagnostics, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
 | EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
-| EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 72/72. |
+| EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 75/75. |
 | EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. Restart reconciliation, normal/oracle parity, and the complete mutable lifecycle pass. |
 | EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
 | EVT-8 | Closed | The dedicated aggregate-memory gate writes one approximately 768-KiB mutation through 24 SAE indexes under a 16-MiB transaction budget. It observes 72 precommit-flushed delta records, exact read-your-writes normal/oracle parity, 11.5 MiB peak RSS growth against a 96-MiB ceiling, and zero retained mutation contexts after savepoint rollback, commit, injected late precommit failure, `PREPARE TRANSACTION`, and `COMMIT PREPARED`. |
@@ -241,20 +242,20 @@ lifecycle both pass.
 The current source passes the dedicated EVT-3 quarantine and EVT-5/EVT-6
 sustained-ingress/fairness gates after the frontier instrumentation and removal
 of the obsolete duplicate pending-discovery API. The complete mutable
-lifecycle passes 72/72. Physical-replication qualification is rerun at the
-final closure boundary. This does not waive the remaining EVT-2 scale rows.
+lifecycle passes 75/75, including a two-round bounded convergence after
+concurrent CRUD: shared-delta publication followed by incremental compaction
+to four table rows, four postings, and zero write/delete debt. The current
+package-bound suite also passes physical replication. The final authorized
+clean-commit package rerun remains an external publication gate.
 
 ### Promotion And Stop Rules
 
-The beta must not promote `sae=true, consistency=eventual` while any P0/P1
-eventual gate is open. If EVT-2 cannot make drain cost near-linear without a
-second durable lifecycle, keep eventual SAE disabled and retain
-`realtime`/`manual`.
-If poison isolation cannot preserve lexical visibility and exact
-supersession, fail the affected index closed rather than silently dropping the
-row. CI workflow automation and multi-model throughput remain deferred, but
-they do not waive any correctness, bounded-memory, or forward-progress gate in
-this queue.
+All P0/P1 eventual gates are closed for the declared first-beta support
+boundary. A quarantined row remains lexical-visible and explicitly
+non-converged; it is never silently treated as a semantic completion. CI
+workflow automation and multi-model throughput remain deferred, but they do
+not waive the clean-package, correctness, bounded-memory, or forward-progress
+publication gates.
 
 ## Concurrency Review Disposition
 
@@ -404,7 +405,7 @@ The focused `REPEATABLE READ` gate performs 100 unchanged product
 `ii42_search(...)` calls with one build and 99 hits. Intervening DML produces
 exactly one additional build followed by 99 additional hits. Rollback releases
 all entries and retained bytes; a one-record test budget fails deterministically
-with no retained entry. The complete mutable lifecycle currently passes 70/70
+with no retained entry. The complete mutable lifecycle currently passes 75/75
 gates. The accepted 1K/10K/100K capacity matrix performs one build and 99 hits
 for each unchanged identity, then one rebuild and 99 hits after DML. At 100K,
 the retained view is approximately 344.6 MB and 100 repeated searches add only
@@ -679,21 +680,24 @@ cancellation, control-database switching, ordinary-role search, and result
 parity. It also atomically changes a valid manifest at one checkout path,
 proves exactly one replacement session load, and then proves the new session is
 cached. Runtime restart and privilege smokes pass against runtime ABI 15.
-Shared preload ABI 20 and the complete 70/70 mutable lifecycle include a live
+Shared preload ABI 20 and the complete 75/75 mutable lifecycle include a live
 warm-marker plus unified-delta allocation gate. ORT and no-ORT PostgreSQL 18
-builds, the 80-test Python suite, script compilation, product convergence
+builds, the 82-test Python suite, script compilation, product convergence
 inventory, and `git diff --check` also pass.
 
-The current single-model resource gate warms both request roles, then measures
-120 two-client query rounds and 120 mixed query/document rounds. Both measured
-phases perform zero session loads and zero evictions. Query throughput is
-109.934 requests/s with 17.547 ms p95; mixed throughput is 16.512 requests/s
-with 126.433 ms p95. Query-worker aggregate RSS grows by 3.4 MiB with a
-9.943 KiB-per-iteration fitted tail slope, below the 64 KiB gate. The document
-worker reaches about 4.8 GiB during the explicit maximum-capacity warmup, then
-releases to about 893 MiB during the representative mixed workload instead of
-retaining a linear high-water trajectory. This closes first-beta single-model
-RSS convergence; it does not claim multi-model throughput qualification.
+The current single-model resource gate warms both request roles, runs a
+500-round mixed allocator-settling phase, then applies the unchanged 16 MiB
+growth and 64 KiB-per-iteration slope limits to 1,000 formal two-client query
+rounds and 1,000 formal mixed query/document rounds. Both formal phases perform
+zero session loads and zero evictions. Query throughput is 102.738 requests/s
+with 19.522 ms p95; aggregate RSS grows by 5.64 MiB with a 1.222
+KiB-per-iteration tail slope, and the two worker slopes are 0.570 and 0.652.
+Mixed throughput is 17.047 requests/s with 124.633 ms p95; aggregate RSS grows
+by 528 KiB with a 0.026 KiB-per-iteration tail slope. The settling phase
+releases about 3.92 GiB of allocator high-water memory before formal
+measurement. This closes first-beta single-model RSS convergence without
+misclassifying delayed allocator release as a leak; it does not claim
+multi-model throughput qualification.
 
 ## Current Technical Closure
 
@@ -712,12 +716,11 @@ restart, corruption, and replication paths:
 - exact delta-versus-compacted and delta-versus-full-overlay comparisons;
 - the formal paired latency, memory-scaling, and 10,000-index discovery gates.
 
-The earlier transaction, failure-safety, and `SAE-CAP-1` through `SAE-CAP-5`
-queues are closed with the qualified support boundaries above. Eventual SAE
-convergence is reopened by EVT-1 through EVT-8; those items are not waived by
-the earlier 70/70 ordinary lifecycle result. The measured two-worker default
-remains intentionally conservative; three workers are required to execute two
-batches from one build concurrently while preserving a query execution lane.
+The earlier transaction, failure-safety, `SAE-CAP-1` through `SAE-CAP-5`, and
+EVT-1 through EVT-8 queues are closed with the qualified support boundaries
+above. The measured two-worker default remains intentionally conservative;
+three workers are required to execute two batches from one build concurrently
+while preserving a query execution lane.
 One of the eight response slots is always withheld from document admission.
 Current staged PostgreSQL 18 smokes cover two- and three-worker runtime
 operation, multi-flight build parity, cancellation termination,
