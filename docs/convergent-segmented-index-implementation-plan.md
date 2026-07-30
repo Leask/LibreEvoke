@@ -1,0 +1,199 @@
+# Convergent Segmented Index Implementation Plan
+
+Status: active  
+Design authority:
+[Convergent Segmented Index Design](convergent-segmented-index-design.md)  
+Baseline tag: `ii42-pre-convergent-segments-20260730`
+
+This is the sole dynamic ledger for the storage redesign. Every discovered
+correctness, performance, lifecycle, or documentation issue must be recorded
+here before it is fixed. An item closes only with reproducible evidence.
+
+## Completion Rule
+
+The plan is complete when:
+
+- every phase below is checked;
+- the open-issue table is empty;
+- normal maintenance performs no whole-corpus scan or unchanged-row inference;
+- a fragmented index remains within the bounded latency contract;
+- a fully converged index has no core performance-matrix regression;
+- the final code, migration, operations, and test documentation match the
+  implementation.
+
+## Phase Ledger
+
+### CSG-0: Freeze Baseline And Design
+
+- [x] Tag the clean pre-redesign `sae` commit.
+  - Evidence: `ii42-pre-convergent-segments-20260730` points to
+    `9cdeb73149d878e8982f06b164c46a8e85904229`.
+- [x] Record the target architecture, invariants, literature, worker policy,
+  migration boundary, and performance contract.
+- [ ] Capture the current exact core performance matrix and command lines on
+  the qualification host.
+- [ ] Record current static index bytes, warm RSS, QPS, median, p95, and p99.
+
+### CSG-1: Fragmented-Posting Representation Oracle
+
+- [ ] Implement a test-only virtual-contiguous extent reader over the current
+  contiguous posting payload.
+- [ ] Split every term deterministically into 1, 2, 4, and 8 extents.
+- [ ] Prove score and top-k parity with the current scorer.
+- [ ] Benchmark extent fanout using the same score workspace and one top-k.
+- [ ] Reject per-segment top-k or result-list merge implementations.
+
+Acceptance: exact parity at every split and measured latency within the dynamic
+query contract. If this fails, do not change persistent storage.
+
+### CSG-2: Exact Statistics-Neutral BM25
+
+- [ ] Factor lexical payload into neutral TF/document-length facts and global
+  statistics.
+- [ ] Implement the exact dynamic scorer and bounded lookup-table fast path.
+- [ ] Compare dynamic exact scores and ranking with current materialized
+  impacts across corpus-statistics changes.
+- [ ] Measure the neutral-path cost and identify the specialization needed to
+  recover the current hot loop.
+- [ ] Keep semantic posting weights independent of lexical statistics.
+
+Acceptance: exact ranking parity after insert/delete statistics changes without
+rewriting unchanged postings. The measured path must make the fully folded
+performance contract feasible.
+
+### CSG-3: Native Segment And Manifest Format
+
+- [ ] Define the new storage version, manifest, segment descriptor, sequence
+  watermark, checksum, and block ownership.
+- [ ] Define stable document-version identity and retirement semantics.
+- [ ] Define the global term directory and bounded extent descriptors.
+- [ ] WAL-log segment append/seal and atomic manifest publication.
+- [ ] Fail old native formats with `rebuild_required`; do not add experimental
+  compatibility translation.
+
+Acceptance: restart and page-validation tests can distinguish active,
+unpublished, retired, corrupt, and reclaimable pages without scanning the
+relation.
+
+### CSG-4: Lexical-Immediate Write Path
+
+- [ ] Replace durable "temporary delta" authority with an active first-class L0
+  segment.
+- [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
+  row.
+- [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
+  semantics.
+- [ ] Seal L0 by bounded byte/record/age thresholds without reading old
+  segments.
+- [ ] Publish the new manifest atomically.
+
+Acceptance: CRUD is immediately lexical-searchable and foreground work is
+independent of corpus size.
+
+### CSG-5: Unified Virtual-Contiguous Query
+
+- [ ] Resolve each query term once through the global directory.
+- [ ] Scan visible extents into one score workspace and one exact top-k.
+- [ ] Apply document-version retirement without a corpus-sized query bitmap.
+- [ ] Add exact manifest/segment/cache identity checks.
+- [ ] Remove the normal runtime dependency on compiled full-delta cache views.
+
+Acceptance: fragmented native storage passes the full-overlay/full-rebuild
+oracle and the bounded fanout performance matrix.
+
+### CSG-6: Tiered Compaction
+
+- [ ] Implement geometric size classes and similar-size merge selection.
+- [ ] Merge only selected segments and safe retirements.
+- [ ] Bound segments per tier, write amplification, and free-page pressure.
+- [ ] Publish replacement descriptors atomically and reclaim only after the
+  snapshot horizon.
+- [ ] Prove sustained writes converge without merging the largest segment for
+  every small update.
+
+Acceptance: bytes read/written are proportional to selected segments; crash,
+cancel, and retry are idempotent.
+
+### CSG-7: Folded Read Surfaces
+
+- [ ] Implement heat accounting with bounded memory.
+- [ ] Build hot-term folded prefixes with exact coverage watermarks.
+- [ ] Implement a full neutral folded image from index segments only.
+- [ ] Implement optional statistics-epoch impact specialization.
+- [ ] Select the best exact surface without gaps or duplicate scoring.
+
+Acceptance: writes immediately invalidate only stale specialization; the
+neutral/fragmented path remains correct. A quiescent index returns to the
+baseline contiguous scorer and passes the no-regression matrix.
+
+### CSG-8: Eventual Semantic Completion
+
+- [ ] Store semantic-pending identities in the same L0 segment lifecycle.
+- [ ] Append exact completion/quarantine/retirement records as segment data.
+- [ ] Reject stale completion after update/delete/HOT change.
+- [ ] Prioritize query inference, then completion, then physical maintenance.
+- [ ] Compact semantic records without re-encoding unchanged documents.
+
+Acceptance: lexical visibility is immediate, foreground inference is zero,
+completion converges fairly, and all current eventual lifecycle gates pass.
+
+### CSG-9: Recovery, Replication, Memory, And Concurrency
+
+- [ ] Test crash before/during/after manifest publication.
+- [ ] Test concurrent readers, writers, compaction, fold, VACUUM, REINDEX, and
+  DROP.
+- [ ] Test savepoints, 2PC, old snapshots, standby replay, promotion, and
+  restart.
+- [ ] Prove shared-memory and backend-local RSS remain bounded.
+- [ ] Prove one hot index cannot starve another index or query inference.
+
+Acceptance: no ambiguous manifest, stale posting, lost work, unbounded memory,
+or fairness failure.
+
+### CSG-10: Product Closure
+
+- [ ] Run BM25 and SAE CRUD/lifecycle suites.
+- [ ] Run exact fragmented/full-rebuild differential tests.
+- [ ] Run static and dynamic core performance matrices.
+- [ ] Run package/install/upgrade and clean-cluster tests.
+- [ ] Update architecture, parameters, operations, migration, testing,
+  release-readiness, API, and changelog documentation.
+- [ ] Remove replaced delta/replacement-generation code and obsolete tests only
+  after equivalent gates pass.
+- [ ] Clear every issue below and perform a final line-level review.
+
+Acceptance: all completion rules at the top of this document pass.
+
+## Open Issues
+
+| ID | Severity | Issue | Required resolution | State |
+| --- | --- | --- | --- | --- |
+| CSG-I1 | P0 | Current lexical postings materialize IDF/average-length-dependent impacts, so a statistics change logically stales every unchanged posting. | CSG-2 exact neutral payload and scorer. | Open |
+| CSG-I2 | P0 | Current lightweight fold publishes one replacement generation and still rewrites the complete base. | CSG-3 through CSG-7 first-class segments and selective compaction. | Open |
+| CSG-I3 | P0 | A segment design can double-score old and replacement tuple versions without a stable document-version invariant. | Define and prove identity/retirement in CSG-3/4/5. | Open |
+| CSG-I4 | P0 | Hot-term or full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Add sequence coverage to CSG-3 and exact selection in CSG-7. | Open |
+| CSG-I5 | P1 | Fragment chains may exceed the latency bound under sustained writes. | Measure CSG-1, enforce hard fanout and urgent CSG-6 compaction/backpressure. | Open |
+| CSG-I6 | P1 | Old snapshots may require retired segments after a new manifest is published. | Define snapshot horizon and reclamation proof in CSG-3/6/9. | Open |
+| CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch. | Validate epoch at atomic publish; retain neutral fallback in CSG-7. | Open |
+| CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Bound and compact descriptors; benchmark metadata in CSG-3/6. | Open |
+| CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Replace identity with manifest and segment-set identity in CSG-5/9. | Open |
+| CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
+
+## Decision Log
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-07-30 | Keep fold as an optional convergence optimization, not a correctness requirement. | Quiescent indexes must recover peak locality while active indexes remain immediately searchable. |
+| 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
+| 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
+| 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |
+| 2026-07-30 | Treat current/experimental physical formats as rebuild-only. | The beta should not accumulate migration debt for unpublished storage formats. |
+
+## Evidence Log
+
+Add one row for every closed phase or issue.
+
+| Date | Item | Command or artifact | Result |
+| --- | --- | --- | --- |
+| 2026-07-30 | CSG-0 milestone | `git show ii42-pre-convergent-segments-20260730^{}` | `9cdeb73149d878e8982f06b164c46a8e85904229` |
+

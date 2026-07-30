@@ -1,5 +1,12 @@
 # Architecture And Design
 
+> This document describes the currently implemented storage format. The
+> approved next-format target and its live migration ledger are
+> [Convergent Segmented Index Design](convergent-segmented-index-design.md)
+> and
+> [Convergent Segmented Index Implementation Plan](convergent-segmented-index-implementation-plan.md).
+> Target behavior is not a runtime claim until its implementation phase passes.
+
 II-42 is one PostgreSQL inverted-index access method with two build modes:
 
 - `sae = false`: exact BM25;

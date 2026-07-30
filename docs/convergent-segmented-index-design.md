@@ -1,0 +1,562 @@
+# Convergent Segmented Index Design
+
+Status: target product architecture  
+Design version: 1.0  
+Milestone before redesign: `ii42-pre-convergent-segments-20260730`
+
+This document defines the next II-42 storage architecture. It is the design
+authority for the migration from one base generation plus a mutable delta to a
+convergent segmented inverted index. The current implementation remains
+described by [Architecture And Design](architecture-and-design.md) until each
+phase in the
+[implementation plan](convergent-segmented-index-implementation-plan.md)
+passes its acceptance gates.
+
+## Product Goal
+
+Normal index maintenance must never require a complete corpus scan, complete
+posting rebuild, or re-encoding of unchanged documents.
+
+Fresh committed lexical changes must be searchable immediately. Model-backed
+indexes keep eventual semantic completion: foreground writes publish lexical
+evidence and semantic work identity, while the shared worker encodes changed
+documents later.
+
+The index may temporarily search a bounded number of immutable posting
+fragments. Background maintenance converges those fragments into increasingly
+read-optimized forms. When the corpus becomes quiescent and maintenance
+finishes, the hot query path must be equivalent in result and performance to
+the current fully folded index.
+
+The product remains:
+
+- one PostgreSQL index relation;
+- one public SQL lifecycle;
+- one query scorer and one top-k;
+- one unified posting namespace for `sae = true`;
+- no VectorChord, ANN, or external BM25 side index.
+
+## Non-Goals
+
+This design does not:
+
+- perform model inference in foreground writes for eventual indexes;
+- run an independent top-k per segment and merge segment result lists;
+- preserve experimental intermediate storage formats;
+- promise immediate semantic completeness without foreground inference;
+- replace PostgreSQL MVCC, WAL, relation locking, or physical replication;
+- embed Tantivy, Lucene, or another complete search engine.
+
+## Why The Current Shape Must Change
+
+The current relation stores one contiguous base generation and a durable
+mutation delta. The delta is an exact query surface, but the final maintenance
+step folds it into a replacement base generation. That has two structural
+costs:
+
+1. normal convergence rewrites the complete base even when only a small set of
+   documents changed;
+2. BM25 postings contain impacts computed with the generation's global IDF and
+   average document length, so every corpus-statistics change logically
+   invalidates otherwise unchanged impacts.
+
+The replacement-generation path solved correctness and bounded query memory,
+but it did not eliminate whole-index maintenance.
+
+## Evidence Behind The Design
+
+The design deliberately borrows mechanisms, not complete engines.
+
+### Incremental inverted indexing
+
+Asadi and Lin's
+[Fast, Incremental Inverted Indexing in Main Memory for Web-Scale Collections](https://arxiv.org/abs/1305.0699)
+shows that discontiguous posting fragments need not imply unbounded query
+regression. Grouping a bounded number of small posting segments provided query
+performance statistically indistinguishable from fully contiguous lists in
+their experiments. This supports a bounded extent chain per term and
+background coalescing rather than one permanent per-run query.
+
+Moffat and Mackenzie's
+[Efficient Immediate-Access Dynamic Indexing](https://arxiv.org/abs/2211.06030)
+shows a two-phase principle that matches II-42: incoming documents can be
+immediately searchable in an extensible representation and later converted
+into a conventional static representation. II-42 extends this with PostgreSQL
+MVCC and asynchronous semantic completion.
+
+Lester, Moffat, and Zobel's
+[Fast On-Line Index Construction by Geometric Partitioning](https://doi.org/10.1145/1099554.1099739)
+supports geometrically sized partitions. Size classes bound the number of
+simultaneous runs while avoiding repeated full rewrites.
+
+### Segment lifecycle and merge policy
+
+[Tantivy](https://github.com/quickwit-oss/tantivy) validates immutable segment
+publication and background merge as a practical indexing lifecycle. Its query
+engine reads per-segment postings and aggregates global BM25 statistics. II-42
+does not adopt per-segment top-k. It keeps one global term directory, one score
+workspace, and one top-k.
+
+[Lucene TieredMergePolicy](https://lucene.apache.org/core/10_4_0/core/org/apache/lucene/index/TieredMergePolicy.html)
+supports selecting similarly sized segments, bounding segments per tier, and
+avoiding over-large merges. II-42 uses the same scheduling principle with
+relation-local PostgreSQL pages.
+
+### Virtual global order
+
+[REMIX](https://www.usenix.org/conference/fast21/presentation/zhong) records a
+global logical order over multiple immutable LSM files to avoid repeated
+on-query merge work. Its data structure is not an inverted index, but the
+principle motivates II-42's virtual-contiguous term directory: fragments
+remain physically segmented while the reader sees one ordered posting stream.
+
+Related dynamic-list work includes IBM's
+[Incremental Updates of Inverted Lists for Text Document Retrieval](https://research.ibm.com/publications/incremental-updates-of-inverted-lists-for-text-document-retrieval)
+and
+[Extensible Arrays for Dynamic Inverted Indexes](https://jmmackenzie.io/publication/adcs22/).
+They reinforce separating update-friendly and read-optimized representations
+without making either representation a second product index.
+
+## Core Invariants
+
+The following invariants are release gates, not implementation preferences.
+
+### Logical posting invariant
+
+For snapshot `S`, term `t`, and active manifest `M`:
+
+```text
+visible_postings(t, S, M)
+    = folded_prefix(t, M.coverage)
+    + visible_tail_extents(t, after=M.coverage)
+    - visible_retirements(t, S)
+```
+
+Each live document version contributes at most one effective posting per term.
+An update cannot score both the retired and replacement document version.
+
+### Fold invariant
+
+Compaction and fold change physical representation only:
+
+```text
+score_before(query, snapshot) == score_after(query, snapshot)
+rank_before(query, snapshot)  == rank_after(query, snapshot)
+```
+
+This equality includes ties, TID identity, BM25 statistics, semantic impacts,
+and top-k output. A fold that cannot prove the invariant is not publishable.
+
+### Publication invariant
+
+Readers select exactly one immutable manifest. Every referenced segment,
+statistics epoch, model contract, term directory, and folded-image watermark
+belongs to that manifest. Partial publication is impossible.
+
+### Foreground work invariant
+
+An ordinary mutation performs work proportional to the changed row and its
+lexical postings. It does not scan existing index segments, run model
+inference in eventual mode, or wait for compaction.
+
+### Semantic completion invariant
+
+A semantic completion applies only to the exact still-live mutation identity
+and semantic-input fingerprint. A superseding update or delete retires it.
+Completion never re-encodes unchanged rows.
+
+### Bounded read amplification invariant
+
+The number of extents visited for one term is bounded by policy. Exceeding the
+hard limit makes compaction urgent and applies write backpressure before query
+fanout can grow without bound.
+
+## Physical Architecture
+
+```text
+ii42 index relation
+  |
+  +-- metapage
+  |     active_manifest_id
+  |     storage_version
+  |     statistics_epoch
+  |     model_contract
+  |
+  +-- immutable manifest
+  |     segment descriptors
+  |     global term directory root
+  |     document identity/version table
+  |     global BM25 statistics
+  |     optional folded-image descriptors
+  |     reclamation horizon
+  |
+  +-- active L0 segment
+  |     lexical postings
+  |     semantic-pending identities
+  |     completion/retirement records
+  |
+  +-- sealed immutable segments
+  |     L0, L1, ... Ln geometric size classes
+  |     lexical and semantic payload sections
+  |
+  +-- derived read surfaces
+        hot-term folds
+        neutral full folded image
+        optional statistics-specialized impact image
+```
+
+All structures reside in one PostgreSQL index relation. "Lexical" and
+"semantic" identify payload kinds, not independent indexes or lifecycles.
+
+## Segment Identity And Manifest
+
+Each immutable segment descriptor contains at least:
+
+- segment id and generation;
+- PostgreSQL block range;
+- minimum and maximum mutation sequence;
+- document-version range or sparse identity map;
+- posting and retirement counts;
+- lexical/semantic completeness state;
+- size class;
+- checksum and format version;
+- statistics contribution;
+- term-directory contribution;
+- oldest snapshot or transaction dependency.
+
+The active manifest lists the exact segment set. Publication writes all new
+pages first, validates them, WAL-logs the manifest and metapage switch, then
+makes the new set visible atomically.
+
+No reader discovers segments by scanning relation pages. Segment discovery is
+bounded by the manifest and global term directory.
+
+## Virtual-Contiguous Segmented CSC
+
+The reader must not execute an isolated search per segment.
+
+For each term, the global term directory contains an ordered, bounded extent
+chain:
+
+```text
+term_id -> [
+    (segment_id, posting_offset, posting_count, sequence_range),
+    ...
+]
+```
+
+The chain is ordered by stable document identity or another scorer-compatible
+order. Query execution:
+
+1. resolves the term once;
+2. obtains its extent chain;
+3. scans every visible extent directly into the same score workspace;
+4. applies retirements/version validity;
+5. performs one exact top-k.
+
+The fully folded case contains one extent per term and uses the existing
+contiguous scorer hot loop.
+
+## Stable Document Identity
+
+Physical TIDs remain the returned PostgreSQL identity, but segment correctness
+requires a stable logical document-version slot:
+
+- insert allocates a new version identity;
+- update publishes the replacement and retires the old identity;
+- delete publishes retirement;
+- HOT-chain resolution follows PostgreSQL visibility and the indexed-input
+  fingerprint;
+- CTID reuse cannot revive an old posting;
+- reclamation occurs only after VACUUM and the safe snapshot horizon.
+
+The exact identity representation is an implementation decision, but it must
+avoid a corpus-sized per-query bitmap and preserve old-snapshot visibility.
+
+## Global BM25 Statistics
+
+Lexical posting storage must be independent of mutable global statistics.
+
+Segments store neutral posting facts:
+
+- document identity;
+- term frequency or a lossless term-frequency class;
+- document length or a lossless field-length class;
+- optional block metadata for skipping.
+
+The manifest stores:
+
+- visible document count;
+- total visible field length;
+- term document frequency;
+- statistics epoch.
+
+At query time, exact BM25 is:
+
+```text
+idf(t, epoch) * tf_norm(tf, doc_length, avg_length(epoch))
+```
+
+The scorer may use exact precomputed lookup tables for bounded TF/length
+classes. This removes the need to rewrite every unchanged posting when global
+statistics move.
+
+Two read images are allowed:
+
+1. **Neutral folded image**: stores neutral facts and remains valid across
+   statistics epochs. It is the correctness and normal convergence surface.
+2. **Impact-specialized image**: stores precomputed impacts for one exact
+   statistics epoch. It preserves the current `score += impact` peak loop.
+   Any corpus-statistics mutation makes it ineligible immediately, without
+   affecting correctness. An idle worker may rebuild it from neutral index
+   segments.
+
+Semantic impacts are independent of lexical corpus statistics and may remain
+direct or quantized posting weights.
+
+## Write Lifecycle
+
+### Foreground transaction
+
+For automatic policies:
+
+1. tokenize the changed indexed value;
+2. append a transaction-owned lexical mutation to the active L0 segment;
+3. record the exact document-version identity and retirement, if any;
+4. for `sae = true, consistency = eventual`, append semantic-pending identity
+   and input fingerprint without running the model;
+5. WAL-log record bytes and owning metadata atomically;
+6. let PostgreSQL commit decide visibility.
+
+Aborted and prepared transactions remain governed by heap MVCC. Physical debt
+from aborted records is reclaimable but never query-visible.
+
+### Semantic completion
+
+The shared runtime worker:
+
+1. discovers pending work from a durable bounded frontier;
+2. validates the current live tuple/version and input fingerprint;
+3. encodes a bounded batch;
+4. appends semantic completion or bounded quarantine state;
+5. publishes a new manifest view;
+6. schedules, but does not require, physical compaction.
+
+Query inference remains the highest runtime priority. Semantic completion is
+next. Compaction never consumes the model.
+
+### Sealing
+
+An L0 segment seals when it reaches a byte, record, age, or transaction
+boundary threshold. Sealing builds its local term dictionary and immutable
+posting blocks without examining older segments.
+
+## Compaction And Fold
+
+Compaction is index-to-index transformation. It never reads the source heap,
+retokenizes unchanged text, or invokes the model.
+
+### Tiered segment compaction
+
+Segments enter geometric size classes. The scheduler merges a bounded set of
+similarly sized segments, applies retirements safe for the selected horizon,
+and publishes replacement descriptors. Work is proportional to selected
+segments, not corpus size.
+
+Policy targets:
+
+- soft target: at most four extents per hot term;
+- hard target: at most eight extents per term;
+- merge similarly sized segments;
+- avoid merging the largest segment for small incoming writes;
+- preserve enough free pages for foreground append;
+- rate-limit background write amplification.
+
+### Hot-term fold
+
+The worker tracks bounded term heat counters. Frequently queried fragmented
+terms receive a folded prefix:
+
+```text
+hot_term_fold(term, coverage_sequence)
+```
+
+A query reads the folded prefix and only extents newer than its coverage
+sequence. The watermark prevents gaps and duplicate scoring. The fold is a
+cache inside the same relation and manifest, not a second authority.
+
+### Full neutral fold
+
+When semantic pending work is zero and no higher-priority maintenance is due,
+the worker may build a full neutral folded image from current index segments.
+This restores one extent per term and the monolithic read path.
+
+It may rewrite all index bytes once, but it does not scan the corpus or
+re-encode documents. If writes arrive, the completed prefix remains valid and
+new segments form a bounded tail.
+
+### Impact specialization
+
+After a neutral fold, an idle worker may derive the exact current-statistics
+impact image. It is atomically publishable only if the statistics epoch is
+unchanged at validation. A concurrent write simply discards or retains the
+neutral image and leaves the dynamic exact path active.
+
+## Worker Scheduling
+
+One database-local scheduler owns the existing maintenance lifecycle.
+Priorities are:
+
+1. online query inference capacity;
+2. semantic completion and poison-row isolation;
+3. L0 sealing and hard extent-limit compaction;
+4. transaction/visibility reconciliation;
+5. hot-term fold;
+6. cold tier merge;
+7. full neutral fold;
+8. impact specialization and optional space cleanup.
+
+Fairness is age-aware with a bound on consecutive work for one index. A hot
+large index cannot starve smaller indexes. Correctness never depends on
+retaining scheduler hints across restart.
+
+## Query Lifecycle
+
+At query start:
+
+1. pin the relation and one active manifest;
+2. validate the index/model contract;
+3. encode the query for `sae = true`;
+4. select the best exact read surface:
+   - matching impact-specialized image plus visible tail;
+   - otherwise neutral fold plus visible tail;
+   - otherwise virtual-contiguous segment extents;
+5. resolve terms once through the global directory;
+6. accumulate all lexical and semantic evidence into one score workspace;
+7. perform one exact top-k;
+8. validate returned TIDs against the PostgreSQL snapshot.
+
+There is no segment-local top-k and no fusion of independent result lists.
+
+## MVCC, WAL, Recovery, And Replication
+
+Every mutation, segment seal, compaction, and fold follows PostgreSQL relation
+semantics:
+
+- Generic WAL or equivalent WAL coverage ties page bytes to owning metadata;
+- crash before manifest publication leaves the old manifest authoritative;
+- crash during publication replays to exactly one authoritative manifest;
+- crash after publication may leave reclaimable old pages, never an ambiguous
+  read surface;
+- old segments remain until no active snapshot can need them;
+- prepared transactions are invisible until `COMMIT PREPARED`;
+- savepoint rollback removes only its uncommitted logical contribution;
+- physical standby replays the same manifest and segment set;
+- read-only standby workers derive volatile caches but never publish relation
+  state.
+
+Cleanup is idempotent. Relation extension without manifest reachability is
+recoverable garbage, not visible data.
+
+## Memory Ownership
+
+The index relation and PostgreSQL shared buffers own durable corpus data.
+Shared memory contains only:
+
+- manifest and directory warm metadata;
+- bounded model runtime state;
+- bounded query workspaces;
+- optional immutable hot-term cache metadata.
+
+No backend owns a corpus-sized private copy. No segment fanout path
+materializes all base documents. Memory admission has hard per-index and global
+budgets with measurable eviction.
+
+## Migration
+
+This is a new native storage version. Experimental intermediate formats are not
+translated.
+
+- existing `psql_bm25s` or current II-42 indexes are upgraded by `REINDEX` or
+  explicit rebuild into the new format;
+- SQL API and reloptions remain stable;
+- status reports `rebuild_required` for an old physical format;
+- old upgrade-only functions and compatibility shims are not retained.
+
+## Performance Contract
+
+All gates use the same host, dataset, binary build, warmup, query set, and
+repeat count as the current baseline.
+
+### Exactness
+
+- fragmented, compacted, hot-folded, neutral-folded, and impact-specialized
+  surfaces return the same result as a full-rebuild oracle;
+- static folded BM25 ranking is bitwise identical where the scoring order is
+  unchanged, otherwise numerically and rank identical under the documented
+  floating-point contract;
+- SAE output preserves the same unified posting scorer semantics;
+- INSERT, UPDATE, DELETE, HOT update, VACUUM, savepoint, 2PC, crash, restart,
+  REINDEX, and replication all pass.
+
+### Foreground writes
+
+- foreground latency is independent of total corpus size;
+- eventual SAE writes perform zero model inference;
+- no foreground operation performs segment compaction or full fold.
+
+### Dynamic query surface
+
+Initial acceptance limits:
+
+- one or two extents per term: p95 latency at most `1.05x` fully folded;
+- up to four extents per term: p95 at most `1.10x`;
+- hard limit of eight extents: p95 at most `1.15x`;
+- no result or ranking difference at any fragmentation level.
+
+These are release limits, not permission to regress every workload to the
+limit. The implementation plan records the measured matrix and tightens limits
+when evidence supports it.
+
+### Fully converged surface
+
+After pending work, compaction, fold, and specialization drain:
+
+- every core benchmark row must remain within the baseline repeatability
+  interval;
+- aggregate QPS must not be lower;
+- median and p95 latency must not be higher;
+- index bytes and resident memory must not exceed the approved baseline unless
+  an explicit documented tradeoff is accepted;
+- query execution must select the same specialized contiguous hot loop where
+  the current format uses it.
+
+The goal is not considered complete from exactness alone. A measurable static
+performance regression blocks publication.
+
+## Stop Conditions
+
+The redesign stops or is revised if:
+
+- exact fragmented scoring requires unbounded per-query memory;
+- extent fanout cannot remain bounded under sustained writes;
+- global BM25 statistics cannot be updated without corpus-sized posting
+  rewrite while preserving exact ranking;
+- MVCC version retirement requires scanning all documents on ordinary writes;
+- fully converged performance cannot match the current baseline;
+- crash or standby recovery can expose a partially published segment set.
+
+## Required End State
+
+The implementation is complete only when:
+
+1. ordinary maintenance never scans or re-encodes the complete corpus;
+2. lexical changes are immediately visible;
+3. semantic completion is asynchronous and exact;
+4. compaction cost is proportional to selected segments;
+5. query fanout is bounded;
+6. a quiescent index converges to the existing peak query path;
+7. all correctness, lifecycle, failure, replication, memory, and performance
+   gates pass;
+8. the implementation plan has no open item or unresolved issue.
+

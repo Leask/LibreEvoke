@@ -26,6 +26,11 @@ semantic sidecar, or model generation.
 
 - [Architecture and design](architecture-and-design.md): single physical
   generation, unified delta, and query/build/mutation lifecycle.
+- [Convergent segmented index design](convergent-segmented-index-design.md):
+  target architecture for incremental segments, bounded fragmented reads,
+  asynchronous semantic completion, and peak-performance fold.
+- [Convergent segmented implementation plan](convergent-segmented-index-implementation-plan.md):
+  live phase, issue, decision, and evidence ledger for that storage redesign.
 - [Index policy](index-policy.md): realtime, eventual, and manual consistency.
 - [Model-backed operations](examples/model-backed-operations-guide.md):
   concurrent build, progress, CRUD, health, replication, and teardown.
