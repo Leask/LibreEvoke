@@ -435,6 +435,9 @@ cancel, and retry are idempotent.
 - [ ] Rank fold work by measured benefit per rewritten byte and enforce
   per-index/database budgets, including measured pruning slack and avoidable
   candidate work from loose fragment bounds.
+- [ ] Measure physical page/object transitions and cache-local colocation
+  separately from logical extent count. Extent count remains the hard safety
+  bound; optional fold admission must be justified by observed read cost.
 - [x] Advance a selected fold from its prior coverage rather than rewriting
   unrelated terms.
   - The core fold-forward transform accepts one prior checked bundle plus only
@@ -463,6 +466,11 @@ cancel, and retry are idempotent.
   keys to the contiguous scorer baseline while cold keys remain bounded
   fragmented, and record warm/cold median, p95, p99, CPU, I/O, and bytes
   rewritten.
+- [ ] Exercise the three-state performance contract: freshly committed
+  fold-plus-tail, structurally converged bounded extents, and
+  workload-converged folded/specialized hot paths. Require exact rows and
+  scores in all states and baseline peak performance after quiescent hot-set
+  convergence.
 
 Acceptance: writes immediately invalidate only stale specialization; the
 neutral/fragmented path remains correct. A quiescent index returns to the
@@ -482,10 +490,17 @@ no-regression matrix without a mandatory whole-corpus fold.
     reference an older global slot through a sparse map, and bounded
     compaction unions maps and retains the latest transition without
     duplicating the document-version owner.
-  - Native pending seal, read overlay, and worker publication still need to
-    emit and consume these records before this item can close.
+  - The native worker now appends bounded completion/quarantine batches to
+    linked L0. Query overlay consumes the exact transition, and pending seal
+    publishes semantic-only or mixed immutable payloads without duplicating
+    the document-version owner. Initial v3 semantic publication and the native
+    end-to-end SAE lifecycle gate remain before this item can close.
 - [ ] Reject stale completion after update/delete/HOT change.
-- [ ] Prioritize query inference, then completion, then physical maintenance.
+- [ ] Prioritize query inference, then completion, then ordinary large physical
+  maintenance. Pending-L0 hard pressure, free-page safety, and hard fanout may
+  preempt completion so model throughput cannot block lexical availability.
+  Prove that semantic and I/O lanes may overlap only under independent
+  headroom while root publication remains serialized.
 - [ ] Compact semantic records without re-encoding unchanged documents.
 
 Acceptance: lexical visibility is immediate, foreground inference is zero,
@@ -578,7 +593,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I54 | P1 | `ii42_index_details` and raw generation-cache diagnostics still read legacy metapage debt counters. A linked-L0 index can therefore report zero pending writes and only sealed documents while `generation.delta` correctly reports an active record. | For convergent storage, report linked-frontier records/bytes directly, label documents as sealed-generation scope, and count exact upsert/retire debt from bounded linked-L0 record headers without reading historical posting payloads. | Resolved |
 | CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
 | CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Give every maintenance class a bounded round budget; permit fold only under measured headroom and make it preemptible by query inference, semantic freshness, pending seal, visibility reconciliation, and hard extent pressure. | Open |
-| CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. A single chronological completion cursor is also insufficient because one future-dated quarantine would block unrelated work. | Convergent eventual-SAE UPSERT now records the exact input fingerprint and pending seal publishes committed lexical versions as semantic-pending through the CSG-I32 document COW authority without waiting for inference. Realtime convergent-SAE writes fail closed. Remaining work: v3 initial semantic publication/migration, bounded actionable worker lookup, completion/quarantine append, transition seal/query consumption, and native SAE lifecycle qualification. | Open |
+| CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. A single chronological completion cursor is also insufficient because one future-dated quarantine would block unrelated work. | Convergent eventual-SAE UPSERT records the exact input fingerprint and pending seal publishes committed lexical versions as semantic-pending without waiting for inference. The bounded actionable worker appends completion/quarantine transitions; query overlay and semantic-only/mixed seal consume them through the same document COW authority. Realtime convergent-SAE writes fail closed. Remaining work: v3 initial semantic publication/migration and native SAE lifecycle qualification. | Open |
 | CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Resolved |
 | CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from append-only immutable lexical ranges referenced by COW term records. Prove stable contract identity, exact new-term lookup, restart, and compaction preservation through the native lifecycle smoke. | Resolved |
 | CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. Term-local refs, publication, reads, and bounded-tail advancement pass; multi-term worker batching remains open. | Open |
@@ -595,6 +610,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I71 | P1 | Catalog publication is now bounded, but a cold text pending-seal worker still materializes every catalog range to rebuild the text-to-term-id dictionary before admitting unseen terms. This is `O(vocabulary)` CPU and transient memory, although it performs no corpus scan or persistent full-vocabulary rewrite. | Measure cold-seal cost. Reuse the checked resident dictionary when available and, only if qualification requires it, add a reconstructible accelerator or COW text-key lookup under the same manifest authority. Never introduce a second catalog lifecycle. | Open |
 | CSG-I72 | P0 | A term fold whose watermark cuts through a later compacted extent cannot exclude covered postings without per-posting sequence metadata, causing duplicate or missing scores. | Publish coverage only at whole-extent boundaries. COW replacement keeps fully covered runs hidden and replaces wholly post-coverage runs normally. A touched-leaf preflight now detects straddling before merge/page writes; the native worker selects a legal bounded subrange or explicitly defers, and restart parity passes. | Resolved |
 | CSG-I73 | P0 | At hard manifest/extent pressure, every bounded compaction subrange may conflict with one or more inherited fold watermarks. Correctly deferring avoids corruption but can repeatedly select the same impossible action and stop convergence. | Return the first conflict term and fold-forward that exact term to the selected compaction's complete end boundary under the same eight-segment/64-MiB budget, then retry compaction in a later worker round. The worker does not requeue a blocked lexical-impact or over-budget fold, and reports the exact blocker instead of spinning. | Resolved |
+| CSG-I74 | P1 | Raw segment or extent count is an incomplete proxy for read cost: colocated blocks can approach contiguous performance while a small number of distant objects can still cause cache misses and loose-bound work. A count-only policy can therefore over-fold cheap keys and ignore expensive ones. | Keep extent count as the hard fanout invariant, but admit optional fold by measured page/object transitions, bytes, pruning slack, and candidate work per rewritten byte. Qualify against warm/cold query latency and cache behavior rather than copying the FIII paper's block count. | Open |
 
 ## Decision Log
 

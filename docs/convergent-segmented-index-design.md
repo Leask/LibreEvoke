@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.25
+Design version: 1.26
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -36,6 +36,18 @@ times. Peak-performance equivalence applies to the observed working set after
 background convergence. Without folding every posting key, an unseen cold
 query necessarily retains the bounded fragment-traversal cost on its first
 use; no metadata or cache policy can remove that lower bound.
+
+The performance contract has three observable states:
+
+| State | Lexical visibility | Semantic visibility | Read shape | Performance contract |
+| --- | --- | --- | --- | --- |
+| freshly committed | immediate through active L0 | matching document version may be pending | inherited fold plus active/pending tail | exact lexical results with bounded temporary read amplification |
+| structurally converged | sealed and retirement-corrected | completed or explicitly quarantined within its freshness SLA | bounded immutable extents, with inherited folds where available | bounded worst-case fanout without a corpus rewrite |
+| workload converged | unchanged | unchanged | hot neutral folds, eligible impact specialization, and warmed blocks | current contiguous/folded peak for the observed working set |
+
+The transition between these states is monotonic in correctness. A faster
+surface may lag, be evicted, or fail to build, but a committed lexical fact
+cannot disappear and a stale semantic completion cannot become visible.
 
 The product remains:
 
@@ -124,7 +136,11 @@ reorganizing the whole index. Their experiments found that a modest
 colocation group of `32` posting blocks reached the fully contiguous
 performance interval. That value is evidence for the principle, not an II-42
 constant; II-42 keeps its own measured four-extent soft and eight-extent hard
-limits.
+limits. More importantly, physical block transitions and cache locality are
+the performance variables, not abstract segment count alone. II-42 therefore
+keeps extent count as a hard safety bound but uses measured page/object
+transitions, bytes scanned, and pruning slack when deciding whether an
+optional workload fold is worth its rewrite cost.
 
 Moffat and Mackenzie's
 [Efficient Immediate-Access Dynamic Indexing](https://arxiv.org/abs/2211.06030)
@@ -137,7 +153,8 @@ dynamic index's contents and extensibility, while substantially reducing cache
 misses and conjunctive latency. Their implementation pauses ingestion during
 collation. II-42 instead rotates the active L0 and builds copy-on-write folded
 prefixes from an immutable sequence range, so foreground writes continue into
-a new active L0.
+a new active L0. Their larger-system dynamic/static shard result fusion is not
+adopted: II-42 retains one term directory, one score workspace, and one top-k.
 
 Rule et al.'s
 [Fast, Compact, Immediate-Access Indexing for LSR Systems](https://jmmackenzie.io/pdf/rm26-ecir.pdf)
@@ -180,8 +197,9 @@ writer publishes new immutable segments through one atomic metadata update,
 readers retain immutable segment snapshots, and background threads merge
 segments. Its query engine reads per-segment postings and aggregates global
 BM25 statistics. II-42 borrows publication, snapshot, and merge scheduling,
-but does not adopt per-segment top-k. It keeps one global term directory, one
-score workspace, and one top-k. Tantivy's log merge policy contributes the
+but does not adopt independent segment readers as the logical query
+architecture or perform per-segment top-k. It keeps one global term directory,
+one score workspace, and one top-k. Tantivy's log merge policy contributes the
 similar-size merge rule and deletion-density trigger, not the read
 architecture.
 
@@ -1138,6 +1156,25 @@ A complete neutral fold is not a normal worker objective. It is allowed only
 as an explicit administrator operation, `REINDEX`, migration, or qualification
 oracle. It reads index segments rather than heap text and never re-encodes
 documents, but ordinary maintenance must not depend on it.
+
+### Convergence telemetry
+
+The scheduler must measure the separate debts that the state machine exposes.
+At minimum it records:
+
+- active and pending L0 bytes, records, age, and distance to hard pressure;
+- semantic pending count, oldest actionable age, retry deadline, completion
+  throughput, and quarantine count;
+- per-key extent count, physical page/object transitions, bytes scanned,
+  retirement checks, block-bound slack, and avoidable candidate work;
+- neutral-fold coverage lag and rewrite bytes for the observed hot working set;
+- impact-specialization epoch lag and warm/cold page residency;
+- foreground write p95/p99 and query median/p95/p99 while each maintenance
+  class is active.
+
+These values select work and prove service-level bounds. They are not another
+index authority. Heat and cache residency may disappear on restart; manifests,
+fold coverage, semantic state, and exact L0 frontiers may not.
 
 ### Impact specialization
 
