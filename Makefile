@@ -81,6 +81,7 @@ OBJS = \
     src/ii42_core.o \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \
+    src/ii42_segment_pages.o \
     src/ii42_segments.o \
     src/ii42_storage.o \
     src/ii42_stem.o
@@ -89,6 +90,10 @@ OBJS += src/ii42_text.o
 src/ii42_am.o src/ii42_semantic.o: \
     src/ii42_semantic.h \
     src/ii42_runtime_service.h
+
+src/ii42_segment_pages.o: \
+    src/ii42_segment_pages.h \
+    src/ii42_segments.h
 
 II42_EXTENSION_VERSION := $(shell sed -n \
     "s/^default_version = '\(.*\)'$$/\1/p" ii42.control)

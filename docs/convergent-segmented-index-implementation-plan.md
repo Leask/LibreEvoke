@@ -79,8 +79,9 @@ CSG-7.
 - [ ] Bind manifest, directory, and segment payloads to native page ownership.
   - The immutable page-chain envelope now validates object kind, object and
     owner-manifest identity, exact page ordinal/count/used bytes, total bytes,
-    object checksum, and header checksum. PostgreSQL relation I/O and atomic
-    metapage publication remain open.
+    object checksum, and header checksum. PostgreSQL relation append/read I/O
+    now writes complete WAL-protected contiguous chains under the relation
+    extension lock; atomic metapage publication remains open.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -244,3 +245,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
+| 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |
