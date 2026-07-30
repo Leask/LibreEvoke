@@ -53665,7 +53665,8 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             &cleanup->manifest,
             &cleanup->directory,
             &cleanup->doc_frequencies,
-            &cleanup->lexical_catalog_refs
+            &cleanup->lexical_catalog_refs,
+            NULL
         );
         for (catalog_term_id = 0;
              catalog_term_id < cleanup->manifest.vocab_size;

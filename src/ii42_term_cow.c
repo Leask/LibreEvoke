@@ -220,7 +220,10 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
           record->impact_fold_coverage != 0 ||
           record->impact_statistics_epoch != 0)) ||
         (has_impact &&
-         (!has_neutral || record->impact_statistics_epoch == 0)))
+         (!has_neutral ||
+          record->impact_statistics_epoch == 0 ||
+          record->impact_fold_coverage >
+            record->neutral_fold_coverage)))
     {
         return II42_ERR_FORMAT;
     }
@@ -2095,6 +2098,7 @@ typedef struct ii42_term_cow_materialize_context
     ii42_term_directory *directory;
     uint32_t *doc_frequencies;
     ii42_segment_object_ref *lexical_catalog_refs;
+    ii42_term_cow_fold_state *fold_states;
     uint32_t next_term_id;
     size_t extent_capacity;
 } ii42_term_cow_materialize_context;
@@ -2157,14 +2161,61 @@ ii42_term_cow_materialize_leaf(
         const ii42_term_cow_record *record =
             &leaf->records[record_index];
         uint32_t first_extent = directory->extent_count;
-        size_t required_extents =
-            (size_t) directory->extent_count + record->extent_count;
+        uint32_t tail_extent_count = 0;
+        size_t required_extents;
+        bool has_neutral =
+            (record->flags &
+             II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0;
 
         if (record->term_id != materialize->next_term_id ||
             record->raw_document_frequency >
                 materialize->manifest->document_slot_count ||
-            record->flags != 0 ||
-            required_extents > UINT32_MAX)
+            (has_neutral &&
+             record->neutral_fold.owner_manifest_id >
+                materialize->manifest->manifest_id) ||
+            ((record->flags &
+              II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD) != 0 &&
+             record->impact_fold.owner_manifest_id >
+                materialize->manifest->manifest_id))
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (uint32_t extent_index = 0;
+             extent_index < record->extent_count;
+             extent_index++)
+        {
+            const ii42_stable_term_extent *source =
+                &record->extents[extent_index];
+            uint32_t segment_index;
+            const ii42_segment_descriptor *segment;
+
+            if (!ii42_term_cow_manifest_segment_index(
+                    materialize->manifest,
+                    source->segment_id,
+                    &segment_index
+                ))
+            {
+                return II42_ERR_FORMAT;
+            }
+            segment = &materialize->manifest->segments[segment_index];
+            if (has_neutral &&
+                segment->min_sequence <=
+                    record->neutral_fold_coverage &&
+                segment->max_sequence >
+                    record->neutral_fold_coverage)
+            {
+                return II42_ERR_FORMAT;
+            }
+            if (!has_neutral ||
+                segment->max_sequence >
+                    record->neutral_fold_coverage)
+            {
+                tail_extent_count++;
+            }
+        }
+        required_extents =
+            (size_t) directory->extent_count + tail_extent_count;
+        if (required_extents > UINT32_MAX)
         {
             return II42_ERR_FORMAT;
         }
@@ -2177,6 +2228,20 @@ ii42_term_cow_materialize_leaf(
             materialize->lexical_catalog_refs[
                 materialize->next_term_id] =
                 record->lexical_catalog;
+        }
+        if (materialize->fold_states != NULL)
+        {
+            ii42_term_cow_fold_state *state =
+                &materialize->fold_states[materialize->next_term_id];
+
+            state->neutral_coverage =
+                record->neutral_fold_coverage;
+            state->impact_coverage =
+                record->impact_fold_coverage;
+            state->impact_statistics_epoch =
+                record->impact_statistics_epoch;
+            state->neutral_ref = record->neutral_fold;
+            state->impact_ref = record->impact_fold;
         }
         if (required_extents > materialize->extent_capacity)
         {
@@ -2214,6 +2279,7 @@ ii42_term_cow_materialize_leaf(
             ii42_term_extent_descriptor *target =
                 &directory->extents[directory->extent_count];
             uint32_t segment_index;
+            const ii42_segment_descriptor *segment;
 
             if (!ii42_term_cow_manifest_segment_index(
                     materialize->manifest,
@@ -2222,17 +2288,24 @@ ii42_term_cow_materialize_leaf(
             {
                 return II42_ERR_FORMAT;
             }
+            segment = &materialize->manifest->segments[segment_index];
+            if (has_neutral &&
+                segment->max_sequence <=
+                    record->neutral_fold_coverage)
+            {
+                continue;
+            }
             target->segment_index = segment_index;
             target->kind = source->kind;
             target->posting_offset = source->posting_offset;
             target->posting_count = source->posting_count;
             directory->extent_count++;
         }
-        if (record->extent_count > 1)
+        if (tail_extent_count > 1)
         {
             qsort(
                 &directory->extents[first_extent],
-                record->extent_count,
+                tail_extent_count,
                 sizeof(*directory->extents),
                 ii42_term_cow_compare_materialized_extent
             );
@@ -2250,13 +2323,15 @@ ii42_term_cow_materialize_external(
     void *loader_context,
     ii42_term_directory *directory_out,
     uint32_t **doc_frequencies_out,
-    ii42_segment_object_ref **lexical_catalog_refs_out
+    ii42_segment_object_ref **lexical_catalog_refs_out,
+    ii42_term_cow_fold_state **fold_states_out
 )
 {
     ii42_term_cow_materialize_context materialize;
     ii42_term_directory directory;
     uint32_t *doc_frequencies;
     ii42_segment_object_ref *lexical_catalog_refs = NULL;
+    ii42_term_cow_fold_state *fold_states = NULL;
     ii42_status status;
 
     if (root == NULL || manifest == NULL || loader == NULL ||
@@ -2268,6 +2343,10 @@ ii42_term_cow_materialize_external(
     if (lexical_catalog_refs_out != NULL)
     {
         *lexical_catalog_refs_out = NULL;
+    }
+    if (fold_states_out != NULL)
+    {
+        *fold_states_out = NULL;
     }
     ii42_term_directory_init(&directory);
     directory.vocab_size = manifest->vocab_size;
@@ -2286,12 +2365,23 @@ ii42_term_cow_materialize_external(
             sizeof(*lexical_catalog_refs)
         );
     }
+    if (fold_states_out != NULL && directory.vocab_size > 0)
+    {
+        fold_states = calloc(
+            directory.vocab_size,
+            sizeof(*fold_states)
+        );
+    }
     if (directory.term_offsets == NULL ||
         (directory.vocab_size > 0 && doc_frequencies == NULL) ||
         (lexical_catalog_refs_out != NULL &&
          directory.vocab_size > 0 &&
-         lexical_catalog_refs == NULL))
+         lexical_catalog_refs == NULL) ||
+        (fold_states_out != NULL &&
+         directory.vocab_size > 0 &&
+         fold_states == NULL))
     {
+        free(fold_states);
         free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
@@ -2303,6 +2393,7 @@ ii42_term_cow_materialize_external(
     materialize.directory = &directory;
     materialize.doc_frequencies = doc_frequencies;
     materialize.lexical_catalog_refs = lexical_catalog_refs;
+    materialize.fold_states = fold_states;
     status = ii42_term_cow_walk_external(
         root,
         manifest->vocab_size,
@@ -2313,6 +2404,7 @@ ii42_term_cow_materialize_external(
     );
     if (status != II42_OK)
     {
+        free(fold_states);
         free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
@@ -2326,6 +2418,7 @@ ii42_term_cow_materialize_external(
     status = ii42_term_directory_validate(&directory, manifest);
     if (status != II42_OK)
     {
+        free(fold_states);
         free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
@@ -2338,6 +2431,10 @@ ii42_term_cow_materialize_external(
     if (lexical_catalog_refs_out != NULL)
     {
         *lexical_catalog_refs_out = lexical_catalog_refs;
+    }
+    if (fold_states_out != NULL)
+    {
+        *fold_states_out = fold_states;
     }
     return II42_OK;
 }
@@ -3614,6 +3711,169 @@ fail_builder:
 fail_lists:
     free(leaf_indices);
     free(term_ids);
+    memset(stats_out, 0, sizeof(*stats_out));
+    return status;
+}
+
+ii42_status
+ii42_term_cow_build_external_neutral_fold_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint64_t next_owner_manifest_id,
+    uint32_t term_id,
+    const ii42_segment_object_ref *fold_ref,
+    uint64_t coverage_sequence,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
+)
+{
+    ii42_term_cow_patch_builder builder;
+    ii42_term_cow_tree patch;
+    ii42_term_cow_update_stats stats = {0};
+    ii42_term_cow_record *record;
+    uint64_t leaf_index;
+    bool is_manifest_boundary = false;
+    bool consumed_extent = false;
+    ii42_status status;
+
+    if (old_root == NULL || manifest == NULL || fold_ref == NULL ||
+        loader == NULL || patch_out == NULL || stats_out == NULL ||
+        !ii42_term_cow_ref_valid(old_root) ||
+        ii42_term_cow_ref_is_unbound(old_root) ||
+        old_root->kind != II42_TERM_COW_OBJECT_NODE ||
+        term_id >= manifest->vocab_size ||
+        next_owner_manifest_id <= manifest->manifest_id ||
+        fold_ref->owner_manifest_id != next_owner_manifest_id ||
+        !ii42_term_cow_object_ref_valid(
+            fold_ref,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD
+        ) ||
+        coverage_sequence == 0 ||
+        coverage_sequence > manifest->max_sequence)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (uint32_t segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        if (manifest->segments[segment_index].max_sequence ==
+            coverage_sequence)
+        {
+            is_manifest_boundary = true;
+            break;
+        }
+    }
+    if (!is_manifest_boundary)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    memset(&builder, 0, sizeof(builder));
+    ii42_term_cow_tree_init(&patch);
+    builder.old_root = old_root;
+    builder.old_vocab_size = manifest->vocab_size;
+    builder.next_vocab_size = manifest->vocab_size;
+    builder.loader = loader;
+    builder.loader_context = loader_context;
+    builder.leaf_count = 1;
+    builder.leaves = calloc(1, sizeof(*builder.leaves));
+    if (builder.leaves == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    patch.vocab_size = manifest->vocab_size;
+    patch.root = *old_root;
+    leaf_index = term_id / II42_TERM_COW_LEAF_TERMS;
+    status = ii42_term_cow_patch_load_leaf(
+        &builder,
+        leaf_index,
+        &builder.leaves[0]
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    record = &builder.leaves[0].leaf.records[
+        term_id % II42_TERM_COW_LEAF_TERMS
+    ];
+    if (record->term_id != term_id ||
+        coverage_sequence <= record->neutral_fold_coverage)
+    {
+        status = II42_ERR_FORMAT;
+        goto fail;
+    }
+    for (uint32_t extent_index = 0;
+         extent_index < record->extent_count;
+         extent_index++)
+    {
+        const ii42_stable_term_extent *extent =
+            &record->extents[extent_index];
+        uint32_t segment_index;
+        const ii42_segment_descriptor *segment;
+
+        if (!ii42_term_cow_manifest_segment_index(
+                manifest,
+                extent->segment_id,
+                &segment_index
+            ))
+        {
+            status = II42_ERR_FORMAT;
+            goto fail;
+        }
+        segment = &manifest->segments[segment_index];
+        if (segment->max_sequence <= coverage_sequence)
+        {
+            consumed_extent = true;
+        }
+        else if (segment->min_sequence <= coverage_sequence)
+        {
+            status = II42_ERR_FORMAT;
+            goto fail;
+        }
+    }
+    if (!consumed_extent)
+    {
+        status = II42_ERR_FORMAT;
+        goto fail;
+    }
+
+    record->flags |= II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD;
+    record->neutral_fold_coverage = coverage_sequence;
+    record->neutral_fold = *fold_ref;
+    status = ii42_term_cow_record_validate(record);
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    stats.changed_terms = 1;
+    stats.changed_leaves = 1;
+    status = ii42_term_cow_patch_append_objects(
+        &builder,
+        &patch,
+        &stats
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+
+    ii42_term_cow_patch_builder_free(&builder);
+    ii42_term_cow_tree_free(patch_out);
+    *patch_out = patch;
+    *stats_out = stats;
+    return II42_OK;
+
+fail:
+    ii42_term_cow_patch_builder_free(&builder);
+    ii42_term_cow_tree_free(&patch);
     memset(stats_out, 0, sizeof(*stats_out));
     return status;
 }

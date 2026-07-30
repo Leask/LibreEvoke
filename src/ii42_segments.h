@@ -335,6 +335,19 @@ typedef struct ii42_term_fold_bundle
 } ii42_term_fold_bundle;
 
 /*
+ * Cold attach resolves one COW term record into a bounded slice of one
+ * validated neutral fold bundle. The read view owns neither the bundle nor
+ * this plan.
+ */
+typedef struct ii42_term_fold_read_plan
+{
+    uint64_t neutral_coverage;
+    uint32_t neutral_bundle_index;
+    uint32_t neutral_first_run;
+    uint32_t neutral_run_count;
+} ii42_term_fold_read_plan;
+
+/*
  * A document slot identifies one immutable heap tuple version. UPDATE allocates
  * a new slot and retires the old slot; ordinary maintenance never renumbers
  * an existing slot.
@@ -920,6 +933,24 @@ ii42_status ii42_segment_read_view_build(
     const ii42_term_directory *directory,
     const ii42_segment_payload_view *payloads,
     size_t payload_count,
+    ii42_segment_read_view *view_out
+);
+
+/*
+ * Attach persistent neutral prefixes before their exact post-coverage tail.
+ * Every immutable payload run must be consumed by exactly one fold or tail
+ * extent; gaps, overlaps, and straddling coverage boundaries fail closed.
+ */
+ii42_status ii42_segment_read_view_build_folded(
+    const ii42_index *global_index,
+    const ii42_segment_manifest *manifest,
+    const ii42_term_directory *tail_directory,
+    const ii42_segment_payload_view *payloads,
+    size_t payload_count,
+    const ii42_term_fold_bundle *fold_bundles,
+    size_t fold_bundle_count,
+    const ii42_term_fold_read_plan *fold_plans,
+    size_t fold_plan_count,
     ii42_segment_read_view *view_out
 );
 

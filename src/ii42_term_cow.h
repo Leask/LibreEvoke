@@ -60,6 +60,15 @@ typedef struct ii42_term_cow_record
     ];
 } ii42_term_cow_record;
 
+typedef struct ii42_term_cow_fold_state
+{
+    uint64_t neutral_coverage;
+    uint64_t impact_coverage;
+    uint64_t impact_statistics_epoch;
+    ii42_segment_object_ref neutral_ref;
+    ii42_segment_object_ref impact_ref;
+} ii42_term_cow_fold_state;
+
 typedef struct ii42_term_cow_child
 {
     uint16_t slot;
@@ -204,7 +213,8 @@ ii42_status ii42_term_cow_materialize_external(
     void *loader_context,
     ii42_term_directory *directory_out,
     uint32_t **doc_frequencies_out,
-    ii42_segment_object_ref **lexical_catalog_refs_out
+    ii42_segment_object_ref **lexical_catalog_refs_out,
+    ii42_term_cow_fold_state **fold_states_out
 );
 
 /*
@@ -238,6 +248,24 @@ ii42_status ii42_term_cow_build_external_replace_patch(
     const ii42_segment_payload_view *replaced_payloads,
     uint32_t replaced_payload_count,
     const ii42_segment_payload_view *replacement_payload,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
+);
+
+/*
+ * Install one persistent neutral folded prefix by copying exactly one leaf
+ * and its radix path. coverage_sequence must be a complete immutable segment
+ * boundary for every consumed extent of the term.
+ */
+ii42_status ii42_term_cow_build_external_neutral_fold_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint64_t next_owner_manifest_id,
+    uint32_t term_id,
+    const ii42_segment_object_ref *fold_ref,
+    uint64_t coverage_sequence,
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_tree *patch_out,

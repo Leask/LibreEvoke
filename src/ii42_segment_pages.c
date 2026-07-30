@@ -619,6 +619,31 @@ ii42_segment_storage_snapshot_init(
     ii42_l0_storage_snapshot_init(&snapshot->l0_snapshot);
 }
 
+static void
+ii42_segment_storage_snapshot_free_term_folds(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    free(snapshot->term_fold_states);
+    free(snapshot->term_fold_plans);
+    if (snapshot->neutral_fold_bundles != NULL)
+    {
+        for (uint32 bundle_index = 0;
+             bundle_index < snapshot->neutral_fold_bundle_count;
+             bundle_index++)
+        {
+            ii42_term_fold_bundle_free(
+                &snapshot->neutral_fold_bundles[bundle_index]
+            );
+        }
+        free(snapshot->neutral_fold_bundles);
+    }
+    snapshot->term_fold_states = NULL;
+    snapshot->term_fold_plans = NULL;
+    snapshot->neutral_fold_bundles = NULL;
+    snapshot->neutral_fold_bundle_count = 0;
+}
+
 void
 ii42_segment_storage_snapshot_free(
     ii42_segment_storage_snapshot *snapshot
@@ -635,6 +660,7 @@ ii42_segment_storage_snapshot_free(
     free(snapshot->retired_document_ids);
     free(snapshot->materialized_doc_frequencies);
     free(snapshot->lexical_catalog_refs);
+    ii42_segment_storage_snapshot_free_term_folds(snapshot);
     ii42_l0_storage_snapshot_free(&snapshot->l0_snapshot);
     ii42_segment_read_view_free(&snapshot->read_view);
     ii42_index_free(&snapshot->index_metadata);
@@ -731,6 +757,12 @@ static void ii42_segment_pages_attach_query_vocabulary(
     const ii42_segment_manifest *manifest,
     const ii42_segment_object_ref *catalog_refs,
     ii42_segment_query_contract *contract
+);
+
+static void ii42_segment_pages_load_term_folds(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_storage_snapshot *snapshot
 );
 
 static void
@@ -1709,6 +1741,8 @@ ii42_segment_pages_validate_term_cow_closure(
     ii42_segment_query_contract contract;
     uint32 *doc_frequencies = NULL;
     ii42_segment_object_ref *catalog_refs = NULL;
+    ii42_term_cow_fold_state *fold_states = NULL;
+    ii42_segment_storage_snapshot fold_snapshot;
     ii42_status status;
 
     if ((manifest->flags &
@@ -1718,6 +1752,7 @@ ii42_segment_pages_validate_term_cow_closure(
     }
     ii42_term_directory_init(&directory);
     ii42_segment_query_contract_init(&contract);
+    memset(&fold_snapshot, 0, sizeof(fold_snapshot));
     PG_TRY();
     {
         status = ii42_segment_pages_open_term_cow(
@@ -1745,7 +1780,8 @@ ii42_segment_pages_validate_term_cow_closure(
                 &loader,
                 &directory,
                 &doc_frequencies,
-                &catalog_refs
+                &catalog_refs,
+                &fold_states
             );
         }
         if (status != II42_OK)
@@ -1766,9 +1802,22 @@ ii42_segment_pages_validate_term_cow_closure(
             catalog_refs,
             &contract
         );
+        fold_snapshot.root = *root;
+        fold_snapshot.manifest = *manifest;
+        fold_snapshot.term_fold_states = fold_states;
+        fold_states = NULL;
+        ii42_segment_pages_load_term_folds(
+            index_relation,
+            root,
+            &fold_snapshot
+        );
     }
     PG_FINALLY();
     {
+        free(fold_states);
+        ii42_segment_storage_snapshot_free_term_folds(
+            &fold_snapshot
+        );
         free(catalog_refs);
         free(doc_frequencies);
         ii42_segment_query_contract_free(&contract);
@@ -1979,7 +2028,8 @@ ii42_segment_pages_load_term_accelerator(
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory,
     uint32 **doc_frequencies_out,
-    ii42_segment_object_ref **lexical_catalog_refs_out
+    ii42_segment_object_ref **lexical_catalog_refs_out,
+    ii42_term_cow_fold_state **fold_states_out
 )
 {
     ii42_term_cow_page_loader_context loader;
@@ -1993,6 +2043,10 @@ ii42_segment_pages_load_term_accelerator(
     if (lexical_catalog_refs_out != NULL)
     {
         *lexical_catalog_refs_out = NULL;
+    }
+    if (fold_states_out != NULL)
+    {
+        *fold_states_out = NULL;
     }
     if ((manifest->flags &
          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) == 0)
@@ -2021,7 +2075,8 @@ ii42_segment_pages_load_term_accelerator(
             &loader,
             directory,
             doc_frequencies_out,
-            lexical_catalog_refs_out
+            lexical_catalog_refs_out,
+            fold_states_out
         );
     }
     if (status != II42_OK)
@@ -2168,7 +2223,8 @@ ii42_segment_pages_load_query_vocabulary(
             manifest,
             &directory,
             &doc_frequencies,
-            &catalog_refs
+            &catalog_refs,
+            NULL
         );
         ii42_segment_pages_attach_query_vocabulary(
             index_relation,
@@ -2365,6 +2421,408 @@ ii42_segment_pages_load_payloads(
     }
 }
 
+typedef struct ii42_segment_fold_ref_entry
+{
+    ii42_segment_object_ref ref;
+    uint32 term_id;
+} ii42_segment_fold_ref_entry;
+
+static int
+ii42_segment_compare_fold_ref_entries(
+    const void *left_pointer,
+    const void *right_pointer
+)
+{
+    const ii42_segment_fold_ref_entry *left = left_pointer;
+    const ii42_segment_fold_ref_entry *right = right_pointer;
+
+#define II42_COMPARE_FOLD_REF_FIELD(field_name)                         \
+    do                                                                 \
+    {                                                                  \
+        if (left->ref.field_name != right->ref.field_name)             \
+        {                                                              \
+            return left->ref.field_name < right->ref.field_name        \
+                ? -1                                                   \
+                : 1;                                                   \
+        }                                                              \
+    } while (0)
+
+    II42_COMPARE_FOLD_REF_FIELD(object_kind);
+    II42_COMPARE_FOLD_REF_FIELD(start_block);
+    II42_COMPARE_FOLD_REF_FIELD(page_count);
+    II42_COMPARE_FOLD_REF_FIELD(object_id);
+    II42_COMPARE_FOLD_REF_FIELD(owner_manifest_id);
+    II42_COMPARE_FOLD_REF_FIELD(object_bytes);
+    II42_COMPARE_FOLD_REF_FIELD(object_checksum);
+#undef II42_COMPARE_FOLD_REF_FIELD
+
+    if (left->term_id != right->term_id)
+    {
+        return left->term_id < right->term_id ? -1 : 1;
+    }
+    return 0;
+}
+
+static ii42_status
+ii42_segment_pages_read_fold_bundle(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *ref,
+    ii42_segment_object_kind expected_kind,
+    ii42_term_fold_bundle *bundle_out
+)
+{
+    uint8 *bytes;
+    Size size = 0;
+    ii42_status status;
+
+    if (ref->object_kind != expected_kind ||
+        ref->owner_manifest_id > manifest->manifest_id ||
+        ii42_segment_object_ref_validate(
+            ref,
+            root->published_block_high_watermark
+        ) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+    bytes = ii42_segment_pages_read(index_relation, ref, &size);
+    status = ii42_term_fold_bundle_deserialize(
+        bytes,
+        size,
+        bundle_out
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (bundle_out->object_kind != expected_kind ||
+        bundle_out->owner_manifest_id != ref->owner_manifest_id)
+    {
+        ii42_term_fold_bundle_free(bundle_out);
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_collect_fold_entries(
+    const ii42_term_cow_fold_state *states,
+    uint32 vocab_size,
+    bool impact,
+    ii42_segment_fold_ref_entry **entries_out,
+    uint32 *entry_count_out
+)
+{
+    ii42_segment_fold_ref_entry *entries = NULL;
+    uint32 entry_count = 0;
+
+    if (states == NULL || entries_out == NULL ||
+        entry_count_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *entries_out = NULL;
+    *entry_count_out = 0;
+    for (uint32 term_id = 0; term_id < vocab_size; term_id++)
+    {
+        uint64 coverage = impact
+            ? states[term_id].impact_coverage
+            : states[term_id].neutral_coverage;
+
+        if (coverage != 0)
+        {
+            entry_count++;
+        }
+    }
+    if (entry_count == 0)
+    {
+        return II42_OK;
+    }
+    entries = calloc(entry_count, sizeof(*entries));
+    if (entries == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    entry_count = 0;
+    for (uint32 term_id = 0; term_id < vocab_size; term_id++)
+    {
+        uint64 coverage = impact
+            ? states[term_id].impact_coverage
+            : states[term_id].neutral_coverage;
+
+        if (coverage == 0)
+        {
+            continue;
+        }
+        entries[entry_count].ref = impact
+            ? states[term_id].impact_ref
+            : states[term_id].neutral_ref;
+        entries[entry_count].term_id = term_id;
+        entry_count++;
+    }
+    qsort(
+        entries,
+        entry_count,
+        sizeof(*entries),
+        ii42_segment_compare_fold_ref_entries
+    );
+    *entries_out = entries;
+    *entry_count_out = entry_count;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_pages_validate_impact_folds(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_term_cow_fold_state *states
+)
+{
+    ii42_segment_fold_ref_entry *entries = NULL;
+    uint32 entry_count = 0;
+    uint32 entry_index = 0;
+    ii42_status status;
+
+    status = ii42_segment_collect_fold_entries(
+        states,
+        manifest->vocab_size,
+        true,
+        &entries,
+        &entry_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    while (entry_index < entry_count)
+    {
+        uint32 group_end = entry_index + 1;
+        uint32 run_index = 0;
+        ii42_term_fold_bundle bundle;
+
+        while (group_end < entry_count &&
+               ii42_segment_object_refs_equal(
+                    &entries[entry_index].ref,
+                    &entries[group_end].ref
+               ))
+        {
+            group_end++;
+        }
+        ii42_term_fold_bundle_init(&bundle);
+        status = ii42_segment_pages_read_fold_bundle(
+            index_relation,
+            root,
+            manifest,
+            &entries[entry_index].ref,
+            II42_SEGMENT_OBJECT_IMPACT_FOLD,
+            &bundle
+        );
+        if (status != II42_OK)
+        {
+            ii42_term_fold_bundle_free(&bundle);
+            break;
+        }
+        for (uint32 group_index = entry_index;
+             group_index < group_end && status == II42_OK;
+             group_index++)
+        {
+            uint32 term_id = entries[group_index].term_id;
+
+            if (run_index >= bundle.run_count ||
+                bundle.runs[run_index].term_id != term_id ||
+                bundle.runs[run_index].kind !=
+                    II42_POSTING_EXTENT_LEXICAL_IMPACT ||
+                bundle.runs[run_index].coverage_sequence !=
+                    states[term_id].impact_coverage ||
+                bundle.statistics_epoch !=
+                    states[term_id].impact_statistics_epoch)
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            run_index++;
+        }
+        if (status == II42_OK && run_index != bundle.run_count)
+        {
+            status = II42_ERR_FORMAT;
+        }
+        ii42_term_fold_bundle_free(&bundle);
+        if (status != II42_OK)
+        {
+            break;
+        }
+        entry_index = group_end;
+    }
+    free(entries);
+    return status;
+}
+
+static void
+ii42_segment_pages_load_term_folds(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    ii42_segment_fold_ref_entry *entries = NULL;
+    uint32 entry_count = 0;
+    uint32 entry_index = 0;
+    uint32 bundle_count = 0;
+    uint32 bundle_index = 0;
+    ii42_status status;
+
+    if (snapshot->term_fold_states == NULL)
+    {
+        return;
+    }
+    status = ii42_segment_collect_fold_entries(
+        snapshot->term_fold_states,
+        snapshot->manifest.vocab_size,
+        false,
+        &entries,
+        &entry_count
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "neutral fold catalog",
+            status
+        );
+    }
+    for (uint32 count_index = 0;
+         count_index < entry_count;
+         count_index++)
+    {
+        if (count_index == 0 ||
+            !ii42_segment_object_refs_equal(
+                &entries[count_index - 1].ref,
+                &entries[count_index].ref
+            ))
+        {
+            bundle_count++;
+        }
+    }
+    if (bundle_count > 0)
+    {
+        snapshot->neutral_fold_bundles = calloc(
+            bundle_count,
+            sizeof(*snapshot->neutral_fold_bundles)
+        );
+        snapshot->term_fold_plans = calloc(
+            snapshot->manifest.vocab_size,
+            sizeof(*snapshot->term_fold_plans)
+        );
+        if (snapshot->neutral_fold_bundles == NULL ||
+            snapshot->term_fold_plans == NULL)
+        {
+            free(entries);
+            ii42_segment_pages_report_codec_error(
+                "neutral fold attachment",
+                II42_ERR_NOMEM
+            );
+        }
+        snapshot->neutral_fold_bundle_count = bundle_count;
+    }
+
+    while (entry_index < entry_count)
+    {
+        uint32 group_end = entry_index + 1;
+        uint32 run_index = 0;
+        ii42_term_fold_bundle *bundle =
+            &snapshot->neutral_fold_bundles[bundle_index];
+
+        while (group_end < entry_count &&
+               ii42_segment_object_refs_equal(
+                    &entries[entry_index].ref,
+                    &entries[group_end].ref
+               ))
+        {
+            group_end++;
+        }
+        status = ii42_segment_pages_read_fold_bundle(
+            index_relation,
+            root,
+            &snapshot->manifest,
+            &entries[entry_index].ref,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+            bundle
+        );
+        if (status != II42_OK)
+        {
+            break;
+        }
+        for (uint32 group_index = entry_index;
+             group_index < group_end && status == II42_OK;
+             group_index++)
+        {
+            uint32 term_id = entries[group_index].term_id;
+            uint32 first_run = run_index;
+            ii42_term_fold_read_plan *plan =
+                &snapshot->term_fold_plans[term_id];
+
+            while (run_index < bundle->run_count &&
+                   bundle->runs[run_index].term_id == term_id)
+            {
+                if (bundle->runs[run_index].coverage_sequence !=
+                    snapshot->term_fold_states[
+                        term_id
+                    ].neutral_coverage)
+                {
+                    status = II42_ERR_FORMAT;
+                    break;
+                }
+                run_index++;
+            }
+            if (status != II42_OK || run_index == first_run)
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            plan->neutral_coverage =
+                snapshot->term_fold_states[
+                    term_id
+                ].neutral_coverage;
+            plan->neutral_bundle_index = bundle_index;
+            plan->neutral_first_run = first_run;
+            plan->neutral_run_count = run_index - first_run;
+        }
+        if (status == II42_OK && run_index != bundle->run_count)
+        {
+            status = II42_ERR_FORMAT;
+        }
+        if (status != II42_OK)
+        {
+            break;
+        }
+        bundle_index++;
+        entry_index = group_end;
+    }
+    free(entries);
+    if (status == II42_OK && bundle_index != bundle_count)
+    {
+        status = II42_ERR_FORMAT;
+    }
+    if (status == II42_OK)
+    {
+        status = ii42_segment_pages_validate_impact_folds(
+            index_relation,
+            root,
+            &snapshot->manifest,
+            snapshot->term_fold_states
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "term fold closure",
+            status
+        );
+    }
+}
+
 void
 ii42_segment_pages_load_sealed_snapshot(
     Relation index_relation,
@@ -2409,7 +2867,8 @@ ii42_segment_pages_load_sealed_snapshot(
             &snapshot->manifest,
             &snapshot->term_directory,
             &snapshot->materialized_doc_frequencies,
-            &snapshot->lexical_catalog_refs
+            &snapshot->lexical_catalog_refs,
+            &snapshot->term_fold_states
         );
         ii42_segment_pages_attach_query_vocabulary(
             index_relation,
@@ -2435,6 +2894,11 @@ ii42_segment_pages_load_sealed_snapshot(
             II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
             &snapshot->manifest.impact_fold
         );
+        ii42_segment_pages_load_term_folds(
+            index_relation,
+            root,
+            snapshot
+        );
         ii42_segment_pages_load_payloads(index_relation, snapshot);
         status = ii42_segment_index_metadata_build(
             &snapshot->query_contract,
@@ -2453,14 +2917,32 @@ ii42_segment_pages_load_sealed_snapshot(
         }
         ii42_segment_pages_build_tid_map(snapshot);
         ii42_segment_pages_apply_frozen_retirements(snapshot);
-        status = ii42_segment_read_view_build(
-            &snapshot->index_metadata,
-            &snapshot->manifest,
-            &snapshot->term_directory,
-            snapshot->payload_views,
-            snapshot->manifest.segment_count,
-            &snapshot->read_view
-        );
+        if (snapshot->term_fold_plans == NULL)
+        {
+            status = ii42_segment_read_view_build(
+                &snapshot->index_metadata,
+                &snapshot->manifest,
+                &snapshot->term_directory,
+                snapshot->payload_views,
+                snapshot->manifest.segment_count,
+                &snapshot->read_view
+            );
+        }
+        else
+        {
+            status = ii42_segment_read_view_build_folded(
+                &snapshot->index_metadata,
+                &snapshot->manifest,
+                &snapshot->term_directory,
+                snapshot->payload_views,
+                snapshot->manifest.segment_count,
+                snapshot->neutral_fold_bundles,
+                snapshot->neutral_fold_bundle_count,
+                snapshot->term_fold_plans,
+                snapshot->manifest.vocab_size,
+                &snapshot->read_view
+            );
+        }
         if (status != II42_OK)
         {
             ii42_segment_pages_report_codec_error(

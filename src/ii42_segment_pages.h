@@ -48,6 +48,10 @@ typedef struct ii42_segment_storage_snapshot
     ii42_term_directory term_directory;
     uint32 *materialized_doc_frequencies;
     ii42_segment_object_ref *lexical_catalog_refs;
+    ii42_term_cow_fold_state *term_fold_states;
+    ii42_term_fold_bundle *neutral_fold_bundles;
+    uint32 neutral_fold_bundle_count;
+    ii42_term_fold_read_plan *term_fold_plans;
     ii42_segment_payload *payloads;
     ii42_segment_payload_view *payload_views;
     ii42_index index_metadata;
@@ -197,7 +201,8 @@ void ii42_segment_pages_load_term_accelerator(
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory_out,
     uint32 **doc_frequencies_out,
-    ii42_segment_object_ref **lexical_catalog_refs_out
+    ii42_segment_object_ref **lexical_catalog_refs_out,
+    ii42_term_cow_fold_state **fold_states_out
 );
 
 /*
