@@ -172,12 +172,14 @@ relation.
     records, and proves sequence/record/byte closure.
   - Insert-only L0 records now attach to the same global vocabulary, corpus
     statistics, score workspace, and top-k as sealed segments. New UTF-8 terms
-    receive stable cache-local global IDs, numeric terms retain their IDs, and
-    aborted records are excluded. A snapshot containing unresolved
+    receive stable cache-local global IDs and numeric terms retain their IDs.
+    Current-transaction records are visible only to their owning transaction;
+    unresolved, aborted, rolled-back savepoint, and prepared records obey
+    PostgreSQL transaction visibility. A snapshot containing unresolved
     transactions is deliberately not reusable from the backend cache.
-  - UPDATE/DELETE retirement, CTID reuse, active-to-pending rotation, sealing,
-    and default publication remain open. Until retirement is present, the
-    opt-in v3 route is not a complete CRUD implementation.
+  - UPDATE/DELETE retirement is query-exact after VACUUM, including
+    idempotent repeat VACUUM. HOT-chain/CTID reuse under old snapshots,
+    active-to-pending rotation, sealing, and default publication remain open.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -189,7 +191,8 @@ relation.
     reconstruct its TID-to-slot map. CSG-I32 must move this discovery onto a
     compact document-version directory before the path can satisfy the final
     maintenance I/O contract.
-- [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
+- [x] Preserve current-transaction, savepoint, abort, and 2PC visibility.
+- [ ] Preserve HOT-chain, CTID-reuse, old-snapshot, and concurrent VACUUM
   semantics.
 - [ ] Seal L0 by bounded byte/record/age thresholds without reading old
   segments.
@@ -403,3 +406,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-4 checked L0 traversal | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and the 9-gate convergent smoke | Traversal proved page identity/order, cycle freedom, frame boundaries, whole-record checksums, exact sequence coverage, logical byte counts, and restart stability. |
 | 2026-07-30 | CSG-4/5 insert-only L0 query overlay | `/tmp/ii42-v3-l0-overlay-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 9 gates passed. Sealed plus L0 text and numeric queries matched v2 scores exactly after restart; a 2,000-term cross-page record and a following tail-page append were both searchable through one mixed read view and one top-k. |
 | 2026-07-30 | CSG-4/5 v3 retirement overlay | `/tmp/ii42-v3-crud-retirement-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 10 gates passed. Text and numeric UPDATE/DELETE plus `VACUUM (INDEX_CLEANUP ON)` matched v2 native `ORDER BY` rows and scores, retained the sealed manifest identity, and remained exact after restart. Core retirement scoring also matched a live-only full rebuild. |
+| 2026-07-30 | CSG-4 transaction boundaries | `/tmp/ii42-v3-transaction-boundaries-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 12 gates passed. Current-transaction L0 rows were visible only to their owner; rollback, savepoint rollback, prepared-transaction invisibility, `COMMIT PREPARED`, and repeat-VACUUM idempotence were exact. |

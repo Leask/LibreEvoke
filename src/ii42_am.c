@@ -38514,10 +38514,15 @@ ii42_am_tid_visible_as(
     ItemPointerData *visible_tid_out
 )
 {
-    ItemPointerData heap_tid = *tid;
+    ItemPointerData heap_tid;
     bool call_again = false;
     bool all_dead = false;
 
+    if (tid == NULL || !ItemPointerIsValid(tid))
+    {
+        return false;
+    }
+    heap_tid = *tid;
     table_index_fetch_reset(visibility->fetch);
     do
     {

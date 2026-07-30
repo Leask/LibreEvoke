@@ -121,6 +121,7 @@ def configure_cluster(
         )
         handle.write(f'port = {port}\n')
         handle.write('max_worker_processes = 16\n')
+        handle.write('max_prepared_transactions = 8\n')
         handle.write(
             "dynamic_library_path = '"
             f'{quote_config(extension_libdir)}:'
@@ -445,6 +446,12 @@ def assert_surface_maps_close(
             [(int(row[0]), float(row[1])) for row in right[name]],
             label=f'{label}:{name}',
         )
+
+
+def positive_result_ids(
+    rows: list[tuple[int, float]],
+) -> set[int]:
+    return {document_id for document_id, score in rows if score > 0.0}
 
 
 def expect_error(
@@ -924,6 +931,166 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'docs={docs_crud_status}, ids={ids_crud_status}, '
                 f'restarted={restarted_docs_crud_status}'
             )
+
+        second_vacuum_records = docs_crud_status['generation']['delta'][
+            'records'
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v3')
+        second_vacuum_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        if (
+            second_vacuum_status['generation']['delta']['records']
+            != second_vacuum_records
+        ):
+            raise AssertionError(
+                'repeat VACUUM appended duplicate retirement records'
+            )
+
+        transaction_connection = connect(socket_dir, port)
+        transaction_connection.autocommit = False
+        observer_connection = connect(socket_dir, port)
+        try:
+            with transaction_connection.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO parity.docs_v3 VALUES '
+                    "(20, 'ii42txcurrentmarker')"
+                )
+            current_hits = fetch_search(
+                transaction_connection,
+                'parity.docs_v3_idx',
+                'ii42txcurrentmarker',
+            )
+            unresolved_hits = fetch_search(
+                observer_connection,
+                'parity.docs_v3_idx',
+                'ii42txcurrentmarker',
+            )
+            current_ids = positive_result_ids(current_hits)
+            if len(current_ids) != 1:
+                raise AssertionError(
+                    'current transaction L0 row was not searchable: '
+                    f'{current_hits}'
+                )
+            if positive_result_ids(unresolved_hits):
+                raise AssertionError(
+                    'unresolved transaction L0 row leaked to observer: '
+                    f'{unresolved_hits}'
+                )
+            transaction_connection.commit()
+            committed_hits = fetch_search(
+                observer_connection,
+                'parity.docs_v3_idx',
+                'ii42txcurrentmarker',
+            )
+            if positive_result_ids(committed_hits) != current_ids:
+                raise AssertionError(
+                    'committed transaction did not become searchable'
+                )
+
+            with transaction_connection.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO parity.docs_v3 VALUES '
+                    "(21, 'ii42txabortedmarker')"
+                )
+            aborted_current_ids = positive_result_ids(
+                fetch_search(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    'ii42txabortedmarker',
+                )
+            )
+            if len(aborted_current_ids) != 1:
+                raise AssertionError(
+                    'aborted test row was not visible before rollback'
+                )
+            transaction_connection.rollback()
+            if positive_result_ids(
+                fetch_search(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    'ii42txabortedmarker',
+                )
+            ):
+                raise AssertionError('aborted transaction remained searchable')
+
+            with transaction_connection.cursor() as cursor:
+                cursor.execute('SAVEPOINT ii42_l0_savepoint')
+                cursor.execute(
+                    'INSERT INTO parity.docs_v3 VALUES '
+                    "(22, 'ii42txsavepointmarker')"
+                )
+            savepoint_current_ids = positive_result_ids(
+                fetch_search(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    'ii42txsavepointmarker',
+                )
+            )
+            if len(savepoint_current_ids) != 1:
+                raise AssertionError(
+                    'savepoint row was not visible before rollback'
+                )
+            with transaction_connection.cursor() as cursor:
+                cursor.execute('ROLLBACK TO SAVEPOINT ii42_l0_savepoint')
+            if positive_result_ids(
+                fetch_search(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    'ii42txsavepointmarker',
+                )
+            ):
+                raise AssertionError(
+                    'rolled-back savepoint row remained searchable'
+                )
+            transaction_connection.commit()
+
+            with transaction_connection.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO parity.docs_v3 VALUES '
+                    "(23, 'ii42txpreparedmarker')"
+                )
+                cursor.execute(
+                    "PREPARE TRANSACTION 'ii42_v3_l0_prepared'"
+                )
+            if positive_result_ids(
+                fetch_search(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    'ii42txpreparedmarker',
+                )
+            ):
+                raise AssertionError(
+                    'prepared transaction became visible before commit'
+                )
+            with observer_connection.cursor() as cursor:
+                cursor.execute(
+                    "COMMIT PREPARED 'ii42_v3_l0_prepared'"
+                )
+            if len(
+                positive_result_ids(
+                    fetch_search(
+                        observer_connection,
+                        'parity.docs_v3_idx',
+                        'ii42txpreparedmarker',
+                    )
+                )
+            ) != 1:
+                raise AssertionError(
+                    'committed prepared transaction was not searchable'
+                )
+        finally:
+            transaction_connection.close()
+            observer_connection.close()
+
+        transaction_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        gates['v3_l0_transaction_boundaries_are_exact'] = True
+        gates['v3_repeat_vacuum_is_idempotent'] = True
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
@@ -935,6 +1102,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['restarted_docs_crud_status'] = (
             restarted_docs_crud_status
         )
+        evidence['second_vacuum_status'] = second_vacuum_status
+        evidence['transaction_status'] = transaction_status
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
