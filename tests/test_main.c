@@ -232,6 +232,25 @@ initialize_test_object_ref(
 }
 
 static void
+initialize_test_document_directory(
+    ii42_segment_manifest *manifest,
+    uint32_t start_block,
+    uint64_t object_checksum
+)
+{
+    manifest->flags |=
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+    initialize_test_object_ref(
+        &manifest->document_directory,
+        II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY,
+        start_block,
+        1,
+        manifest->manifest_id,
+        object_checksum
+    );
+}
+
+static void
 initialize_test_segment_manifest(ii42_segment_manifest *manifest)
 {
     ii42_segment_manifest_init(manifest);
@@ -239,7 +258,8 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         II42_SEGMENT_MANIFEST_FLAG_SAE |
         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
         II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |
-        II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD;
+        II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
     manifest->manifest_id = 9;
     manifest->parent_manifest_id = 8;
     manifest->max_sequence = 120;
@@ -283,6 +303,14 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         4,
         manifest->manifest_id,
         103
+    );
+    initialize_test_object_ref(
+        &manifest->document_directory,
+        II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY,
+        56,
+        2,
+        manifest->manifest_id,
+        105
     );
     manifest->segment_count = 2;
     manifest->segments = calloc(
@@ -1133,7 +1161,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 368);
+    ASSERT_TRUE(size > 416);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -1163,6 +1191,10 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(
         restored.term_directory.object_checksum ==
         manifest.term_directory.object_checksum
+    );
+    ASSERT_TRUE(
+        restored.document_directory.object_checksum ==
+        manifest.document_directory.object_checksum
     );
     assert_uint32_array(
         restored.doc_frequencies,
@@ -1227,6 +1259,30 @@ test_segment_manifest_roundtrip_and_validation(void)
     );
     manifest.query_contract.object_id = manifest.manifest_id;
     manifest.query_contract.owner_manifest_id = manifest.manifest_id;
+    manifest.document_directory.object_id = 77;
+    manifest.document_directory.owner_manifest_id =
+        manifest.parent_manifest_id;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    manifest.document_directory.owner_manifest_id =
+        manifest.manifest_id + 1;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.document_directory.owner_manifest_id =
+        manifest.parent_manifest_id;
+    manifest.flags &=
+        ~II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.flags |=
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+    manifest.document_directory.start_block =
+        manifest.segments[0].start_block;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.document_directory.start_block = 56;
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
@@ -1274,7 +1330,7 @@ test_cow_segment_manifest_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(
         size ==
-        368 +
+        416 +
         (size_t) manifest.segment_count * 120
     );
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
@@ -1370,6 +1426,13 @@ test_segment_manifest_published_closure(void)
         53
     ) == II42_ERR_FORMAT);
     manifest_ref.start_block = 51;
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
+    ) == II42_ERR_FORMAT);
+    manifest_ref.start_block =
+        manifest.document_directory.start_block;
     ASSERT_TRUE(ii42_segment_manifest_validate_published(
         &manifest,
         &manifest_ref,
@@ -2178,6 +2241,7 @@ test_aborted_slot_hole_metadata(void)
         manifest.manifest_id,
         101
     );
+    initialize_test_document_directory(&manifest, 1000, 102);
     manifest.segment_count = 1;
     manifest.segments = calloc(1, sizeof(*manifest.segments));
     manifest.doc_frequencies = calloc(
@@ -2649,6 +2713,7 @@ test_semantic_state_segment_and_merge(void)
         manifest.manifest_id,
         102
     );
+    initialize_test_document_directory(&manifest, 1000, 103);
     manifest.segment_count = 2;
     manifest.segments = calloc(
         manifest.segment_count,
@@ -2914,6 +2979,7 @@ test_lexical_index_builds_canonical_segment(void)
         manifest.manifest_id,
         101
     );
+    initialize_test_document_directory(&manifest, 1000, 102);
     manifest.segment_count = 1;
     manifest.segments = calloc(1, sizeof(*manifest.segments));
     manifest.doc_frequencies = calloc(
@@ -3287,6 +3353,7 @@ test_segment_payload_merge_and_directory_replacement(void)
         old_manifest.manifest_id,
         101
     );
+    initialize_test_document_directory(&old_manifest, 1000, 102);
     old_manifest.segment_count = 2;
     old_manifest.segments = calloc(
         old_manifest.segment_count,
@@ -3436,6 +3503,10 @@ test_segment_payload_merge_and_directory_replacement(void)
         old_manifest.total_document_length;
     next_manifest.vocab_size = old_manifest.vocab_size;
     next_manifest.query_contract = old_manifest.query_contract;
+    next_manifest.document_directory =
+        old_manifest.document_directory;
+    next_manifest.flags |=
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
     initialize_test_object_ref(
         &next_manifest.term_directory,
         II42_SEGMENT_OBJECT_TERM_DIRECTORY,
@@ -4085,6 +4156,7 @@ initialize_term_cow_test_manifests(
         old_manifest->manifest_id,
         502
     );
+    initialize_test_document_directory(old_manifest, 130, 503);
     old_manifest->segment_count = 1;
     old_manifest->segments = calloc(
         old_manifest->segment_count,
@@ -4140,6 +4212,7 @@ initialize_term_cow_test_manifests(
         next_manifest->manifest_id,
         503
     );
+    initialize_test_document_directory(next_manifest, 131, 504);
     next_manifest->segment_count = 2;
     next_manifest->segments = calloc(
         next_manifest->segment_count,
@@ -5284,6 +5357,8 @@ test_term_cow_external_replace_patch(void)
         old_manifest.total_document_length;
     next_manifest.vocab_size = old_manifest.vocab_size;
     next_manifest.query_contract = old_manifest.query_contract;
+    next_manifest.document_directory =
+        old_manifest.document_directory;
     memcpy(
         next_manifest.contract_hash,
         old_manifest.contract_hash,
@@ -5347,7 +5422,8 @@ test_term_cow_external_replace_patch(void)
     next_manifest.segments[0].payload_owner_manifest_id =
         next_manifest.manifest_id;
     next_manifest.flags =
-        II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
+        II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY |
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
     ASSERT_STATUS_OK(ii42_term_cow_ref_as_segment_object_ref(
         &patch.root,
         &next_manifest.term_directory

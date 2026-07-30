@@ -6,10 +6,10 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 368U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 416U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 120U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
-#define II42_SEGMENT_CHECKSUM_OFFSET 360U
+#define II42_SEGMENT_CHECKSUM_OFFSET 408U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
 #define II42_QUERY_CONTRACT_VERSION UINT16_C(2)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
@@ -56,7 +56,8 @@
      II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |                      \
      II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |                        \
      II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |                         \
-     II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY)
+     II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY |                  \
+     II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY)
 
 #define II42_SEGMENT_KNOWN_FLAGS                                       \
     (II42_SEGMENT_FLAG_SEALED |                                       \
@@ -291,7 +292,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_LEXICAL_CATALOG;
+           kind <= II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY;
 }
 
 static bool
@@ -1995,7 +1996,22 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
             &manifest->impact_fold,
             II42_SEGMENT_OBJECT_IMPACT_FOLD,
-            manifest->manifest_id))
+            manifest->manifest_id) ||
+        (manifest->document_slot_count == 0 &&
+         ((manifest->flags &
+           II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY) != 0 ||
+          !ii42_segment_object_ref_is_absent(
+              &manifest->document_directory))) ||
+        (manifest->document_slot_count > 0 &&
+         ((manifest->flags &
+           II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY) == 0 ||
+          manifest->document_directory.object_kind !=
+              II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY ||
+          manifest->document_directory.owner_manifest_id >
+              manifest->manifest_id ||
+          ii42_segment_object_ref_validate(
+              &manifest->document_directory,
+              UINT32_MAX) != II42_OK)))
     {
         return II42_ERR_FORMAT;
     }
@@ -2053,14 +2069,26 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             &manifest->query_contract,
             &manifest->impact_fold) ||
         ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->document_directory) ||
+        ii42_segment_object_refs_overlap(
             &manifest->term_directory,
             &manifest->neutral_fold) ||
         ii42_segment_object_refs_overlap(
             &manifest->term_directory,
             &manifest->impact_fold) ||
         ii42_segment_object_refs_overlap(
+            &manifest->term_directory,
+            &manifest->document_directory) ||
+        ii42_segment_object_refs_overlap(
             &manifest->neutral_fold,
-            &manifest->impact_fold))
+            &manifest->impact_fold) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->neutral_fold,
+            &manifest->document_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->impact_fold,
+            &manifest->document_directory))
     {
         return II42_ERR_FORMAT;
     }
@@ -2130,7 +2158,12 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
                 segment->start_block,
                 segment->block_count,
                 manifest->impact_fold.start_block,
-                manifest->impact_fold.page_count))
+                manifest->impact_fold.page_count) ||
+            ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->document_directory.start_block,
+                manifest->document_directory.page_count))
         {
             return II42_ERR_FORMAT;
         }
@@ -2198,7 +2231,7 @@ ii42_segment_manifest_validate_published(
     uint32_t published_block_high_watermark
 )
 {
-    const ii42_segment_object_ref *owned_refs[4];
+    const ii42_segment_object_ref *owned_refs[5];
     ii42_status status;
     uint32_t i;
 
@@ -2227,7 +2260,8 @@ ii42_segment_manifest_validate_published(
     owned_refs[1] = &manifest->term_directory;
     owned_refs[2] = &manifest->neutral_fold;
     owned_refs[3] = &manifest->impact_fold;
-    for (i = 0; i < 4; i++)
+    owned_refs[4] = &manifest->document_directory;
+    for (i = 0; i < 5; i++)
     {
         if (ii42_segment_object_ref_is_absent(owned_refs[i]))
         {
@@ -2270,7 +2304,7 @@ ii42_segment_manifest_validate_published(
         {
             return II42_ERR_FORMAT;
         }
-        for (owned_index = 0; owned_index < 4; owned_index++)
+        for (owned_index = 0; owned_index < 5; owned_index++)
         {
             if (!ii42_segment_object_ref_is_absent(
                     owned_refs[owned_index]) &&
@@ -2450,6 +2484,10 @@ ii42_segment_manifest_serialize(
         bytes + 328,
         manifest->contract_hash,
         sizeof(manifest->contract_hash)
+    );
+    ii42_serialize_object_ref(
+        bytes + 360,
+        &manifest->document_directory
     );
 
     for (i = 0; i < manifest->segment_count; i++)
@@ -2691,7 +2729,8 @@ ii42_segment_manifest_deserialize(
         ii42_read_u32_le(bytes + 108) != 0 ||
         ii42_read_u32_le(bytes + 156) != 0 ||
         ii42_read_u32_le(bytes + 204) != 0 ||
-        ii42_read_u32_le(bytes + 252) != 0)
+        ii42_read_u32_le(bytes + 252) != 0 ||
+        ii42_read_u32_le(bytes + 364) != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -2741,6 +2780,10 @@ ii42_segment_manifest_deserialize(
     ii42_deserialize_object_ref(
         bytes + 248,
         &manifest.impact_fold
+    );
+    ii42_deserialize_object_ref(
+        bytes + 360,
+        &manifest.document_directory
     );
     memcpy(
         manifest.contract_hash,

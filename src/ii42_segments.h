@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(8)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(9)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
@@ -26,6 +26,7 @@
 #define II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD UINT32_C(0x0004)
 #define II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD UINT32_C(0x0008)
 #define II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY UINT32_C(0x0010)
+#define II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY UINT32_C(0x0020)
 
 #define II42_SEGMENT_FLAG_SEALED UINT32_C(0x0002)
 #define II42_SEGMENT_FLAG_LEXICAL UINT32_C(0x0004)
@@ -253,6 +254,7 @@ typedef struct ii42_segment_manifest
     ii42_segment_object_ref term_directory;
     ii42_segment_object_ref neutral_fold;
     ii42_segment_object_ref impact_fold;
+    ii42_segment_object_ref document_directory;
     uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     ii42_segment_descriptor *segments;
     uint32_t segment_count;

@@ -33169,9 +33169,7 @@ ii42_am_pending_seal_build(
     }
 
     next_manifest->flags =
-        old_manifest->flags &
-        ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
-          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY);
+        old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE;
     next_manifest->manifest_id = build_root->next_segment_id;
     next_manifest->parent_manifest_id = old_manifest->manifest_id;
     next_manifest->max_sequence =
@@ -34277,6 +34275,8 @@ ii42_am_segment_fold_build_manifest(
     next_manifest->query_contract = old_manifest->query_contract;
     next_manifest->neutral_fold = old_manifest->neutral_fold;
     next_manifest->impact_fold = old_manifest->impact_fold;
+    next_manifest->document_directory =
+        old_manifest->document_directory;
     memcpy(
         next_manifest->contract_hash,
         old_manifest->contract_hash,
@@ -34912,7 +34912,9 @@ ii42_am_segment_compaction_build_manifest(
         ereport(ERROR, (errmsg("invalid ii42 compaction manifest build")));
     }
     next_manifest->flags =
-        old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE;
+        old_manifest->flags &
+        ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY);
     next_manifest->manifest_id = build_root->next_segment_id;
     next_manifest->parent_manifest_id = old_manifest->manifest_id;
     next_manifest->max_sequence = old_manifest->max_sequence;
@@ -34930,6 +34932,8 @@ ii42_am_segment_compaction_build_manifest(
     next_manifest->query_contract = old_manifest->query_contract;
     next_manifest->neutral_fold = old_manifest->neutral_fold;
     next_manifest->impact_fold = old_manifest->impact_fold;
+    next_manifest->document_directory =
+        old_manifest->document_directory;
     next_manifest->neutral_fold_coverage =
         old_manifest->neutral_fold_coverage;
     next_manifest->impact_fold_coverage =

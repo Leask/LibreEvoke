@@ -5,6 +5,7 @@
 
 #include "utils/rel.h"
 
+#include "ii42_document_cow.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
@@ -102,6 +103,40 @@ void ii42_segment_pages_write_term_cow_objects(
     uint64 first_object_id,
     uint64 owner_manifest_id,
     ii42_segment_object_ref *root_out
+);
+
+/*
+ * Append the path-copied suffix of one document/version COW tree. Child
+ * objects are bound before parents, and the root remains unreachable until
+ * its physical reference is published by a manifest.
+ */
+void ii42_segment_pages_write_document_cow_objects(
+    Relation index_relation,
+    ii42_document_cow_tree *tree,
+    uint64 owner_manifest_id,
+    ii42_segment_object_ref *root_out
+);
+
+/*
+ * Resolve one exact document/version record through a bounded radix path.
+ */
+void ii42_segment_pages_load_document_record(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 document_slot,
+    ii42_document_cow_record *record_out
+);
+
+/*
+ * Find one due semantic item from subtree summaries without scanning slots.
+ */
+bool ii42_segment_pages_find_actionable_document(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    int64 now,
+    ii42_document_cow_record *record_out
 );
 
 /*

@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.23
+Design version: 1.24
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -44,6 +44,39 @@ The product remains:
 - one query scorer and one top-k;
 - one unified posting namespace for `sae = true`;
 - no VectorChord, ANN, or external BM25 side index.
+
+## Four Convergence Clocks
+
+The product has one lifecycle and one manifest, but four independent progress
+clocks. Keeping them separate prevents optional optimization from blocking
+availability:
+
+1. **Lexical visibility** advances at commit. The active L0 is an exact,
+   durable query surface; no model inference or fold is on the foreground
+   write path.
+2. **Semantic freshness** advances when the shared worker completes or
+   quarantines exact document-version fingerprints. A model backlog may reduce
+   semantic freshness, but cannot hide committed lexical evidence.
+3. **Structural boundedness** advances through L0 sealing, retirement
+   materialization, bounded segment compaction, and mandatory term-local fold.
+   It protects space, fanout, and worst-case latency without scanning the
+   corpus.
+4. **Hot-path performance** advances through optional neutral fold,
+   statistics-epoch impact specialization, and disposable page warming. It
+   consumes only residual capacity and may lag indefinitely without changing
+   results.
+
+These are not four index states or four query engines. A reader pins one root
+and consumes one logical posting stream. Until a hot prefix is folded, the
+stream is represented by bounded immutable extents; after publication it is
+represented by one compiled prefix plus the exact tail.
+
+Global query dependencies are never eventual correctness state. Visible
+document count, total field length, per-term raw document frequency, and
+retirement correction are exact in the pinned manifest, COW directories, and
+linked-L0 overlay. Only a faster representation of those facts may be delayed.
+Consequently, a statistics change immediately selects neutral exact BM25
+scoring and merely makes an old impact-specialized image ineligible.
 
 ## Non-Goals
 
@@ -164,6 +197,16 @@ optional hot folds. The prior fold remains authoritative while a replacement
 is built and selectively prefetched; the COW term root is published only
 after validation. Warming is bounded and disposable, and a failure to warm
 cannot delay structural convergence or change query correctness.
+
+[dLSM](https://arxiv.org/abs/1606.02015) shows why persistent hot read
+surfaces and volatile cache residency must remain distinct. Its compaction
+buffer presents a comparatively stable view of frequently compacted data so
+background movement does not continuously invalidate useful cache contents.
+II-42 does not add a second lookup index or copy dLSM levels. It applies the
+same principle per posting key: the checked neutral fold is the stable
+manifest-reachable view, while shared-arena and PostgreSQL-buffer residency
+are disposable. New writes append an exact tail instead of invalidating or
+rewriting the stable prefix.
 
 [Constructing and Analyzing the LSM Compaction Design Space](https://arxiv.org/abs/2202.04522)
 separates compaction into trigger, layout, granularity, and data-movement
