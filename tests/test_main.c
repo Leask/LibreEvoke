@@ -1068,6 +1068,12 @@ test_segment_manifest_roundtrip_and_validation(void)
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
+    manifest.visible_document_count = 4;
+    manifest.doc_frequencies[0] = 5;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    manifest.doc_frequencies[0] = 6;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.doc_frequencies[0] = 3;
     manifest.visible_document_count = 6;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.visible_document_count = 5;
@@ -2745,6 +2751,7 @@ test_retired_mixed_scoring_matches_live_rebuild(void)
     ii42_term_extent_list terms[5];
     float *scores = NULL;
     float *expected = NULL;
+    uint32_t original_term_zero_df;
     uint32_t term_id;
 
     ii42_index_init(&index);
@@ -2817,6 +2824,22 @@ test_retired_mixed_scoring_matches_live_rebuild(void)
 
     free(scores);
     scores = NULL;
+    original_term_zero_df = index.doc_frequencies[0];
+    index.doc_frequencies[0] = 4;
+    ASSERT_TRUE(ii42_scores_from_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        retired_ids,
+        1,
+        query,
+        5,
+        NULL,
+        &scores
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(scores == NULL);
+    index.doc_frequencies[0] = original_term_zero_df;
     ASSERT_TRUE(ii42_scores_from_ids_mixed_retired(
         &index,
         &stats,

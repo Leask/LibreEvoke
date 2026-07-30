@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.10
+Design version: 1.11
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -446,8 +446,16 @@ The manifest stores:
 
 - visible document count;
 - total visible field length;
-- term document frequency;
+- raw physical term document frequency before retirement correction;
 - statistics epoch.
+
+Raw document frequency is bounded by monotonic `document_slot_count`, not by
+the current visible document count. Query attachment derives exact live
+document frequency by subtracting the bounded immutable and L0 retirement
+intersection for each queried term. The derived live value must not exceed
+`visible_document_count`. This distinction lets ordinary sealing carry
+retirement statistics without reopening or rewriting ancestor posting runs;
+selective compaction later removes retired postings and lowers raw frequency.
 
 At query time, exact BM25 is:
 
@@ -528,6 +536,13 @@ manifest plus pending records alone. Read replay checks that length against the
 current document-version metadata before accepting the retirement. The L0
 record format is deliberately rebuild-only and rejects the earlier
 length-less retirement encoding rather than guessing statistics.
+
+Sealing adds committed UPSERT term frequencies to the manifest's raw physical
+document frequencies but does not subtract committed retirements. Retirement
+subtraction remains a checked read-side correction until compaction consumes
+the retired posting runs. Consequently, raw frequency is validated against
+the monotonic slot count, while corrected live frequency is validated against
+the visible document count.
 
 ## Compaction And Fold
 

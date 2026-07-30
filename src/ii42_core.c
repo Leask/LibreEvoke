@@ -3766,6 +3766,12 @@ ii42_scores_from_ids_mixed_retired(
             return II42_ERR_FORMAT;
         }
         df -= retired_df;
+        if ((uint64_t) df > stats->document_count)
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_FORMAT;
+        }
         for (extent_index = 0;
              extent_index < list->len;
              extent_index++)

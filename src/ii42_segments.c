@@ -1732,7 +1732,7 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     for (i = 0; i < manifest->vocab_size; i++)
     {
         if ((uint64_t) manifest->doc_frequencies[i] >
-            manifest->visible_document_count)
+            manifest->document_slot_count)
         {
             return II42_ERR_FORMAT;
         }
