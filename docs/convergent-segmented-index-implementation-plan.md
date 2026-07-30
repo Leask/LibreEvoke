@@ -116,6 +116,9 @@ CSG-7.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
     block high-water mark. Metapage WAL integration remains open.
+  - The complete root now has a fixed 192-byte little-endian codec with its
+    own checksum. Metapage publication can switch one stable blob rather than
+    persisting compiler-dependent C struct padding.
 - [ ] Fail old native formats with `rebuild_required`; do not add experimental
   compatibility translation.
 
@@ -269,6 +272,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Persist query metadata separately from posting payloads. | Text lookup and BM25 parameters are required at read time, but retaining the legacy serialized posting matrix would duplicate index authority and storage. |
 | 2026-07-30 | Reconstruct global index metadata rather than retaining the old matrix. | Segmented scoring needs params, vocabulary, document lengths, and global statistics, but posting ownership must remain exclusively in canonical payloads. |
 | 2026-07-30 | Serialize relation-owned bundles under one publication lock. | A published block high-water mark is safe only when another writer cannot interleave unreachable object pages before the atomic metapage switch. |
+| 2026-07-30 | Persist the read root as a fixed checksummed blob. | Atomic publication must not depend on compiler layout, host padding, or a partially valid in-memory struct. |
 
 ## Evidence Log
 
@@ -288,6 +292,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
 | 2026-07-30 | CSG-3 sealed snapshot attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Query/scorer metadata was reconstructed without posting duplication; text lookup and segmented score parity passed, missing version ownership failed closed, and native immutable loader assembly compiled. |
 | 2026-07-30 | CSG-3 sealed bundle write | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and unpublished-directory unit case | Logical directory serialization no longer has a physical-ref cycle; the native writer emits objects in dependency order and validates one unpublished read root before AM publication. |
+| 2026-07-30 | CSG-3 read-root codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Manifest ref, active/pending L0 frontiers, sequence, and high-water round-tripped through a fixed checksummed blob; corruption and truncation failed closed. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |

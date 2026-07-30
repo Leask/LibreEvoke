@@ -573,8 +573,12 @@ test_segment_read_root_validation(void)
         0x4dU, 0x61U, 0x6eU, 0x69U, 0x66U, 0x65U, 0x73U, 0x74U
     };
     ii42_segment_read_root root;
+    ii42_segment_read_root restored;
+    uint8_t bytes[II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE];
+    uint8_t mutated[II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE];
 
     memset(&root, 0, sizeof(root));
+    memset(&restored, 0, sizeof(restored));
     root.root_id = 9;
     root.next_sequence = 1;
     root.published_block_high_watermark = 100;
@@ -608,6 +612,41 @@ test_segment_read_root_validation(void)
     root.active_l0.record_count = 8;
     root.next_sequence = 13;
     ASSERT_STATUS_OK(ii42_segment_read_root_validate(&root));
+    ASSERT_STATUS_OK(ii42_segment_read_root_serialize(
+        &root,
+        bytes,
+        sizeof(bytes)
+    ));
+    ASSERT_STATUS_OK(ii42_segment_read_root_deserialize(
+        bytes,
+        sizeof(bytes),
+        &restored
+    ));
+    ASSERT_TRUE(restored.root_id == root.root_id);
+    ASSERT_TRUE(
+        restored.manifest.object_checksum ==
+        root.manifest.object_checksum
+    );
+    ASSERT_TRUE(
+        restored.active_l0.record_count ==
+        root.active_l0.record_count
+    );
+    ASSERT_TRUE(
+        restored.pending_l0.max_sequence ==
+        root.pending_l0.max_sequence
+    );
+    memcpy(mutated, bytes, sizeof(mutated));
+    mutated[80] ^= 0x1U;
+    ASSERT_TRUE(ii42_segment_read_root_deserialize(
+        mutated,
+        sizeof(mutated),
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_read_root_deserialize(
+        bytes,
+        sizeof(bytes) - 1,
+        &restored
+    ) == II42_ERR_INVALID);
 
     root.next_sequence = 12;
     ASSERT_TRUE(ii42_segment_read_root_validate(

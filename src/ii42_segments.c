@@ -32,6 +32,9 @@
 #define II42_ACTIVE_L0_PAGE_MAGIC UINT32_C(0x304C4932)
 #define II42_ACTIVE_L0_PAGE_VERSION UINT16_C(1)
 #define II42_ACTIVE_L0_PAGE_CHECKSUM_OFFSET 56U
+#define II42_SEGMENT_READ_ROOT_MAGIC UINT32_C(0x52524932)
+#define II42_SEGMENT_READ_ROOT_VERSION UINT16_C(1)
+#define II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET 184U
 
 #define II42_SEGMENT_MANIFEST_KNOWN_FLAGS                              \
     (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
@@ -1354,6 +1357,143 @@ ii42_deserialize_object_ref(
     ref->owner_manifest_id = ii42_read_u64_le(bytes + 24);
     ref->object_bytes = ii42_read_u64_le(bytes + 32);
     ref->object_checksum = ii42_read_u64_le(bytes + 40);
+}
+
+static void
+ii42_serialize_l0_frontier(
+    uint8_t *bytes,
+    const ii42_active_l0_frontier *frontier
+)
+{
+    ii42_write_u64_le(bytes + 0, frontier->segment_id);
+    ii42_write_u64_le(bytes + 8, frontier->min_sequence);
+    ii42_write_u64_le(bytes + 16, frontier->max_sequence);
+    ii42_write_u64_le(bytes + 24, frontier->payload_bytes);
+    ii42_write_u32_le(bytes + 32, frontier->head_block);
+    ii42_write_u32_le(bytes + 36, frontier->tail_block);
+    ii42_write_u32_le(bytes + 40, frontier->page_count);
+    ii42_write_u32_le(bytes + 44, frontier->record_count);
+}
+
+static void
+ii42_deserialize_l0_frontier(
+    const uint8_t *bytes,
+    ii42_active_l0_frontier *frontier
+)
+{
+    memset(frontier, 0, sizeof(*frontier));
+    frontier->segment_id = ii42_read_u64_le(bytes + 0);
+    frontier->min_sequence = ii42_read_u64_le(bytes + 8);
+    frontier->max_sequence = ii42_read_u64_le(bytes + 16);
+    frontier->payload_bytes = ii42_read_u64_le(bytes + 24);
+    frontier->head_block = ii42_read_u32_le(bytes + 32);
+    frontier->tail_block = ii42_read_u32_le(bytes + 36);
+    frontier->page_count = ii42_read_u32_le(bytes + 40);
+    frontier->record_count = ii42_read_u32_le(bytes + 44);
+}
+
+ii42_status
+ii42_segment_read_root_serialize(
+    const ii42_segment_read_root *root,
+    uint8_t *bytes_out,
+    size_t size_out
+)
+{
+    ii42_status status = ii42_segment_read_root_validate(root);
+
+    if (bytes_out == NULL ||
+        size_out < II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    memset(bytes_out, 0, II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE);
+    ii42_write_u32_le(bytes_out + 0, II42_SEGMENT_READ_ROOT_MAGIC);
+    ii42_write_u16_le(bytes_out + 4, II42_SEGMENT_READ_ROOT_VERSION);
+    ii42_write_u16_le(
+        bytes_out + 6,
+        II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE
+    );
+    ii42_write_u64_le(bytes_out + 8, root->root_id);
+    ii42_write_u64_le(bytes_out + 16, root->next_sequence);
+    ii42_write_u32_le(
+        bytes_out + 24,
+        root->published_block_high_watermark
+    );
+    ii42_write_u32_le(bytes_out + 28, root->reserved);
+    ii42_serialize_object_ref(bytes_out + 32, &root->manifest);
+    ii42_serialize_l0_frontier(bytes_out + 80, &root->active_l0);
+    ii42_serialize_l0_frontier(bytes_out + 128, &root->pending_l0);
+    ii42_write_u64_le(
+        bytes_out + II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET,
+        ii42_checksum_with_zero_range(
+            bytes_out,
+            II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE,
+            II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        )
+    );
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_read_root_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_segment_read_root *root_out
+)
+{
+    ii42_segment_read_root root;
+    uint64_t expected_checksum;
+    ii42_status status;
+
+    if (bytes == NULL || root_out == NULL ||
+        size != II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) !=
+            II42_SEGMENT_READ_ROOT_MAGIC ||
+        ii42_read_u16_le(bytes + 4) !=
+            II42_SEGMENT_READ_ROOT_VERSION ||
+        ii42_read_u16_le(bytes + 6) !=
+            II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE ||
+        ii42_read_u64_le(bytes + 176) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    expected_checksum = ii42_checksum_with_zero_range(
+        bytes,
+        size,
+        II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET,
+        sizeof(uint64_t)
+    );
+    if (ii42_read_u64_le(
+            bytes + II42_SEGMENT_READ_ROOT_CHECKSUM_OFFSET) !=
+        expected_checksum)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    memset(&root, 0, sizeof(root));
+    root.root_id = ii42_read_u64_le(bytes + 8);
+    root.next_sequence = ii42_read_u64_le(bytes + 16);
+    root.published_block_high_watermark =
+        ii42_read_u32_le(bytes + 24);
+    root.reserved = ii42_read_u32_le(bytes + 28);
+    ii42_deserialize_object_ref(bytes + 32, &root.manifest);
+    ii42_deserialize_l0_frontier(bytes + 80, &root.active_l0);
+    ii42_deserialize_l0_frontier(bytes + 128, &root.pending_l0);
+    status = ii42_segment_read_root_validate(&root);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *root_out = root;
+    return II42_OK;
 }
 
 static void
