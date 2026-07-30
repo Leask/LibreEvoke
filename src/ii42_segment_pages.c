@@ -694,6 +694,11 @@ ii42_segment_pages_build_tid_map(
             const ii42_document_version_record *version =
                 &payload->versions[version_index];
 
+            if ((version->flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0)
+            {
+                continue;
+            }
             ItemPointerSet(
                 &snapshot->doc_tids[version->document_slot],
                 version->heap_block,

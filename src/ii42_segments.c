@@ -59,7 +59,8 @@
     (II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING |                    \
      II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE |                   \
      II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED |                \
-     II42_DOCUMENT_VERSION_FLAG_FROZEN_XID)
+     II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |                          \
+     II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE)
 
 #define II42_DOCUMENT_RETIREMENT_KNOWN_FLAGS                          \
     II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID
@@ -3252,6 +3253,21 @@ ii42_one_or_zero_bits(uint16_t value)
     return value == 0 || (value & (uint16_t) (value - 1)) == 0;
 }
 
+static bool
+ii42_bytes_are_zero(const uint8_t *bytes, size_t size)
+{
+    size_t i;
+
+    for (i = 0; i < size; i++)
+    {
+        if (bytes[i] != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 ii42_status
 ii42_document_version_records_validate(
     const ii42_segment_manifest *manifest,
@@ -3281,6 +3297,9 @@ ii42_document_version_records_validate(
     for (i = 0; i < version_count; i++)
     {
         const ii42_document_version_record *record = &versions[i];
+        bool is_aborted_hole =
+            (record->flags &
+             II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0;
         uint16_t semantic_flags =
             record->flags &
             (II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING |
@@ -3290,7 +3309,6 @@ ii42_document_version_records_validate(
         if (record->document_slot >= manifest->document_slot_count ||
             record->born_sequence < segment->min_sequence ||
             record->born_sequence > segment->max_sequence ||
-            record->heap_offset == 0 ||
             (record->flags & ~II42_DOCUMENT_VERSION_KNOWN_FLAGS) != 0 ||
             !ii42_one_or_zero_bits(semantic_flags) ||
             (((record->flags &
@@ -3298,6 +3316,26 @@ ii42_document_version_records_validate(
              (record->record_xid == 0)) ||
             (i > 0 &&
              versions[i - 1].document_slot >= record->document_slot))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (is_aborted_hole)
+        {
+            if (record->flags !=
+                    (II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+                     II42_DOCUMENT_VERSION_FLAG_FROZEN_XID) ||
+                record->record_xid != 0 ||
+                record->heap_block != 0 ||
+                record->document_length != 0 ||
+                record->heap_offset != 0 ||
+                !ii42_bytes_are_zero(
+                    record->semantic_input_fingerprint,
+                    sizeof(record->semantic_input_fingerprint)))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        else if (record->heap_offset == 0)
         {
             return II42_ERR_FORMAT;
         }
@@ -4080,6 +4118,7 @@ ii42_segment_payload_validate(
 )
 {
     ii42_segment_payload_view view;
+    bool has_aborted_hole = false;
     bool has_map;
     uint32_t i;
     ii42_status status;
@@ -4126,6 +4165,11 @@ ii42_segment_payload_validate(
         uint64_t slot = payload->versions[i].document_slot;
         bool found = false;
 
+        if ((payload->versions[i].flags &
+             II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0)
+        {
+            has_aborted_hole = true;
+        }
         if (!has_map)
         {
             found = slot >= payload->document_id_base &&
@@ -4157,6 +4201,46 @@ ii42_segment_payload_validate(
         if (!found)
         {
             return II42_ERR_FORMAT;
+        }
+    }
+    if (has_aborted_hole)
+    {
+        uint64_t posting_index;
+
+        for (posting_index = 0;
+             posting_index < payload->posting_count;
+             posting_index++)
+        {
+            uint32_t local_document_id =
+                payload->indices[posting_index];
+            uint32_t document_id = payload->document_id_map != NULL
+                ? payload->document_id_map[local_document_id]
+                : payload->document_id_base + local_document_id;
+            uint32_t low = 0;
+            uint32_t high = payload->version_count;
+
+            while (low < high)
+            {
+                uint32_t middle = low + (high - low) / 2;
+                uint64_t candidate =
+                    payload->versions[middle].document_slot;
+
+                if (candidate < document_id)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            if (low < payload->version_count &&
+                payload->versions[low].document_slot == document_id &&
+                (payload->versions[low].flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0)
+            {
+                return II42_ERR_FORMAT;
+            }
         }
     }
     return II42_OK;
@@ -4795,8 +4879,14 @@ ii42_segment_index_metadata_build(
     ii42_index *index_out
 )
 {
+    enum
+    {
+        II42_SLOT_MISSING = 0,
+        II42_SLOT_LIVE = 1,
+        II42_SLOT_ABORTED_HOLE = 2
+    };
     ii42_index index;
-    uint8_t *slot_has_version = NULL;
+    uint8_t *slot_states = NULL;
     size_t bytes;
     size_t payload_index;
     ii42_status status;
@@ -4839,11 +4929,11 @@ ii42_segment_index_metadata_build(
             index.num_docs,
             sizeof(*index.doc_lengths)
         );
-        slot_has_version = calloc(
+        slot_states = calloc(
             index.num_docs,
-            sizeof(*slot_has_version)
+            sizeof(*slot_states)
         );
-        if (index.doc_lengths == NULL || slot_has_version == NULL)
+        if (index.doc_lengths == NULL || slot_states == NULL)
         {
             status = II42_ERR_NOMEM;
             goto fail;
@@ -4902,12 +4992,16 @@ ii42_segment_index_metadata_build(
                 &payload->versions[version_index];
             uint32_t document_id = (uint32_t) version->document_slot;
 
-            if (slot_has_version[document_id] != 0)
+            if (slot_states[document_id] != II42_SLOT_MISSING)
             {
                 status = II42_ERR_FORMAT;
                 goto fail;
             }
-            slot_has_version[document_id] = 1;
+            slot_states[document_id] =
+                (version->flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0
+                ? II42_SLOT_ABORTED_HOLE
+                : II42_SLOT_LIVE;
             index.doc_lengths[document_id] = version->document_length;
         }
     }
@@ -4916,7 +5010,7 @@ ii42_segment_index_metadata_build(
          payload_index < index.num_docs;
          payload_index++)
     {
-        if (slot_has_version[payload_index] == 0)
+        if (slot_states[payload_index] == II42_SLOT_MISSING)
         {
             status = II42_ERR_FORMAT;
             goto fail;
@@ -4941,7 +5035,7 @@ ii42_segment_index_metadata_build(
                     payload->indices[posting_index]
                 );
 
-            if (slot_has_version[document_id] == 0)
+            if (slot_states[document_id] != II42_SLOT_LIVE)
             {
                 status = II42_ERR_FORMAT;
                 goto fail;
@@ -4949,13 +5043,13 @@ ii42_segment_index_metadata_build(
         }
     }
 
-    free(slot_has_version);
+    free(slot_states);
     ii42_index_free(index_out);
     *index_out = index;
     return II42_OK;
 
 fail:
-    free(slot_has_version);
+    free(slot_states);
     ii42_index_free(&index);
     return status;
 }

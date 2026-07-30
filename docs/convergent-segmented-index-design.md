@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.4
+Design version: 1.5
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -382,6 +382,14 @@ transaction-owned retirement for the old slot. A delete appends only the
 retirement. Records carry the physical TID, mutation sequence, transaction
 identity, document length, semantic state, and indexed-input fingerprint.
 Compaction may move those records but may not renumber their slots.
+
+Slot reservation precedes transaction outcome, so an aborted insert or update
+can leave a monotonic identity hole. Sealing persists that reservation as a
+strict frozen aborted-hole record with no TID, document length, fingerprint,
+semantic state, or posting. The score workspace keeps its zero-length slot,
+while TID lookup, corpus statistics, candidate generation, and scoring ignore
+it. This permits a later manifest to advance `document_slot_count` without
+reusing an identity or retaining an aborted L0 record forever.
 
 The manifest therefore records both `visible_document_count`, used by global
 BM25 statistics, and `document_slot_count`, used by the score workspace. The

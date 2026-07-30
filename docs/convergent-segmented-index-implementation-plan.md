@@ -117,6 +117,10 @@ CSG-7.
   - Sealed-snapshot attachment now requires exactly one immutable version
     owner for every document slot and reconstructs the PostgreSQL TID map from
     those records. Retirement visibility and reuse horizons remain open.
+  - Aborted slot reservations now have one strict immutable hole state. The
+    codec requires frozen identity with zero TID, length, fingerprint, and
+    postings; metadata preserves the monotonic workspace slot while TID lookup
+    and scoring ignore it.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
   - Appending one immutable segment now derives the next complete directory
@@ -360,6 +364,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I36 | P0 | A second active-L0 threshold can be reached while the prior pending L0 is still unsealed. | Give pending sealing worker priority, prove bounded completion, and apply explicit bounded backpressure rather than foreground compaction or unbounded fanout. | Open |
 | CSG-I37 | P0 | Payload ownership was inferred from the current manifest, so a descendant manifest could not reuse an unchanged ancestor payload and every seal would silently become a full payload rewrite. | Persist `payload_owner_manifest_id` in each checksummed descriptor and validate the exact ancestor-owned object reference without transferring ownership. | Resolved |
 | CSG-I38 | P0 | Rebuilding the complete global term directory from all segment payload views would make every seal read all historical posting bytes even after payload ownership became copy-on-write. | Validate the unchanged descriptor prefix, copy prior directory extents, and append only the new segment's ordered runs; compare against the full logical rebuild oracle. | Resolved |
+| CSG-I39 | P0 | Rollback and savepoint rollback consume monotonic document slots; dropping those L0 records would leave an unrepresentable gap, while slot reuse would violate tuple-version identity. | Persist strict frozen aborted-hole records with no TID, length, fingerprint, semantic state, or postings; preserve the zero workspace slot and reject every posting reference to it. | Resolved |
+| CSG-I40 | P0 | Freezing committed/aborted L0 transaction state or folding retirements before the oldest relevant PostgreSQL snapshot can change visibility for an already-running reader. | Block sealing on unresolved/prepared transactions and retain transaction identity until PostgreSQL's safe non-removable horizon proves the immutable outcome globally observable. | Open |
 
 ## Decision Log
 
@@ -392,6 +398,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Make L0 rotation a short foreground-safe root switch, but keep sealing in the worker. | Crossing a hard append threshold must not perform corpus work; writes can continue in a new active chain while one immutable pending chain is sealed asynchronously. |
 | 2026-07-30 | Keep immutable payload ownership with the manifest that created it. | Descendant manifests explicitly bind ancestor-owned payload object identities, allowing true copy-on-write publication instead of ownership-driven payload copying. |
 | 2026-07-30 | Derive a sealing directory from prior metadata plus the new payload only. | A complete logical read directory remains atomic and query-efficient, while maintenance never reopens unchanged posting payloads merely to republish derived metadata. |
+| 2026-07-30 | Preserve aborted slot reservations as immutable holes. | PostgreSQL transaction rollback must not force slot reuse, unbounded L0 retention, or a corpus-wide score-workspace renumbering. |
 
 ## Evidence Log
 
@@ -431,3 +438,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-4 active-to-pending rotation | `/tmp/ii42-v3-l0-rotation-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 13 gates passed. Ten old active records atomically became pending, a fresh active accepted two writes while pending remained unsealed, both frontiers were query-visible through one scorer, and restart preserved exact frontier identity. |
 | 2026-07-30 | CSG-I37 COW payload ownership | Core unit tests, PG18 PGXS build, and `/tmp/ii42-v3-cow-ownership-smoke.json` | Manifest v6 round-tripped ancestor payload ownership, rejected future owners, and validated exact page identities. All 13 isolated lifecycle gates passed without rewriting or weakening the v2 route. |
 | 2026-07-30 | CSG-I38 incremental term directory | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | The next directory built from one prior checked directory plus one new payload matched the full two-payload rebuild exactly; unchanged payload views were neither required nor read. |
+| 2026-07-30 | CSG-I39 aborted slot holes | Core unit tests, PG18 PGXS build, and `git diff --check` | Strict hole records round-tripped, occupied their zero-length metadata slot, and caused posting references to fail closed. The PG18 TID-map build explicitly skips the hole flag. |

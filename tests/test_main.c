@@ -1396,11 +1396,12 @@ test_document_version_records_validation(void)
         {
             .document_slot = 2,
             .born_sequence = 3,
-            .record_xid = 21,
-            .heap_block = 11,
-            .document_length = 3,
-            .heap_offset = 1,
-            .flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING
+            .record_xid = 0,
+            .heap_block = 0,
+            .document_length = 0,
+            .heap_offset = 0,
+            .flags = II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+                II42_DOCUMENT_VERSION_FLAG_FROZEN_XID
         },
         {
             .document_slot = 3,
@@ -1459,6 +1460,37 @@ test_document_version_records_validation(void)
         1
     ) == II42_ERR_FORMAT);
     versions[1].record_xid = 21;
+    versions[2].heap_offset = 1;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[2].heap_offset = 0;
+    versions[2].semantic_input_fingerprint[0] = 1;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[2].semantic_input_fingerprint[0] = 0;
+    versions[2].flags = II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[2].flags = II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
     retirement.document_slot = manifest.document_slot_count;
     ASSERT_TRUE(ii42_document_version_records_validate(
         &manifest,
@@ -1470,6 +1502,173 @@ test_document_version_records_validation(void)
     ) == II42_ERR_FORMAT);
 
     ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_aborted_slot_hole_metadata(void)
+{
+    uint32_t live_doc[] = {0};
+    ii42_doc_ids docs[] = {
+        make_doc(live_doc, 1),
+        make_doc(NULL, 0)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_document_version_record versions[2] = {0};
+    ii42_segment_manifest manifest;
+    ii42_segment_payload payload;
+    ii42_segment_payload restored;
+    ii42_segment_query_contract contract;
+    ii42_index index;
+    ii42_index metadata_index;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint64_t checksum = 0;
+
+    ii42_index_init(&index);
+    ii42_index_init(&metadata_index);
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_payload_init(&payload);
+    ii42_segment_payload_init(&restored);
+    ii42_segment_query_contract_init(&contract);
+
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        2,
+        &params,
+        false,
+        &index
+    ));
+    versions[0].document_slot = 0;
+    versions[0].born_sequence = 1;
+    versions[0].heap_block = 10;
+    versions[0].document_length = 1;
+    versions[0].heap_offset = 1;
+    versions[0].flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    versions[1].document_slot = 1;
+    versions[1].born_sequence = 2;
+    versions[1].flags = II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        1,
+        0,
+        versions,
+        2,
+        &payload
+    ));
+
+    manifest.flags = II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.manifest_id = 1;
+    manifest.max_sequence = 2;
+    manifest.statistics_epoch = 1;
+    manifest.visible_document_count = 1;
+    manifest.document_slot_count = 2;
+    manifest.total_document_length = 1;
+    manifest.vocab_size = index.vocab_size;
+    initialize_test_object_ref(
+        &manifest.query_contract,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        3,
+        1,
+        manifest.manifest_id,
+        100
+    );
+    initialize_test_object_ref(
+        &manifest.term_directory,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        2,
+        1,
+        manifest.manifest_id,
+        101
+    );
+    manifest.segment_count = 1;
+    manifest.segments = calloc(1, sizeof(*manifest.segments));
+    manifest.doc_frequencies = calloc(
+        index.vocab_size,
+        sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.segments != NULL);
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    memcpy(
+        manifest.doc_frequencies,
+        index.doc_frequencies,
+        index.vocab_size * sizeof(*manifest.doc_frequencies)
+    );
+    manifest.segments[0].segment_id = 1;
+    manifest.segments[0].min_sequence = 1;
+    manifest.segments[0].max_sequence = 2;
+    manifest.segments[0].posting_count = index.data_len;
+    manifest.segments[0].document_count = 2;
+    manifest.segments[0].total_document_length = 1;
+    manifest.segments[0].document_slot_count = 2;
+    manifest.segments[0].start_block = 1;
+    manifest.segments[0].block_count = 1;
+    manifest.segments[0].flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL;
+    manifest.segments[0].payload_owner_manifest_id =
+        manifest.manifest_id;
+    ASSERT_STATUS_OK(ii42_segment_payload_serialize(
+        &payload,
+        &manifest,
+        &manifest.segments[0],
+        &bytes,
+        &size,
+        &checksum
+    ));
+    manifest.segments[0].payload_bytes = size;
+    manifest.segments[0].payload_checksum = checksum;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_query_contract_build(
+        &index,
+        &manifest,
+        &contract
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &manifest.segments[0],
+        &restored
+    ));
+    ASSERT_TRUE(
+        restored.versions[1].flags ==
+        (II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+         II42_DOCUMENT_VERSION_FLAG_FROZEN_XID)
+    );
+    ASSERT_STATUS_OK(ii42_segment_index_metadata_build(
+        &contract,
+        &manifest,
+        &restored,
+        1,
+        &metadata_index
+    ));
+    ASSERT_TRUE(metadata_index.num_docs == 2);
+    ASSERT_TRUE(metadata_index.doc_lengths[0] == 1);
+    ASSERT_TRUE(metadata_index.doc_lengths[1] == 0);
+
+    restored.indices[0] = 1;
+    ASSERT_TRUE(ii42_segment_index_metadata_build(
+        &contract,
+        &manifest,
+        &restored,
+        1,
+        &metadata_index
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    ii42_segment_query_contract_free(&contract);
+    ii42_segment_payload_free(&restored);
+    ii42_segment_payload_free(&payload);
+    ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&metadata_index);
+    ii42_index_free(&index);
 }
 
 static void
@@ -4841,6 +5040,7 @@ main(void)
     test_segment_query_contract_roundtrip();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
+    test_aborted_slot_hole_metadata();
     test_segment_payload_roundtrip_and_validation();
     test_lexical_index_builds_canonical_segment();
     test_segment_read_view_matches_expanded_index();
