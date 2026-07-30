@@ -111,7 +111,8 @@
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
 #define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
 #define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
-#define II42_AM_STORAGE_SEGMENTED 2
+#define II42_AM_STORAGE_GENERATION_DELTA 2
+#define II42_AM_STORAGE_CONVERGENT_SEGMENTS 3
 #define II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
 #define II42_AM_DEFAULT_SAE_EVENTUAL_REBUILD_DELTA_BYTES \
     (256 * 1024 * 1024)
@@ -1718,7 +1719,7 @@ static bool ii42_am_wait_for_shared_preload(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
-static bool ii42_am_meta_uses_segmented_storage(
+static bool ii42_am_meta_uses_generation_delta_storage(
     const ii42_am_meta_page *meta
 );
 static void ii42_am_write_generation_pages(
@@ -7759,7 +7760,7 @@ ii42_unified_delta_shared_resolve(
     index_relation = reader->index_relation;
     meta = &reader->meta;
     if (!ii42_am_sae_enabled(index_relation) ||
-        !ii42_am_meta_uses_segmented_storage(meta))
+        !ii42_am_meta_uses_generation_delta_storage(meta))
     {
         ereport(ERROR, (errmsg("ii42 index is not SAE-enabled")));
     }
@@ -8761,7 +8762,7 @@ ii42_am_cache_find_resident_entry(
 
     if (indexRelation == NULL ||
         meta == NULL ||
-        meta->storage_version != II42_AM_STORAGE_SEGMENTED)
+        meta->storage_version != II42_AM_STORAGE_GENERATION_DELTA)
     {
         return NULL;
     }
@@ -12299,7 +12300,7 @@ ii42_am_query_overlay_within_budget(
         return true;
     }
     if (meta->delta_record_count > 0 &&
-        !ii42_am_meta_uses_segmented_storage(meta))
+        !ii42_am_meta_uses_generation_delta_storage(meta))
     {
         return false;
     }
@@ -18869,7 +18870,7 @@ ii42_am_note_delta_record_internal(
         }
         ereport(ERROR, (errmsg("delta record too large for ii42 page")));
     }
-    if (!ii42_am_meta_uses_segmented_storage(meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(meta))
     {
         UnlockReleaseBuffer(meta_buffer);
         if (!append_lock_held)
@@ -18880,7 +18881,9 @@ ii42_am_note_delta_record_internal(
             ERROR,
             (
                 errmsg("unsupported ii42 index storage layout"),
-                errhint("Rebuild the index to use segmented generations.")
+                errhint(
+                    "Rebuild the index to use generation-delta storage."
+                )
             )
         );
     }
@@ -20097,7 +20100,7 @@ ii42_am_publish_segmented_meta(
     next_meta.pending_write_tuples = manifest->pending_writes;
     next_meta.pending_delete_tuples = manifest->pending_deletes;
     next_meta.rebuild_count = manifest->rebuild_count;
-    next_meta.storage_version = II42_AM_STORAGE_SEGMENTED;
+    next_meta.storage_version = II42_AM_STORAGE_GENERATION_DELTA;
     next_meta.active_generation = manifest->generation;
     next_meta.active_start_blkno = manifest->primary_start_blkno;
     next_meta.active_data_pages = manifest->primary_data_pages;
@@ -20597,15 +20600,15 @@ ii42_am_meta_has_compatible_delta_tail(
 )
 {
     /*
-     * Concurrent tail carry is only valid for segmented generations. Any
+     * Concurrent tail carry is only valid for generation-delta storage. Any
      * unsupported on-disk layout must be rebuilt from the heap and published as
      * a clean segmented generation instead of trying to inspect old pages.
      */
     return start->magic == current->magic &&
         start->version == current->version &&
         start->page_kind == current->page_kind &&
-        ii42_am_meta_uses_segmented_storage(start) &&
-        ii42_am_meta_uses_segmented_storage(current) &&
+        ii42_am_meta_uses_generation_delta_storage(start) &&
+        ii42_am_meta_uses_generation_delta_storage(current) &&
         start->flags == current->flags &&
         start->cache_epoch == current->cache_epoch &&
         start->source_type == current->source_type &&
@@ -20765,13 +20768,15 @@ ii42_am_read_active_generation_bytes(
     {
         return;
     }
-    if (!ii42_am_meta_uses_segmented_storage(meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(meta))
     {
         ereport(
             ERROR,
             (
                 errmsg("unsupported ii42 index storage layout"),
-                errhint("Rebuild the index to use segmented generations.")
+                errhint(
+                    "Rebuild the index to use generation-delta storage."
+                )
             )
         );
     }
@@ -22869,13 +22874,15 @@ ii42_am_load_delta_state(
     {
         ii42_am_read_meta(indexRelation, &meta);
     }
-    if (!ii42_am_meta_uses_segmented_storage(&meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(&meta))
     {
         ereport(
             ERROR,
             (
                 errmsg("unsupported ii42 index storage layout"),
-                errhint("Rebuild the index to use segmented generations.")
+                errhint(
+                    "Rebuild the index to use generation-delta storage."
+                )
             )
         );
     }
@@ -23303,7 +23310,7 @@ ii42_am_unified_delta_load_prefix(
     {
         ereport(ERROR, (errmsg("ii42 index is not SAE-enabled")));
     }
-    if (!ii42_am_meta_uses_segmented_storage(meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(meta))
     {
         ereport(ERROR, (errmsg("unsupported ii42 index storage layout")));
     }
@@ -23804,7 +23811,7 @@ ii42_am_incremental_unified_compaction_eligible(
 
     if (indexRelation == NULL || meta == NULL || health == NULL ||
         !ii42_am_sae_enabled(indexRelation) ||
-        !ii42_am_meta_uses_segmented_storage(meta) ||
+        !ii42_am_meta_uses_generation_delta_storage(meta) ||
         !ii42_am_source_type_is_textlike(meta->source_type) ||
         health->corrupt || health->rebuild_required ||
         (meta->flags & (
@@ -24639,7 +24646,7 @@ ii42_am_can_use_delta_overlay(const ii42_am_meta_page *meta)
     pending_total = (uint64) meta->pending_write_tuples +
         (uint64) meta->pending_delete_tuples;
     return pending_total > 0 &&
-        ii42_am_meta_uses_segmented_storage(meta) &&
+        ii42_am_meta_uses_generation_delta_storage(meta) &&
         (uint64) meta->delta_record_count <= pending_total &&
         (meta->flags & II42_AM_FLAG_STALE) == 0;
 }
@@ -25906,7 +25913,7 @@ ii42_am_lightweight_multi_delta_fold_eligible(
     }
     if (!ii42_am_automatic_policy_enabled(indexRelation) ||
         ii42_am_sae_enabled(indexRelation) ||
-        !ii42_am_meta_uses_segmented_storage(meta) ||
+        !ii42_am_meta_uses_generation_delta_storage(meta) ||
         !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
     {
         if (blocker_out != NULL)
@@ -26692,12 +26699,12 @@ ii42_am_xact_callback(XactEvent event, void *arg)
 }
 
 static bool
-ii42_am_meta_uses_segmented_storage(
+ii42_am_meta_uses_generation_delta_storage(
     const ii42_am_meta_page *meta
 )
 {
     return meta != NULL &&
-        meta->storage_version == II42_AM_STORAGE_SEGMENTED &&
+        meta->storage_version == II42_AM_STORAGE_GENERATION_DELTA &&
         meta->active_start_blkno > 0;
 }
 
@@ -26713,7 +26720,7 @@ ii42_am_delta_end_blkno(
     {
         return nblocks;
     }
-    if (meta->storage_version != II42_AM_STORAGE_SEGMENTED)
+    if (meta->storage_version != II42_AM_STORAGE_GENERATION_DELTA)
     {
         return nblocks;
     }
@@ -28059,7 +28066,7 @@ ii42_am_normalize_meta_storage(
     {
         return;
     }
-    if (meta->storage_version != II42_AM_STORAGE_SEGMENTED)
+    if (meta->storage_version != II42_AM_STORAGE_GENERATION_DELTA)
     {
         meta->flags |= II42_AM_FLAG_REBUILD_REQUIRED;
         return;
@@ -28220,7 +28227,7 @@ ii42_am_prewarm_delta_pages(
     {
         return;
     }
-    if (!ii42_am_meta_uses_segmented_storage(meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(meta))
     {
         return;
     }
@@ -28411,7 +28418,7 @@ ii42_am_payload_health(
     health_out->expected_bytes = expected_bytes;
     nblocks = ii42_am_relation_nblocks(indexRelation);
 
-    if (!ii42_am_meta_uses_segmented_storage(meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(meta))
     {
         health_out->corrupt = true;
         health_out->rebuild_required = true;
@@ -28895,7 +28902,7 @@ ii42_am_load_payload_tids(
             )
         );
     }
-    if (!ii42_am_meta_uses_segmented_storage(&payload_out->meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(&payload_out->meta))
     {
         ereport(
             ERROR,
@@ -28905,7 +28912,9 @@ ii42_am_load_payload_tids(
                     "storage_version=%u",
                     payload_out->meta.storage_version
                 ),
-                errhint("Rebuild the index to use segmented generations.")
+                errhint(
+                    "Rebuild the index to use generation-delta storage."
+                )
             )
         );
     }
@@ -29045,7 +29054,7 @@ ii42_am_load_payload(
         );
     }
 
-    if (!ii42_am_meta_uses_segmented_storage(&payload_out->meta))
+    if (!ii42_am_meta_uses_generation_delta_storage(&payload_out->meta))
     {
         ereport(
             ERROR,
@@ -29055,7 +29064,9 @@ ii42_am_load_payload(
                     "storage_version=%u",
                     payload_out->meta.storage_version
                 ),
-                errhint("Rebuild the index to use segmented generations.")
+                errhint(
+                    "Rebuild the index to use generation-delta storage."
+                )
             )
         );
     }
@@ -31160,7 +31171,7 @@ ii42_ambuildempty(Relation indexRelation)
         meta.source_type = source_type;
         meta.index_bytes_len = index_bytes_len;
         meta.rebuild_count = 1;
-        meta.storage_version = II42_AM_STORAGE_SEGMENTED;
+        meta.storage_version = II42_AM_STORAGE_GENERATION_DELTA;
         meta.active_generation = 1;
         meta.active_start_blkno = 1;
         meta.active_data_pages = primary_data_pages;
