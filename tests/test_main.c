@@ -805,6 +805,10 @@ test_segment_query_contract_roundtrip(void)
     ii42_segment_query_contract contract;
     ii42_segment_query_contract restored;
     ii42_index index;
+    ii42_index metadata_index;
+    const char *query_tokens[] = {"cat", "missing"};
+    uint32_t *query_ids = NULL;
+    size_t query_len = 0;
     uint8_t *bytes = NULL;
     uint8_t *mutated = NULL;
     size_t size = 0;
@@ -813,6 +817,7 @@ test_segment_query_contract_roundtrip(void)
     ii42_segment_manifest_init(&manifest);
     ii42_segment_query_contract_init(&contract);
     ii42_segment_query_contract_init(&restored);
+    ii42_index_init(&metadata_index);
     ASSERT_STATUS_OK(ii42_build_index_from_tokens(
         docs,
         3,
@@ -871,8 +876,42 @@ test_segment_query_contract_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
+    manifest.statistics_epoch = 1;
+    manifest.doc_frequencies = calloc(
+        manifest.vocab_size,
+        sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    initialize_test_object_ref(
+        &manifest.query_contract,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        1,
+        1,
+        manifest.manifest_id,
+        100
+    );
+    ASSERT_STATUS_OK(ii42_segment_index_metadata_build(
+        &restored,
+        &manifest,
+        NULL,
+        0,
+        &metadata_index
+    ));
+    ASSERT_TRUE(metadata_index.vocab != restored.vocab);
+    ASSERT_TRUE(strcmp(metadata_index.vocab[0], restored.vocab[0]) == 0);
+    ASSERT_STATUS_OK(ii42_query_token_ids(
+        &metadata_index,
+        query_tokens,
+        2,
+        &query_ids,
+        &query_len
+    ));
+    ASSERT_TRUE(query_len == 1);
+
     free(bytes);
     free(mutated);
+    free(query_ids);
+    ii42_index_free(&metadata_index);
     ii42_segment_query_contract_free(&restored);
     ii42_segment_query_contract_free(&contract);
     ii42_segment_manifest_free(&manifest);
@@ -1314,9 +1353,11 @@ test_lexical_index_builds_canonical_segment(void)
     ii42_segment_payload payload;
     ii42_segment_payload restored;
     ii42_segment_payload_view payload_view;
+    ii42_segment_query_contract contract;
     ii42_term_directory directory;
     ii42_segment_read_view read_view;
     ii42_index index;
+    ii42_index metadata_index;
     ii42_corpus_stats stats;
     uint8_t *bytes = NULL;
     size_t size = 0;
@@ -1330,8 +1371,10 @@ test_lexical_index_builds_canonical_segment(void)
     ii42_segment_manifest_init(&manifest);
     ii42_segment_payload_init(&payload);
     ii42_segment_payload_init(&restored);
+    ii42_segment_query_contract_init(&contract);
     ii42_term_directory_init(&directory);
     ii42_segment_read_view_init(&read_view);
+    ii42_index_init(&metadata_index);
     memset(versions, 0, sizeof(versions));
 
     ASSERT_STATUS_OK(ii42_build_index_from_ids(
@@ -1436,6 +1479,11 @@ test_lexical_index_builds_canonical_segment(void)
     manifest.segments[0].payload_bytes = size;
     manifest.segments[0].payload_checksum = checksum;
     ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_query_contract_build(
+        &index,
+        &manifest,
+        &contract
+    ));
     ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
         bytes,
         size,
@@ -1443,6 +1491,29 @@ test_lexical_index_builds_canonical_segment(void)
         &manifest.segments[0],
         &restored
     ));
+    ASSERT_STATUS_OK(ii42_segment_index_metadata_build(
+        &contract,
+        &manifest,
+        &restored,
+        1,
+        &metadata_index
+    ));
+    ASSERT_TRUE(metadata_index.data == NULL);
+    ASSERT_TRUE(metadata_index.indices == NULL);
+    ASSERT_TRUE(metadata_index.indptr == NULL);
+    ASSERT_TRUE(metadata_index.term_frequencies == NULL);
+    ASSERT_TRUE(metadata_index.num_docs == index.num_docs);
+    ASSERT_TRUE(metadata_index.vocab_size == index.vocab_size);
+    ASSERT_TRUE(memcmp(
+        metadata_index.doc_lengths,
+        index.doc_lengths,
+        index.num_docs * sizeof(*index.doc_lengths)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        metadata_index.doc_frequencies,
+        index.doc_frequencies,
+        index.vocab_size * sizeof(*index.doc_frequencies)
+    ) == 0);
     ii42_segment_payload_as_view(&restored, &payload_view);
     ASSERT_STATUS_OK(ii42_term_directory_build_from_payloads(
         &manifest,
@@ -1451,7 +1522,7 @@ test_lexical_index_builds_canonical_segment(void)
         &directory
     ));
     ASSERT_STATUS_OK(ii42_segment_read_view_build(
-        &index,
+        &metadata_index,
         &manifest,
         &directory,
         &payload_view,
@@ -1472,7 +1543,7 @@ test_lexical_index_builds_canonical_segment(void)
         &expected_scores
     ));
     ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
-        &index,
+        &metadata_index,
         &stats,
         read_view.terms,
         read_view.vocab_size,
@@ -1497,15 +1568,26 @@ test_lexical_index_builds_canonical_segment(void)
         &payload
     ) == II42_ERR_FORMAT);
     ASSERT_TRUE(payload.segment_id == 1);
+    restored.version_count--;
+    ASSERT_TRUE(ii42_segment_index_metadata_build(
+        &contract,
+        &manifest,
+        &restored,
+        1,
+        &metadata_index
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(metadata_index.num_docs == index.num_docs);
 
     free(bytes);
     free(expected_scores);
     free(segmented_scores);
     ii42_segment_read_view_free(&read_view);
     ii42_term_directory_free(&directory);
+    ii42_segment_query_contract_free(&contract);
     ii42_segment_payload_free(&restored);
     ii42_segment_payload_free(&payload);
     ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&metadata_index);
     ii42_index_free(&index);
 }
 

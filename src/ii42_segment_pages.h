@@ -8,6 +8,23 @@
 #include "ii42_segments.h"
 
 /*
+ * Decoded immutable portion of one read root. The root's active and pending
+ * L0 frontiers are retained but are not attached to read_view yet.
+ */
+typedef struct ii42_segment_storage_snapshot
+{
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    ii42_segment_query_contract query_contract;
+    ii42_term_directory term_directory;
+    ii42_segment_payload *payloads;
+    ii42_segment_payload_view *payload_views;
+    ii42_index index_metadata;
+    ii42_segment_read_view read_view;
+    ii42_corpus_stats corpus_stats;
+} ii42_segment_storage_snapshot;
+
+/*
  * Append one immutable object as a contiguous page chain. The object is not
  * reachable until its returned reference is published by the metapage.
  */
@@ -29,6 +46,25 @@ uint8 *ii42_segment_pages_read(
     Relation index_relation,
     const ii42_segment_object_ref *ref,
     Size *object_size_out
+);
+
+void ii42_segment_storage_snapshot_init(
+    ii42_segment_storage_snapshot *snapshot
+);
+
+void ii42_segment_storage_snapshot_free(
+    ii42_segment_storage_snapshot *snapshot
+);
+
+/*
+ * Read and attach every manifest-owned immutable object. Active and pending
+ * L0 frontiers remain described by snapshot->root and must be attached before
+ * this snapshot can serve as a complete mutable-index query view.
+ */
+void ii42_segment_pages_load_sealed_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_storage_snapshot *snapshot_out
 );
 
 #endif

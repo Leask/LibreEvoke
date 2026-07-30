@@ -375,3 +375,405 @@ ii42_segment_pages_read(
     PG_END_TRY();
     return object_bytes;
 }
+
+void
+ii42_segment_storage_snapshot_init(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    if (snapshot == NULL)
+    {
+        return;
+    }
+    memset(snapshot, 0, sizeof(*snapshot));
+    ii42_segment_manifest_init(&snapshot->manifest);
+    ii42_segment_query_contract_init(&snapshot->query_contract);
+    ii42_term_directory_init(&snapshot->term_directory);
+    ii42_index_init(&snapshot->index_metadata);
+    ii42_segment_read_view_init(&snapshot->read_view);
+}
+
+void
+ii42_segment_storage_snapshot_free(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint32 segment_index;
+
+    if (snapshot == NULL)
+    {
+        return;
+    }
+    ii42_segment_read_view_free(&snapshot->read_view);
+    ii42_index_free(&snapshot->index_metadata);
+    if (snapshot->payloads != NULL)
+    {
+        for (segment_index = 0;
+             segment_index < snapshot->manifest.segment_count;
+             segment_index++)
+        {
+            ii42_segment_payload_free(
+                &snapshot->payloads[segment_index]
+            );
+        }
+    }
+    if (snapshot->payload_views != NULL)
+    {
+        pfree(snapshot->payload_views);
+    }
+    if (snapshot->payloads != NULL)
+    {
+        pfree(snapshot->payloads);
+    }
+    ii42_term_directory_free(&snapshot->term_directory);
+    ii42_segment_query_contract_free(&snapshot->query_contract);
+    ii42_segment_manifest_free(&snapshot->manifest);
+    memset(snapshot, 0, sizeof(*snapshot));
+}
+
+static void
+ii42_segment_pages_report_codec_error(
+    const char *object_name,
+    ii42_status status
+)
+{
+    ereport(
+        ERROR,
+        (errmsg(
+            "invalid ii42 %s object: %s",
+            object_name,
+            ii42_strerror(status)
+        ))
+    );
+}
+
+static void
+ii42_segment_pages_load_manifest(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_manifest *manifest
+)
+{
+    uint8 *bytes;
+    Size size;
+    ii42_status status;
+
+    bytes = ii42_segment_pages_read(
+        index_relation,
+        &root->manifest,
+        &size
+    );
+    status = ii42_segment_manifest_deserialize(
+        bytes,
+        size,
+        manifest
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("manifest", status);
+    }
+    status = ii42_segment_manifest_validate_published(
+        manifest,
+        &root->manifest,
+        root->published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "published manifest closure",
+            status
+        );
+    }
+}
+
+static void
+ii42_segment_pages_load_query_contract(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract
+)
+{
+    uint8 *bytes;
+    Size size;
+    ii42_status status;
+
+    bytes = ii42_segment_pages_read(
+        index_relation,
+        &manifest->query_contract,
+        &size
+    );
+    status = ii42_segment_query_contract_deserialize(
+        bytes,
+        size,
+        manifest,
+        contract
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "query contract",
+            status
+        );
+    }
+}
+
+static void
+ii42_segment_pages_initialize_empty_directory(
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory
+)
+{
+    if (manifest->segment_count != 0 ||
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid empty ii42 term directory")));
+    }
+    directory->vocab_size = manifest->vocab_size;
+    directory->term_offsets = calloc(
+        (size_t) manifest->vocab_size + 1,
+        sizeof(*directory->term_offsets)
+    );
+    if (directory->term_offsets == NULL)
+    {
+        ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
+                        errmsg("out of memory")));
+    }
+}
+
+static void
+ii42_segment_pages_load_term_directory(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory
+)
+{
+    uint8 *bytes;
+    Size size;
+    ii42_status status;
+
+    if ((manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) == 0)
+    {
+        ii42_segment_pages_initialize_empty_directory(
+            manifest,
+            directory
+        );
+        return;
+    }
+    bytes = ii42_segment_pages_read(
+        index_relation,
+        &manifest->term_directory,
+        &size
+    );
+    status = ii42_term_directory_deserialize(
+        bytes,
+        size,
+        manifest,
+        directory
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "term directory",
+            status
+        );
+    }
+}
+
+static void
+ii42_segment_pages_validate_optional_object(
+    Relation index_relation,
+    uint32 manifest_flags,
+    uint32 required_flag,
+    const ii42_segment_object_ref *ref
+)
+{
+    uint8 *bytes;
+    Size size;
+
+    if ((manifest_flags & required_flag) == 0)
+    {
+        return;
+    }
+    bytes = ii42_segment_pages_read(index_relation, ref, &size);
+    pfree(bytes);
+}
+
+static void
+ii42_segment_pages_load_payloads(
+    Relation index_relation,
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint32 segment_index;
+
+    if (snapshot->manifest.segment_count == 0)
+    {
+        return;
+    }
+    snapshot->payloads = palloc0(
+        (Size) snapshot->manifest.segment_count *
+        sizeof(*snapshot->payloads)
+    );
+    snapshot->payload_views = palloc0(
+        (Size) snapshot->manifest.segment_count *
+        sizeof(*snapshot->payload_views)
+    );
+
+    for (segment_index = 0;
+         segment_index < snapshot->manifest.segment_count;
+         segment_index++)
+    {
+        const ii42_segment_descriptor *descriptor =
+            &snapshot->manifest.segments[segment_index];
+        ii42_segment_object_ref ref;
+        uint8 *bytes;
+        Size size;
+        ii42_status status;
+
+        ii42_segment_payload_init(
+            &snapshot->payloads[segment_index]
+        );
+        status = ii42_segment_descriptor_payload_ref(
+            &snapshot->manifest,
+            descriptor,
+            &ref
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "segment payload reference",
+                status
+            );
+        }
+        bytes = ii42_segment_pages_read(index_relation, &ref, &size);
+        status = ii42_segment_payload_deserialize(
+            bytes,
+            size,
+            &snapshot->manifest,
+            descriptor,
+            &snapshot->payloads[segment_index]
+        );
+        pfree(bytes);
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "segment payload",
+                status
+            );
+        }
+        ii42_segment_payload_as_view(
+            &snapshot->payloads[segment_index],
+            &snapshot->payload_views[segment_index]
+        );
+    }
+}
+
+void
+ii42_segment_pages_load_sealed_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_storage_snapshot *snapshot_out
+)
+{
+    ii42_segment_storage_snapshot *snapshot;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || snapshot_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 sealed snapshot load")));
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("read root", status);
+    }
+
+    snapshot = palloc0(sizeof(*snapshot));
+    ii42_segment_storage_snapshot_init(snapshot);
+    snapshot->root = *root;
+
+    PG_TRY();
+    {
+        ii42_segment_pages_load_manifest(
+            index_relation,
+            root,
+            &snapshot->manifest
+        );
+        ii42_segment_pages_load_query_contract(
+            index_relation,
+            &snapshot->manifest,
+            &snapshot->query_contract
+        );
+        ii42_segment_pages_load_term_directory(
+            index_relation,
+            &snapshot->manifest,
+            &snapshot->term_directory
+        );
+        ii42_segment_pages_validate_optional_object(
+            index_relation,
+            snapshot->manifest.flags,
+            II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD,
+            &snapshot->manifest.neutral_fold
+        );
+        ii42_segment_pages_validate_optional_object(
+            index_relation,
+            snapshot->manifest.flags,
+            II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
+            &snapshot->manifest.impact_fold
+        );
+        ii42_segment_pages_load_payloads(index_relation, snapshot);
+        status = ii42_segment_index_metadata_build(
+            &snapshot->query_contract,
+            &snapshot->manifest,
+            snapshot->payloads,
+            snapshot->manifest.segment_count,
+            &snapshot->index_metadata
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "index metadata",
+                status
+            );
+        }
+        status = ii42_segment_read_view_build(
+            &snapshot->index_metadata,
+            &snapshot->manifest,
+            &snapshot->term_directory,
+            snapshot->payload_views,
+            snapshot->manifest.segment_count,
+            &snapshot->read_view
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "sealed read view",
+                status
+            );
+        }
+        snapshot->corpus_stats.document_count =
+            snapshot->manifest.visible_document_count;
+        snapshot->corpus_stats.total_document_length =
+            snapshot->manifest.total_document_length;
+        snapshot->corpus_stats.doc_frequencies =
+            snapshot->manifest.doc_frequencies;
+        snapshot->corpus_stats.vocab_size =
+            snapshot->manifest.vocab_size;
+
+        ii42_segment_storage_snapshot_free(snapshot_out);
+        *snapshot_out = *snapshot;
+        pfree(snapshot);
+    }
+    PG_CATCH();
+    {
+        ii42_segment_storage_snapshot_free(snapshot);
+        pfree(snapshot);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}

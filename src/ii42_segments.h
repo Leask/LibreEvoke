@@ -507,6 +507,19 @@ void ii42_segment_payload_as_view(
     ii42_segment_payload_view *view_out
 );
 
+/*
+ * Reconstruct the scorer and query metadata required by a segmented read
+ * view. Posting arrays remain owned by payloads; index_out contains no
+ * duplicate posting matrix.
+ */
+ii42_status ii42_segment_index_metadata_build(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    ii42_index *index_out
+);
+
 void ii42_segment_read_view_init(ii42_segment_read_view *view);
 void ii42_segment_read_view_free(ii42_segment_read_view *view);
 

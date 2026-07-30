@@ -95,6 +95,10 @@ CSG-7.
   - Manifest v5 requires one immutable query-contract object. Its checked
     codec preserves BM25 parameters, empty-token identity, and the optional
     text vocabulary without retaining a duplicate legacy posting matrix.
+  - A sealed-snapshot loader now reads and validates the published manifest
+    closure, every payload chain, optional fold chains, query contract, and
+    term directory. It reconstructs only scorer/query metadata and one
+    directory-backed read view; metapage and linked-L0 attachment remain open.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -146,6 +150,9 @@ independent of corpus size.
 - [x] Scan lexical-neutral and semantic/direct-impact extents into one score
   workspace and one exact top-k.
 - [ ] Route the native AM scan through the manifest-backed read view.
+  - The immutable sealed portion can now be loaded as one checked snapshot.
+    It is intentionally not exposed as a complete mutable query view until
+    active and pending linked-L0 frontiers are attached.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -238,6 +245,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I16 | P0 | A crash after appending immutable object pages but before publishing their manifest pointer leaves an unreachable tail unless the metapage records a published block high-water mark. | Serialize object writes, publish an exact high-water mark with the manifest pointer, and reclaim only trailing unpublished pages during recovery. | Open |
 | CSG-I17 | P0 | Listing a mutable active L0 descriptor inside the immutable manifest would require rewriting the manifest for every foreground append. | Keep sealed segments in the immutable manifest; atomically snapshot the active linked-L0 identity/frontier beside the manifest reference in the metapage read root. | Resolved |
 | CSG-I18 | P0 | Removing the legacy serialized index would also remove BM25 parameters and the text vocabulary needed to compile queries. | Store a checksummed manifest-owned query contract containing only global scorer and vocabulary metadata, never duplicate postings. | Resolved |
+| CSG-I19 | P0 | Rebuilding only params and corpus statistics could silently score a posting against a zero document length when its tuple-version metadata was missing. | Reconstruct slot lengths from unique immutable version records at attach time and reject every posting whose global slot has no version owner. | Resolved |
 
 ## Decision Log
 
@@ -254,6 +262,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep the active L0 frontier in the metapage read root, outside the immutable manifest. | Foreground O(row) appends must not republish a corpus metadata object; one metapage snapshot still binds a reader to an exact sealed and active view. |
 | 2026-07-30 | Store complete object references for every manifest-owned derived surface. | A block range alone cannot prove object completeness, ownership, or checksum before recovery or attach. |
 | 2026-07-30 | Persist query metadata separately from posting payloads. | Text lookup and BM25 parameters are required at read time, but retaining the legacy serialized posting matrix would duplicate index authority and storage. |
+| 2026-07-30 | Reconstruct global index metadata rather than retaining the old matrix. | Segmented scoring needs params, vocabulary, document lengths, and global statistics, but posting ownership must remain exclusively in canonical payloads. |
 
 ## Evidence Log
 
@@ -271,6 +280,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |
 | 2026-07-30 | CSG-5 mixed read view | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Directory-driven base+new-segment replay matched a full rebuild; mixed 1/2/4/8-extents ratios to impact were `1.0826x`, `1.0917x`, `1.0880x`, and `1.0833x`, with exact checksums. |
 | 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
+| 2026-07-30 | CSG-3 sealed snapshot attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Query/scorer metadata was reconstructed without posting duplication; text lookup and segmented score parity passed, missing version ownership failed closed, and native immutable loader assembly compiled. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |

@@ -3641,6 +3641,218 @@ ii42_segment_payload_deserialize(
     return II42_OK;
 }
 
+static ii42_status
+ii42_segment_index_copy_vocabulary(
+    const ii42_segment_query_contract *contract,
+    ii42_index *index
+)
+{
+    uint32_t term_id;
+
+    if ((contract->flags &
+         II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0)
+    {
+        return II42_OK;
+    }
+    index->vocab = calloc(index->vocab_size, sizeof(*index->vocab));
+    if (index->vocab == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    for (term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        size_t length = strlen(contract->vocab[term_id]);
+
+        index->vocab[term_id] = malloc(length + 1);
+        if (index->vocab[term_id] == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(
+            index->vocab[term_id],
+            contract->vocab[term_id],
+            length + 1
+        );
+    }
+    return II42_OK;
+}
+
+static uint32_t
+ii42_segment_payload_global_document_id(
+    const ii42_segment_payload *payload,
+    uint32_t local_document_id
+)
+{
+    if (payload->document_id_map != NULL)
+    {
+        return payload->document_id_map[local_document_id];
+    }
+    return payload->document_id_base + local_document_id;
+}
+
+ii42_status
+ii42_segment_index_metadata_build(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    ii42_index *index_out
+)
+{
+    ii42_index index;
+    uint8_t *slot_has_version = NULL;
+    size_t bytes;
+    size_t payload_index;
+    ii42_status status;
+
+    if (contract == NULL || manifest == NULL || index_out == NULL ||
+        payload_count != manifest->segment_count ||
+        (payload_count > 0 && payloads == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_segment_query_contract_validate(contract, manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    ii42_index_init(&index);
+    index.params = contract->params;
+    index.num_docs = (uint32_t) manifest->document_slot_count;
+    index.vocab_size = manifest->vocab_size;
+    index.has_empty_token =
+        (contract->flags & II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN) != 0;
+    index.empty_token_id = contract->empty_token_id;
+
+    if (!ii42_checked_mul_size(
+            index.num_docs,
+            sizeof(*index.doc_lengths),
+            &bytes))
+    {
+        return II42_ERR_RANGE;
+    }
+    if (index.num_docs > 0)
+    {
+        index.doc_lengths = calloc(
+            index.num_docs,
+            sizeof(*index.doc_lengths)
+        );
+        slot_has_version = calloc(
+            index.num_docs,
+            sizeof(*slot_has_version)
+        );
+        if (index.doc_lengths == NULL || slot_has_version == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto fail;
+        }
+    }
+    if (!ii42_checked_mul_size(
+            index.vocab_size,
+            sizeof(*index.doc_frequencies),
+            &bytes))
+    {
+        status = II42_ERR_RANGE;
+        goto fail;
+    }
+    if (index.vocab_size > 0)
+    {
+        index.doc_frequencies = malloc(bytes);
+        if (index.doc_frequencies == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto fail;
+        }
+        memcpy(
+            index.doc_frequencies,
+            manifest->doc_frequencies,
+            bytes
+        );
+    }
+    status = ii42_segment_index_copy_vocabulary(contract, &index);
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+
+    for (payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_payload *payload =
+            &payloads[payload_index];
+        size_t version_index;
+
+        status = ii42_segment_payload_validate(
+            payload,
+            manifest,
+            &manifest->segments[payload_index]
+        );
+        if (status != II42_OK)
+        {
+            goto fail;
+        }
+        for (version_index = 0;
+             version_index < payload->version_count;
+             version_index++)
+        {
+            const ii42_document_version_record *version =
+                &payload->versions[version_index];
+            uint32_t document_id = (uint32_t) version->document_slot;
+
+            if (slot_has_version[document_id] != 0)
+            {
+                status = II42_ERR_FORMAT;
+                goto fail;
+            }
+            slot_has_version[document_id] = 1;
+            index.doc_lengths[document_id] = version->document_length;
+        }
+    }
+
+    for (payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_payload *payload =
+            &payloads[payload_index];
+        uint64_t posting_index;
+
+        for (posting_index = 0;
+             posting_index < payload->posting_count;
+             posting_index++)
+        {
+            uint32_t document_id =
+                ii42_segment_payload_global_document_id(
+                    payload,
+                    payload->indices[posting_index]
+                );
+
+            if (slot_has_version[document_id] == 0)
+            {
+                status = II42_ERR_FORMAT;
+                goto fail;
+            }
+        }
+    }
+
+    free(slot_has_version);
+    ii42_index_free(index_out);
+    *index_out = index;
+    return II42_OK;
+
+fail:
+    free(slot_has_version);
+    ii42_index_free(&index);
+    return status;
+}
+
 void
 ii42_segment_read_view_init(ii42_segment_read_view *view)
 {
