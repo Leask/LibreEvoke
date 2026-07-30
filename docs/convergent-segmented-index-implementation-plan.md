@@ -244,17 +244,23 @@ oracle and the bounded fanout performance matrix.
 Acceptance: bytes read/written are proportional to selected segments; crash,
 cancel, and retry are idempotent.
 
-### CSG-7: Folded Read Surfaces
+### CSG-7: Workload-Folded Read Surfaces
 
-- [ ] Implement heat accounting with bounded memory.
+- [ ] Implement bounded, decayed heavy-hitter heat accounting.
 - [ ] Build hot-term folded prefixes with exact coverage watermarks.
-- [ ] Implement a full neutral folded image from index segments only.
-- [ ] Implement optional statistics-epoch impact specialization.
+- [ ] Rank fold work by measured benefit per rewritten byte and enforce
+  per-index/database budgets.
+- [ ] Advance a hot fold from its prior coverage rather than rewriting
+  unrelated terms.
+- [ ] Implement optional per-hot-term statistics-epoch impact specialization.
 - [ ] Select the best exact surface without gaps or duplicate scoring.
+- [ ] Keep full neutral fold as an explicit qualification/REINDEX operation,
+  never a normal worker convergence requirement.
 
 Acceptance: writes immediately invalidate only stale specialization; the
 neutral/fragmented path remains correct. A quiescent index returns to the
-baseline contiguous scorer and passes the no-regression matrix.
+baseline contiguous scorer for the warmed benchmark working set and passes the
+no-regression matrix without a mandatory whole-corpus fold.
 
 ### CSG-8: Eventual Semantic Completion
 
@@ -301,7 +307,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I1 | P0 | Current lexical postings materialize IDF/average-length-dependent impacts, so a statistics change logically stales every unchanged posting. | CSG-2 exact neutral payload and scorer. | Open |
 | CSG-I2 | P0 | Current lightweight fold publishes one replacement generation and still rewrites the complete base. | CSG-3 through CSG-7 first-class segments and selective compaction. | Open |
 | CSG-I3 | P0 | A segment design can double-score old and replacement tuple versions without a stable document-version invariant. | Define and prove identity/retirement in CSG-3/4/5. | Open |
-| CSG-I4 | P0 | Hot-term or full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Add sequence coverage to CSG-3 and exact selection in CSG-7. | Open |
+| CSG-I4 | P0 | Workload fold or explicit full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Add sequence coverage to CSG-3 and exact selection in CSG-7. | Open |
 | CSG-I5 | P1 | Fragment chains may exceed the latency bound under sustained writes. | Measure CSG-1, enforce hard fanout and urgent CSG-6 compaction/backpressure. | Open |
 | CSG-I6 | P1 | Old snapshots may require retired segments after a new manifest is published. | Define snapshot horizon and reclamation proof in CSG-3/6/9. | Open |
 | CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch. | Validate epoch at atomic publish; retain neutral fallback in CSG-7. | Open |
@@ -330,6 +336,9 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I30 | P0 | A corrupt frontier could advertise an unbounded logical record count before page traversal and force a large cache allocation. | Bound each frontier to 131,072 logical records, bound total attach allocation, and prove exact contiguous sequence cardinality before accepting the root. | Resolved |
 | CSG-I31 | P0 | A slot-only RETIRE record can hide an old TID, but leaving its contribution in BM25 `N`, average length, and per-term DF changes every live score. | Keep live `N` and length in L0 replay; intersect the bounded sorted retirement set with each queried lexical extent to subtract dead DF, then clear retired scores. | Resolved |
 | CSG-I32 | P1 | The first v3 VACUUM retirement path cold-loads complete sealed payload objects to reconstruct the TID-to-slot map, so delete discovery reads posting bytes even though it does not rewrite them. | Publish a compact manifest-owned document-version directory and let VACUUM scan only that directory plus L0 version records. | Open |
+| CSG-I33 | P0 | Treating a complete neutral fold as normal convergence would reintroduce whole-index maintenance and contradict the product goal. | Converge only the bounded hot working set; reserve complete fold for explicit REINDEX, migration, or qualification. | Resolved |
+| CSG-I34 | P1 | A heat-only fold policy can waste I/O on large cheap-to-scan terms or churn under updates. | Admit fold work by decayed heat times measured fragmentation cost divided by rewrite bytes, under hard budgets. | Open |
+| CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Rotate active L0, fold only an immutable sequence prefix copy-on-write, and atomically publish its coverage while writes continue in the new active L0. | Open |
 
 ## Decision Log
 
@@ -356,6 +365,9 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Publish only complete logical L0 records. | Small records update tail and root atomically; large records become reachable only after every checked fragment exists, so readers never observe a partial record. |
 | 2026-07-30 | Require contiguous logical sequence coverage inside each L0 frontier. | Exact `min..max` cardinality lets attachment prove that no logical mutation disappeared even when one record spans several pages. |
 | 2026-07-30 | Keep retirement correction on the bounded dynamic path. | Query-term posting intersection gives exact live BM25 statistics without a corpus bitmap or posting rewrite; fold later removes the temporary read cost. |
+| 2026-07-30 | Converge the hot working set rather than the complete corpus. | Workload fold recovers peak locality where queries pay for it while normal maintenance remains proportional to changed/index-hot data. |
+| 2026-07-30 | Borrow segment durability from Tantivy, not per-segment search. | Immutable segments and similar-size merges solve ingestion; II-42 retains one global directory, score workspace, and top-k. |
+| 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and model inference must remain outside foreground writes and query execution. |
 
 ## Evidence Log
 

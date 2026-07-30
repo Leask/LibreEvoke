@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.0  
+Design version: 1.1
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -24,9 +24,11 @@ documents later.
 
 The index may temporarily search a bounded number of immutable posting
 fragments. Background maintenance converges those fragments into increasingly
-read-optimized forms. When the corpus becomes quiescent and maintenance
-finishes, the hot query path must be equivalent in result and performance to
-the current fully folded index.
+read-optimized forms. Query-heat-guided fold compiles the active working set
+into contiguous read surfaces. When the corpus becomes quiescent and
+maintenance catches up, hot query paths must be equivalent in result and
+performance to the current fully folded index. Normal background convergence
+does not require folding every cold term or rewriting the complete corpus.
 
 The product remains:
 
@@ -75,14 +77,25 @@ shows that discontiguous posting fragments need not imply unbounded query
 regression. Grouping a bounded number of small posting segments provided query
 performance statistically indistinguishable from fully contiguous lists in
 their experiments. This supports a bounded extent chain per term and
-background coalescing rather than one permanent per-run query.
+background coalescing rather than one permanent per-run query. Their
+term-local, geometrically growing buffers also show that locality should be
+improved where a posting list grows, instead of repeatedly reorganizing the
+whole index. Their `32b` result is evidence for the principle, not an II-42
+constant; II-42 keeps its own measured four-extent soft and eight-extent hard
+limits.
 
 Moffat and Mackenzie's
 [Efficient Immediate-Access Dynamic Indexing](https://arxiv.org/abs/2211.06030)
 shows a two-phase principle that matches II-42: incoming documents can be
 immediately searchable in an extensible representation and later converted
 into a conventional static representation. II-42 extends this with PostgreSQL
-MVCC and asynchronous semantic completion.
+MVCC and asynchronous semantic completion. Their periodic collation experiment
+is especially relevant: reordering fixed posting blocks by term preserved the
+dynamic index's contents and extensibility, while substantially reducing cache
+misses and conjunctive latency. Their implementation pauses ingestion during
+collation. II-42 instead rotates the active L0 and builds copy-on-write folded
+prefixes from an immutable sequence range, so foreground writes continue into
+a new active L0.
 
 Lester, Moffat, and Zobel's
 [Fast On-Line Index Construction by Geometric Partitioning](https://doi.org/10.1145/1099554.1099739)
@@ -95,12 +108,35 @@ simultaneous runs while avoiding repeated full rewrites.
 publication and background merge as a practical indexing lifecycle. Its query
 engine reads per-segment postings and aggregates global BM25 statistics. II-42
 does not adopt per-segment top-k. It keeps one global term directory, one score
-workspace, and one top-k.
+workspace, and one top-k. Tantivy's log merge policy contributes the
+similar-size merge rule and deletion-density trigger, not the read
+architecture.
 
 [Lucene TieredMergePolicy](https://lucene.apache.org/core/10_4_0/core/org/apache/lucene/index/TieredMergePolicy.html)
 supports selecting similarly sized segments, bounding segments per tier, and
 avoiding over-large merges. II-42 uses the same scheduling principle with
 relation-local PostgreSQL pages.
+
+[Constructing and Analyzing the LSM Compaction Design Space](https://arxiv.org/abs/2202.04522)
+separates compaction into trigger, layout, granularity, and data-movement
+policy. II-42 makes those choices explicit:
+
+- triggers are L0 size/age, extent fanout, retirement density, free-page
+  pressure, and measured query heat;
+- layout is immutable size-tiered segments plus optional term-major folded
+  projections;
+- correctness compaction operates on selected whole segments, while locality
+  fold operates on selected term prefixes;
+- data movement combines similarly sized segments and never repeatedly folds
+  the largest stable corpus for small writes.
+
+PostgreSQL GIN's
+[fast-update pending list](https://www.postgresql.org/docs/current/gin.html#GIN-FAST-UPDATE)
+is a useful warning. A temporary unsorted pending list improves writes but
+eventually slows every query and can force a foreground cleanup spike. II-42
+therefore makes flushed L0 data a durable first-class segment, enforces a hard
+query-fanout bound, and never performs compaction in the foreground mutation
+that crosses a threshold.
 
 ### Virtual global order
 
@@ -204,9 +240,9 @@ ii42 index relation
   |     lexical and semantic payload sections
   |
   +-- derived read surfaces
-        hot-term folds
-        neutral full folded image
-        optional statistics-specialized impact image
+        workload-folded neutral term prefixes
+        optional statistics-specialized hot-term impacts
+        explicit administrator full-fold image
 ```
 
 All structures reside in one PostgreSQL index relation. "Lexical" and
@@ -442,10 +478,10 @@ Policy targets:
 - preserve enough free pages for foreground append;
 - rate-limit background write amplification.
 
-### Hot-term fold
+### Workload fold
 
-The worker tracks bounded term heat counters. Frequently queried fragmented
-terms receive a folded prefix:
+The worker tracks bounded, decayed term heat counters. Frequently queried
+fragmented terms receive a folded prefix:
 
 ```text
 hot_term_fold(term, coverage_sequence)
@@ -453,24 +489,56 @@ hot_term_fold(term, coverage_sequence)
 
 A query reads the folded prefix and only extents newer than its coverage
 sequence. The watermark prevents gaps and duplicate scoring. The fold is a
-cache inside the same relation and manifest, not a second authority.
+reconstructible cache inside the same relation and manifest, not a second
+authority.
 
-### Full neutral fold
+Fold admission is benefit-driven, not just frequency-driven:
 
-When semantic pending work is zero and no higher-priority maintenance is due,
-the worker may build a full neutral folded image from current index segments.
-This restores one extent per term and the monolithic read path.
+```text
+fold_priority(term)
+    = decayed_query_heat
+    * measured_fragment_overhead
+    * retirement_or_epoch_penalty
+    / bytes_to_rewrite
+```
 
-It may rewrite all index bytes once, but it does not scan the corpus or
-re-encode documents. If writes arrive, the completed prefix remains valid and
-new segments form a bounded tail.
+The exact formula is implementation policy, not stored correctness state. It
+must be bounded by per-index and database-wide byte budgets. A worker folds a
+stable immutable prefix while foreground writes continue in the active L0. If
+writes arrive, the completed prefix remains valid and new records form a
+bounded tail. If the same term remains hot, later maintenance advances its
+coverage incrementally rather than rebuilding unrelated terms.
+
+### Working-set convergence
+
+Normal convergence ends when:
+
+- active and pending L0 remain below their latency budgets;
+- semantic pending work is drained;
+- tier and extent limits are satisfied;
+- every term in the observed hot working set has an eligible folded prefix;
+- current-statistics specialization exists for the hottest lexical terms when
+  the corpus statistics have remained stable long enough.
+
+Cold terms may remain in bounded immutable extents indefinitely. Their first
+query uses the exact virtual-contiguous path and records heat; it does not
+trigger synchronous fold. This is the deliberate difference between
+working-set convergence and a whole-corpus rebuild.
+
+A complete neutral fold is not a normal worker objective. It is allowed only
+as an explicit administrator operation, `REINDEX`, migration, or qualification
+oracle. It reads index segments rather than heap text and never re-encodes
+documents, but ordinary maintenance must not depend on it.
 
 ### Impact specialization
 
-After a neutral fold, an idle worker may derive the exact current-statistics
-impact image. It is atomically publishable only if the statistics epoch is
-unchanged at validation. A concurrent write simply discards or retains the
-neutral image and leaves the dynamic exact path active.
+After a neutral term prefix is folded, an idle worker may derive exact
+current-statistics impacts for that hot term. The specialization is atomically
+publishable only if the statistics epoch and fold coverage are unchanged at
+validation. A concurrent lexical write makes the specialized view ineligible,
+but leaves the neutral folded prefix and dynamic exact path valid. The worker
+therefore re-specializes only hot affected terms rather than rewriting all
+lexical postings.
 
 ## Worker Scheduling
 
@@ -481,10 +549,10 @@ Priorities are:
 2. semantic completion and poison-row isolation;
 3. L0 sealing and hard extent-limit compaction;
 4. transaction/visibility reconciliation;
-5. hot-term fold;
+5. workload term fold;
 6. cold tier merge;
-7. full neutral fold;
-8. impact specialization and optional space cleanup.
+7. hot-term impact specialization;
+8. optional space cleanup.
 
 Fairness is age-aware with a bound on consecutive work for one index. A hot
 large index cannot starve smaller indexes. Correctness never depends on
@@ -498,8 +566,8 @@ At query start:
 2. validate the index/model contract;
 3. encode the query for `sae = true`;
 4. select the best exact read surface:
-   - matching impact-specialized image plus visible tail;
-   - otherwise neutral fold plus visible tail;
+   - matching impact-specialized term prefix plus visible tail;
+   - otherwise neutral folded term prefix plus visible tail;
    - otherwise virtual-contiguous segment extents;
 5. resolve terms once through the global directory;
 6. accumulate all lexical and semantic evidence into one score workspace;
@@ -560,7 +628,7 @@ repeat count as the current baseline.
 
 ### Exactness
 
-- fragmented, compacted, hot-folded, neutral-folded, and impact-specialized
+- fragmented, compacted, workload-folded, and impact-specialized
   surfaces return the same result as a full-rebuild oracle;
 - static folded BM25 ranking is bitwise identical where the scoring order is
   unchanged, otherwise numerically and rank identical under the documented
@@ -590,16 +658,18 @@ when evidence supports it.
 
 ### Fully converged surface
 
-After pending work, compaction, fold, and specialization drain:
+After pending work, compaction, working-set fold, and specialization drain:
 
-- every core benchmark row must remain within the baseline repeatability
-  interval;
+- every warmed core benchmark row must remain within the baseline
+  repeatability interval;
 - aggregate QPS must not be lower;
 - median and p95 latency must not be higher;
 - index bytes and resident memory must not exceed the approved baseline unless
   an explicit documented tradeoff is accepted;
-- query execution must select the same specialized contiguous hot loop where
-  the current format uses it.
+- benchmark hot terms must select the same specialized contiguous hot loop
+  where the current format uses it;
+- an unseen cold query may pay only the documented bounded-fragment penalty and
+  must asynchronously become fold-eligible without blocking that query.
 
 The goal is not considered complete from exactness alone. A measurable static
 performance regression blocks publication.
@@ -625,7 +695,8 @@ The implementation is complete only when:
 3. semantic completion is asynchronous and exact;
 4. compaction cost is proportional to selected segments;
 5. query fanout is bounded;
-6. a quiescent index converges to the existing peak query path;
+6. a quiescent index's hot working set converges to the existing peak query
+   path without a mandatory whole-corpus fold;
 7. all correctness, lifecycle, failure, replication, memory, and performance
    gates pass;
 8. the implementation plan has no open item or unresolved issue.
