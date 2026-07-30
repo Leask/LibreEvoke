@@ -290,6 +290,9 @@ oracle and the bounded fanout performance matrix.
     posting kinds, and exact four-byte values while leaving every unselected
     payload unopened.
 - [ ] Bound segments per tier, write amplification, and free-page pressure.
+  - Native tier and extent-pressure tests now enforce the eight-segment and
+    64-MiB input limits. Replaced-object reclamation and resulting free-page
+    pressure remain open until the snapshot horizon is implemented.
 - [x] Publish replacement descriptors atomically.
   - The logical directory replacement is complete: selected extents are
     removed, one replacement run set is inserted, and unchanged prefix/suffix
@@ -425,6 +428,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I51 | P0 | Reusing the pending-seal root transition for compaction would clear an unrelated immutable pending frontier, while a full-snapshot writer would reopen every payload. | Add a range-only loader, COW replacement writer, and physical-only root transition that preserves both linked L0 frontiers exactly. | Resolved |
 | CSG-I52 | P0 | Pending-seal admission checked each new run independently, so two new extent kinds for one term could pass at old count seven and fail only after unreachable page writes began. | Aggregate new runs per term before COW, trigger compaction at six extents, and keep each compaction pass bounded to eight segments and 64 MiB. | Resolved |
 | CSG-I53 | P1 | One hand-built four-segment merge did not prove that repeated foreground rotations converge instead of accumulating immutable fragments or rewriting the largest segment for each update. | Drive 32 one-record rotations through the native worker, require every compaction to stay within the segment/byte budget, compare every result to a v2 oracle, and restart at the converged root. | Resolved |
+| CSG-I54 | P1 | `ii42_index_details` and raw generation-cache diagnostics still read legacy metapage debt counters. A linked-L0 index can therefore report zero pending writes and only sealed documents while `generation.delta` correctly reports an active record. | For convergent storage, report linked-frontier records/bytes directly and distinguish sealed-generation documents from snapshot-visible documents. Add exact upsert/retire debt accounting without scanning posting payloads. | Open |
+| CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
 
 ## Decision Log
 
@@ -434,6 +439,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
 | 2026-07-30 | Use four-way geometric carry for ordinary equal-size L0 segments. | Repeated one-record rotations converged within four visible segments without touching the largest segment for every write; extent pressure remains a separate exceptional path. |
+| 2026-07-30 | Compact hot-term extent pressure before the hard directory limit. | At six extents the worker merges the smallest bounded contiguous pair; unlike payload sizes do not need to wait for a tier match or force a complete-index rewrite. |
 | 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |
 | 2026-07-30 | Treat current/experimental physical formats as rebuild-only. | The beta should not accumulate migration debt for unpublished storage formats. |
 | 2026-07-30 | Keep score slots monotonic across ordinary maintenance. | Retiring a tuple version must not renumber unchanged postings or force a whole-index rewrite. |
@@ -512,3 +518,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I51 bounded replacement COW | Core root-transition tests, PG18 PGXS build, and `git diff --check` | A bounded loader opens only the selected descriptor range. The writer reuses unselected payload/query-contract objects and emits only replacement payload, directory, and manifest objects; physical-only publication preserves concurrent active and immutable pending L0 frontiers exactly. |
 | 2026-07-30 | CSG-I52 native selective compaction | `/tmp/ii42-v3-selective-compaction.json` from the 14-gate PG18 lifecycle smoke | Four sealed segments with 66,848 input bytes became one 66,508-byte payload. Query rows/scores, 13-document statistics, active and pending L0 frontiers were exact before/after publication and restart; CRUD, MVCC, 2PC, retirement, and v2 parity gates remained green. |
 | 2026-07-30 | CSG-I53 sustained geometric convergence | `/tmp/ii42-v3-sustained-compaction.json` from the 15-gate PG18 lifecycle smoke | Thirty-two forced rotations exercised ten bounded tier compactions. Visible immutable segments never exceeded four and converged to two; all 33 rows, exact v2 scores, pending drain, and restart identity passed. |
+| 2026-07-30 | CSG-I55 non-uniform extent pressure | `/tmp/ii42-v3-extent-pressure.json` from the 16-gate PG18 lifecycle smoke | Payloads generated from 16 through 100,000 numeric atoms reached six visible segments without a same-tier four-way match. The worker selected two adjacent segments and read 960 bytes, reduced fanout to five, and preserved all seven v2 query rows/scores plus restart identity. |

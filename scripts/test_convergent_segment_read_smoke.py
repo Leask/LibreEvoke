@@ -365,6 +365,136 @@ def maintenance_result_fields(result: str) -> dict[str, str]:
     return fields
 
 
+def exercise_extent_pressure(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.extent_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.extent_docs VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute(
+            'CREATE INDEX extent_v2_idx '
+            'ON parity.extent_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX extent_v3_idx '
+            'ON parity.extent_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    atom_counts = (16, 5000, 12000, 25000, 50000, 100000)
+    next_term = 1000
+    maintenance_results: list[str] = []
+    compactions: list[dict[str, str]] = []
+    max_segments = 1
+    for row_offset, atom_count in enumerate(atom_counts):
+        first_term = next_term
+        last_term = first_term + atom_count - 1
+        next_term = last_term + 1
+        row_id = 100 + row_offset
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.extent_docs VALUES ('
+                '%s, ARRAY[1] || ARRAY('
+                'SELECT term_id FROM generate_series('
+                '%s::int4, %s::int4) '
+                'AS terms(term_id)))',
+                (row_id, first_term, last_term),
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+
+        for _ in range(16):
+            result = try_maintain(
+                connection,
+                'parity.extent_v3_idx',
+            )
+            maintenance_results.append(result)
+            fields = maintenance_result_fields(result)
+            status = fetch_status(connection, 'parity.extent_v3_idx')
+            max_segments = max(
+                max_segments,
+                status['generation']['primary']['segment_count'],
+            )
+            if fields.get('mode') == 'segment_compaction':
+                if fields.get('maintained') != 'true':
+                    raise AssertionError(
+                        'extent-pressure compaction did not progress: '
+                        f'{result}'
+                    )
+                if fields.get('reason') != 'extent_pressure':
+                    raise AssertionError(
+                        'non-uniform segments compacted for the wrong '
+                        f'reason: {result}'
+                    )
+                if (
+                    int(fields['segment_count']) > 8
+                    or int(fields['input_bytes']) > 64 * 1024 * 1024
+                ):
+                    raise AssertionError(
+                        'extent-pressure compaction exceeded budget: '
+                        f'{result}'
+                    )
+                compactions.append(fields)
+                continue
+            if (
+                status['generation']['delta']['pending']['records'] > 0
+            ):
+                continue
+            if (
+                fields.get('mode') == 'segment_seal'
+                and fields.get('maintained') == 'true'
+            ):
+                continue
+            break
+        else:
+            raise AssertionError(
+                'extent-pressure maintenance did not drain after row '
+                f'{row_id}: {maintenance_results[-16:]}'
+            )
+
+    status = fetch_status(connection, 'parity.extent_v3_idx')
+    v2_hits = fetch_ids(connection, 'parity.extent_v2_idx', [1])
+    v3_hits = fetch_ids(connection, 'parity.extent_v3_idx', [1])
+    assert_rows_close(v2_hits, v3_hits, label='extent-pressure v2-v3')
+    checks = {
+        'all_rows_searchable': len(positive_result_ids(v3_hits)) == 7,
+        'extent_compaction_exercised': len(compactions) >= 1,
+        'pending_drained': (
+            status['generation']['delta']['pending']['records'] == 0
+        ),
+        'fanout_bounded': (
+            status['generation']['primary']['segment_count'] <= 5
+            and max_segments <= 6
+        ),
+    }
+    if not all(checks.values()):
+        raise AssertionError(
+            'extent-pressure convergence failed: '
+            f'{checks}, status={status}, compactions={compactions}'
+        )
+    return {
+        'atom_counts': atom_counts,
+        'maintenance': maintenance_results,
+        'compactions': compactions,
+        'max_segments': max_segments,
+        'status': status,
+        'v2_hits': v2_hits,
+        'v3_hits': v3_hits,
+    }
+
+
 def plan_uses_index(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -1605,6 +1735,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'compactions={sustained_compactions}'
             )
 
+        extent_evidence = exercise_extent_pressure(connection)
         connection.close()
         connection = None
         stop_cluster(pg_ctl, data_dir)
@@ -1626,6 +1757,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             restarted_sustained_hits,
             label='sustained v3 restart',
         )
+        restarted_extent_status = fetch_status(
+            connection,
+            'parity.extent_v3_idx',
+        )
+        restarted_extent_hits = fetch_ids(
+            connection,
+            'parity.extent_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            extent_evidence['v2_hits'],
+            restarted_extent_hits,
+            label='extent-pressure v3 restart',
+        )
         if (
             restarted_sustained_status['generation']['primary'][
                 'segment_count'
@@ -1638,11 +1783,26 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'sustained generation changed after restart: '
                 f'{restarted_sustained_status}'
             )
+        if (
+            restarted_extent_status['generation']['primary'][
+                'segment_count'
+            ]
+            != extent_evidence['status']['generation']['primary'][
+                'segment_count'
+            ]
+            or restarted_extent_status['generation']['delta']
+            != extent_evidence['status']['generation']['delta']
+        ):
+            raise AssertionError(
+                'extent-pressure generation changed after restart: '
+                f'{restarted_extent_status}'
+            )
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_repeat_vacuum_is_idempotent'] = True
         gates['v3_l0_rotation_keeps_reads_and_writes_live'] = True
         gates['v3_selective_compaction_is_exact'] = True
         gates['v3_sustained_writes_converge_geometrically'] = True
+        gates['v3_extent_pressure_converges_without_tier_match'] = True
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
@@ -1677,6 +1837,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['restarted_sustained_status'] = (
             restarted_sustained_status
         )
+        evidence['extent_pressure'] = extent_evidence
+        evidence['restarted_extent_status'] = restarted_extent_status
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
