@@ -20,11 +20,11 @@
 #define II42_TERM_EXTENT_DESCRIPTOR_SIZE 24U
 #define II42_TERM_DIRECTORY_CHECKSUM_OFFSET 48U
 #define II42_SEGMENT_PAYLOAD_MAGIC UINT32_C(0x50534932)
-#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(1)
+#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(2)
 #define II42_SEGMENT_PAYLOAD_HEADER_SIZE 128U
 #define II42_SEGMENT_TERM_RUN_SIZE 24U
 #define II42_DOCUMENT_VERSION_RECORD_SIZE 48U
-#define II42_DOCUMENT_RETIREMENT_RECORD_SIZE 24U
+#define II42_DOCUMENT_RETIREMENT_RECORD_SIZE 32U
 #define II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET 120U
 #define II42_SEGMENT_PAGE_MAGIC UINT32_C(0x47504932)
 #define II42_SEGMENT_PAGE_VERSION UINT16_C(1)
@@ -3407,6 +3407,7 @@ ii42_document_version_records_validate(
             record->retirement_sequence < segment->min_sequence ||
             record->retirement_sequence > segment->max_sequence ||
             record->reserved != 0 ||
+            record->reserved2 != 0 ||
             (record->flags & ~II42_DOCUMENT_RETIREMENT_KNOWN_FLAGS) != 0 ||
             (((record->flags &
                II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID) != 0) !=
@@ -3510,6 +3511,7 @@ ii42_segment_frozen_retirement_ids_build(
                 retirement->flags !=
                     II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID ||
                 retirement->reserved != 0 ||
+                retirement->reserved2 != 0 ||
                 (retirement_index > 0 &&
                  payload->retirements[retirement_index - 1].
                     document_slot >= retirement->document_slot))
@@ -4566,8 +4568,10 @@ ii42_serialize_document_retirement(
     ii42_write_u64_le(bytes + 0, record->document_slot);
     ii42_write_u64_le(bytes + 8, record->retirement_sequence);
     ii42_write_u32_le(bytes + 16, record->record_xid);
-    ii42_write_u16_le(bytes + 20, record->flags);
-    ii42_write_u16_le(bytes + 22, record->reserved);
+    ii42_write_u32_le(bytes + 20, record->document_length);
+    ii42_write_u16_le(bytes + 24, record->flags);
+    ii42_write_u16_le(bytes + 26, record->reserved);
+    ii42_write_u32_le(bytes + 28, record->reserved2);
 }
 
 ii42_status
@@ -4762,8 +4766,10 @@ ii42_deserialize_document_retirement(
     record->document_slot = ii42_read_u64_le(bytes + 0);
     record->retirement_sequence = ii42_read_u64_le(bytes + 8);
     record->record_xid = ii42_read_u32_le(bytes + 16);
-    record->flags = ii42_read_u16_le(bytes + 20);
-    record->reserved = ii42_read_u16_le(bytes + 22);
+    record->document_length = ii42_read_u32_le(bytes + 20);
+    record->flags = ii42_read_u16_le(bytes + 24);
+    record->reserved = ii42_read_u16_le(bytes + 26);
+    record->reserved2 = ii42_read_u32_le(bytes + 28);
 }
 
 ii42_status

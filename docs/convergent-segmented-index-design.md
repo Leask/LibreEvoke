@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.11
+Design version: 1.12
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -530,12 +530,14 @@ terms. Sealing therefore does not need old posting bytes. It must finish before
 the new active L0 reaches its hard limit; otherwise bounded backpressure is
 preferable to unbounded query fanout or foreground compaction.
 
-Each RETIRE record carries the retired version's exact document length. The
-worker can therefore update live document count and total length from the old
-manifest plus pending records alone. Read replay checks that length against the
-current document-version metadata before accepting the retirement. The L0
-record format is deliberately rebuild-only and rejects the earlier
-length-less retirement encoding rather than guessing statistics.
+Each L0 and immutable RETIRE record carries the retired version's exact
+document length. The worker can therefore update live document count and total
+length from the old manifest plus pending records alone, and later selective
+compaction remains self-contained without reopening an ancestor document
+version. Read replay checks the L0 length against current document-version
+metadata before accepting the retirement. The L0 and segment payload formats
+are deliberately rebuild-only and reject earlier length-less retirement
+encodings rather than guessing statistics.
 
 Sealing adds committed UPSERT term frequencies to the manifest's raw physical
 document frequencies but does not subtract committed retirements. Retirement

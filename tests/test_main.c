@@ -1524,7 +1524,8 @@ test_document_version_records_validation(void)
     ii42_document_retirement_record retirement = {
         .document_slot = 0,
         .retirement_sequence = 100,
-        .record_xid = 30
+        .record_xid = 30,
+        .document_length = 3
     };
 
     initialize_test_segment_manifest(&manifest);
@@ -1608,6 +1609,17 @@ test_document_version_records_validation(void)
         &retirement,
         1
     ) == II42_ERR_FORMAT);
+    retirement.document_slot = 0;
+    retirement.reserved2 = 1;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    retirement.reserved2 = 0;
 
     ii42_segment_manifest_free(&manifest);
 }
@@ -1886,7 +1898,8 @@ test_segment_payload_roundtrip_and_validation(void)
     ii42_document_retirement_record retirement = {
         .document_slot = 0,
         .retirement_sequence = 102,
-        .record_xid = 21
+        .record_xid = 21,
+        .document_length = 3
     };
     uint8_t *bytes = NULL;
     uint8_t *mutated = NULL;
@@ -1961,6 +1974,7 @@ test_segment_payload_roundtrip_and_validation(void)
     ASSERT_TRUE(restored.document_id_map[0] == 4);
     ASSERT_TRUE(restored.versions[0].heap_block == 22);
     ASSERT_TRUE(restored.retirements[0].document_slot == 0);
+    ASSERT_TRUE(restored.retirements[0].document_length == 3);
 
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);

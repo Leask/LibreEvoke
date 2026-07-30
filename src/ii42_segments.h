@@ -292,8 +292,10 @@ typedef struct ii42_document_retirement_record
     uint64_t document_slot;
     uint64_t retirement_sequence;
     uint32_t record_xid;
+    uint32_t document_length;
     uint16_t flags;
     uint16_t reserved;
+    uint32_t reserved2;
 } ii42_document_retirement_record;
 
 typedef struct ii42_segment_payload
