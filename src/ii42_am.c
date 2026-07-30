@@ -1550,6 +1550,8 @@ Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
+Datum ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS);
+Datum ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
     ii42_am_scan_opaque *opaque
@@ -53596,6 +53598,304 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_TEXT_P(result);
+}
+
+typedef struct ii42_am_term_cow_test_cleanup
+{
+    ii42_segment_manifest manifest;
+    ii42_term_directory directory;
+    ii42_term_cow_tree tree;
+} ii42_am_term_cow_test_cleanup;
+
+static uint64
+ii42_am_test_parse_u64_text(text *value, const char *name)
+{
+    char *encoded;
+    char *end = NULL;
+    unsigned long long parsed;
+
+    if (value == NULL || name == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW test argument")));
+    }
+    encoded = text_to_cstring(value);
+    if (encoded[0] == '\0' || encoded[0] == '-')
+    {
+        pfree(encoded);
+        ereport(ERROR, (errmsg("%s must be an unsigned integer", name)));
+    }
+    errno = 0;
+    parsed = strtoull(encoded, &end, 10);
+    if (errno != 0 || end == encoded || *end != '\0')
+    {
+        pfree(encoded);
+        ereport(ERROR, (errmsg("%s must be an unsigned integer", name)));
+    }
+    pfree(encoded);
+    return (uint64) parsed;
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_term_cow_pages_write);
+Datum
+ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_term_cow_test_cleanup *cleanup;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root read_root;
+    ii42_segment_object_ref cow_root;
+    ii42_term_cow_record record;
+    uint64 owner_manifest_id;
+    uint32 term_id;
+    uint32 expected_extent_count;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+    ii42_status status;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 COW page probe is superuser-only")
+            )
+        );
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_segment_manifest_init(&cleanup->manifest);
+    ii42_term_directory_init(&cleanup->directory);
+    ii42_term_cow_tree_init(&cleanup->tree);
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessExclusiveLock);
+
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(
+                &meta,
+                &read_root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW page probe requires a convergent index"))
+            );
+        }
+        ii42_segment_pages_load_sealed_manifest(
+            indexRelation,
+            &read_root,
+            &cleanup->manifest
+        );
+        ii42_segment_pages_load_term_directory(
+            indexRelation,
+            &cleanup->manifest,
+            &cleanup->directory
+        );
+        status = ii42_term_cow_tree_build(
+            &cleanup->directory,
+            &cleanup->manifest,
+            &cleanup->tree
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to build ii42 COW page probe"),
+                    errdetail(
+                        "Validation failed: %s.",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+        for (term_id = 0;
+             term_id < cleanup->directory.vocab_size;
+             term_id++)
+        {
+            if (cleanup->directory.term_offsets[term_id] <
+                cleanup->directory.term_offsets[term_id + 1])
+            {
+                break;
+            }
+        }
+        if (term_id == cleanup->directory.vocab_size)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW page probe requires a nonempty term"))
+            );
+        }
+        if (read_root.next_segment_id == 0)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 COW test owner identity")));
+        }
+        owner_manifest_id = read_root.next_segment_id;
+        ii42_segment_pages_write_term_cow_objects(
+            indexRelation,
+            &cleanup->tree,
+            1,
+            owner_manifest_id,
+            &cow_root
+        );
+        ii42_segment_pages_load_term_cow_record(
+            indexRelation,
+            &cow_root,
+            cleanup->manifest.vocab_size,
+            term_id,
+            &record
+        );
+        expected_extent_count = (uint32) (
+            cleanup->directory.term_offsets[term_id + 1] -
+            cleanup->directory.term_offsets[term_id]
+        );
+        if (record.term_id != term_id ||
+            record.raw_document_frequency !=
+                cleanup->manifest.doc_frequencies[term_id] ||
+            record.extent_count != expected_extent_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW page probe round trip differs"))
+            );
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"start_block\":%u,\"page_count\":%u,"
+            "\"object_id\":\"" UINT64_FORMAT "\","
+            "\"owner_manifest_id\":\"" UINT64_FORMAT "\","
+            "\"object_bytes\":\"" UINT64_FORMAT "\","
+            "\"blob_checksum\":\"" UINT64_FORMAT "\","
+            "\"inner_checksum\":\"" UINT64_FORMAT "\","
+            "\"vocab_size\":%u,\"term_id\":%u,"
+            "\"raw_document_frequency\":%u,\"extent_count\":%u,"
+            "\"object_count\":%zu}",
+            cow_root.start_block,
+            cow_root.page_count,
+            cow_root.object_id,
+            cow_root.owner_manifest_id,
+            cow_root.object_bytes,
+            cow_root.object_checksum,
+            cleanup->tree.root.checksum,
+            cleanup->manifest.vocab_size,
+            term_id,
+            record.raw_document_frequency,
+            record.extent_count,
+            cleanup->tree.object_count
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_term_cow_tree_free(&cleanup->tree);
+        ii42_term_directory_free(&cleanup->directory);
+        ii42_segment_manifest_free(&cleanup->manifest);
+        pfree(cleanup);
+        index_close(indexRelation, AccessExclusiveLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_term_cow_pages_read);
+Datum
+ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    int32 start_block = PG_GETARG_INT32(1);
+    int32 page_count = PG_GETARG_INT32(2);
+    uint64 object_id = ii42_am_test_parse_u64_text(
+        PG_GETARG_TEXT_PP(3),
+        "object_id"
+    );
+    uint64 owner_manifest_id = ii42_am_test_parse_u64_text(
+        PG_GETARG_TEXT_PP(4),
+        "owner_manifest_id"
+    );
+    uint64 object_bytes = ii42_am_test_parse_u64_text(
+        PG_GETARG_TEXT_PP(5),
+        "object_bytes"
+    );
+    uint64 blob_checksum = ii42_am_test_parse_u64_text(
+        PG_GETARG_TEXT_PP(6),
+        "blob_checksum"
+    );
+    int32 vocab_size = PG_GETARG_INT32(7);
+    int32 term_id = PG_GETARG_INT32(8);
+    ii42_segment_object_ref root_ref;
+    ii42_term_cow_record record;
+    Relation indexRelation;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 COW page probe is superuser-only")
+            )
+        );
+    }
+    if (start_block <= 0 || page_count <= 0 ||
+        vocab_size <= 0 || term_id < 0 || term_id >= vocab_size)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW page probe root")));
+    }
+    memset(&root_ref, 0, sizeof(root_ref));
+    root_ref.object_kind = II42_SEGMENT_OBJECT_TERM_DIRECTORY;
+    root_ref.start_block = (uint32) start_block;
+    root_ref.page_count = (uint32) page_count;
+    root_ref.object_id = object_id;
+    root_ref.owner_manifest_id = owner_manifest_id;
+    root_ref.object_bytes = object_bytes;
+    root_ref.object_checksum = blob_checksum;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_segment_pages_load_term_cow_record(
+            indexRelation,
+            &root_ref,
+            (uint32) vocab_size,
+            (uint32) term_id,
+            &record
+        );
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"term_id\":%u,\"raw_document_frequency\":%u,"
+            "\"extent_count\":%u}",
+            record.term_id,
+            record.raw_document_frequency,
+            record.extent_count
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
 }
 
 PG_FUNCTION_INFO_V1(ii42_handler);

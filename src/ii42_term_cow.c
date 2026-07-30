@@ -134,6 +134,24 @@ ii42_term_cow_ref_is_unbound(const ii42_term_cow_ref *ref)
 }
 
 static bool
+ii42_term_cow_refs_equal(
+    const ii42_term_cow_ref *left,
+    const ii42_term_cow_ref *right
+)
+{
+    return left != NULL && right != NULL &&
+        left->kind == right->kind &&
+        left->start_block == right->start_block &&
+        left->page_count == right->page_count &&
+        left->reserved == right->reserved &&
+        left->object_id == right->object_id &&
+        left->owner_manifest_id == right->owner_manifest_id &&
+        left->object_bytes == right->object_bytes &&
+        left->checksum == right->checksum &&
+        left->blob_checksum == right->blob_checksum;
+}
+
+static bool
 ii42_term_cow_fold_ref_absent(const ii42_term_cow_fold_ref *ref)
 {
     return ref != NULL && ref->object_id == 0 && ref->checksum == 0;
@@ -1344,6 +1362,105 @@ ii42_term_cow_tree_lookup(
         term_id,
         record_out
     );
+}
+
+ii42_status
+ii42_term_cow_lookup_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    uint32_t term_id,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_record *record_out
+)
+{
+    ii42_term_cow_ref current;
+    uint64_t leaf_index;
+    uint32_t record_index;
+
+    if (root == NULL || loader == NULL || record_out == NULL ||
+        !ii42_term_cow_ref_valid(root) ||
+        ii42_term_cow_ref_is_unbound(root) ||
+        root->kind != II42_TERM_COW_OBJECT_NODE ||
+        vocab_size == 0 || term_id >= vocab_size)
+    {
+        return II42_ERR_INVALID;
+    }
+    leaf_index = term_id / II42_TERM_COW_LEAF_TERMS;
+    record_index = term_id % II42_TERM_COW_LEAF_TERMS;
+    current = *root;
+
+    for (int level = II42_TERM_COW_RADIX_LEVELS - 1;
+         level >= 0;
+         level--)
+    {
+        ii42_term_cow_object object;
+        const ii42_term_cow_child *child;
+        ii42_status status = loader(
+            loader_context,
+            &current,
+            &object
+        );
+
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        if (!ii42_term_cow_refs_equal(&object.ref, &current) ||
+            ii42_term_cow_object_validate(&object) != II42_OK ||
+            object.ref.kind != II42_TERM_COW_OBJECT_NODE ||
+            object.value.node.level != (uint16_t) level ||
+            object.value.node.prefix !=
+                ii42_term_cow_path_prefix(
+                    leaf_index,
+                    (uint16_t) level))
+        {
+            return II42_ERR_FORMAT;
+        }
+        child = ii42_term_cow_node_child(
+            &object.value.node,
+            ii42_term_cow_path_slot(
+                leaf_index,
+                (uint16_t) level)
+        );
+        if (child == NULL)
+        {
+            memset(record_out, 0, sizeof(*record_out));
+            record_out->term_id = term_id;
+            return II42_OK;
+        }
+        if (ii42_term_cow_ref_is_unbound(&child->ref))
+        {
+            return II42_ERR_FORMAT;
+        }
+        current = child->ref;
+    }
+
+    {
+        ii42_term_cow_object object;
+        uint64_t expected_base =
+            leaf_index * II42_TERM_COW_LEAF_TERMS;
+        ii42_status status = loader(
+            loader_context,
+            &current,
+            &object
+        );
+
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        if (!ii42_term_cow_refs_equal(&object.ref, &current) ||
+            ii42_term_cow_object_validate(&object) != II42_OK ||
+            object.ref.kind != II42_TERM_COW_OBJECT_LEAF ||
+            object.value.leaf.base_term_id != expected_base ||
+            record_index >= object.value.leaf.record_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        *record_out = object.value.leaf.records[record_index];
+    }
+    return II42_OK;
 }
 
 static ii42_status

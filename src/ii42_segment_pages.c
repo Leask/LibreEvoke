@@ -12,6 +12,7 @@
 #include "ii42_core.h"
 #include "ii42_segment_pages.h"
 #include "ii42_segments.h"
+#include "ii42_term_cow.h"
 
 static Size
 ii42_segment_page_content_bytes(void)
@@ -815,6 +816,241 @@ ii42_segment_pages_report_codec_error(
             ii42_strerror(status)
         ))
     );
+}
+
+typedef struct ii42_term_cow_page_loader_context
+{
+    Relation index_relation;
+    ii42_term_cow_object root_object;
+    bool root_available;
+} ii42_term_cow_page_loader_context;
+
+static bool
+ii42_segment_pages_term_cow_refs_equal(
+    const ii42_term_cow_ref *left,
+    const ii42_term_cow_ref *right
+)
+{
+    return left != NULL && right != NULL &&
+        left->kind == right->kind &&
+        left->start_block == right->start_block &&
+        left->page_count == right->page_count &&
+        left->reserved == right->reserved &&
+        left->object_id == right->object_id &&
+        left->owner_manifest_id == right->owner_manifest_id &&
+        left->object_bytes == right->object_bytes &&
+        left->checksum == right->checksum &&
+        left->blob_checksum == right->blob_checksum;
+}
+
+static ii42_status
+ii42_segment_pages_load_term_cow_object(
+    void *context,
+    const ii42_term_cow_ref *ref,
+    ii42_term_cow_object *object_out
+)
+{
+    ii42_term_cow_page_loader_context *loader = context;
+    ii42_segment_object_ref storage_ref;
+    uint8 *bytes;
+    Size size = 0;
+    ii42_status status;
+
+    if (loader == NULL || loader->index_relation == NULL ||
+        ref == NULL || object_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (loader->root_available &&
+        ii42_segment_pages_term_cow_refs_equal(
+            &loader->root_object.ref,
+            ref
+        ))
+    {
+        *object_out = loader->root_object;
+        loader->root_available = false;
+        return II42_OK;
+    }
+
+    status = ii42_term_cow_ref_as_segment_object_ref(
+        ref,
+        &storage_ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    bytes = ii42_segment_pages_read(
+        loader->index_relation,
+        &storage_ref,
+        &size
+    );
+    status = ii42_term_cow_object_deserialize(
+        bytes,
+        size,
+        object_out
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_term_cow_object_bind_storage(
+        object_out,
+        &storage_ref
+    );
+}
+
+void
+ii42_segment_pages_write_term_cow_objects(
+    Relation index_relation,
+    ii42_term_cow_tree *tree,
+    uint64 first_object_id,
+    uint64 owner_manifest_id,
+    ii42_segment_object_ref *root_out
+)
+{
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || tree == NULL ||
+        first_object_id == 0 ||
+        first_object_id > tree->object_count ||
+        owner_manifest_id == 0 || root_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW term-object write")));
+    }
+    memset(root_out, 0, sizeof(*root_out));
+
+    PG_TRY();
+    {
+        for (uint64 object_id = first_object_id;
+             object_id <= tree->object_count;
+             object_id++)
+        {
+            ii42_segment_object_ref storage_ref;
+
+            status = ii42_term_cow_tree_prepare_object_for_storage(
+                tree,
+                object_id,
+                &bytes,
+                &size
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "COW term object",
+                    status
+                );
+            }
+            ii42_segment_pages_write(
+                index_relation,
+                II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+                object_id,
+                owner_manifest_id,
+                bytes,
+                size,
+                &storage_ref
+            );
+            free(bytes);
+            bytes = NULL;
+            size = 0;
+            status = ii42_term_cow_tree_bind_object_storage(
+                tree,
+                object_id,
+                &storage_ref
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "COW term-object page binding",
+                    status
+                );
+            }
+        }
+        status = ii42_term_cow_ref_as_segment_object_ref(
+            &tree->root,
+            root_out
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW term root",
+                status
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        free(bytes);
+    }
+    PG_END_TRY();
+}
+
+void
+ii42_segment_pages_load_term_cow_record(
+    Relation index_relation,
+    const ii42_segment_object_ref *root_ref,
+    uint32 vocab_size,
+    uint32 term_id,
+    ii42_term_cow_record *record_out
+)
+{
+    ii42_term_cow_page_loader_context loader;
+    uint8 *bytes;
+    Size size = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || root_ref == NULL ||
+        record_out == NULL || vocab_size == 0 ||
+        term_id >= vocab_size)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW term lookup")));
+    }
+    memset(&loader, 0, sizeof(loader));
+    loader.index_relation = index_relation;
+    bytes = ii42_segment_pages_read(
+        index_relation,
+        root_ref,
+        &size
+    );
+    status = ii42_term_cow_object_deserialize(
+        bytes,
+        size,
+        &loader.root_object
+    );
+    pfree(bytes);
+    if (status == II42_OK)
+    {
+        status = ii42_term_cow_object_bind_storage(
+            &loader.root_object,
+            root_ref
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW term root",
+            status
+        );
+    }
+    loader.root_available = true;
+    status = ii42_term_cow_lookup_external(
+        &loader.root_object.ref,
+        vocab_size,
+        term_id,
+        ii42_segment_pages_load_term_cow_object,
+        &loader,
+        record_out
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW term lookup",
+            status
+        );
+    }
 }
 
 void

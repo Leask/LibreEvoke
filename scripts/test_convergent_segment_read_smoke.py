@@ -179,6 +179,19 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         cursor.execute('CREATE EXTENSION ii42')
         cursor.execute('CREATE SCHEMA parity')
         cursor.execute(
+            'CREATE FUNCTION parity.test_term_cow_pages_write(regclass) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_term_cow_pages_write' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_term_cow_pages_read('
+            'regclass, int4, int4, text, text, text, text, int4, int4) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_term_cow_pages_read' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE TABLE parity.docs_v2 ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
@@ -334,6 +347,48 @@ def fetch_status(
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(f'invalid status for {index_name}')
+    return row[0]
+
+
+def write_term_cow_probe(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_term_cow_pages_write(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid COW page probe for {index_name}')
+    return row[0]
+
+
+def read_term_cow_probe(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    root: dict[str, Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_term_cow_pages_read('
+            '%s::regclass, %s, %s, %s, %s, %s, %s, %s, %s)',
+            (
+                index_name,
+                root['start_block'],
+                root['page_count'],
+                str(root['object_id']),
+                str(root['owner_manifest_id']),
+                str(root['object_bytes']),
+                str(root['blob_checksum']),
+                root['vocab_size'],
+                root['term_id'],
+            ),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid COW page lookup for {index_name}')
     return row[0]
 
 
@@ -760,6 +815,30 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'empty v3 index failed: {empty_status}, {empty_hits}'
             )
 
+        cow_probe = write_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        cow_lookup = read_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+            cow_probe,
+        )
+        gates['physical_cow_term_lookup_matches_flat_directory'] = (
+            cow_probe['start_block'] > 0
+            and cow_probe['page_count'] > 0
+            and cow_probe['object_count'] > 1
+            and cow_lookup['term_id'] == cow_probe['term_id']
+            and cow_lookup['raw_document_frequency']
+            == cow_probe['raw_document_frequency']
+            and cow_lookup['extent_count'] == cow_probe['extent_count']
+        )
+        if not gates['physical_cow_term_lookup_matches_flat_directory']:
+            raise AssertionError(
+                f'physical COW lookup differs: {cow_probe}, {cow_lookup}'
+            )
+        evidence['physical_cow_probe'] = cow_probe
+
         connection.close()
         connection = None
         stop_cluster(pg_ctl, data_dir)
@@ -774,6 +853,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='v3 restart',
         )
         gates['restart_preserves_v3_surfaces'] = True
+        restarted_cow_lookup = read_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+            cow_probe,
+        )
+        gates['restart_preserves_physical_cow_term_lookup'] = (
+            restarted_cow_lookup == cow_lookup
+        )
+        if not gates['restart_preserves_physical_cow_term_lookup']:
+            raise AssertionError(
+                'restart changed physical COW lookup: '
+                f'{cow_lookup} != {restarted_cow_lookup}'
+            )
 
         with connection.cursor() as cursor:
             cursor.execute('ALTER INDEX parity.docs_v3_idx SET (k1 = 2.0)')

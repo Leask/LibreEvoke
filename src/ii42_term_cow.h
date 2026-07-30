@@ -117,6 +117,12 @@ typedef struct ii42_term_cow_update_stats
     uint64_t written_bytes;
 } ii42_term_cow_update_stats;
 
+typedef ii42_status (*ii42_term_cow_object_loader)(
+    void *context,
+    const ii42_term_cow_ref *ref,
+    ii42_term_cow_object *object_out
+);
+
 void ii42_term_cow_tree_init(ii42_term_cow_tree *tree);
 void ii42_term_cow_tree_free(ii42_term_cow_tree *tree);
 
@@ -133,6 +139,20 @@ ii42_status ii42_term_cow_tree_validate(
 ii42_status ii42_term_cow_tree_lookup(
     const ii42_term_cow_tree *tree,
     uint32_t term_id,
+    ii42_term_cow_record *record_out
+);
+
+/*
+ * Resolve one term through an external immutable object store. This is the
+ * bounded cold/restart path: it reads one radix path, not the complete
+ * vocabulary or a flat derived directory.
+ */
+ii42_status ii42_term_cow_lookup_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    uint32_t term_id,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
     ii42_term_cow_record *record_out
 );
 

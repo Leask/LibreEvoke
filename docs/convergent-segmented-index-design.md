@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.18
+Design version: 1.19
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -422,6 +422,15 @@ that locator, then serialize its parent. Foreground L0 appends may interleave
 between these immutable objects because parent refs name exact page ranges;
 directory correctness does not depend on a predicted contiguous allocation.
 The root is published only after recursive closure validation succeeds.
+
+The physical storage gate writes every leaf and parent into real
+WAL-protected PostgreSQL relation pages, then resolves one term by reading one
+five-node radix path and its leaf. The same root resolves after PostgreSQL
+restart while the normal v3 query surfaces remain unchanged. This proves the
+locator representation and bounded cold path; it does not make the probe root
+publication authority. Production cutover still requires a manifest format
+that names the COW root explicitly and validates recursively retained
+ancestor-owned children.
 
 A canonical value array avoids duplicating TF and impact storage, while the
 scorer selects its source once per extent so the inner posting loop remains

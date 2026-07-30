@@ -3670,6 +3670,70 @@ initialize_term_cow_test_manifests(
     ASSERT_STATUS_OK(ii42_segment_manifest_validate(next_manifest));
 }
 
+typedef struct term_cow_fake_store
+{
+    const ii42_term_cow_tree *tree;
+    uint64_t corrupt_object_id;
+    uint32_t load_count;
+} term_cow_fake_store;
+
+static ii42_status
+load_term_cow_fake_object(
+    void *context,
+    const ii42_term_cow_ref *ref,
+    ii42_term_cow_object *object_out
+)
+{
+    term_cow_fake_store *store = context;
+    ii42_segment_object_ref storage_ref;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    ii42_status status;
+
+    if (store == NULL || store->tree == NULL ||
+        ref == NULL || object_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    store->load_count++;
+    status = ii42_term_cow_tree_object_serialize(
+        store->tree,
+        ref,
+        &bytes,
+        &size
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (store->corrupt_object_id == ref->object_id)
+    {
+        bytes[size - 1] ^= UINT8_C(1);
+    }
+    status = ii42_term_cow_object_deserialize(
+        bytes,
+        size,
+        object_out
+    );
+    free(bytes);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_term_cow_ref_as_segment_object_ref(
+        ref,
+        &storage_ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_term_cow_object_bind_storage(
+        object_out,
+        &storage_ref
+    );
+}
+
 static void
 test_term_cow_tree_incremental_append(void)
 {
@@ -3998,6 +4062,36 @@ test_term_cow_tree_incremental_append(void)
         &next_record
     ));
     ASSERT_TRUE(next_record.raw_document_frequency == 2);
+    {
+        term_cow_fake_store store = {
+            .tree = &tree
+        };
+
+        ASSERT_STATUS_OK(ii42_term_cow_lookup_external(
+            &tree.root,
+            tree.vocab_size,
+            17,
+            load_term_cow_fake_object,
+            &store,
+            &next_record
+        ));
+        ASSERT_TRUE(
+            store.load_count ==
+            II42_TERM_COW_RADIX_LEVELS + 1
+        );
+        ASSERT_TRUE(next_record.raw_document_frequency == 2);
+        store.load_count = 0;
+        store.corrupt_object_id = tree.root.object_id;
+        ASSERT_TRUE(ii42_term_cow_lookup_external(
+            &tree.root,
+            tree.vocab_size,
+            17,
+            load_term_cow_fake_object,
+            &store,
+            &next_record
+        ) == II42_ERR_FORMAT);
+        ASSERT_TRUE(store.load_count == 1);
+    }
     {
         ii42_segment_object_ref storage_ref;
 

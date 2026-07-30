@@ -6,6 +6,7 @@
 #include "utils/rel.h"
 
 #include "ii42_segments.h"
+#include "ii42_term_cow.h"
 
 typedef struct ii42_l0_chain_write_result
 {
@@ -81,6 +82,32 @@ uint8 *ii42_segment_pages_read(
     Relation index_relation,
     const ii42_segment_object_ref *ref,
     Size *object_size_out
+);
+
+/*
+ * Append the not-yet-bound suffix of one COW term tree in object-id order.
+ * Leaves precede parents, so each parent records the actual relation page
+ * chains returned for its children. No object is reachable until the caller
+ * publishes root_out through a descendant manifest.
+ */
+void ii42_segment_pages_write_term_cow_objects(
+    Relation index_relation,
+    ii42_term_cow_tree *tree,
+    uint64 first_object_id,
+    uint64 owner_manifest_id,
+    ii42_segment_object_ref *root_out
+);
+
+/*
+ * Resolve one term directly from a physical COW root. The cold path reads only
+ * one bounded radix path and validates both page envelopes and object codecs.
+ */
+void ii42_segment_pages_load_term_cow_record(
+    Relation index_relation,
+    const ii42_segment_object_ref *root_ref,
+    uint32 vocab_size,
+    uint32 term_id,
+    ii42_term_cow_record *record_out
 );
 
 void ii42_segment_storage_snapshot_init(
