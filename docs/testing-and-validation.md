@@ -60,7 +60,8 @@ validates:
 1. `CREATE INDEX ... WITH (sae = true)` publishes an identity map and one
    merged lexical/model posting section under an atomic generation manifest;
 2. the SAE primary section has zero exact-BM25 payload bytes;
-3. no generation, registry, overlay, debt, or identity relation is created;
+3. no side generation or registry, overlay, debt, or identity relation is
+   created;
 4. an ordinary product role queries through `ii42_search(...)`;
 5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
    second payload;
@@ -139,6 +140,9 @@ python3 scripts/test_transactional_delta_lifecycle.py \
 
 python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
     --model-path /path/to/model-checkout
+
+python3 scripts/test_eventual_semantic_maintenance_fairness.py \
+    --model-path /path/to/model-checkout
 ```
 
 The first is a 21-gate BM25-and-SAE transaction suite. It covers
@@ -155,6 +159,12 @@ plateaus within two active generation footprints. Before that stress phase, it
 also forces the no-prefix online tail-handoff fallback, restarts PostgreSQL
 with the carried tail active, and proves exact counters, visibility, and
 subsequent reclamation.
+
+The fairness gate also holds maintenance locks across durable writes and a
+postmaster restart. With no new query or DML wakeup, catalog reconciliation must
+drain four eventual SAE indexes, one realtime SAE index, and one realtime BM25
+index. This proves that volatile work-hint loss does not strand any automatic
+consistency policy after restart.
 
 The focused concurrency smoke verifies that the canonical `ii42_search(...)`
 route remains bounded while another transaction holds unrelated row locks:

@@ -535,9 +535,8 @@ local collector tweaks:
 3. more architectural query-state reuse where it can be made exact and
    stable
 4. stronger differential fuzzing and randomized correctness checks
-5. prepared and index-bound query values
-6. broader filtered ranked scans and clearer top-k diagnostics
-7. better native APIs for pretokenized corpora
-8. richer tokenizer and normalization profiles
-9. longer-run maintenance policy tuning and workload replay
-10. richer presentation helpers beyond token-stream output
+5. broader filtered ranked scans and clearer top-k diagnostics
+6. better native APIs for pretokenized corpora
+7. richer tokenizer and normalization profiles
+8. longer-run maintenance policy tuning and workload replay
+9. richer presentation helpers beyond token-stream output

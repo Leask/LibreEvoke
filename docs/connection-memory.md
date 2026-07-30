@@ -95,6 +95,7 @@ them for normal deployments.
 | `ii42.onnxruntime_intra_op_threads` | `0` | Explicit CPU threads inside each ONNX operation. With one worker, `0` keeps the runtime default. With multiple workers, `0` automatically divides half of online CPUs across workers to prevent nested-pool oversubscription. A positive value overrides the per-worker cap. This is a postmaster setting. |
 | `ii42.sae_local_delta_cache_max_records` | `100000` | Maximum durable delta records in one exact transaction-local SAE view. This applies only to read-your-writes and older-snapshot exceptions, not ordinary shared-cache queries. |
 | `ii42.sae_local_delta_cache_max_bytes` | `256MB` | Aggregate retained-byte budget for exact transaction-local SAE views in one backend. An oversized view fails immediately with SQLSTATE `54000` instead of amplifying backend memory. |
+| `ii42.sae_transaction_mutation_max_bytes` | `64MB` | Per-transaction retained-byte budget across pending SAE mutation batches and indexes. The largest active batch is serialized before a new row crosses the budget; one row larger than the budget fails with SQLSTATE `54000`. |
 | `ii42.sae_delta_cache_headroom_percent` | `25` | Shared-arena percentage reserved before aggregate active unified-delta pressure triggers compaction. Accepted values are 10 through 45. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
@@ -129,16 +130,17 @@ backend keeps mutable workspace until the cached index generation is
 invalidated, the backend exits, or `ii42_generation_cache_clear()` is
 called.
 
-These settings only affect backend-local scratch buffers such as score arrays,
-candidate bitmaps, and touched-document lists. They do not evict immutable DSM
-or shared-preload generation payloads. The two `sae_local_delta_cache_*`
-budgets additionally cover a bounded exact exception for same-transaction
-read-your-writes and older MVCC snapshots. At most four views may be retained
-per backend, their combined retained bytes stay under the configured byte
-budget, and each view is keyed by complete delta identity plus snapshot
-visibility. Local DML invalidates the affected index entry; transaction end,
-prepare, abort, and cache clear release all entries. Ordinary readers still use
-the shared arena and do not create private unified caches.
+The workspace and local-delta settings affect backend-local scratch or
+transaction state; they do not evict immutable DSM or shared-preload generation
+payloads. The two `sae_local_delta_cache_*` budgets cover the bounded exact
+read-your-writes and older-snapshot exception. At most four views may be
+retained per backend, their combined retained bytes stay under the configured
+byte budget, and each view is keyed by complete delta identity plus snapshot
+visibility. `sae_transaction_mutation_max_bytes` separately bounds source rows
+retained before durable mutation-batch serialization. Local DML invalidates the
+affected index entry; transaction end, prepare, abort, and cache clear release
+all entries. Ordinary readers still use the shared arena and do not create
+private unified caches.
 
 The shared unified-delta pressure budget is cluster-wide rather than
 per-index. Diagnostics report active bytes already held by all exact

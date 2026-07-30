@@ -259,11 +259,13 @@ Every index stores maintenance metadata on its metapage:
 
 Realtime and eventual policies may also store exact relation-owned delta
 payloads. BM25-only records contain the source representation needed for an
-exact lexical overlay. Semantic-enabled records contain the final, complete
-lexical-plus-semantic posting map. Both use the same outer delta pages,
-tombstones, counters, and generation ownership. Manual policy does not store
-queryable delta payloads or materialize delete tombstones; its counters are
-only stale-state signals for explicit refresh tooling.
+exact lexical overlay. Semantic-enabled realtime records contain complete
+lexical-plus-semantic posting maps. Eventual records progress through exact
+lexical-pending, semantic-completion, quarantine, and retirement states. All
+use the same outer delta pages, tombstones, counters, and generation ownership.
+Manual policy does not store queryable delta payloads or materialize delete
+tombstones; its counters are only stale-state signals for explicit refresh
+tooling.
 
 Each automatic-policy append updates the delta page and metapage counters in
 one PostgreSQL Generic WAL record. Their matching page LSN is a lifecycle gate:
@@ -494,8 +496,9 @@ SAE compaction resolves the old base TID through its HOT chain and folds that
 counter-only debt into the replacement without source-text inference.
 BM25-only eventual indexes may also carry oversized text payloads as pending
 freshness debt for the next threshold-driven rebuild. SAE changes never use
-that lossy fallback: their complete unified record must be durable before
-commit.
+that lossy fallback: realtime must durably append the complete unified record,
+while eventual must durably append the exact lexical state and
+semantic-pending identity before commit.
 
 ## Maintenance APIs
 
@@ -549,11 +552,12 @@ records safely. The new base then remains non-stale and queries use the normal
 bounded overlay. If tail mapping is not safe, the published base is marked
 stale and a later full pass repairs it.
 
-The same tail-handoff fence applies to semantic-enabled indexes. Complete
-versioned unified records and tombstones that arrived after the replacement
-snapshot are carried after the new base when they can be mapped safely. The
-metapage switch publishes the identity map, unified posting base, carried
-delta, tombstones, and metadata together. Unsafe or incompatible tails make the
+The same tail-handoff fence applies to semantic-enabled indexes. Realtime
+unified records plus eventual lexical-pending, semantic-completion, quarantine,
+retirement, and tombstone records that arrived after the replacement snapshot
+are carried after the new base when they can be mapped safely. The metapage
+switch publishes the identity map, unified posting base, carried delta,
+tombstones, and metadata together. Unsafe or incompatible tails make the
 attempt retryable or fail closed; they are never split into lexical and
 semantic generations.
 

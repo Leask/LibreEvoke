@@ -24,6 +24,17 @@ the extension version from `ii42.control` as its release version.
 - Added arena-pressure diagnostics and automatic delta compaction when a
   mutable unified cache cannot be admitted. The PostgreSQL 18 image now
   provisions a 64 MB starter arena.
+- Made eventual SAE writes lexical-first: foreground transactions append an
+  exact lexical-pending record without model inference, and bounded background
+  maintenance publishes semantic completion or quarantine state into the same
+  relation-owned delta before compaction.
+- Serialized physical-delta admission with the per-index append fence. Under
+  concurrent writers, accepted debt can cross a configured limit by at most
+  one bounded mutation batch; later writers fail closed until maintenance
+  restores headroom.
+- Added healthy `incremental_unified` SAE compaction so automatic maintenance
+  rebuilds from persisted posting rows without rescanning source text or
+  re-encoding unchanged documents.
 
 ## [0.2.0] - 2026-07-23
 

@@ -26,9 +26,11 @@ SELECT ii42_index_drop('docs_idx'::regclass);
 ```
 
 For `sae=true`, base corpus encoding occurs during `CREATE INDEX` and rebuild.
-Automatic-policy mutations compile complete unified rows into the same
-relation-owned delta. Query encoding remains immediate and there is no
-separately published semantic generation.
+Realtime mutations compile complete unified rows into the same relation-owned
+delta. Eventual mutations append exact lexical-pending rows without foreground
+model inference; bounded maintenance later appends matching semantic
+completion or quarantine state to that delta. Query encoding remains immediate
+and there is no separately published semantic generation.
 
 ## Exact BM25 Ground-Truth Surface
 

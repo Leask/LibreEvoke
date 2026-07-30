@@ -49,10 +49,11 @@ Corpus encoding is not an index parameter. `CREATE INDEX` and every rebuild
 encode the source rows and publish the identity map plus one merged posting
 payload as one physical generation. No external corpus relation can be
 attached. A checkout may declare `runtime_parameters.max_batch_size`; this
-controls internal build/rebuild inference and bounded existing-index mutation
-flushes. It does not batch `ii42_search(...)` requests and is not a per-index
-reloption. The mutation queue also flushes at 256 rows or 8 MiB, whichever
-limit is reached first.
+controls internal build/rebuild inference, realtime mutation inference, and
+eventual background semantic completion. It does not batch
+`ii42_search(...)` requests and is not a per-index reloption. Mutation queues
+also flush at 256 rows or 8 MiB, whichever limit is reached first. Eventual
+foreground flushes do not invoke the document model.
 
 The best build batch is hardware- and sequence-length-dependent. Checkout
 publishers should benchmark the intended deployment and set
@@ -219,7 +220,7 @@ being set to their default values.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `consistency` | `'realtime'` | Selects the maintenance consistency model. BM25 realtime may compact in foreground paths. SAE realtime compiles complete unified records synchronously. SAE eventual appends exact lexical-pending records without foreground model inference, then completes semantic postings in bounded background batches before compaction. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
+| `consistency` | `'realtime'` | Selects the maintenance consistency model. BM25 realtime appends exact delta/debt and folds it during post-transaction maintenance. SAE realtime compiles complete unified records synchronously. SAE eventual appends exact lexical-pending records without foreground model inference, then completes semantic postings in bounded background batches before compaction. `'manual'` marks writes stale and requires explicit maintenance without a query overlay. |
 | `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual and automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. It triggers consolidation from pending write/delete counts. |
 | `auto_rebuild_delta_bytes` | `0` for BM25; self-sized for automatic SAE | Valid for `sae=false` realtime/eventual and `sae=true` realtime/eventual. For automatic SAE indexes, an unset value self-sizes to the smaller of 256 MB and one sixteenth of the shared arena, with a 64 KB floor. The conservative arena fraction accounts for the observed 7x-12x expansion from durable delta bytes to compiled shared-cache bytes. An explicit value overrides the derived threshold; admission failure defers compaction without dropping the exact delta. |
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
@@ -253,7 +254,8 @@ for compaction.
 BM25 query-time overlay is only used when the current generation uses segmented
 relation storage and records both a delta start block and delta page count.
 Readers do not infer delta extent from relation EOF. Older on-disk storage
-layouts are not query-compatible in this test line; health checks mark them
+layouts are not query-compatible with the current product contract; health
+checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be
 rebuilt from the heap into the current segmented generation layout.
 
@@ -274,14 +276,12 @@ record limit is the larger of 4,096 and four times the effective
 `auto_rebuild_threshold`; the byte limit is the larger of 64 MiB and four
 times the effective `auto_rebuild_delta_bytes`. Reaching either physical-delta
 limit rejects the next mutation batch with SQLSTATE `54000` until maintenance
-restores headroom. The current implementation proves that one writer can cross
-a target by at most one 256-record/8-MiB batch. Atomic global enforcement for
-concurrent writers remains the `EVT-4` first-beta blocker in
-`docs/release-readiness-plan.md`; the append-time fence must close before that
-overshoot becomes a product-wide guarantee. Physical append-only debt is
-counted deliberately, including completions, tombstones, and records that heap
-MVCC later proves inapplicable, so an unhealthy worker cannot turn fast writes
-into unbounded relation growth.
+restores headroom. Serialized append-time admission is authoritative under the
+per-index append fence. One globally accepted batch may cross a target by at
+most 256 records or 8 MiB; every following batch is rejected until maintenance
+restores headroom. Physical append-only debt is counted deliberately, including
+completions, tombstones, and records that heap MVCC later proves inapplicable,
+so an unhealthy worker cannot turn fast writes into unbounded relation growth.
 
 The query path derives one exact unified delta cache from those records. For
 `sae=true` the ordinary cross-backend cache must be shared; there is no
@@ -308,7 +308,8 @@ scoring or consistency semantics.
 | --- | --- | --- |
 | `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `ii42` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee for background warmup. Foreground pressure eviction prefers ordinary `auto_preload = 0` residents first, then lower-priority preloaded residents, and only then same-priority/higher-priority residents as a last-resort query tradeoff. When the shared-preload arena is configured, frontend queries first try shared-preload publication; DSM-eligible large generations remain share-required, while small non-DSM generations may fall back to backend-local decoding only after shared attach, wait, publish, and eligible pressure eviction cannot admit them. |
 
-Background maintenance is controlled by global GUCs, not per-index reloptions:
+The following shared-runtime, mutation-admission, and background-maintenance
+controls are GUCs, not per-index reloptions:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
@@ -318,6 +319,7 @@ Background maintenance is controlled by global GUCs, not per-index reloptions:
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. BM25-only indexes choose standard, compact, then spill. Model-backed indexes use `semantic_stream`, estimated from retained document maps, `work_mem`, and bounded encoder state rather than full posting bytes. If the selected bounded path does not fit, maintenance skips with `reason=memory_budget` instead of forcing swap. `0` disables the guard. |
 | `ii42.sae_delta_cache_wait_timeout` | `30000ms` | Maximum time a semantic query waits for the exact shared mutable-delta cache. The query wakes a targeted bounded publisher and fails closed at the timeout instead of accepting an older identity, building a private cache, or scanning the corpus. |
 | `ii42.sae_delta_cache_headroom_percent` | `25` | Percentage of the shared arena reserved before aggregate active unified-delta bytes plus the current missing-tail estimate trigger incremental compaction. Values range from 10 through 45. |
+| `ii42.sae_transaction_mutation_max_bytes` | `64MB` | Per-transaction retained-byte budget across pending SAE mutation batches and indexes. Before a new row would cross the budget, the largest active batch is serialized to the durable delta. A single mutation larger than the budget fails with SQLSTATE `54000`. The minimum is 16 MiB. |
 | `ii42.control_database` | `postgres` | Stable database used by the shared runtime pool and cluster maintenance supervisor. This is restart-only. Use a dedicated non-template database if `postgres` may be renamed or removed. |
 | `ii42.runtime_liveness_timeout` | `5min` | Maximum wall-clock duration of one ONNX Runtime execution. Cancellation or expiry cooperatively terminates the run; a provider that ignores termination is isolated by worker-process restart after a five-second grace. `0` disables the guard. This is restart-only and does not impose a normal SQL request deadline. |
 
@@ -379,22 +381,27 @@ maintained automatically. The current automatic choices are:
 
 | Builder | Automatic condition | Notes |
 | --- | --- | --- |
+| `incremental_unified` | The SAE base is healthy, complete, and compatible with the runtime contract, and the semantic workspace estimate fits. | Rebuilds from persisted base rows, unified delta, tombstones, and MVCC TID visibility without source-text scan or document inference. |
+| `semantic_stream` | An SAE full rebuild or recovery is required and the retained document-map, `work_mem`, and bounded encoder workspace estimate fits. | Spills posting pairs and sort state to PostgreSQL temporary files and streams publication. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard payload cap. | Fast path for genuinely small indexes with large headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact payload cap. | Lower-memory in-memory path for smaller medium indexes. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Safe large-index path; spills term entries to PostgreSQL temp files and streams publish. |
 | skip | Spill estimate also exceeds `budget_bytes`. | Returns `reason=memory_budget` and leaves the readable resident generation in place. |
 
-The standard and compact payload caps are hard-coded safety rails. The current
-code uses a `1GB` active-payload cap for standard and a `512MB` cap for
-compact. Larger payloads go directly to spill when the spill estimate fits.
+`incremental_unified` and `semantic_stream` are the SAE builder paths and use
+the semantic workspace estimate. The standard, compact, and spill ladder is for
+BM25. Its standard and compact payload caps are hard-coded safety rails. The
+current code uses a `1GB` active-payload cap for standard and a `512MB` cap for
+compact. Larger BM25 payloads go directly to spill when its estimate fits.
 
-The estimate fields use coarse multipliers over active payload bytes:
+The estimate fields are conservative admission bounds:
 
-| Estimate field | Formula |
-| --- | --- |
-| `standard_estimated_bytes` | `active_payload_bytes * 6` |
-| `compact_estimated_bytes` | `active_payload_bytes * 4` |
-| `spill_estimated_bytes` | `active_payload_bytes * 2` |
+| Estimate field | Formula | Applies to |
+| --- | --- | --- |
+| `spill_estimated_bytes` with `semantic_stream` or `incremental_unified` | `2 * (identity bytes + document-start bytes) + work_mem + 32MB` | SAE retained maps, external sort, and bounded batch/SPI state |
+| `standard_estimated_bytes` | `active_payload_bytes * 6` | BM25 |
+| `compact_estimated_bytes` | `active_payload_bytes * 4` | BM25 |
+| `spill_estimated_bytes` | `active_payload_bytes * 2` | BM25 |
 
 The extra `40%` standard-builder and `25%` compact-builder budget headroom is
 intentional: rebuild RSS includes allocator fragmentation, PostgreSQL executor
@@ -410,8 +417,8 @@ skip safely.
 
 Explicit `CREATE INDEX` / `REINDEX` uses the same estimates and headroom for
 builder choice, but it does not skip permanently when no builder fits. It emits
-a `NOTICE` and uses the spill builder because the operator explicitly requested
-a controlled rebuild.
+a `NOTICE` and uses `semantic_stream` for SAE or `spill` for BM25 because the
+operator explicitly requested a controlled rebuild.
 
 Use the `standard_estimated_bytes`, `compact_estimated_bytes`, and
 `spill_estimated_bytes` fields in a `ii42_index_try_maintain(...)` result

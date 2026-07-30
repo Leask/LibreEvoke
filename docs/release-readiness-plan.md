@@ -235,7 +235,7 @@ lifecycle both pass.
 | EVT-3 | Closed | Unified payload v5 records durable row-local quarantine state, bounded exponential retry, SQLSTATE/error hash, and semantic-input identity in the same delta lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The dedicated gate proves repeated retry accounting, aggregate public status, owner-only identity diagnostics, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
 | EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
 | EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 75/75. |
-| EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. Restart reconciliation, normal/oracle parity, and the complete mutable lifecycle pass. |
+| EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. After postmaster restart, catalog reconciliation drains four eventual SAE indexes, one realtime SAE index, and one realtime BM25 index without a new query or write wakeup. Normal/oracle parity and the complete mutable lifecycle pass. |
 | EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
 | EVT-8 | Closed | The dedicated aggregate-memory gate writes one approximately 768-KiB mutation through 24 SAE indexes under a 16-MiB transaction budget. It observes 72 precommit-flushed delta records, exact read-your-writes normal/oracle parity, 11.5 MiB peak RSS growth against a 96-MiB ceiling, and zero retained mutation contexts after savepoint rollback, commit, injected late precommit failure, `PREPARE TRANSACTION`, and `COMMIT PREPARED`. |
 
@@ -270,7 +270,7 @@ alter PostgreSQL lock or shared-memory contracts:
 | Runtime responses | One explicit eight-request admission pool uses eight independent 4 MiB response slots and a bounded pool of two inference workers by default. Document work may occupy at most `N - 1` healthy workers and seven response slots. | Implemented. True concurrent execution, a physical query lane with reserved admission, cancellation, owner death, orphan cleanup, per-worker restart, bounded queue depth, and provider/resource smokes pass under runtime ABI version 15. Query/document role affinity prevents the default two-worker pool from repeatedly replacing hot sessions. |
 | Shared control synchronization | Runtime queue/result copies and generation-registry scans previously ran while holding process-wide spinlocks. A status call could scan every cache slot, and a response publication could copy MiBs while all backends spun. | Implemented. Two named add-in LWLocks independently protect runtime-service and generation-cache controls. Read-only snapshots use shared mode; mutation, admission, publication, cancellation, and LRU state use exclusive mode. Runtime, cache-waiter, same-index concurrency, mutable lifecycle, and physical-replication gates pass. |
 | Exact mutable-cache waits | Exact cache identities use 64 generation-keyed PostgreSQL condition-variable stripes with a one-second watchdog. | Implemented. Sixteen-way stampede, timeout, cancellation, and publisher-death gates pass. A modifying transaction or an older MVCC snapshot uses a bounded, reusable transaction-local exact view qualified by `SAE-CAP-4`. |
-| Maintenance discovery | A 4,096-entry shared work-hint ring drives ordinary cycles; a 256-database reconciliation registry and five-minute catalog authority close loss/overflow cases. | Implemented. No hint overflow occurred at 10,000 indexes; catalog scan measured 12.409 ms and the complete worker cycle 453.008 ms. |
+| Maintenance discovery | A 4,096-entry shared work-hint ring drives ordinary cycles; a 256-database reconciliation registry and five-minute catalog authority over every non-manual index close loss, overflow, and restart cases. | Implemented. No hint overflow occurred at 10,000 indexes; catalog scan measured 12.409 ms and the complete worker cycle 453.008 ms. Restart recovery drains eventual and realtime BM25/SAE debt without foreground traffic. |
 
 These implementations preserve one relation-owned generation, fail-closed
 semantic execution, standby behavior, and the existing public API. They close
@@ -453,10 +453,9 @@ design defect.
 3. Completed: implement `SAE-CAP-3` shared-registry lookup indexing and rerun
    every
    shared-cache lifecycle/failure gate.
-4. Completed: prototype `SAE-CAP-2` incremental volatile segments behind an
-   internal
-   test GUC. Promote it only after full oracle, transaction, and replication
-   parity; remove the old full-prefix publication path after promotion.
+4. Completed: promote the `SAE-CAP-2` incremental immutable prefix and bounded
+   append-segment design after oracle, transaction, and replication parity;
+   remove the old full-prefix publication path.
 5. Completed: implement `SAE-CAP-5` proactive watermarks and spill-backed
    forward
    progress on top of the accepted incremental cache identity.

@@ -42,7 +42,9 @@ ii42 index relation
       -> unified posting pages when sae=true
       -> one relation-owned mutation delta
            sae=false: lexical posting map
-           sae=true: complete lexical + semantic posting map
+           sae=true, realtime: complete lexical + semantic posting map
+           sae=true, eventual: lexical-pending, semantic-completion,
+                               quarantine, and retirement records
       -> tombstones for deleted or replaced rows
 ```
 
@@ -68,13 +70,14 @@ sae=false -> LEXICAL_DELTA_CACHE
 sae=true  -> UNIFIED_DELTA_CACHE
 ```
 
-The unified cache contains lexical and semantic postings together, plus
-tombstones, rank metadata, and effective corpus statistics. It is keyed by the
-exact relation locator, generation, cache epoch, delta extent and counters, and
-runtime contract signature. For `sae=true` it exists only in the mandatory
-postmaster shared arena; query backends never own a private copy. It has no
-WAL, relation, scheduler, or publication generation. Restart and standby
-workers rebuild it from replicated relation pages.
+The unified cache composes lexical-pending evidence, completed semantic
+postings, quarantine/retirement state, tombstones, rank metadata, and effective
+corpus statistics. It is keyed by the exact relation locator, generation, cache
+epoch, delta extent and counters, and runtime contract signature. For
+`sae=true` it exists only in the mandatory postmaster shared arena; query
+backends never own an ordinary private copy. It has no WAL, relation,
+scheduler, or publication generation. Restart and standby workers rebuild it
+from replicated relation pages.
 
 Every query requires an exact cache identity after inserts, deletes, or updates.
 An older append-only prefix is not an eligible result surface. A cache miss
@@ -95,12 +98,15 @@ oracle.
 builder owns each index mode. The BM25 builder tokenizes rows into an exact
 BM25 payload. The SAE compiler encodes each row directly into the merged
 posting namespace and emits the identity map needed to resolve document
-ordinals. During `CREATE INDEX`, full rebuilds, and existing-index mutation
-flushes, it groups consecutive rows into manifest-bounded inference batches.
-Mutation batches additionally stop at 256 rows or 8 MiB. A build batch
-preserves heap scan order; a mutation batch preserves queued operation order.
-Both flush only at document boundaries, so TID ordinals and posting payloads
-are unchanged. Publication occurs only after the selected builder validates.
+ordinals. Full builds and rebuilds group consecutive rows into
+manifest-bounded inference batches. Realtime SAE mutation queues use the same
+bounded document inference and additionally flush at 256 rows or 8 MiB.
+Eventual SAE mutation flushes serialize exact lexical-pending records without
+calling the document model; the worker later encodes bounded completion
+batches. A build batch preserves heap scan order, and a mutation batch
+preserves queued operation order. Every batch boundary is also a document
+boundary, so TID ordinals and posting payloads remain deterministic.
+Publication occurs only after the selected builder validates.
 
 ```text
 heap row
@@ -139,22 +145,24 @@ capacity mode and cannot reserve a physical query-execution lane.
 
 `INSERT`, indexed-column `UPDATE`, and `DELETE` enter the existing ii42
 maintenance lifecycle. Automatic BM25-only policies may publish exact lexical
-source records and tombstones. Automatic semantic-enabled policies publish one
-complete lexical-plus-semantic posting record into the same relation-owned
-delta and use the same tombstone stream. There is no semantic side overlay,
-journal, identity relation, scheduler, or generation.
+source records and tombstones. Realtime SAE publishes complete unified posting
+records. Eventual SAE publishes exact lexical-pending records first, then
+appends matching completion, quarantine, or retirement records during bounded
+maintenance. All states use the same relation-owned delta and tombstone stream.
+There is no semantic side overlay, journal, identity relation, scheduler, or
+generation.
 
 Unflushed SAE mutation batches and refresh intent are transaction-scoped.
 Savepoint commit reparents them to the parent transaction; abort and savepoint
-rollback discard only work that has not reached relation pages. Once a complete
+rollback discard only work that has not reached relation pages. Once a mutation
 record is appended, its physical delta record and debt survive abort as
 reclaimable relation state. Heap MVCC keeps aborted, rolled-back, uncommitted,
 and prepared tuples invisible, and later compaction removes records without a
-live heap tuple. `PRE_COMMIT` and `PRE_PREPARE` may append complete records and
-counter debt, but neither callback may replace a generation. Replacement is
-post-transaction maintenance, so a later callback failure cannot publish an
-aborted heap state and `COMMIT PREPARED` does not depend on the original
-backend. Each queued mutation owns a child memory context. A failed
+live heap tuple. `PRE_COMMIT` and `PRE_PREPARE` may append versioned mutation
+records and counter debt, but neither callback may replace a generation.
+Replacement is post-transaction maintenance, so a later callback failure
+cannot publish an aborted heap state and `COMMIT PREPARED` does not depend on
+the original backend. Each queued mutation owns a child memory context. A failed
 subtransaction removes its list entry and deletes that context immediately, so
 a long transaction that repeatedly catches failed multi-row writes cannot
 accumulate inactive document copies outside the batch byte limit.
@@ -163,7 +171,7 @@ Appending one delta record changes its data page and the owning metapage in one
 PostgreSQL Generic WAL action. The record bytes, delta extent, record count,
 byte count, and maintenance debt therefore share one LSN. A crash cannot leave
 an uncounted physical record ahead of a later committed append. Error cleanup
-also restores the caller memory context; if a later row in a compiled batch
+also restores the caller memory context; if a later row in a mutation batch
 fails after earlier rows were appended, subtransaction abort releases every
 copied row while retaining only the physically appended, MVCC-filtered debt.
 

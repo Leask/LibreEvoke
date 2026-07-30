@@ -399,7 +399,7 @@ Additional cache-specific benchmarks should cover:
 - 32-backend cold single-flight publication;
 - restart and hot-standby reconstruction;
 - retained backend memory across increasing base document counts;
-- zero-arena backend-local correctness.
+- zero-arena BM25-only backend-local correctness.
 
 - many fresh PostgreSQL backends querying the same large index;
 - first-query latency distribution for backend-local, DSM, and shared-preload

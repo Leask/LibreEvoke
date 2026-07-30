@@ -50224,8 +50224,8 @@ ii42_am_maintenance_worker_due_indexes(void)
                 "AND i.indisvalid "
                 "AND i.indisready "
                 "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
-                "AND COALESCE(c.reloptions, ARRAY[]::text[]) "
-                "@> ARRAY['consistency=eventual']::text[] "
+                "AND NOT COALESCE(c.reloptions, ARRAY[]::text[]) "
+                "@> ARRAY['consistency=manual']::text[] "
                 "ORDER BY c.oid",
                 true,
                 0

@@ -599,11 +599,58 @@ def run_restart_reconciliation(
     log_path: Path,
     schema: str,
     names: list[str],
+    model_path: Path,
     timeout_seconds: float,
 ) -> tuple[dict[str, Any], psycopg.Connection[Any]]:
+    realtime_sae_table = f'{schema}.realtime_sae_docs'
+    realtime_sae_index = f'{schema}.realtime_sae_docs_idx'
+    realtime_bm25_table = f'{schema}.realtime_bm25_docs'
+    realtime_bm25_index = f'{schema}.realtime_bm25_docs_idx'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            CREATE TABLE {realtime_sae_table} (
+                id bigint PRIMARY KEY,
+                body text NOT NULL
+            );
+            INSERT INTO {realtime_sae_table}
+            VALUES (-1, 'realtime semantic restart baseline');
+            CREATE INDEX realtime_sae_docs_idx
+            ON {realtime_sae_table}
+            USING ii42 (body)
+            WITH (
+                sae = true,
+                model_path = {sql_literal(str(model_path))},
+                consistency = realtime,
+                auto_rebuild_threshold = 1000000,
+                auto_rebuild_delta_bytes = 2000000000,
+                auto_preload = 0
+            );
+            CREATE TABLE {realtime_bm25_table} (
+                id bigint PRIMARY KEY,
+                body text NOT NULL
+            );
+            INSERT INTO {realtime_bm25_table}
+            VALUES (-1, 'realtime lexical restart baseline');
+            CREATE INDEX realtime_bm25_docs_idx
+            ON {realtime_bm25_table}
+            USING ii42 (body)
+            WITH (
+                consistency = realtime,
+                auto_rebuild_threshold = 1000000,
+                auto_rebuild_delta_bytes = 2000000000,
+                auto_preload = 0
+            )
+            """
+        )
+    realtime_names = [
+        realtime_sae_index,
+        realtime_bm25_index,
+    ]
+    guarded_names = names + realtime_names
     guards = [
         acquire_guard(socket_dir, port, name)
-        for name in names
+        for name in guarded_names
     ]
     for ordinal in range(INDEX_COUNT):
         table = table_name(schema, ordinal)
@@ -621,9 +668,28 @@ def run_restart_reconciliation(
                     f'semantic fairness restart marker {ordinal}',
                 ),
             )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            INSERT INTO {realtime_sae_table} (id, body)
+            VALUES (
+                9000100,
+                'realtime semantic restart marker'
+            );
+            INSERT INTO {realtime_bm25_table} (id, body)
+            VALUES (
+                9000200,
+                'realtime lexical restart marker'
+            )
+            """
+        )
     pending_before = {
         name: completion_state(fetch_status(connection, name))
         for name in names
+    }
+    realtime_pending_before = {
+        name: delta_records(fetch_status(connection, name))
+        for name in realtime_names
     }
 
     restart_cluster(pg_ctl, data_dir, log_path)
@@ -645,6 +711,10 @@ def run_restart_reconciliation(
             name: fetch_status(connection, name)
             for name in names
         }
+        realtime_statuses = {
+            name: fetch_status(connection, name)
+            for name in realtime_names
+        }
         elapsed = time.monotonic() - started
         for name, status in statuses.items():
             if (
@@ -653,12 +723,24 @@ def run_restart_reconciliation(
                 and delta_records(status) == 0
             ):
                 first_converged_seconds[name] = round(elapsed, 3)
-        if len(first_converged_seconds) == len(names):
+        for name, status in realtime_statuses.items():
+            if (
+                name not in first_converged_seconds
+                and delta_records(status) == 0
+            ):
+                first_converged_seconds[name] = round(elapsed, 3)
+        if len(first_converged_seconds) == len(guarded_names):
             break
         if elapsed >= timeout_seconds:
             raise TimeoutError(
                 'restart reconciliation did not converge: '
-                + json.dumps(statuses, sort_keys=True)
+                + json.dumps(
+                    {
+                        'eventual': statuses,
+                        'realtime': realtime_statuses,
+                    },
+                    sort_keys=True,
+                )
             )
         time.sleep(0.1)
 
@@ -669,11 +751,19 @@ def run_restart_reconciliation(
         for state in pending_before.values()
     ):
         failures.append('restart fixture did not persist pending work')
+    if not all(
+        records > 0
+        for records in realtime_pending_before.values()
+    ):
+        failures.append(
+            'realtime restart fixture did not persist delta work'
+        )
     if not all(parity.values()):
         failures.append('restart normal/oracle parity failed')
     return (
         {
             'pending_before_restart': pending_before,
+            'realtime_delta_before_restart': realtime_pending_before,
             'first_converged_seconds': first_converged_seconds,
             'oracle_parity': parity,
             'failures': failures,
@@ -765,6 +855,7 @@ def main() -> None:
             log_path,
             'eventual_fairness_w4',
             names,
+            args.model_path,
             args.restart_timeout_seconds,
         )
         failures = [

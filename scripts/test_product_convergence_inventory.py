@@ -108,6 +108,23 @@ PRODUCT_DOCS = (
     'docs/examples/model-backed-query-api-reference.md',
 )
 
+CURRENT_LIFECYCLE_DOCS = (
+    'README.md',
+    'docs/architecture-and-design.md',
+    'docs/index-parameters.md',
+    'docs/index-policy.md',
+    'docs/query-semantics.md',
+    'docs/reliable-maintenance-preload-generations.md',
+)
+
+RETIRED_LIFECYCLE_DOC_PHRASES = (
+    'prepared and index-bound query values',
+    'EVT-4` first-beta blocker',
+    'Automatic-policy mutations compile complete unified rows',
+    'Automatic semantic-enabled policies publish one complete',
+    'not query-compatible in this test line',
+)
+
 OWNER_ONLY_DIAGNOSTIC_DOCS = (
     'docs/hybrid-fusion-engine.md',
     'docs/hybrid-search.md',
@@ -719,6 +736,8 @@ def check_c_contract(errors: list[str]) -> None:
         'II42_AM_GENERATION_BARRIER_LOCK_TAG',
         'ii42_am_try_lock_generation_barrier(indexRelation)',
         'ii42_am_schedule_background_maintenance(indexRelation)',
+        'AND NOT COALESCE(c.reloptions, ARRAY[]::text[])',
+        "@> ARRAY['consistency=manual']::text[]",
         'ii42_semantic_reader_open_delta_snapshot(Oid index_oid)',
         'ii42_semantic_reader_refresh_delta_snapshot(',
         'must be superuser to clear the ii42 generation cache',
@@ -727,6 +746,11 @@ def check_c_contract(errors: list[str]) -> None:
     for needle in required:
         if needle not in source:
             errors.append(f'{AM_SOURCE_PATH.name}: missing {needle!r}')
+    if "@> ARRAY['consistency=eventual']::text[]" in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: catalog reconciliation only covers '
+            'eventual indexes'
+        )
 
     longjmp_ownership_required = (
         'ii42_am_pending_sae_mutation **volatile mutations;',
@@ -1555,6 +1579,19 @@ def check_product_docs(errors: list[str]) -> None:
             if f'`{option}`' in text or f'{option} =' in text:
                 errors.append(
                     f'{relative}: documents retired sidecar option {option}'
+                )
+
+    for relative in CURRENT_LIFECYCLE_DOCS:
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            errors.append(f'{relative}: missing lifecycle documentation')
+            continue
+        text = path.read_text(encoding='utf-8')
+        for phrase in RETIRED_LIFECYCLE_DOC_PHRASES:
+            if phrase in text:
+                errors.append(
+                    f'{relative}: documents stale lifecycle contract '
+                    f'{phrase!r}'
                 )
 
     retired_catalog_version = '0.' + '1.2'

@@ -1,4 +1,9 @@
-# Reliable Maintenance, Preload, and Generation Publish Plan
+# Reliable Maintenance, Preload, and Generation Publish Lifecycle
+
+> Implementation status: complete in the current product lifecycle. This
+> document records the accepted design and its qualification contract.
+> [Architecture And Design](architecture-and-design.md) and
+> [Index Policy](index-policy.md) are the normative behavior references.
 
 ## Problem Statement
 
@@ -15,7 +20,7 @@ failure modes for large `auto_preload` indexes:
   pin memory, block on maintenance locks, or fail late with a truncated payload
   error.
 
-The target design is an immutable-generation model:
+The implemented design is an immutable-generation model:
 
 - queries use a resident generation whenever possible;
 - maintenance builds a replacement generation out of line;
@@ -24,9 +29,9 @@ The target design is an immutable-generation model:
   observe them;
 - automatic warmup and automatic maintenance are independent schedulers.
 
-## Phase 1: Immediate Guard Rails
+## Phase 1: Immediate Guard Rails (Implemented)
 
-Phase 1 keeps the current builder logic but adds hard safety checks.
+Phase 1 retained the builder logic while adding hard safety checks.
 
 1. Split preload and maintenance timers.
    - `ii42.preload_timer_interval_ms` controls warmup cadence.
@@ -72,10 +77,10 @@ Phase 1 keeps the current builder logic but adds hard safety checks.
      readable resident generation stable and reports the skip reason clearly
      instead of entering swap pressure.
 
-## Phase 2: Reliable Generation Publish
+## Phase 2: Reliable Generation Publish (Implemented)
 
-Phase 2 changes online maintenance publish semantics while keeping the builder
-algorithm intact.
+Phase 2 changed online maintenance publication while retaining the builder
+algorithm.
 
 1. Write the new generation into segmented relation storage.
    - The active metapage still points at the old generation during the write.
@@ -95,9 +100,9 @@ algorithm intact.
      by `delta_start_blkno` and `delta_data_pages`; readers never infer delta
      extent from relation EOF.
    - Query-time delta overlay is only enabled for segmented generations.
-     Older storage layouts are no longer query-compatible in this test line;
-     they are reported as `unsupported_storage_layout` and must be rebuilt from
-     the heap.
+     Older storage layouts are not query-compatible with the current product
+     contract; they are reported as `unsupported_storage_layout` and must be
+     rebuilt from the heap.
    - If concurrent writes occurred during build and the previous active
      generation is segmented-compatible, carry concrete delta records forward
      to the new generation and keep the new base non-stale with a normal query
@@ -143,9 +148,9 @@ algorithm intact.
      fence is acquired, maintenance WAL-logs the empty delta marker back to the
      active end before truncating.
 
-## Phase 3: Lower-Memory Builders
+## Phase 3: Lower-Memory Builders (Implemented)
 
-Phase 3 reduces rebuild peak memory, then adds a spill path.
+Phase 3 reduced rebuild peak memory and added a spill path.
 
 1. Compact in-memory builder.
    - Implemented as the first automatic fallback after the standard in-memory
@@ -187,9 +192,9 @@ Phase 3 reduces rebuild peak memory, then adds a spill path.
      assuming the final CSC arrays and resident shared-cache target fit the
      host.
 
-## Validation Plan
+## Validation Contract
 
-Local validation:
+Required local regression coverage:
 
 - build with PostgreSQL 18 headers;
 - run extension schema smoke;
@@ -201,16 +206,16 @@ Local validation:
 - run query-first eventual delta-tail smoke;
 - run segmented generation bloat smoke;
 - run query-first eventual background/cancel smoke;
-- run replication lifecycle smoke if local primary/standby helpers are
-  available.
+- run physical-replication lifecycle smoke.
 
-Cluster validation:
+Deployment qualification:
 
-- deploy the new extension binary to the AWS primary and standby;
+- deploy the same qualified extension package to the target primary and
+  standby;
 - restart with `shared_preload_libraries = 'ii42'`;
 - configure shared generation cache size, preload timer, maintenance timer, and
   rebuild memory budget explicitly;
-- set `auto_preload = 1` on the `commons` BM25 indexes;
+- set `auto_preload = 1` on selected hot BM25 indexes;
 - verify startup drains all due warmup indexes without waiting one minute per
   index;
 - verify stale/corrupt diagnostics through `ii42_index_details` and
@@ -218,3 +223,8 @@ Cluster validation:
 - verify primary maintenance publish is WAL-replayed on standby;
 - verify standby auto-preloads replayed generations and does not build new
   generations itself.
+
+The package-bound release gate and its current counts are maintained in
+[Testing And Validation](testing-and-validation.md) and
+[Release Readiness Plan](release-readiness-plan.md); this design document does
+not duplicate a point-in-time pass count.
