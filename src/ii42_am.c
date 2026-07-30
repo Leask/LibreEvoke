@@ -92,6 +92,7 @@
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
 #include "ii42_runtime_service.h"
+#include "ii42_segment_pages.h"
 #include "ii42_storage.h"
 #include "ii42_text.h"
 
@@ -551,7 +552,15 @@ typedef struct ii42_am_meta_page
     uint32 semantic_record_count;
     uint64 semantic_bytes_len;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    uint8 segment_read_root_bytes[
+        II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE
+    ];
 } ii42_am_meta_page;
+
+StaticAssertDecl(
+    sizeof(ii42_am_meta_page) <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData),
+    "ii42 metapage payload exceeds one PostgreSQL page"
+);
 
 typedef struct ii42_am_data_page
 {
@@ -1721,6 +1730,13 @@ static bool ii42_am_wait_for_shared_preload(
 );
 static bool ii42_am_meta_uses_generation_delta_storage(
     const ii42_am_meta_page *meta
+);
+static bool ii42_am_meta_uses_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+);
+static ii42_status ii42_am_segment_read_root_from_meta(
+    const ii42_am_meta_page *meta,
+    ii42_segment_read_root *root_out
 );
 static void ii42_am_write_generation_pages(
     Relation indexRelation,
@@ -26708,6 +26724,33 @@ ii42_am_meta_uses_generation_delta_storage(
         meta->active_start_blkno > 0;
 }
 
+static bool
+ii42_am_meta_uses_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+)
+{
+    return meta != NULL &&
+        meta->storage_version == II42_AM_STORAGE_CONVERGENT_SEGMENTS;
+}
+
+static ii42_status
+ii42_am_segment_read_root_from_meta(
+    const ii42_am_meta_page *meta,
+    ii42_segment_read_root *root_out
+)
+{
+    if (!ii42_am_meta_uses_convergent_segment_storage(meta) ||
+        root_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    return ii42_segment_read_root_deserialize(
+        meta->segment_read_root_bytes,
+        sizeof(meta->segment_read_root_bytes),
+        root_out
+    );
+}
+
 static BlockNumber
 ii42_am_delta_end_blkno(
     const ii42_am_meta_page *meta,
@@ -28058,12 +28101,55 @@ ii42_am_normalize_meta_storage(
     BlockNumber nblocks
 )
 {
+    ii42_segment_read_root read_root;
+    ii42_status root_status;
     uint64 end_blkno;
     uint64 delta_end_blkno;
     uint64 semantic_end_blkno;
 
     if (meta == NULL)
     {
+        return;
+    }
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        /*
+         * The fixed root blob is the only physical authority in v3. These v2
+         * fields must not silently describe a second base/delta/semantic
+         * layout beside it.
+         */
+        if (meta->tid_bytes_len != 0 ||
+            meta->index_bytes_len != 0 ||
+            meta->delta_record_count != 0 ||
+            meta->delta_bytes_len != 0 ||
+            meta->pending_write_tuples != 0 ||
+            meta->pending_delete_tuples != 0 ||
+            meta->active_generation != 0 ||
+            meta->active_start_blkno != 0 ||
+            meta->active_data_pages != 0 ||
+            meta->delta_start_blkno != 0 ||
+            meta->delta_data_pages != 0 ||
+            meta->semantic_start_blkno != 0 ||
+            meta->semantic_data_pages != 0 ||
+            meta->semantic_record_count != 0 ||
+            meta->semantic_bytes_len != 0 ||
+            meta->semantic_signature[0] != '\0')
+        {
+            meta->flags |= II42_AM_FLAG_CORRUPT |
+                II42_AM_FLAG_REBUILD_REQUIRED;
+            return;
+        }
+        root_status = ii42_am_segment_read_root_from_meta(
+            meta,
+            &read_root
+        );
+        if (root_status != II42_OK ||
+            read_root.published_block_high_watermark >
+                (uint32) nblocks)
+        {
+            meta->flags |= II42_AM_FLAG_CORRUPT |
+                II42_AM_FLAG_REBUILD_REQUIRED;
+        }
         return;
     }
     if (meta->storage_version != II42_AM_STORAGE_GENERATION_DELTA)
