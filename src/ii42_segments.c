@@ -46,7 +46,8 @@
     (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
      II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |                      \
      II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |                        \
-     II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD)
+     II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |                         \
+     II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY)
 
 #define II42_SEGMENT_KNOWN_FLAGS                                       \
     (II42_SEGMENT_FLAG_SEALED |                                       \
@@ -1926,6 +1927,8 @@ ii42_segment_manifest_free(ii42_segment_manifest *manifest)
 ii42_status
 ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 {
+    bool has_cow_term_directory;
+    bool has_flat_term_directory;
     uint32_t i;
 
     if (manifest == NULL)
@@ -1939,13 +1942,27 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         manifest->statistics_epoch == 0 ||
         manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
         (manifest->segment_count > 0 && manifest->segments == NULL) ||
-        (manifest->vocab_size > 0 && manifest->doc_frequencies == NULL) ||
         manifest->visible_document_count >
             manifest->document_slot_count ||
         manifest->document_slot_count > UINT32_MAX ||
         manifest->reclaim_before_sequence > manifest->max_sequence ||
         manifest->neutral_fold_coverage > manifest->max_sequence ||
         manifest->impact_fold_coverage > manifest->max_sequence)
+    {
+        return II42_ERR_FORMAT;
+    }
+    has_flat_term_directory =
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) != 0;
+    has_cow_term_directory =
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0;
+    if ((has_flat_term_directory && has_cow_term_directory) ||
+        (has_cow_term_directory &&
+         manifest->doc_frequencies != NULL) ||
+        (!has_cow_term_directory &&
+         manifest->vocab_size > 0 &&
+         manifest->doc_frequencies == NULL))
     {
         return II42_ERR_FORMAT;
     }
@@ -1958,12 +1975,6 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         ii42_segment_object_ref_validate(
             &manifest->query_contract,
             UINT32_MAX) != II42_OK ||
-        !ii42_flag_matches_object_ref(
-            manifest->flags,
-            II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY,
-            &manifest->term_directory,
-            II42_SEGMENT_OBJECT_TERM_DIRECTORY,
-            manifest->manifest_id) ||
         !ii42_flag_matches_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD,
@@ -1979,10 +1990,40 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     {
         return II42_ERR_FORMAT;
     }
+    if (has_flat_term_directory)
+    {
+        if (!ii42_flag_matches_object_ref(
+                manifest->flags,
+                II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY,
+                &manifest->term_directory,
+                II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+                manifest->manifest_id))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else if (has_cow_term_directory)
+    {
+        if (manifest->term_directory.object_kind !=
+                II42_SEGMENT_OBJECT_TERM_DIRECTORY ||
+            manifest->term_directory.owner_manifest_id >
+                manifest->manifest_id ||
+            ii42_segment_object_ref_validate(
+                &manifest->term_directory,
+                UINT32_MAX) != II42_OK)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else if (!ii42_segment_object_ref_is_absent(
+                 &manifest->term_directory))
+    {
+        return II42_ERR_FORMAT;
+    }
     if (manifest->segment_count > 0 &&
         manifest->vocab_size > 0 &&
-        (manifest->flags &
-         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) == 0)
+        !has_flat_term_directory &&
+        !has_cow_term_directory)
     {
         return II42_ERR_FORMAT;
     }
@@ -2015,7 +2056,8 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         return II42_ERR_FORMAT;
     }
 
-    for (i = 0; i < manifest->vocab_size; i++)
+    for (i = 0; !has_cow_term_directory &&
+         i < manifest->vocab_size; i++)
     {
         if ((uint64_t) manifest->doc_frequencies[i] >
             manifest->document_slot_count)
@@ -2262,7 +2304,10 @@ ii42_segment_manifest_serialized_size(
             II42_SEGMENT_DESCRIPTOR_SIZE,
             &descriptor_bytes) ||
         !ii42_checked_mul_size(
-            manifest->vocab_size,
+            (manifest->flags &
+             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0
+                ? 0
+                : manifest->vocab_size,
             sizeof(uint32_t),
             &frequency_bytes) ||
         !ii42_checked_add_size(
@@ -2334,7 +2379,8 @@ ii42_segment_manifest_serialize(
     uint8_t *bytes;
     size_t total_size;
     size_t segment_offset = II42_SEGMENT_MANIFEST_HEADER_SIZE;
-    size_t frequency_offset;
+    size_t frequency_offset = 0;
+    bool has_cow_term_directory;
     uint32_t i;
     ii42_status status;
 
@@ -2355,9 +2401,16 @@ ii42_segment_manifest_serialize(
     {
         return II42_ERR_NOMEM;
     }
-    frequency_offset =
-        segment_offset +
-        (size_t) manifest->segment_count * II42_SEGMENT_DESCRIPTOR_SIZE;
+    has_cow_term_directory =
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0;
+    if (!has_cow_term_directory)
+    {
+        frequency_offset =
+            segment_offset +
+            (size_t) manifest->segment_count *
+                II42_SEGMENT_DESCRIPTOR_SIZE;
+    }
 
     ii42_write_u32_le(bytes + 0, II42_SEGMENT_MANIFEST_MAGIC);
     ii42_write_u16_le(bytes + 4, II42_SEGMENT_MANIFEST_VERSION);
@@ -2398,7 +2451,8 @@ ii42_segment_manifest_serialize(
             &manifest->segments[i]
         );
     }
-    for (i = 0; i < manifest->vocab_size; i++)
+    for (i = 0; !has_cow_term_directory &&
+         i < manifest->vocab_size; i++)
     {
         ii42_write_u32_le(
             bytes + frequency_offset + (size_t) i * sizeof(uint32_t),
@@ -2610,6 +2664,7 @@ ii42_segment_manifest_deserialize(
     uint64_t frequency_offset;
     uint64_t segment_offset;
     size_t expected_frequency_offset;
+    bool has_cow_term_directory;
     uint32_t i;
     ii42_status status;
 
@@ -2659,6 +2714,9 @@ ii42_segment_manifest_deserialize(
     manifest.impact_statistics_epoch = ii42_read_u64_le(bytes + 88);
     manifest.vocab_size = ii42_read_u32_le(bytes + 96);
     manifest.segment_count = ii42_read_u32_le(bytes + 100);
+    has_cow_term_directory =
+        (manifest.flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0;
     ii42_deserialize_object_ref(
         bytes + 104,
         &manifest.query_contract
@@ -2691,11 +2749,15 @@ ii42_segment_manifest_deserialize(
     expected_frequency_offset =
         II42_SEGMENT_MANIFEST_HEADER_SIZE +
         (size_t) manifest.segment_count * II42_SEGMENT_DESCRIPTOR_SIZE;
-    if (frequency_offset != expected_frequency_offset ||
-        manifest.vocab_size >
-            (size - expected_frequency_offset) / sizeof(uint32_t) ||
-        expected_frequency_offset +
-            (size_t) manifest.vocab_size * sizeof(uint32_t) != size)
+    if ((has_cow_term_directory &&
+         (frequency_offset != 0 ||
+          expected_frequency_offset != size)) ||
+        (!has_cow_term_directory &&
+         (frequency_offset != expected_frequency_offset ||
+          manifest.vocab_size >
+              (size - expected_frequency_offset) / sizeof(uint32_t) ||
+          expected_frequency_offset +
+              (size_t) manifest.vocab_size * sizeof(uint32_t) != size)))
     {
         return II42_ERR_FORMAT;
     }
@@ -2711,7 +2773,7 @@ ii42_segment_manifest_deserialize(
             return II42_ERR_NOMEM;
         }
     }
-    if (manifest.vocab_size > 0)
+    if (!has_cow_term_directory && manifest.vocab_size > 0)
     {
         manifest.doc_frequencies = calloc(
             manifest.vocab_size,
@@ -2732,7 +2794,8 @@ ii42_segment_manifest_deserialize(
             &manifest.segments[i]
         );
     }
-    for (i = 0; i < manifest.vocab_size; i++)
+    for (i = 0; !has_cow_term_directory &&
+         i < manifest.vocab_size; i++)
     {
         manifest.doc_frequencies[i] = ii42_read_u32_le(
             bytes + expected_frequency_offset +

@@ -1248,6 +1248,80 @@ test_segment_manifest_roundtrip_and_validation(void)
 }
 
 static void
+test_cow_segment_manifest_roundtrip_and_validation(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_manifest restored;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+
+    initialize_test_segment_manifest(&manifest);
+    ii42_segment_manifest_init(&restored);
+    manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
+    manifest.term_directory.object_id = 71;
+    manifest.term_directory.owner_manifest_id =
+        manifest.parent_manifest_id;
+    free(manifest.doc_frequencies);
+    manifest.doc_frequencies = NULL;
+
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_manifest_serialize(
+        &manifest,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(
+        size ==
+        368 +
+        (size_t) manifest.segment_count * 120
+    );
+    ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(
+        (restored.flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0
+    );
+    ASSERT_TRUE(restored.doc_frequencies == NULL);
+    ASSERT_TRUE(
+        restored.term_directory.object_id ==
+        manifest.term_directory.object_id
+    );
+    ASSERT_TRUE(
+        restored.term_directory.owner_manifest_id ==
+        manifest.parent_manifest_id
+    );
+
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.doc_frequencies = calloc(
+        manifest.vocab_size,
+        sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    free(manifest.doc_frequencies);
+    manifest.doc_frequencies = NULL;
+    manifest.term_directory.owner_manifest_id =
+        manifest.manifest_id + 1;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+
+    free(bytes);
+    ii42_segment_manifest_free(&manifest);
+    ii42_segment_manifest_free(&restored);
+}
+
+static void
 test_segment_manifest_published_closure(void)
 {
     ii42_segment_manifest manifest;
@@ -6788,6 +6862,7 @@ main(void)
     test_l0_record_and_frame_roundtrip();
     test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
+    test_cow_segment_manifest_roundtrip_and_validation();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
     test_term_directory_roundtrip_and_validation();

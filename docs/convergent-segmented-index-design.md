@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.19
+Design version: 1.20
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -156,6 +156,14 @@ policy. II-42 makes those choices explicit:
 - data movement combines similarly sized segments and never repeatedly folds
   the largest stable corpus for small writes.
 
+[Jungle](https://www.usenix.org/conference/hotstorage19/presentation/ahn)
+is adjacent rather than an inverted-index design, but its combination of
+log-structured ingestion with copy-on-write tree metadata supports the same
+separation used here: append immutable data cheaply, update only bounded
+metadata paths, and move between write-optimized and read-optimized shapes
+without replacing the complete dataset. II-42 applies that mechanism to a
+term directory and exact posting folds, not to a generic key-value lookup.
+
 [SILK](https://www.usenix.org/conference/atc19/presentation/balmau)
 shows that foreground tail latency depends on scheduling, not only on the merge
 policy. Its opportunistic bandwidth, low-level work priority, and preemptible
@@ -306,6 +314,45 @@ ii42 index relation
 
 All structures reside in one PostgreSQL index relation. "Lexical" and
 "semantic" identify payload kinds, not independent indexes or lifecycles.
+
+## Read-Shape State Machine
+
+One logical posting stream may move through four physical read shapes. These
+are performance states, not separate indexes or consistency modes:
+
+```text
+ACTIVE
+  lexical record is committed and immediately visible in active L0
+  semantic state may still be pending
+    |
+    v
+SEALED
+  immutable fragmented extents are published through the COW term directory
+    |
+    v
+NEUTRAL_FOLDED
+  selected hot posting prefixes are contiguous and exact across statistics
+  epochs; newer events remain an exact tail
+    |
+    v
+IMPACT_SPECIALIZED_AND_WARM
+  eligible hot lexical prefixes use the current-epoch impact loop and selected
+  pages are resident when resources permit
+```
+
+Every transition is monotonic in authority: the prior checked root remains
+readable until the replacement root is complete and atomically published.
+`ACTIVE`, `SEALED`, and `NEUTRAL_FOLDED` return the same mathematical result.
+The specialized state is also exact, but is eligible only for its recorded
+statistics epoch. Losing heat counters, cache residency, or an in-progress
+fold can reduce performance only; it cannot reduce visibility or ranking
+correctness.
+
+Normal worker convergence targets the observed hot working set, not every term
+in the corpus. Consequently a quiet index can recover the current contiguous
+peak path for the queries that matter without requiring a complete-corpus
+rewrite. A cold term may remain in a bounded extent chain indefinitely and
+become a future fold candidate only after measured query cost justifies it.
 
 ## Segment Identity And Manifest
 
@@ -616,6 +663,12 @@ The shared runtime worker:
 Query inference remains the highest runtime priority. Semantic completion is
 next. Compaction never consumes the model.
 
+Document inference is never pulled into a foreground mutation or a query as a
+fallback. Until a matching completion is published, a newly committed
+document is deliberately lexical-only. Query encoding for an SAE query remains
+the normal bounded online model operation; it does not infer missing document
+postings.
+
 Pending sealing does not wait for model inference. A lexical UPSERT may be
 sealed with one immutable document-version owner marked `SEMANTIC_PENDING`.
 A later completion or quarantine references that exact slot and input
@@ -773,6 +826,24 @@ Retirements or semantic completions after coverage are ordinary tail events.
 They do not make the prefix mathematically stale. A later fold may consume
 them to reduce query overhead. This is what permits temporary bounded
 degradation during writes and exact recovery after worker convergence.
+
+The following validity rules prevent ordinary updates from causing global
+fold churn:
+
+| Change | Neutral fold | Impact specialization | Action |
+| --- | --- | --- | --- |
+| lexical UPSERT after coverage | valid | ineligible if corpus statistics change | scan the new tail |
+| RETIRE after coverage | valid | ineligible if corpus statistics change | apply the retirement tail |
+| semantic completion or quarantine after coverage | valid | unaffected for lexical terms | scan the semantic state tail |
+| segment compaction below the same logical coverage | valid | valid only if epoch and coverage still match | retain the standalone fold reference |
+| scorer, tokenizer, vocabulary, or model-contract change | invalid | invalid | rebuild or reindex under the new contract |
+| cache eviction or restart | valid | valid if its epoch still matches | cold-read exact fold pages and warm lazily |
+
+Fold publication never edits the source segment descriptor set merely because
+one term was folded. The COW term entry selects the standalone folded prefix
+and excludes exactly the covered source events for that term; other terms may
+continue to use those source segments. Segment reclamation remains governed by
+structural compaction and snapshot reachability, not by hot-fold publication.
 
 Fold bundles and term-local coverage persist across restart and physical
 replication. Volatile heat counters may be lost; correctness and previously

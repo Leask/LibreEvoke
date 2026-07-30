@@ -373,6 +373,9 @@ cancel, and retry are idempotent.
 - [ ] Implement bounded, decayed heavy-hitter heat accounting.
 - [ ] Build persistent term-scoped folded prefixes with exact per-term coverage
   watermarks and group selected terms into bounded immutable fold bundles.
+- [ ] Prove the active -> sealed -> neutral-folded -> impact-specialized read
+  state machine preserves exact rows, scores, ties, and TIDs at every atomic
+  root transition.
 - [ ] Inherit eligible neutral folds across descendant manifest publication;
   ordinary writes must become post-coverage tail events, not global
   invalidations.
@@ -388,11 +391,18 @@ cancel, and retry are idempotent.
   validate a replacement hot fold under its old root, prefetch only within
   residual memory/I/O budgets, then publish one COW term-root update. Cache
   eviction must affect latency only.
+- [ ] Test the fold validity matrix for lexical UPSERT, RETIRE, semantic
+  completion/quarantine, statistics-epoch change, segment compaction, restart,
+  cache eviction, and contract change.
 - [ ] Enforce SILK-style residual-capacity admission and object-boundary
   preemption under query, semantic-freshness, L0, fanout, and free-space
   pressure.
 - [ ] Keep full neutral fold as an explicit qualification/REINDEX operation,
   never a normal worker convergence requirement.
+- [ ] Demonstrate that a quiescent skewed workload converges its hot posting
+  keys to the contiguous scorer baseline while cold keys remain bounded
+  fragmented, and record warm/cold median, p95, p99, CPU, I/O, and bytes
+  rewritten.
 
 Acceptance: writes immediately invalidate only stale specialization; the
 neutral/fragmented path remains correct. A quiescent index returns to the
@@ -516,8 +526,9 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Open |
 | CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | Keep the checksummed fold as manifest-reachable authority; prewarm selected blocks before the optional COW switch and allow eviction without changing results. | Open |
 | CSG-I64 | P0 | Persisting only logical COW object ids would require a second global id-to-page map after restart; predicting one contiguous allocation would conflict with concurrent L0 appends. | Embed complete immutable page-chain refs in parent nodes and write changed objects bottom-up. The core fake store and real PG18 relation/restart gates pass without a second locator map. Publication closure is tracked separately by CSG-I65. | Resolved |
-| CSG-I65 | P0 | Manifest v6 treats the term directory as one flat object whose object id and owner both equal the current manifest. A COW root has its own object identity and may retain recursively reachable ancestor-owned children, so relaxing the old check would make closure and reclamation ambiguous. | Define a rebuild-only manifest v7 COW-directory-root contract, dispatch flat versus COW codecs explicitly, validate the complete recursive root closure below the published high-water mark, and make reachability the reclamation authority before enabling production publication. | Open |
+| CSG-I65 | P0 | Manifest v7 treats the term directory as one flat object whose object id and owner both equal the current manifest. A COW root has its own object identity and may retain recursively reachable ancestor-owned children, so relaxing the old check would make closure and reclamation ambiguous. | Define a rebuild-only manifest v8 COW-directory-root contract, dispatch flat versus COW codecs explicitly, validate the complete recursive root closure below the published high-water mark, and make reachability the reclamation authority before enabling production publication. | Open |
 | CSG-I66 | P0 | The in-memory COW builder assumes one dense local object-id array and numeric child-before-parent ordering. A restarted descendant must path-copy from externally stored ancestor nodes without loading the complete tree or comparing unrelated owner-local ids. | Make object identity the pair `(owner_manifest_id, object_id)`, allocate new ids only within the descendant owner, validate descent by radix level/prefix/full ref/checksum, and implement an external path-copy update that reads and rewrites only touched leaves and root paths. | Open |
+| CSG-I67 | P0 | Publishing a term-local fold by removing or rewriting its source segment descriptors would either hide unrelated cold terms or make hot-fold publication a segment-wide rewrite. | Keep fold objects standalone. Update only selected COW term leaves, exclude covered source events by the term-local sequence watermark, and leave segment reclamation to structural compaction plus snapshot reachability. Prove fold-plus-tail parity before and after source-segment compaction. | Open |
 
 ## Decision Log
 
@@ -528,6 +539,8 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
 | 2026-07-30 | Make the logical global directory physically paged and copy-on-write. | A full flat-directory rewrite on every seal is still corpus-scale metadata work; stable leaves preserve one lookup while making publication proportional to changed terms. |
 | 2026-07-30 | Store raw document frequency in term-directory leaves. | Per-term DF changes with touched posting keys; a manifest-wide array would retain hidden `O(vocabulary)` publication cost. |
+| 2026-07-30 | Treat active, sealed, neutral-folded, and impact-specialized forms as read shapes of one logical stream. | Immediate visibility and quiescent peak performance can coexist only if every background transition is an exact COW representation change, not a second query path. |
+| 2026-07-30 | Never infer missing document semantics during query execution. | Lexical-first visibility is the bounded fallback; document completion belongs to the worker, while only query encoding remains on the online model path. |
 | 2026-07-30 | Fold posting keys, not query results. | Term/atom prefixes are reusable across queries, preserve additive scoring, and can be selected from bounded workload heat without creating another result-cache lifecycle. |
 | 2026-07-30 | Inherit neutral term folds across ordinary writes. | Append-only events after a term-local coverage watermark form an exact tail; only contract changes or stale impact epochs require invalidation. |
 | 2026-07-30 | Store complete physical child refs inside COW directory nodes. | Logical ids alone need another global locator; bottom-up actual locators preserve bounded publication even when foreground L0 pages interleave. |
