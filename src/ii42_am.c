@@ -1279,6 +1279,12 @@ typedef struct ii42_am_semantic_completion_row
     uint32 pending_doc_ord;
 } ii42_am_semantic_completion_row;
 
+typedef struct ii42_am_convergent_semantic_row
+{
+    ii42_document_cow_record source;
+    char *input_text;
+} ii42_am_convergent_semantic_row;
+
 typedef struct ii42_am_semantic_completion_result
 {
     uint32 pending;
@@ -1864,6 +1870,13 @@ static void ii42_am_compile_pending_sae_batch(
 static bool ii42_am_complete_pending_semantic(
     Relation indexRelation,
     ii42_am_semantic_completion_result *result_out
+);
+static bool ii42_am_complete_convergent_semantic(
+    Relation indexRelation,
+    ii42_am_semantic_completion_result *result_out
+);
+static bool ii42_am_rotate_convergent_semantic_transitions(
+    Relation indexRelation
 );
 static bool ii42_am_semantic_pending_batch_scan(
     Relation indexRelation,
@@ -29457,6 +29470,9 @@ ii42_am_convergent_mutation_debt_read(
                 case II42_L0_RECORD_RETIRE:
                     debt_out->retirements++;
                     break;
+                case II42_L0_RECORD_SEMANTIC_COMPLETE:
+                case II42_L0_RECORD_SEMANTIC_QUARANTINE:
+                    break;
                 case II42_L0_RECORD_INVALID:
                 default:
                     ereport(
@@ -32012,7 +32028,9 @@ ii42_am_l0_build_text_dictionary(
 static void
 ii42_am_l0_build_combined_read_view(
     ii42_segment_storage_snapshot *snapshot,
-    const uint64 *posting_offsets
+    const uint64 *lexical_posting_offsets,
+    const uint64 *semantic_posting_offsets,
+    uint64 semantic_posting_base
 )
 {
     ii42_segment_read_view next_view = {0};
@@ -32023,7 +32041,13 @@ ii42_am_l0_build_combined_read_view(
 
     for (uint32 term_id = 0; term_id < index->vocab_size; term_id++)
     {
-        if (posting_offsets[term_id + 1] > posting_offsets[term_id])
+        if (lexical_posting_offsets[term_id + 1] >
+            lexical_posting_offsets[term_id])
+        {
+            next_extent_count++;
+        }
+        if (semantic_posting_offsets[term_id + 1] >
+            semantic_posting_offsets[term_id])
         {
             next_extent_count++;
         }
@@ -32061,9 +32085,15 @@ ii42_am_l0_build_combined_read_view(
     for (uint32 term_id = 0; term_id < next_view.vocab_size; term_id++)
     {
         const ii42_term_extent_list *old_term = NULL;
-        uint64 l0_start = posting_offsets[term_id];
-        uint64 l0_end = posting_offsets[term_id + 1];
-        size_t term_extent_count = l0_end > l0_start ? 1 : 0;
+        uint64 lexical_start = lexical_posting_offsets[term_id];
+        uint64 lexical_end = lexical_posting_offsets[term_id + 1];
+        uint64 semantic_start =
+            semantic_posting_offsets[term_id];
+        uint64 semantic_end =
+            semantic_posting_offsets[term_id + 1];
+        size_t term_extent_count =
+            (lexical_end > lexical_start ? 1 : 0) +
+            (semantic_end > semantic_start ? 1 : 0);
 
         if (term_id < old_view->vocab_size)
         {
@@ -32086,15 +32116,17 @@ ii42_am_l0_build_combined_read_view(
             );
             extent_cursor += (uint32) old_term->len;
         }
-        if (l0_end > l0_start)
+        if (lexical_end > lexical_start)
         {
             ii42_posting_extent *extent =
                 &next_view.extents[extent_cursor++];
             ii42_status status;
 
-            extent->indices = &snapshot->l0_indices[l0_start];
-            extent->values = &snapshot->l0_values[l0_start];
-            extent->len = l0_end - l0_start;
+            extent->indices =
+                &snapshot->l0_indices[lexical_start];
+            extent->values =
+                &snapshot->l0_values[lexical_start];
+            extent->len = lexical_end - lexical_start;
             extent->local_document_count = index->num_docs;
             extent->kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
             status = ii42_posting_extent_validate_layout(index, extent);
@@ -32105,6 +32137,37 @@ ii42_am_l0_build_combined_read_view(
                     ERROR,
                     (
                         errmsg("invalid ii42 L0 posting extent"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+        }
+        if (semantic_end > semantic_start)
+        {
+            ii42_posting_extent *extent =
+                &next_view.extents[extent_cursor++];
+            ii42_status status;
+            uint64 storage_start =
+                semantic_posting_base + semantic_start;
+
+            extent->indices =
+                &snapshot->l0_indices[storage_start];
+            extent->values =
+                &snapshot->l0_values[storage_start];
+            extent->len = semantic_end - semantic_start;
+            extent->local_document_count = index->num_docs;
+            extent->kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+            status = ii42_posting_extent_validate_layout(index, extent);
+            if (status != II42_OK)
+            {
+                ii42_segment_read_view_free(&next_view);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("invalid ii42 semantic L0 extent"),
                         errdetail(
                             "Validation failed: %s.",
                             ii42_strerror(status)
@@ -32135,14 +32198,21 @@ ii42_am_attach_l0_overlay(
     ii42_am_delta_xid_state *xid_states;
     bool *included;
     size_t *atom_offsets;
+    size_t *semantic_atom_offsets;
     ii42_l0_lexical_atom *atoms = NULL;
+    ii42_l0_semantic_atom *semantic_atoms = NULL;
     ii42_am_l0_term_key *dictionary = NULL;
     size_t dictionary_len = 0;
     uint64 *posting_counts = NULL;
     uint64 *posting_offsets = NULL;
     uint64 *write_offsets = NULL;
+    uint64 *semantic_posting_counts = NULL;
+    uint64 *semantic_posting_offsets = NULL;
+    uint64 *semantic_write_offsets = NULL;
     uint32 *retired_document_ids = NULL;
     uint64 total_atoms = 0;
+    uint64 total_semantic_atoms = 0;
+    uint64 total_posting_count = 0;
     uint64 total_document_length = snapshot->corpus_stats.
         total_document_length;
     uint64 visible_document_count = snapshot->corpus_stats.document_count;
@@ -32168,6 +32238,10 @@ ii42_am_attach_l0_overlay(
     included = palloc0(sizeof(*included) * (Size) l0->record_count);
     atom_offsets = palloc0(
         sizeof(*atom_offsets) * ((Size) l0->record_count + 1)
+    );
+    semantic_atom_offsets = palloc0(
+        sizeof(*semantic_atom_offsets) *
+            ((Size) l0->record_count + 1)
     );
     retired_document_ids = palloc(
         sizeof(*retired_document_ids) * (Size) l0->record_count
@@ -32197,7 +32271,9 @@ ii42_am_attach_l0_overlay(
         );
 
         if (view->kind != II42_L0_RECORD_UPSERT &&
-            view->kind != II42_L0_RECORD_RETIRE)
+            view->kind != II42_L0_RECORD_RETIRE &&
+            view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+            view->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE)
         {
             ereport(ERROR, (errmsg("invalid ii42 linked L0 record kind")));
         }
@@ -32219,12 +32295,32 @@ ii42_am_attach_l0_overlay(
         {
             ereport(ERROR, (errmsg("invalid ii42 linked L0 retirement")));
         }
+        if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE &&
+            (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC ||
+             view->document_slot >= snapshot->root.next_document_slot))
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 linked L0 semantic completion"))
+            );
+        }
+        if (view->kind == II42_L0_RECORD_SEMANTIC_QUARANTINE &&
+            (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+             view->document_slot >= snapshot->root.next_document_slot))
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 linked L0 semantic quarantine"))
+            );
+        }
         if (view->kind == II42_L0_RECORD_UPSERT)
         {
             previous_upsert_slot = view->document_slot;
             have_previous_upsert_slot = true;
         }
         atom_offsets[record_index] = (size_t) total_atoms;
+        semantic_atom_offsets[record_index] =
+            (size_t) total_semantic_atoms;
 
         if (xid_states[record_index] == II42_AM_DELTA_XID_UNRESOLVED)
         {
@@ -32233,8 +32329,23 @@ ii42_am_attach_l0_overlay(
         included[record_index] =
             xid_states[record_index] == II42_AM_DELTA_XID_COMMITTED ||
             current_xid;
-        if (!included[record_index] ||
-            view->kind != II42_L0_RECORD_UPSERT)
+        if (!included[record_index])
+        {
+            continue;
+        }
+        if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+        {
+            if (total_semantic_atoms > SIZE_MAX - view->atom_count)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic L0 overlay is too large"))
+                );
+            }
+            total_semantic_atoms += view->atom_count;
+            continue;
+        }
+        if (view->kind != II42_L0_RECORD_UPSERT)
         {
             continue;
         }
@@ -32254,6 +32365,8 @@ ii42_am_attach_l0_overlay(
         );
     }
     atom_offsets[l0->record_count] = (size_t) total_atoms;
+    semantic_atom_offsets[l0->record_count] =
+        (size_t) total_semantic_atoms;
     if (total_atoms > 0)
     {
         atoms = palloc(sizeof(*atoms) * (Size) total_atoms);
@@ -32301,6 +32414,60 @@ ii42_am_attach_l0_overlay(
             ereport(ERROR, (errmsg("invalid ii42 L0 atom closure")));
         }
     }
+    if (total_semantic_atoms > 0)
+    {
+        semantic_atoms = palloc(
+            sizeof(*semantic_atoms) * (Size) total_semantic_atoms
+        );
+    }
+    {
+        size_t semantic_atom_cursor = 0;
+
+        for (uint32 record_index = 0;
+             record_index < l0->record_count;
+             record_index++)
+        {
+            const ii42_l0_record_view *view =
+                &l0->records[record_index].view;
+            ii42_status status;
+
+            semantic_atom_offsets[record_index] = semantic_atom_cursor;
+            if (!included[record_index] ||
+                view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE)
+            {
+                continue;
+            }
+            status = ii42_l0_record_view_decode_semantic_atoms(
+                view,
+                semantic_atoms == NULL
+                    ? NULL
+                    : semantic_atoms + semantic_atom_cursor,
+                (size_t) total_semantic_atoms - semantic_atom_cursor
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to decode ii42 semantic L0 atoms"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            semantic_atom_cursor += view->atom_count;
+        }
+        semantic_atom_offsets[l0->record_count] = semantic_atom_cursor;
+        if (semantic_atom_cursor != total_semantic_atoms)
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 semantic L0 atom closure"))
+            );
+        }
+    }
 
     if (numeric_source)
     {
@@ -32329,6 +32496,20 @@ ii42_am_attach_l0_overlay(
         );
         new_vocab_size = index->vocab_size;
     }
+    for (size_t atom_index = 0;
+         atom_index < (size_t) total_semantic_atoms;
+         atom_index++)
+    {
+        if (semantic_atoms[atom_index].term_id >= new_vocab_size ||
+            !isfinite(semantic_atoms[atom_index].impact) ||
+            semantic_atoms[atom_index].impact < 0.0f)
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 semantic L0 atom"))
+            );
+        }
+    }
     ii42_am_l0_resize_document_metadata(snapshot, new_document_count);
 
     posting_counts = palloc0(
@@ -32339,6 +32520,16 @@ ii42_am_attach_l0_overlay(
     );
     write_offsets = palloc0(
         sizeof(*write_offsets) * (Size) new_vocab_size
+    );
+    semantic_posting_counts = palloc0(
+        sizeof(*semantic_posting_counts) * (Size) new_vocab_size
+    );
+    semantic_posting_offsets = palloc0(
+        sizeof(*semantic_posting_offsets) *
+            ((Size) new_vocab_size + 1)
+    );
+    semantic_write_offsets = palloc0(
+        sizeof(*semantic_write_offsets) * (Size) new_vocab_size
     );
     for (size_t atom_index = 0;
          atom_index < (size_t) total_atoms;
@@ -32356,11 +32547,22 @@ ii42_am_attach_l0_overlay(
         atoms[atom_index].term_id = term_id;
         posting_counts[term_id]++;
     }
+    for (size_t atom_index = 0;
+         atom_index < (size_t) total_semantic_atoms;
+         atom_index++)
+    {
+        semantic_posting_counts[semantic_atoms[atom_index].term_id]++;
+    }
     for (uint32 term_id = 0; term_id < new_vocab_size; term_id++)
     {
         posting_offsets[term_id + 1] =
             posting_offsets[term_id] + posting_counts[term_id];
         write_offsets[term_id] = posting_offsets[term_id];
+        semantic_posting_offsets[term_id + 1] =
+            semantic_posting_offsets[term_id] +
+            semantic_posting_counts[term_id];
+        semantic_write_offsets[term_id] =
+            semantic_posting_offsets[term_id];
         if ((uint64) index->doc_frequencies[term_id] +
                 posting_counts[term_id] >
             UINT32_MAX)
@@ -32374,13 +32576,27 @@ ii42_am_attach_l0_overlay(
     {
         ereport(ERROR, (errmsg("invalid ii42 L0 posting count")));
     }
-    if (total_atoms > 0)
+    if (semantic_posting_offsets[new_vocab_size] != total_semantic_atoms)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 semantic L0 posting count"))
+        );
+    }
+    if (total_atoms > UINT64_MAX - total_semantic_atoms ||
+        total_atoms + total_semantic_atoms > SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 L0 posting overlay is too large")));
+    }
+    total_posting_count = total_atoms + total_semantic_atoms;
+    if (total_posting_count > 0)
     {
         snapshot->l0_indices = malloc(
-            sizeof(*snapshot->l0_indices) * (size_t) total_atoms
+            sizeof(*snapshot->l0_indices) *
+                (size_t) total_posting_count
         );
         snapshot->l0_values = calloc(
-            (size_t) total_atoms,
+            (size_t) total_posting_count,
             sizeof(*snapshot->l0_values)
         );
         if (snapshot->l0_indices == NULL ||
@@ -32389,7 +32605,7 @@ ii42_am_attach_l0_overlay(
             ii42_am_oom();
         }
     }
-    snapshot->l0_posting_count = total_atoms;
+    snapshot->l0_posting_count = total_posting_count;
 
     for (uint32 record_index = 0;
          record_index < l0->record_count;
@@ -32429,6 +32645,42 @@ ii42_am_attach_l0_overlay(
                 document_slot;
             continue;
         }
+        if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+        {
+            if (view->document_slot >= new_document_count)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 semantic L0 target"))
+                );
+            }
+            for (
+                size_t atom_index =
+                    semantic_atom_offsets[record_index];
+                atom_index <
+                    semantic_atom_offsets[record_index + 1];
+                atom_index++
+            )
+            {
+                uint32 term_id = semantic_atoms[atom_index].term_id;
+                uint64 posting_index =
+                    total_atoms + semantic_write_offsets[term_id]++;
+
+                snapshot->l0_indices[posting_index] =
+                    (uint32) view->document_slot;
+                snapshot->l0_values[posting_index].impact =
+                    semantic_atoms[atom_index].impact;
+            }
+            continue;
+        }
+        if (view->kind == II42_L0_RECORD_SEMANTIC_QUARANTINE)
+        {
+            continue;
+        }
+        if (view->kind != II42_L0_RECORD_UPSERT)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 record")));
+        }
 
         index->doc_lengths[view->document_slot] = view->document_length;
         ItemPointerSet(
@@ -32455,8 +32707,21 @@ ii42_am_attach_l0_overlay(
         {
             ereport(ERROR, (errmsg("invalid ii42 L0 posting closure")));
         }
+        if (semantic_write_offsets[term_id] !=
+            semantic_posting_offsets[term_id + 1])
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 semantic L0 posting closure"))
+            );
+        }
     }
-    ii42_am_l0_build_combined_read_view(snapshot, posting_offsets);
+    ii42_am_l0_build_combined_read_view(
+        snapshot,
+        posting_offsets,
+        semantic_posting_offsets,
+        total_atoms
+    );
     snapshot->corpus_stats.document_count = visible_document_count;
     snapshot->corpus_stats.total_document_length = total_document_length;
     snapshot->corpus_stats.doc_frequencies = index->doc_frequencies;
@@ -32526,6 +32791,9 @@ ii42_am_attach_l0_overlay(
         snapshot->retired_document_count = combined_count;
     }
 
+    pfree(semantic_write_offsets);
+    pfree(semantic_posting_offsets);
+    pfree(semantic_posting_counts);
     pfree(write_offsets);
     pfree(posting_offsets);
     pfree(posting_counts);
@@ -32537,6 +32805,11 @@ ii42_am_attach_l0_overlay(
     {
         pfree(atoms);
     }
+    if (semantic_atoms != NULL)
+    {
+        pfree(semantic_atoms);
+    }
+    pfree(semantic_atom_offsets);
     pfree(atom_offsets);
     pfree(included);
     pfree(xid_states);
@@ -38770,6 +39043,720 @@ ii42_am_semantic_input_fingerprint(
     );
 }
 
+static void
+ii42_am_convergent_semantic_atoms_from_arrays(
+    ArrayType *atom_array,
+    ArrayType *weight_array,
+    int32 lexical_dims,
+    int32 total_dims,
+    ii42_l0_semantic_atom **atoms_out,
+    uint32 *atom_count_out
+)
+{
+    Datum *atom_datums = NULL;
+    Datum *weight_datums = NULL;
+    bool *atom_nulls = NULL;
+    bool *weight_nulls = NULL;
+    ii42_am_unified_delta_pair *pairs = NULL;
+    ii42_l0_semantic_atom *atoms = NULL;
+    int atom_count = 0;
+    int weight_count = 0;
+    uint32 kept = 0;
+    uint32 unique_count = 0;
+
+    if (atom_array == NULL || weight_array == NULL ||
+        atoms_out == NULL || atom_count_out == NULL ||
+        lexical_dims < 0 || total_dims <= lexical_dims)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic encoder output")));
+    }
+    *atoms_out = NULL;
+    *atom_count_out = 0;
+    deconstruct_array(
+        atom_array,
+        INT4OID,
+        sizeof(int32),
+        true,
+        TYPALIGN_INT,
+        &atom_datums,
+        &atom_nulls,
+        &atom_count
+    );
+    deconstruct_array(
+        weight_array,
+        FLOAT4OID,
+        sizeof(float4),
+        true,
+        TYPALIGN_INT,
+        &weight_datums,
+        &weight_nulls,
+        &weight_count
+    );
+    if (atom_count != weight_count || atom_count < 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic posting arrays do not match")));
+    }
+    if (atom_count > 0)
+    {
+        pairs = palloc(sizeof(*pairs) * (Size) atom_count);
+    }
+    for (int index = 0; index < atom_count; index++)
+    {
+        int32 atom_id;
+        float4 impact;
+
+        if ((atom_nulls != NULL && atom_nulls[index]) ||
+            (weight_nulls != NULL && weight_nulls[index]))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic posting arrays contain nulls"))
+            );
+        }
+        atom_id = DatumGetInt32(atom_datums[index]);
+        impact = DatumGetFloat4(weight_datums[index]);
+        if (atom_id < lexical_dims || atom_id >= total_dims ||
+            !isfinite((double) impact) || impact < 0.0f)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic posting output is invalid")));
+        }
+        if (impact == 0.0f)
+        {
+            continue;
+        }
+        pairs[kept].atom_id = (uint32) atom_id;
+        pairs[kept].impact = impact;
+        kept++;
+    }
+    if (kept > 1)
+    {
+        qsort(
+            pairs,
+            kept,
+            sizeof(*pairs),
+            ii42_am_unified_delta_pair_cmp
+        );
+    }
+    for (uint32 index = 0; index < kept; index++)
+    {
+        if (unique_count > 0 &&
+            pairs[index].atom_id == pairs[unique_count - 1].atom_id)
+        {
+            pairs[unique_count - 1].impact += pairs[index].impact;
+            if (!isfinite((double) pairs[unique_count - 1].impact))
+            {
+                ereport(ERROR, (errmsg("ii42 semantic impact overflow")));
+            }
+            continue;
+        }
+        pairs[unique_count++] = pairs[index];
+    }
+    if (unique_count > 0)
+    {
+        atoms = palloc(sizeof(*atoms) * (Size) unique_count);
+    }
+    for (uint32 index = 0; index < unique_count; index++)
+    {
+        atoms[index].term_id = pairs[index].atom_id;
+        atoms[index].impact = pairs[index].impact;
+    }
+
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+    }
+    if (atom_datums != NULL)
+    {
+        pfree(atom_datums);
+    }
+    if (weight_datums != NULL)
+    {
+        pfree(weight_datums);
+    }
+    if (atom_nulls != NULL)
+    {
+        pfree(atom_nulls);
+    }
+    if (weight_nulls != NULL)
+    {
+        pfree(weight_nulls);
+    }
+    *atoms_out = atoms;
+    *atom_count_out = unique_count;
+}
+
+static void
+ii42_am_append_convergent_semantic_complete(
+    Relation indexRelation,
+    const ii42_document_cow_record *source,
+    const ii42_l0_semantic_atom *atoms,
+    uint32 atom_count
+)
+{
+    ii42_l0_record record;
+
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_SEMANTIC_COMPLETE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NUMERIC;
+    record.document_slot = source->version.document_slot;
+    record.record_xid = GetCurrentTransactionId();
+    record.semantic_input_fingerprint =
+        source->version.semantic_input_fingerprint;
+    record.semantic_atoms = atoms;
+    record.atom_count = atom_count;
+    ii42_am_append_convergent_l0_record(indexRelation, &record);
+}
+
+static TimestampTz
+ii42_am_append_convergent_semantic_quarantine(
+    Relation indexRelation,
+    const ii42_document_cow_record *source,
+    const ii42_am_semantic_batch_failure *failure
+)
+{
+    ii42_l0_record record;
+    uint16 prior_failure_count = 0;
+    TimestampTz now = GetCurrentTimestamp();
+    int64 retry_ms;
+
+    if ((source->semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_QUARANTINED) != 0)
+    {
+        prior_failure_count = source->semantic_state.failure_count;
+    }
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_SEMANTIC_QUARANTINE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NONE;
+    record.document_slot = source->version.document_slot;
+    record.record_xid = GetCurrentTransactionId();
+    record.semantic_failure_count =
+        prior_failure_count == UINT16_MAX
+            ? UINT16_MAX
+            : prior_failure_count + 1u;
+    record.semantic_error_code = (uint32) (
+        failure->sqlerrcode != 0
+            ? failure->sqlerrcode
+            : ERRCODE_INTERNAL_ERROR
+    );
+    retry_ms = ii42_am_semantic_quarantine_retry_ms(
+        record.semantic_failure_count
+    );
+    record.semantic_retry_after =
+        PG_INT64_MAX - now < retry_ms * INT64_C(1000)
+            ? PG_INT64_MAX
+            : now + retry_ms * INT64_C(1000);
+    record.semantic_input_fingerprint =
+        source->version.semantic_input_fingerprint;
+    ii42_am_append_convergent_l0_record(indexRelation, &record);
+    return record.semantic_retry_after;
+}
+
+static void
+ii42_am_compile_convergent_semantic_subset(
+    Relation indexRelation,
+    ii42_am_convergent_semantic_row *rows,
+    ii42_am_pending_sae_mutation **mutations,
+    uint32 row_count,
+    uint32 manifest_vocab_size
+)
+{
+    struct ii42_am_convergent_semantic_compile_cleanup
+    {
+        ii42_l0_semantic_atom **atoms;
+        uint32 *atom_counts;
+        Datum *input_datums;
+        uint32 *input_to_row;
+        ArrayType *input_array;
+        char *schema_name;
+        char *query;
+        ii42_am_semantic_builder contract;
+        uint32 input_count;
+    } *cleanup;
+    MemoryContext caller_context = CurrentMemoryContext;
+    Oid argtypes[2] = {OIDOID, TEXTARRAYOID};
+    Datum args[2];
+    char nulls[2] = {' ', ' '};
+    volatile bool spi_connected = false;
+    int ret;
+
+    if (row_count == 0 || rows == NULL || mutations == NULL)
+    {
+        return;
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    cleanup->atoms = palloc0(
+        sizeof(*cleanup->atoms) * (Size) row_count
+    );
+    cleanup->atom_counts = palloc0(
+        sizeof(*cleanup->atom_counts) * (Size) row_count
+    );
+    cleanup->input_datums = palloc(
+        sizeof(*cleanup->input_datums) * (Size) row_count
+    );
+    cleanup->input_to_row = palloc(
+        sizeof(*cleanup->input_to_row) * (Size) row_count
+    );
+    cleanup->contract.memory_context = caller_context;
+    cleanup->contract.index_oid = RelationGetRelid(indexRelation);
+
+    PG_TRY();
+    {
+        ii42_am_test_semantic_completion_error(mutations, row_count);
+        ret = SPI_connect();
+        if (ret != SPI_OK_CONNECT)
+        {
+            ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+        }
+        spi_connected = true;
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+        {
+            char *schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+
+            if (schema_name == NULL)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 extension schema could not be resolved"))
+                );
+            }
+            MemoryContextSwitchTo(caller_context);
+            cleanup->schema_name = pstrdup(schema_name);
+        }
+        SPI_freetuptable(SPI_tuptable);
+        ii42_am_semantic_builder_load_contract(
+            &cleanup->contract,
+            cleanup->schema_name
+        );
+        MemoryContextSwitchTo(caller_context);
+        if (cleanup->contract.total_dims <=
+                cleanup->contract.lexical_dims ||
+            cleanup->contract.total_dims >
+                (int64) manifest_vocab_size)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic contract does not match the index"))
+            );
+        }
+        for (uint32 row_index = 0;
+             row_index < row_count;
+             row_index++)
+        {
+            if (rows[row_index].input_text == NULL ||
+                rows[row_index].input_text[0] == '\0')
+            {
+                continue;
+            }
+            cleanup->input_datums[cleanup->input_count] =
+                PointerGetDatum(
+                    cstring_to_text(rows[row_index].input_text)
+                );
+            cleanup->input_to_row[cleanup->input_count] = row_index;
+            cleanup->input_count++;
+        }
+        if (cleanup->input_count > 0)
+        {
+            cleanup->input_array = construct_array(
+                cleanup->input_datums,
+                (int) cleanup->input_count,
+                TEXTOID,
+                -1,
+                false,
+                TYPALIGN_INT
+            );
+            cleanup->query =
+                ii42_am_compile_unified_delta_documents_query(
+                    cleanup->schema_name
+                );
+            args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
+            args[1] = PointerGetDatum(cleanup->input_array);
+            ret = SPI_execute_with_args(
+                cleanup->query,
+                2,
+                argtypes,
+                args,
+                nulls,
+                true,
+                (long) cleanup->input_count
+            );
+            if (ret != SPI_OK_SELECT ||
+                SPI_processed != cleanup->input_count)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("ii42 semantic completion encoder failed"),
+                        errdetail(
+                            "expected=%u returned=%llu status=%d",
+                            cleanup->input_count,
+                            (unsigned long long) SPI_processed,
+                            ret
+                        )
+                    )
+                );
+            }
+            for (uint32 input_index = 0;
+                 input_index < cleanup->input_count;
+                 input_index++)
+            {
+                bool ordinal_isnull;
+                bool atoms_isnull;
+                bool weights_isnull;
+                Datum ordinal_datum;
+                Datum atoms_datum;
+                Datum weights_datum;
+                int32 ordinal;
+                uint32 row_index;
+
+                ordinal_datum = SPI_getbinval(
+                    SPI_tuptable->vals[input_index],
+                    SPI_tuptable->tupdesc,
+                    1,
+                    &ordinal_isnull
+                );
+                atoms_datum = SPI_getbinval(
+                    SPI_tuptable->vals[input_index],
+                    SPI_tuptable->tupdesc,
+                    2,
+                    &atoms_isnull
+                );
+                weights_datum = SPI_getbinval(
+                    SPI_tuptable->vals[input_index],
+                    SPI_tuptable->tupdesc,
+                    3,
+                    &weights_isnull
+                );
+                if (ordinal_isnull || atoms_isnull || weights_isnull)
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "ii42 semantic completion encoder "
+                                "returned nulls"
+                            )
+                        )
+                    );
+                }
+                ordinal = DatumGetInt32(ordinal_datum);
+                if (ordinal != (int32) input_index + 1)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 semantic batch order changed"))
+                    );
+                }
+                row_index = cleanup->input_to_row[input_index];
+                MemoryContextSwitchTo(caller_context);
+                ii42_am_convergent_semantic_atoms_from_arrays(
+                    DatumGetArrayTypeP(atoms_datum),
+                    DatumGetArrayTypeP(weights_datum),
+                    cleanup->contract.lexical_dims,
+                    cleanup->contract.total_dims,
+                    &cleanup->atoms[row_index],
+                    &cleanup->atom_counts[row_index]
+                );
+            }
+        }
+        SPI_finish();
+        spi_connected = false;
+        MemoryContextSwitchTo(caller_context);
+
+        for (uint32 row_index = 0;
+             row_index < row_count;
+             row_index++)
+        {
+            ii42_am_append_convergent_semantic_complete(
+                indexRelation,
+                &rows[row_index].source,
+                cleanup->atoms[row_index],
+                cleanup->atom_counts[row_index]
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        MemoryContextSwitchTo(caller_context);
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        for (uint32 input_index = 0;
+             input_index < cleanup->input_count;
+             input_index++)
+        {
+            pfree(DatumGetPointer(cleanup->input_datums[input_index]));
+        }
+        for (uint32 row_index = 0;
+             row_index < row_count;
+             row_index++)
+        {
+            if (cleanup->atoms[row_index] != NULL)
+            {
+                pfree(cleanup->atoms[row_index]);
+            }
+        }
+        if (cleanup->input_array != NULL)
+        {
+            pfree(cleanup->input_array);
+        }
+        if (cleanup->query != NULL)
+        {
+            pfree(cleanup->query);
+        }
+        if (cleanup->schema_name != NULL)
+        {
+            pfree(cleanup->schema_name);
+        }
+        if (cleanup->contract.lexical_vocabulary_path != NULL)
+        {
+            pfree(cleanup->contract.lexical_vocabulary_path);
+        }
+        if (cleanup->contract.calibration_path != NULL)
+        {
+            pfree(cleanup->contract.calibration_path);
+        }
+        pfree(cleanup->input_to_row);
+        pfree(cleanup->input_datums);
+        pfree(cleanup->atom_counts);
+        pfree(cleanup->atoms);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+}
+
+static bool
+ii42_am_try_compile_convergent_semantic_subset(
+    Relation indexRelation,
+    ii42_am_convergent_semantic_row *rows,
+    ii42_am_pending_sae_mutation **mutations,
+    uint32 row_count,
+    uint32 manifest_vocab_size,
+    uint32 row_index,
+    ii42_am_semantic_batch_failure *failure_out
+)
+{
+    MemoryContext caller_context = CurrentMemoryContext;
+    ResourceOwner caller_owner = CurrentResourceOwner;
+    volatile bool subtransaction_open = false;
+    bool success = false;
+
+    memset(failure_out, 0, sizeof(*failure_out));
+    BeginInternalSubTransaction(NULL);
+    subtransaction_open = true;
+    PG_TRY();
+    {
+        MemoryContextSwitchTo(caller_context);
+        ii42_am_compile_convergent_semantic_subset(
+            indexRelation,
+            rows,
+            mutations,
+            row_count,
+            manifest_vocab_size
+        );
+        ReleaseCurrentSubTransaction();
+        subtransaction_open = false;
+        MemoryContextSwitchTo(caller_context);
+        CurrentResourceOwner = caller_owner;
+        success = true;
+    }
+    PG_CATCH();
+    {
+        ErrorData *error;
+
+        MemoryContextSwitchTo(caller_context);
+        error = CopyErrorData();
+        FlushErrorState();
+        if (subtransaction_open)
+        {
+            RollbackAndReleaseCurrentSubTransaction();
+            subtransaction_open = false;
+        }
+        MemoryContextSwitchTo(caller_context);
+        CurrentResourceOwner = caller_owner;
+        failure_out->row_index = row_index;
+        failure_out->sqlerrcode = error->sqlerrcode;
+        strlcpy(
+            failure_out->message,
+            error->message != NULL
+                ? error->message
+                : "ii42 semantic completion failed",
+            sizeof(failure_out->message)
+        );
+        failure_out->error_hash =
+            ii42_am_hash_bytes(failure_out->message);
+        failure_out->explicitly_row_local =
+            ii42_am_semantic_failure_is_explicitly_row_local(
+                failure_out
+            );
+        FreeErrorData(error);
+    }
+    PG_END_TRY();
+    return success;
+}
+
+static void
+ii42_am_compile_convergent_semantic_subset_isolated(
+    Relation indexRelation,
+    ii42_am_convergent_semantic_row *rows,
+    ii42_am_pending_sae_mutation **mutations,
+    uint32 row_start,
+    uint32 row_count,
+    uint32 manifest_vocab_size,
+    ii42_am_semantic_isolation_result *result
+)
+{
+    ii42_am_semantic_batch_failure failure;
+
+    if (row_count == 0)
+    {
+        return;
+    }
+    if (ii42_am_try_compile_convergent_semantic_subset(
+            indexRelation,
+            rows + row_start,
+            mutations + row_start,
+            row_count,
+            manifest_vocab_size,
+            row_start,
+            &failure))
+    {
+        for (uint32 row_index = row_start;
+             row_index < row_start + row_count;
+             row_index++)
+        {
+            result->outcomes[row_index] =
+                II42_AM_SEMANTIC_OUTCOME_COMPLETED;
+        }
+        result->completed += row_count;
+        return;
+    }
+    if (ii42_am_semantic_failure_is_global(&failure))
+    {
+        ii42_am_raise_semantic_failure(&failure);
+    }
+    if (row_count == 1)
+    {
+        if (result->failure_count >= lengthof(result->failures))
+        {
+            ii42_am_raise_semantic_failure(&failure);
+        }
+        result->failures[result->failure_count++] = failure;
+        return;
+    }
+    ii42_am_compile_convergent_semantic_subset_isolated(
+        indexRelation,
+        rows,
+        mutations,
+        row_start,
+        row_count / 2u,
+        manifest_vocab_size,
+        result
+    );
+    ii42_am_compile_convergent_semantic_subset_isolated(
+        indexRelation,
+        rows,
+        mutations,
+        row_start + row_count / 2u,
+        row_count - row_count / 2u,
+        manifest_vocab_size,
+        result
+    );
+}
+
+static void
+ii42_am_compile_convergent_semantic_batch_isolated(
+    Relation indexRelation,
+    ii42_am_convergent_semantic_row *rows,
+    ii42_am_pending_sae_mutation **mutations,
+    uint32 row_count,
+    uint32 manifest_vocab_size,
+    ii42_am_semantic_isolation_result *result
+)
+{
+    bool all_explicitly_row_local = true;
+    bool allow_known_singleton = false;
+
+    memset(result, 0, sizeof(*result));
+    result->outcomes = palloc0(
+        sizeof(*result->outcomes) * (Size) row_count
+    );
+    if (row_count == 1 &&
+        (rows[0].source.semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_QUARANTINED) != 0)
+    {
+        allow_known_singleton = true;
+    }
+    ii42_am_compile_convergent_semantic_subset_isolated(
+        indexRelation,
+        rows,
+        mutations,
+        0,
+        row_count,
+        manifest_vocab_size,
+        result
+    );
+    if (result->failure_count >
+        II42_AM_SEMANTIC_QUARANTINE_MAX_PER_BATCH)
+    {
+        ii42_am_raise_semantic_failure(&result->failures[0]);
+    }
+    for (uint32 failure_index = 0;
+         failure_index < result->failure_count;
+         failure_index++)
+    {
+        all_explicitly_row_local =
+            all_explicitly_row_local &&
+            result->failures[failure_index].explicitly_row_local;
+    }
+    if (result->failure_count > 0 &&
+        result->completed == 0 &&
+        !allow_known_singleton &&
+        !all_explicitly_row_local)
+    {
+        ii42_am_raise_semantic_failure(&result->failures[0]);
+    }
+    for (uint32 failure_index = 0;
+         failure_index < result->failure_count;
+         failure_index++)
+    {
+        uint32 row_index =
+            result->failures[failure_index].row_index;
+        TimestampTz retry_at;
+
+        retry_at = ii42_am_append_convergent_semantic_quarantine(
+            indexRelation,
+            &rows[row_index].source,
+            &result->failures[failure_index]
+        );
+        if (result->next_retry_at == 0 ||
+            retry_at < result->next_retry_at)
+        {
+            result->next_retry_at = retry_at;
+        }
+        result->outcomes[row_index] =
+            II42_AM_SEMANTIC_OUTCOME_QUARANTINED;
+    }
+}
+
 static bool
 ii42_am_semantic_cursor_valid(
     const ii42_am_meta_page *meta,
@@ -40109,6 +41096,431 @@ ii42_am_semantic_live_input(
     }
     *input_text_out = input_text;
     return true;
+}
+
+static bool
+ii42_am_convergent_semantic_live_input(
+    Relation indexRelation,
+    IndexFetchTableData *index_fetch,
+    TupleTableSlot *slot,
+    EState *estate,
+    IndexInfo *index_info,
+    int natts,
+    const ii42_document_cow_record *document,
+    char **input_text_out
+)
+{
+    Datum values[INDEX_MAX_KEYS];
+    bool isnull[INDEX_MAX_KEYS];
+    ItemPointerData fetch_tid;
+    ExprContext *expr_context;
+    char *input_text;
+    uint8 fingerprint[II42_DOCUMENT_FINGERPRINT_BYTES];
+    bool all_dead = false;
+    bool call_again = false;
+    bool found;
+
+    *input_text_out = NULL;
+    ExecClearTuple(slot);
+    ItemPointerSet(
+        &fetch_tid,
+        document->version.heap_block,
+        document->version.heap_offset
+    );
+    found = table_index_fetch_tuple(
+        index_fetch,
+        &fetch_tid,
+        GetActiveSnapshot(),
+        slot,
+        &call_again,
+        &all_dead
+    );
+    table_index_fetch_reset(index_fetch);
+    if (!found)
+    {
+        return false;
+    }
+
+    ResetPerTupleExprContext(estate);
+    expr_context = GetPerTupleExprContext(estate);
+    expr_context->ecxt_scantuple = slot;
+    FormIndexDatum(index_info, slot, estate, values, isnull);
+    if (ii42_am_all_index_values_null(isnull, natts))
+    {
+        return false;
+    }
+    input_text = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    ii42_am_semantic_input_fingerprint(input_text, fingerprint);
+    if (memcmp(
+            fingerprint,
+            document->version.semantic_input_fingerprint,
+            sizeof(fingerprint)) != 0)
+    {
+        if (input_text != NULL)
+        {
+            pfree(input_text);
+        }
+        return false;
+    }
+    *input_text_out = input_text;
+    return true;
+}
+
+static bool
+ii42_am_rotate_convergent_semantic_transitions(
+    Relation indexRelation
+)
+{
+    ii42_am_meta_page observed_meta;
+    ii42_segment_read_root observed_root;
+    ii42_l0_storage_snapshot l0;
+    uint64 semantic_sequence = 0;
+    uint64 semantic_segment_id = 0;
+    volatile bool append_locked = false;
+    bool rotated = false;
+    ii42_status status;
+
+    ii42_l0_storage_snapshot_init(&l0);
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &observed_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &observed_meta,
+            &observed_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(
+                &observed_meta) ||
+            status != II42_OK ||
+            observed_root.pending_l0.segment_id != 0 ||
+            observed_root.active_l0.record_count == 0)
+        {
+            goto rotation_done;
+        }
+        ii42_segment_pages_load_l0_snapshot(
+            indexRelation,
+            &observed_root,
+            &l0
+        );
+        for (uint32 record_index = 0;
+             record_index < l0.record_count;
+             record_index++)
+        {
+            const ii42_l0_record_view *view =
+                &l0.records[record_index].view;
+
+            if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE ||
+                view->kind == II42_L0_RECORD_SEMANTIC_QUARANTINE)
+            {
+                semantic_sequence = view->sequence;
+                semantic_segment_id =
+                    observed_root.active_l0.segment_id;
+                break;
+            }
+        }
+        if (semantic_sequence == 0)
+        {
+            goto rotation_done;
+        }
+
+        ii42_am_pin_maintenance_xact(indexRelation);
+        ii42_am_lock_append(indexRelation);
+        append_locked = true;
+        ii42_am_read_meta(indexRelation, &observed_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &observed_meta,
+            &observed_root
+        );
+        if (status == II42_OK &&
+            observed_root.pending_l0.segment_id == 0 &&
+            observed_root.active_l0.segment_id ==
+                semantic_segment_id &&
+            observed_root.active_l0.record_count > 0 &&
+            observed_root.active_l0.max_sequence >=
+                semantic_sequence)
+        {
+            ii42_am_l0_rotate_active_locked(
+                indexRelation,
+                &observed_meta,
+                &observed_root
+            );
+            ii42_unified_local_delta_cache_invalidate(
+                RelationGetRelid(indexRelation)
+            );
+            rotated = true;
+        }
+
+rotation_done:
+        ;
+    }
+    PG_FINALLY();
+    {
+        if (append_locked)
+        {
+            ii42_am_unlock_append(indexRelation);
+        }
+        ii42_l0_storage_snapshot_free(&l0);
+    }
+    PG_END_TRY();
+    return rotated;
+}
+
+static bool
+ii42_am_complete_convergent_semantic(
+    Relation indexRelation,
+    ii42_am_semantic_completion_result *result_out
+)
+{
+    struct ii42_am_convergent_completion_cleanup
+    {
+        Relation heap_relation;
+        IndexFetchTableData *index_fetch;
+        TupleTableSlot *slot;
+        EState *estate;
+        IndexInfo *index_info;
+        ii42_segment_manifest manifest;
+        ii42_am_semantic_isolation_result isolation;
+        ii42_am_convergent_semantic_row *rows;
+        ii42_am_pending_sae_mutation *mutations;
+        ii42_am_pending_sae_mutation **mutation_ptrs;
+        uint32 row_count;
+        bool snapshot_pushed;
+        bool heap_locked;
+    } *cleanup;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    Oid heap_oid;
+    uint64 first_document_slot = 0;
+    TimestampTz now;
+    int natts;
+    bool acted = false;
+    ii42_status status;
+
+    memset(result_out, 0, sizeof(*result_out));
+    if (!ii42_am_sae_enabled(indexRelation) ||
+        !ii42_am_eventual_policy_enabled(indexRelation))
+    {
+        return false;
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_segment_manifest_init(&cleanup->manifest);
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 semantic read root")));
+        }
+        ii42_segment_pages_load_maintenance_manifest(
+            indexRelation,
+            &root,
+            &cleanup->manifest
+        );
+        if ((cleanup->manifest.flags &
+             II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
+            cleanup->manifest.document_slot_count == 0)
+        {
+            goto convergent_completion_done;
+        }
+
+        heap_oid = indexRelation->rd_index->indrelid;
+        if (!ConditionalLockRelationOid(heap_oid, AccessShareLock))
+        {
+            result_out->deferred = 1;
+            goto convergent_completion_done;
+        }
+        cleanup->heap_locked = true;
+        cleanup->heap_relation = table_open(heap_oid, NoLock);
+        cleanup->index_fetch = table_index_fetch_begin(
+            cleanup->heap_relation
+        );
+        cleanup->slot = MakeSingleTupleTableSlot(
+            RelationGetDescr(cleanup->heap_relation),
+            &TTSOpsBufferHeapTuple
+        );
+        cleanup->estate = CreateExecutorState();
+        cleanup->index_info = BuildIndexInfo(indexRelation);
+        natts = ii42_am_index_natts(indexRelation);
+        cleanup->rows = palloc0(
+            sizeof(*cleanup->rows) * II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->mutations = palloc0(
+            sizeof(*cleanup->mutations) * II42_AM_DML_BATCH_MAX_ROWS
+        );
+        cleanup->mutation_ptrs = palloc(
+            sizeof(*cleanup->mutation_ptrs) *
+                II42_AM_DML_BATCH_MAX_ROWS
+        );
+
+        now = GetCurrentTimestamp();
+        PushActiveSnapshot(GetLatestSnapshot());
+        cleanup->snapshot_pushed = true;
+        while (cleanup->row_count < II42_AM_DML_BATCH_MAX_ROWS &&
+               first_document_slot <
+                   cleanup->manifest.document_slot_count)
+        {
+            ii42_document_cow_record source;
+            char *input_text = NULL;
+            bool found;
+
+            found = ii42_segment_pages_find_actionable_document_from(
+                indexRelation,
+                &root,
+                &cleanup->manifest,
+                first_document_slot,
+                now,
+                &source
+            );
+            if (!found)
+            {
+                break;
+            }
+            if (source.version.document_slot == UINT64_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic document slot is exhausted"))
+                );
+            }
+            first_document_slot =
+                source.version.document_slot + 1;
+            result_out->pending++;
+            if (!ii42_am_convergent_semantic_live_input(
+                    indexRelation,
+                    cleanup->index_fetch,
+                    cleanup->slot,
+                    cleanup->estate,
+                    cleanup->index_info,
+                    natts,
+                    &source,
+                    &input_text))
+            {
+                result_out->retired++;
+                continue;
+            }
+            cleanup->rows[cleanup->row_count].source = source;
+            cleanup->rows[cleanup->row_count].input_text = input_text;
+            cleanup->mutations[cleanup->row_count].index_oid =
+                RelationGetRelid(indexRelation);
+            ItemPointerSet(
+                &cleanup->mutations[cleanup->row_count].heap_tid,
+                source.version.heap_block,
+                source.version.heap_offset
+            );
+            cleanup->mutations[cleanup->row_count].input_text =
+                input_text;
+            cleanup->mutations[cleanup->row_count].active = true;
+            cleanup->mutation_ptrs[cleanup->row_count] =
+                &cleanup->mutations[cleanup->row_count];
+            cleanup->row_count++;
+        }
+        PopActiveSnapshot();
+        cleanup->snapshot_pushed = false;
+
+        if (cleanup->row_count > 0)
+        {
+            ii42_am_compile_convergent_semantic_batch_isolated(
+                indexRelation,
+                cleanup->rows,
+                cleanup->mutation_ptrs,
+                cleanup->row_count,
+                cleanup->manifest.vocab_size,
+                &cleanup->isolation
+            );
+            result_out->completed = cleanup->isolation.completed;
+            result_out->quarantined =
+                cleanup->isolation.failure_count;
+            result_out->quarantine_active =
+                cleanup->isolation.failure_count;
+            result_out->quarantine_next_retry_at =
+                cleanup->isolation.next_retry_at;
+            acted = result_out->completed > 0 ||
+                result_out->quarantined > 0;
+        }
+        result_out->deferred = result_out->pending -
+            result_out->completed - result_out->quarantined -
+            result_out->retired;
+        if (acted &&
+            !ii42_am_rotate_convergent_semantic_transitions(
+                indexRelation))
+        {
+            ii42_am_work_hint_mark(
+                RelationGetRelid(indexRelation),
+                II42_AM_WORK_HINT_MAINTENANCE
+            );
+        }
+
+convergent_completion_done:
+        ;
+    }
+    PG_FINALLY();
+    {
+        if (cleanup->snapshot_pushed)
+        {
+            PopActiveSnapshot();
+        }
+        if (cleanup->slot != NULL)
+        {
+            ExecDropSingleTupleTableSlot(cleanup->slot);
+        }
+        if (cleanup->estate != NULL)
+        {
+            FreeExecutorState(cleanup->estate);
+        }
+        if (cleanup->index_info != NULL)
+        {
+            pfree(cleanup->index_info);
+        }
+        if (cleanup->index_fetch != NULL)
+        {
+            table_index_fetch_end(cleanup->index_fetch);
+        }
+        if (cleanup->heap_relation != NULL)
+        {
+            table_close(cleanup->heap_relation, NoLock);
+        }
+        if (cleanup->heap_locked)
+        {
+            UnlockRelationOid(
+                indexRelation->rd_index->indrelid,
+                AccessShareLock
+            );
+        }
+        for (uint32 row_index = 0;
+             row_index < cleanup->row_count;
+             row_index++)
+        {
+            if (cleanup->rows[row_index].input_text != NULL)
+            {
+                pfree(cleanup->rows[row_index].input_text);
+            }
+        }
+        if (cleanup->rows != NULL)
+        {
+            pfree(cleanup->rows);
+        }
+        if (cleanup->mutations != NULL)
+        {
+            pfree(cleanup->mutations);
+        }
+        if (cleanup->mutation_ptrs != NULL)
+        {
+            pfree(cleanup->mutation_ptrs);
+        }
+        if (cleanup->isolation.outcomes != NULL)
+        {
+            pfree(cleanup->isolation.outcomes);
+        }
+        ii42_segment_manifest_free(&cleanup->manifest);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return acted;
 }
 
 static bool
@@ -56409,12 +57821,92 @@ ii42_am_try_maintain_index_oid(
             {
                 const char *compaction_reason = NULL;
                 ii42_am_segment_compaction_plan compaction_plan = {0};
-                ii42_am_segment_compaction_outcome compaction_outcome =
-                    ii42_am_try_compact_segments(
-                        indexRelation,
-                        &compaction_reason,
-                        &compaction_plan
-                    );
+                ii42_am_segment_compaction_outcome compaction_outcome;
+
+                if (ii42_am_sae_enabled(indexRelation) &&
+                    ii42_am_eventual_policy_enabled(indexRelation))
+                {
+                    ii42_am_semantic_completion_result completion = {0};
+                    volatile TimestampTz completion_started_at =
+                        GetCurrentTimestamp();
+                    bool semantic_acted = false;
+
+                    if (ii42_am_rotate_convergent_semantic_transitions(
+                            indexRelation))
+                    {
+                        ii42_am_work_hint_mark(
+                            index_oid,
+                            II42_AM_WORK_HINT_MAINTENANCE
+                        );
+                        result = cstring_to_text(
+                            "ii42_maintenance_result(maintained=true, "
+                            "reason=semantic_transition_rotated, "
+                            "mode=semantic_completion)"
+                        );
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
+                    PG_TRY();
+                    {
+                        semantic_acted =
+                            ii42_am_complete_convergent_semantic(
+                                indexRelation,
+                                &completion
+                            );
+                        ii42_am_semantic_telemetry_note_result(
+                            index_oid,
+                            &completion,
+                            ii42_am_elapsed_us(completion_started_at)
+                        );
+                    }
+                    PG_CATCH();
+                    {
+                        ErrorData *error = CopyErrorData();
+
+                        ii42_am_semantic_telemetry_note_error(
+                            index_oid,
+                            error->message,
+                            ii42_am_elapsed_us(completion_started_at)
+                        );
+                        FreeErrorData(error);
+                        PG_RE_THROW();
+                    }
+                    PG_END_TRY();
+                    if (completion.pending > 0 || semantic_acted)
+                    {
+                        ii42_am_work_hint_mark(
+                            index_oid,
+                            II42_AM_WORK_HINT_MAINTENANCE
+                        );
+                        result = cstring_to_text(psprintf(
+                            "ii42_maintenance_result(maintained=%s, "
+                            "reason=%s, mode=semantic_completion, "
+                            "semantic_pending=%u, "
+                            "semantic_completed=%u, "
+                            "semantic_quarantined=%u, "
+                            "semantic_retired=%u, "
+                            "semantic_deferred=%u)",
+                            semantic_acted ? "true" : "false",
+                            completion.quarantined > 0
+                                ? "semantic_quarantined"
+                                : semantic_acted
+                                ? "semantic_completed"
+                                : "semantic_pending_deferred",
+                            completion.pending,
+                            completion.completed,
+                            completion.quarantined,
+                            completion.retired,
+                            completion.deferred
+                        ));
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
+                }
+                compaction_outcome = ii42_am_try_compact_segments(
+                    indexRelation,
+                    &compaction_reason,
+                    &compaction_plan
+                );
 
                 if (compaction_outcome !=
                     II42_AM_SEGMENT_COMPACTION_NONE)
