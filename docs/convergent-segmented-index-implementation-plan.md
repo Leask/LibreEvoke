@@ -172,6 +172,12 @@ relation.
     five-level sparse radix root. Canonical little-endian objects carry
     checksums, old roots remain readable, and a three-leaf append wrote only
     three leaves plus their 15 path nodes.
+  - Child refs now carry exact page-chain locator, owner, byte count, inner
+    checksum, and page-envelope checksum. A bottom-up fake page-store gate
+    proves that real child locators can be incorporated into parent checksums,
+    the final physical root remains queryable, and no second object-id locator
+    table is required. PostgreSQL relation writes and recursive root closure
+    remain open.
 - [ ] Store stable segment/object identity in directory extents so appends and
   bounded compaction do not renumber untouched references.
   - The core map records stable segment ids and materializes the current flat
@@ -505,6 +511,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Inherit neutral folds across descendant manifests; make later UPSERT/RETIRE/completion events an exact tail and invalidate only contract-incompatible folds or stale epoch-specialized impacts. | Open |
 | CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Open |
 | CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | Keep the checksummed fold as manifest-reachable authority; prewarm selected blocks before the optional COW switch and allow eviction without changing results. | Open |
+| CSG-I64 | P0 | Persisting only logical COW object ids would require a second global id-to-page map after restart; predicting one contiguous allocation would conflict with concurrent L0 appends. | Embed complete immutable page-chain refs in parent nodes, write changed objects bottom-up, and recursively validate the root closure before publication. The core physicalization gate passes; relation integration remains open. | Open |
 
 ## Decision Log
 
@@ -517,6 +524,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Store raw document frequency in term-directory leaves. | Per-term DF changes with touched posting keys; a manifest-wide array would retain hidden `O(vocabulary)` publication cost. |
 | 2026-07-30 | Fold posting keys, not query results. | Term/atom prefixes are reusable across queries, preserve additive scoring, and can be selected from bounded workload heat without creating another result-cache lifecycle. |
 | 2026-07-30 | Inherit neutral term folds across ordinary writes. | Append-only events after a term-local coverage watermark form an exact tail; only contract changes or stale impact epochs require invalidation. |
+| 2026-07-30 | Store complete physical child refs inside COW directory nodes. | Logical ids alone need another global locator; bottom-up actual locators preserve bounded publication even when foreground L0 pages interleave. |
 | 2026-07-30 | Use four-way geometric carry for ordinary equal-size L0 segments. | Repeated one-record rotations converged within four visible segments without touching the largest segment for every write; extent pressure remains a separate exceptional path. |
 | 2026-07-30 | Compact hot-term extent pressure before the hard directory limit. | At six extents the worker merges the smallest bounded contiguous pair; unlike payload sizes do not need to wait for a tier match or force a complete-index rewrite. |
 | 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |

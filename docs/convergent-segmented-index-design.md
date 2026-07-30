@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.17
+Design version: 1.18
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -412,6 +412,16 @@ representation oracle. Retaining it as the publication authority would make
 every seal allocate and serialize `O(vocabulary + extents)` metadata even
 though posting payloads are copy-on-write. It may survive only as an optional
 derived read image after the paged directory is authoritative.
+
+A COW node stores the complete immutable page-chain locator, owner identity,
+byte count, inner object checksum, and outer page-envelope checksum for every
+child. A logical object id alone is insufficient after restart and would
+require another corpus-scale locator table. New objects are therefore written
+bottom-up: serialize a leaf, append and validate its actual page chain, bind
+that locator, then serialize its parent. Foreground L0 appends may interleave
+between these immutable objects because parent refs name exact page ranges;
+directory correctness does not depend on a predicted contiguous allocation.
+The root is published only after recursive closure validation succeeds.
 
 A canonical value array avoids duplicating TF and impact storage, while the
 scorer selects its source once per extent so the inner posting loop remains

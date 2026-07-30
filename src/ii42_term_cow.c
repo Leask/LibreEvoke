@@ -5,10 +5,10 @@
 #include <string.h>
 
 #define II42_TERM_COW_MAGIC UINT32_C(0x574F4332)
-#define II42_TERM_COW_VERSION UINT16_C(1)
+#define II42_TERM_COW_VERSION UINT16_C(2)
 #define II42_TERM_COW_HEADER_SIZE 64U
 #define II42_TERM_COW_CHECKSUM_OFFSET 56U
-#define II42_TERM_COW_CHILD_SIZE 24U
+#define II42_TERM_COW_CHILD_SIZE 56U
 #define II42_TERM_COW_RECORD_SIZE 80U
 #define II42_TERM_COW_EXTENT_SIZE 32U
 
@@ -95,11 +95,42 @@ ii42_term_cow_checksum(const uint8_t *bytes, size_t size)
 static bool
 ii42_term_cow_ref_valid(const ii42_term_cow_ref *ref)
 {
+    bool has_locator;
+
+    if (ref == NULL ||
+        (ref->kind != II42_TERM_COW_OBJECT_NODE &&
+         ref->kind != II42_TERM_COW_OBJECT_LEAF) ||
+        ref->reserved != 0 ||
+        ref->object_id == 0 ||
+        ref->checksum == 0 ||
+        ref->blob_checksum == 0)
+    {
+        return false;
+    }
+    has_locator =
+        ref->start_block != 0 ||
+        ref->page_count != 0 ||
+        ref->owner_manifest_id != 0;
+    if (!has_locator)
+    {
+        return ref->start_block == 0 &&
+            ref->page_count == 0 &&
+            ref->owner_manifest_id == 0;
+    }
+    return ref->start_block != UINT32_MAX &&
+        ref->page_count != 0 &&
+        ref->owner_manifest_id != 0 &&
+        ref->object_bytes != 0 &&
+        (uint64_t) ref->start_block + ref->page_count <= UINT32_MAX;
+}
+
+static bool
+ii42_term_cow_ref_is_unbound(const ii42_term_cow_ref *ref)
+{
     return ref != NULL &&
-        (ref->kind == II42_TERM_COW_OBJECT_NODE ||
-         ref->kind == II42_TERM_COW_OBJECT_LEAF) &&
-        ref->object_id != 0 &&
-        ref->checksum != 0;
+        ref->start_block == 0 &&
+        ref->page_count == 0 &&
+        ref->owner_manifest_id == 0;
 }
 
 static bool
@@ -315,13 +346,21 @@ ii42_term_cow_object_size(const ii42_term_cow_object *object)
 }
 
 static void
-ii42_term_cow_encode_ref(uint8_t *bytes, const ii42_term_cow_ref *ref)
+ii42_term_cow_encode_child(
+    uint8_t *bytes,
+    const ii42_term_cow_child *child
+)
 {
-    ii42_term_cow_write_u16(bytes + 0, (uint16_t) ref->kind);
-    ii42_term_cow_write_u16(bytes + 2, 0);
-    ii42_term_cow_write_u32(bytes + 4, 0);
-    ii42_term_cow_write_u64(bytes + 8, ref->object_id);
-    ii42_term_cow_write_u64(bytes + 16, ref->checksum);
+    ii42_term_cow_write_u16(bytes + 0, child->slot);
+    ii42_term_cow_write_u16(bytes + 2, (uint16_t) child->ref.kind);
+    ii42_term_cow_write_u32(bytes + 4, child->ref.start_block);
+    ii42_term_cow_write_u32(bytes + 8, child->ref.page_count);
+    ii42_term_cow_write_u32(bytes + 12, child->ref.reserved);
+    ii42_term_cow_write_u64(bytes + 16, child->ref.object_id);
+    ii42_term_cow_write_u64(bytes + 24, child->ref.owner_manifest_id);
+    ii42_term_cow_write_u64(bytes + 32, child->ref.object_bytes);
+    ii42_term_cow_write_u64(bytes + 40, child->ref.checksum);
+    ii42_term_cow_write_u64(bytes + 48, child->ref.blob_checksum);
 }
 
 static ii42_status
@@ -388,13 +427,7 @@ ii42_term_cow_object_encode(
             const ii42_term_cow_child *child =
                 &object->value.node.children[child_index];
 
-            ii42_term_cow_write_u16(child_bytes + 0, child->slot);
-            ii42_term_cow_encode_ref(child_bytes, &child->ref);
-            ii42_term_cow_write_u16(child_bytes + 0, child->slot);
-            ii42_term_cow_write_u16(
-                child_bytes + 2,
-                (uint16_t) child->ref.kind
-            );
+            ii42_term_cow_encode_child(child_bytes, child);
         }
     }
     else
@@ -491,6 +524,80 @@ ii42_term_cow_object_encode(
     return II42_OK;
 }
 
+static ii42_status
+ii42_term_cow_object_refresh_integrity(
+    ii42_term_cow_object *object,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    ii42_status status;
+
+    if (object == NULL || !ii42_term_cow_ref_is_unbound(&object->ref))
+    {
+        return II42_ERR_INVALID;
+    }
+    if (bytes_out != NULL)
+    {
+        *bytes_out = NULL;
+    }
+    if (size_out != NULL)
+    {
+        *size_out = 0;
+    }
+
+    object->ref.object_bytes = 0;
+    object->ref.checksum = UINT64_C(1);
+    object->ref.blob_checksum = UINT64_C(1);
+    status = ii42_term_cow_object_encode(object, &bytes, &size);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    object->ref.checksum = ii42_term_cow_checksum(bytes, size);
+    free(bytes);
+    bytes = NULL;
+    if (object->ref.checksum == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    status = ii42_term_cow_object_encode(object, &bytes, &size);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (ii42_term_cow_checksum(bytes, size) != object->ref.checksum)
+    {
+        free(bytes);
+        return II42_ERR_FORMAT;
+    }
+    object->ref.object_bytes = size;
+    object->ref.blob_checksum =
+        ii42_segment_blob_checksum(bytes, size);
+    if (object->ref.blob_checksum == 0)
+    {
+        free(bytes);
+        return II42_ERR_FORMAT;
+    }
+
+    if (bytes_out != NULL)
+    {
+        *bytes_out = bytes;
+    }
+    else
+    {
+        free(bytes);
+    }
+    if (size_out != NULL)
+    {
+        *size_out = size;
+    }
+    return II42_OK;
+}
+
 static const ii42_term_cow_object *
 ii42_term_cow_tree_find_object(
     const ii42_term_cow_tree *tree,
@@ -507,7 +614,12 @@ ii42_term_cow_tree_find_object(
     object = &tree->objects[ref->object_id - 1];
     if (object->ref.kind != ref->kind ||
         object->ref.object_id != ref->object_id ||
-        object->ref.checksum != ref->checksum)
+        object->ref.start_block != ref->start_block ||
+        object->ref.page_count != ref->page_count ||
+        object->ref.owner_manifest_id != ref->owner_manifest_id ||
+        object->ref.object_bytes != ref->object_bytes ||
+        object->ref.checksum != ref->checksum ||
+        object->ref.blob_checksum != ref->blob_checksum)
     {
         return NULL;
     }
@@ -534,28 +646,14 @@ ii42_term_cow_tree_append_object(
         return II42_ERR_INVALID;
     }
     object->ref.object_id = tree->next_object_id;
-    object->ref.checksum = UINT64_C(1);
-    status = ii42_term_cow_object_encode(object, &bytes, &size);
+    status = ii42_term_cow_object_refresh_integrity(
+        object,
+        &bytes,
+        &size
+    );
     if (status != II42_OK)
     {
         return status;
-    }
-    object->ref.checksum = ii42_term_cow_checksum(bytes, size);
-    free(bytes);
-    bytes = NULL;
-    if (object->ref.checksum == 0)
-    {
-        return II42_ERR_FORMAT;
-    }
-    status = ii42_term_cow_object_encode(object, &bytes, &size);
-    if (status != II42_OK)
-    {
-        return status;
-    }
-    if (ii42_term_cow_checksum(bytes, size) != object->ref.checksum)
-    {
-        free(bytes);
-        return II42_ERR_FORMAT;
     }
     free(bytes);
 
@@ -1107,7 +1205,10 @@ ii42_term_cow_tree_validate(const ii42_term_cow_tree *tree)
             return status;
         }
         if (ii42_term_cow_checksum(bytes, size) !=
-            object->ref.checksum)
+                object->ref.checksum ||
+            ii42_segment_blob_checksum(bytes, size) !=
+                object->ref.blob_checksum ||
+            object->ref.object_bytes != size)
         {
             free(bytes);
             return II42_ERR_FORMAT;
@@ -1744,6 +1845,171 @@ ii42_term_cow_tree_object_serialize(
 }
 
 ii42_status
+ii42_term_cow_tree_prepare_object_for_storage(
+    ii42_term_cow_tree *tree,
+    uint64_t object_id,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    ii42_term_cow_object *object;
+    ii42_term_cow_object prepared;
+    ii42_status status;
+
+    if (tree == NULL || bytes_out == NULL || size_out == NULL ||
+        object_id == 0 || object_id > tree->object_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    object = &tree->objects[object_id - 1];
+    if (object->ref.object_id != object_id ||
+        !ii42_term_cow_ref_is_unbound(&object->ref))
+    {
+        return II42_ERR_FORMAT;
+    }
+    prepared = *object;
+
+    if (prepared.ref.kind == II42_TERM_COW_OBJECT_NODE)
+    {
+        ii42_term_cow_node *node = &prepared.value.node;
+
+        for (uint32_t child_index = 0;
+             child_index < node->child_count;
+             child_index++)
+        {
+            ii42_term_cow_child *child =
+                &node->children[child_index];
+            ii42_term_cow_object *stored_child;
+
+            if (child->ref.object_id == 0 ||
+                child->ref.object_id >= object_id ||
+                child->ref.object_id > tree->object_count)
+            {
+                return II42_ERR_FORMAT;
+            }
+            stored_child =
+                &tree->objects[child->ref.object_id - 1];
+            if (stored_child->ref.kind != child->ref.kind ||
+                stored_child->ref.object_id != child->ref.object_id ||
+                ii42_term_cow_ref_is_unbound(&stored_child->ref) ||
+                !ii42_term_cow_ref_valid(&stored_child->ref))
+            {
+                return II42_ERR_FORMAT;
+            }
+            child->ref = stored_child->ref;
+        }
+    }
+    status = ii42_term_cow_object_refresh_integrity(
+        &prepared,
+        bytes_out,
+        size_out
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *object = prepared;
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_cow_object_bind_storage(
+    ii42_term_cow_object *object,
+    const ii42_segment_object_ref *storage_ref
+)
+{
+    ii42_term_cow_object bound;
+
+    if (object == NULL || storage_ref == NULL ||
+        !ii42_term_cow_ref_is_unbound(&object->ref) ||
+        storage_ref->object_kind !=
+            II42_SEGMENT_OBJECT_TERM_DIRECTORY ||
+        storage_ref->object_id != object->ref.object_id ||
+        storage_ref->object_bytes != object->ref.object_bytes ||
+        storage_ref->object_checksum != object->ref.blob_checksum ||
+        ii42_segment_object_ref_validate(
+            storage_ref,
+            UINT32_MAX) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    bound = *object;
+    bound.ref.start_block = storage_ref->start_block;
+    bound.ref.page_count = storage_ref->page_count;
+    bound.ref.owner_manifest_id = storage_ref->owner_manifest_id;
+    if (!ii42_term_cow_ref_valid(&bound.ref) ||
+        ii42_term_cow_object_validate(&bound) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *object = bound;
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_cow_tree_bind_object_storage(
+    ii42_term_cow_tree *tree,
+    uint64_t object_id,
+    const ii42_segment_object_ref *storage_ref
+)
+{
+    ii42_term_cow_object *object;
+    ii42_status status;
+
+    if (tree == NULL || object_id == 0 ||
+        object_id > tree->object_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    object = &tree->objects[object_id - 1];
+    status = ii42_term_cow_object_bind_storage(object, storage_ref);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (tree->root.object_id == object_id)
+    {
+        tree->root = object->ref;
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_cow_ref_as_segment_object_ref(
+    const ii42_term_cow_ref *ref,
+    ii42_segment_object_ref *storage_ref_out
+)
+{
+    ii42_segment_object_ref storage_ref;
+
+    if (storage_ref_out == NULL ||
+        !ii42_term_cow_ref_valid(ref) ||
+        ii42_term_cow_ref_is_unbound(ref))
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&storage_ref, 0, sizeof(storage_ref));
+    storage_ref.object_kind = II42_SEGMENT_OBJECT_TERM_DIRECTORY;
+    storage_ref.start_block = ref->start_block;
+    storage_ref.page_count = ref->page_count;
+    storage_ref.object_id = ref->object_id;
+    storage_ref.owner_manifest_id = ref->owner_manifest_id;
+    storage_ref.object_bytes = ref->object_bytes;
+    storage_ref.object_checksum = ref->blob_checksum;
+    if (ii42_segment_object_ref_validate(
+            &storage_ref,
+            UINT32_MAX) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *storage_ref_out = storage_ref;
+    return II42_OK;
+}
+
+ii42_status
 ii42_term_cow_object_deserialize(
     const uint8_t *bytes,
     size_t size,
@@ -1775,10 +2041,14 @@ ii42_term_cow_object_deserialize(
     memset(&object, 0, sizeof(object));
     object.ref.kind = kind;
     object.ref.object_id = ii42_term_cow_read_u64(bytes + 16);
+    object.ref.object_bytes = size;
     object.ref.checksum = ii42_term_cow_read_u64(
         bytes + II42_TERM_COW_CHECKSUM_OFFSET
     );
+    object.ref.blob_checksum =
+        ii42_segment_blob_checksum(bytes, size);
     if (object.ref.checksum == 0 ||
+        object.ref.blob_checksum == 0 ||
         object.ref.checksum != ii42_term_cow_checksum(bytes, size))
     {
         return II42_ERR_FORMAT;
@@ -1810,14 +2080,22 @@ ii42_term_cow_object_deserialize(
             child->slot = ii42_term_cow_read_u16(child_bytes + 0);
             child->ref.kind = (ii42_term_cow_object_kind)
                 ii42_term_cow_read_u16(child_bytes + 2);
-            if (ii42_term_cow_read_u32(child_bytes + 4) != 0)
-            {
-                return II42_ERR_FORMAT;
-            }
+            child->ref.start_block =
+                ii42_term_cow_read_u32(child_bytes + 4);
+            child->ref.page_count =
+                ii42_term_cow_read_u32(child_bytes + 8);
+            child->ref.reserved =
+                ii42_term_cow_read_u32(child_bytes + 12);
             child->ref.object_id =
-                ii42_term_cow_read_u64(child_bytes + 8);
-            child->ref.checksum =
                 ii42_term_cow_read_u64(child_bytes + 16);
+            child->ref.owner_manifest_id =
+                ii42_term_cow_read_u64(child_bytes + 24);
+            child->ref.object_bytes =
+                ii42_term_cow_read_u64(child_bytes + 32);
+            child->ref.checksum =
+                ii42_term_cow_read_u64(child_bytes + 40);
+            child->ref.blob_checksum =
+                ii42_term_cow_read_u64(child_bytes + 48);
         }
     }
     else if (kind == II42_TERM_COW_OBJECT_LEAF)

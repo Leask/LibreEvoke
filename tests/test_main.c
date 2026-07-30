@@ -3724,6 +3724,7 @@ test_term_cow_tree_incremental_append(void)
     uint8_t *mutated = NULL;
     size_t size = 0;
     size_t old_object_count;
+    uint32_t next_block = 200;
     ii42_term_cow_object restored;
     const ii42_term_cow_ref *leaf_ref = NULL;
 
@@ -3946,7 +3947,91 @@ test_term_cow_tree_incremental_append(void)
     ) == II42_ERR_FORMAT);
 
     free(bytes);
+    bytes = NULL;
     free(mutated);
+    mutated = NULL;
+
+    for (uint64_t object_id = 1;
+         object_id <= tree.object_count;
+         object_id++)
+    {
+        ii42_segment_object_ref storage_ref;
+        uint32_t page_count = 0;
+
+        ASSERT_STATUS_OK(
+            ii42_term_cow_tree_prepare_object_for_storage(
+                &tree,
+                object_id,
+                &bytes,
+                &size
+            )
+        );
+        ASSERT_STATUS_OK(ii42_segment_page_count_required(
+            size,
+            8192,
+            &page_count
+        ));
+        memset(&storage_ref, 0, sizeof(storage_ref));
+        storage_ref.object_kind =
+            II42_SEGMENT_OBJECT_TERM_DIRECTORY;
+        storage_ref.start_block = next_block;
+        storage_ref.page_count = page_count;
+        storage_ref.object_id = object_id;
+        storage_ref.owner_manifest_id =
+            next_manifest.manifest_id;
+        storage_ref.object_bytes = size;
+        storage_ref.object_checksum =
+            ii42_segment_blob_checksum(bytes, size);
+        ASSERT_STATUS_OK(ii42_term_cow_tree_bind_object_storage(
+            &tree,
+            object_id,
+            &storage_ref
+        ));
+        next_block += page_count;
+        free(bytes);
+        bytes = NULL;
+    }
+    ASSERT_STATUS_OK(ii42_term_cow_tree_validate(&tree));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(
+        &tree,
+        17,
+        &next_record
+    ));
+    ASSERT_TRUE(next_record.raw_document_frequency == 2);
+    {
+        ii42_segment_object_ref storage_ref;
+
+        ASSERT_STATUS_OK(ii42_term_cow_ref_as_segment_object_ref(
+            &tree.root,
+            &storage_ref
+        ));
+        ASSERT_STATUS_OK(ii42_term_cow_tree_object_serialize(
+            &tree,
+            &tree.root,
+            &bytes,
+            &size
+        ));
+        ASSERT_TRUE(
+            storage_ref.object_checksum ==
+            ii42_segment_blob_checksum(bytes, size)
+        );
+        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+            bytes,
+            size,
+            &restored
+        ));
+        ASSERT_STATUS_OK(ii42_term_cow_object_bind_storage(
+            &restored,
+            &storage_ref
+        ));
+        ASSERT_TRUE(
+            restored.ref.start_block ==
+            tree.root.start_block
+        );
+        free(bytes);
+        bytes = NULL;
+    }
+
     free(materialized_frequencies);
     ii42_term_cow_tree_free(&tree);
     ii42_term_directory_free(&materialized_directory);

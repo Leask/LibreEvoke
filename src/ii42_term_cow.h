@@ -24,8 +24,14 @@ typedef enum ii42_term_cow_object_kind
 typedef struct ii42_term_cow_ref
 {
     ii42_term_cow_object_kind kind;
+    uint32_t start_block;
+    uint32_t page_count;
+    uint32_t reserved;
     uint64_t object_id;
+    uint64_t owner_manifest_id;
+    uint64_t object_bytes;
     uint64_t checksum;
+    uint64_t blob_checksum;
 } ii42_term_cow_ref;
 
 typedef struct ii42_term_cow_fold_ref
@@ -166,6 +172,40 @@ ii42_status ii42_term_cow_tree_object_serialize(
     const ii42_term_cow_ref *ref,
     uint8_t **bytes_out,
     size_t *size_out
+);
+
+/*
+ * Prepare one not-yet-published object for bottom-up physical storage.
+ * Every node child must already have a bound page-chain locator. The call
+ * refreshes copied child refs and the object's checksums before returning the
+ * canonical bytes that must be written.
+ */
+ii42_status ii42_term_cow_tree_prepare_object_for_storage(
+    ii42_term_cow_tree *tree,
+    uint64_t object_id,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+/*
+ * Bind the exact immutable page chain returned by the storage layer. Binding
+ * does not change the object's canonical bytes; a later parent preparation
+ * copies this complete locator into its child ref.
+ */
+ii42_status ii42_term_cow_tree_bind_object_storage(
+    ii42_term_cow_tree *tree,
+    uint64_t object_id,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_term_cow_object_bind_storage(
+    ii42_term_cow_object *object,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_term_cow_ref_as_segment_object_ref(
+    const ii42_term_cow_ref *ref,
+    ii42_segment_object_ref *storage_ref_out
 );
 
 ii42_status ii42_term_cow_object_deserialize(
