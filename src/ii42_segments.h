@@ -11,6 +11,7 @@
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
+#define II42_SEGMENT_PAGE_HEADER_SIZE 64U
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
 #define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
@@ -33,6 +34,33 @@
 #define II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID UINT16_C(0x0001)
 
 #define II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP UINT32_C(0x0001)
+
+typedef enum ii42_segment_object_kind
+{
+    II42_SEGMENT_OBJECT_INVALID = 0,
+    II42_SEGMENT_OBJECT_MANIFEST = 1,
+    II42_SEGMENT_OBJECT_TERM_DIRECTORY = 2,
+    II42_SEGMENT_OBJECT_PAYLOAD = 3,
+    II42_SEGMENT_OBJECT_NEUTRAL_FOLD = 4,
+    II42_SEGMENT_OBJECT_IMPACT_FOLD = 5
+} ii42_segment_object_kind;
+
+/*
+ * Immutable relation objects use one checksummed envelope per PostgreSQL
+ * page. All pages repeat the object identity so orphaned or cross-linked
+ * chains fail closed before an object codec sees their bytes.
+ */
+typedef struct ii42_segment_page_header
+{
+    ii42_segment_object_kind object_kind;
+    uint64_t object_id;
+    uint64_t owner_manifest_id;
+    uint64_t object_bytes;
+    uint64_t object_checksum;
+    uint32_t ordinal;
+    uint32_t page_count;
+    uint32_t used_bytes;
+} ii42_segment_page_header;
 
 typedef struct ii42_segment_descriptor
 {
@@ -173,6 +201,28 @@ typedef struct ii42_segment_read_view
     uint32_t vocab_size;
     uint32_t extent_count;
 } ii42_segment_read_view;
+
+uint64_t ii42_segment_blob_checksum(const uint8_t *bytes, size_t size);
+
+ii42_status ii42_segment_page_count_required(
+    size_t object_bytes,
+    size_t page_content_bytes,
+    uint32_t *page_count_out
+);
+
+ii42_status ii42_segment_page_header_serialize(
+    const ii42_segment_page_header *header,
+    size_t page_content_bytes,
+    uint8_t *bytes_out,
+    size_t size_out
+);
+
+ii42_status ii42_segment_page_header_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    size_t page_content_bytes,
+    ii42_segment_page_header *header_out
+);
 
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
 void ii42_segment_manifest_free(ii42_segment_manifest *manifest);

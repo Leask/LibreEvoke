@@ -293,6 +293,119 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
 }
 
 static void
+test_segment_page_header_roundtrip_and_validation(void)
+{
+    static const uint8_t object_bytes[] = {
+        0x10U, 0x20U, 0x30U, 0x40U, 0x50U
+    };
+    ii42_segment_page_header header;
+    ii42_segment_page_header restored;
+    uint8_t bytes[II42_SEGMENT_PAGE_HEADER_SIZE];
+    uint8_t mutated[II42_SEGMENT_PAGE_HEADER_SIZE];
+    uint64_t checksum;
+    uint32_t page_count = 0;
+    const size_t page_content_bytes = 256;
+
+    checksum = ii42_segment_blob_checksum(
+        object_bytes,
+        sizeof(object_bytes)
+    );
+    ASSERT_TRUE(checksum != 0);
+    ASSERT_TRUE(checksum != ii42_segment_blob_checksum(
+        object_bytes,
+        sizeof(object_bytes) - 1
+    ));
+    ASSERT_STATUS_OK(ii42_segment_page_count_required(
+        500,
+        page_content_bytes,
+        &page_count
+    ));
+    ASSERT_TRUE(page_count == 3);
+
+    memset(&header, 0, sizeof(header));
+    header.object_kind = II42_SEGMENT_OBJECT_PAYLOAD;
+    header.object_id = 41;
+    header.owner_manifest_id = 9;
+    header.object_bytes = 500;
+    header.object_checksum = checksum;
+    header.page_count = page_count;
+    header.used_bytes = 192;
+    ASSERT_STATUS_OK(ii42_segment_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ));
+    memset(&restored, 0, sizeof(restored));
+    ASSERT_STATUS_OK(ii42_segment_page_header_deserialize(
+        bytes,
+        sizeof(bytes),
+        page_content_bytes,
+        &restored
+    ));
+    ASSERT_TRUE(restored.object_kind == header.object_kind);
+    ASSERT_TRUE(restored.object_id == header.object_id);
+    ASSERT_TRUE(restored.owner_manifest_id == header.owner_manifest_id);
+    ASSERT_TRUE(restored.object_bytes == header.object_bytes);
+    ASSERT_TRUE(restored.object_checksum == header.object_checksum);
+    ASSERT_TRUE(restored.ordinal == 0);
+    ASSERT_TRUE(restored.page_count == 3);
+    ASSERT_TRUE(restored.used_bytes == 192);
+
+    header.ordinal = 2;
+    header.used_bytes = 116;
+    ASSERT_STATUS_OK(ii42_segment_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ));
+    ASSERT_STATUS_OK(ii42_segment_page_header_deserialize(
+        bytes,
+        sizeof(bytes),
+        page_content_bytes,
+        &restored
+    ));
+    ASSERT_TRUE(restored.ordinal == 2);
+    ASSERT_TRUE(restored.used_bytes == 116);
+
+    memcpy(mutated, bytes, sizeof(mutated));
+    mutated[16] ^= 0x1U;
+    ASSERT_TRUE(ii42_segment_page_header_deserialize(
+        mutated,
+        sizeof(mutated),
+        page_content_bytes,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    header.used_bytes = 115;
+    ASSERT_TRUE(ii42_segment_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ) == II42_ERR_FORMAT);
+    header.used_bytes = 116;
+    header.object_kind = II42_SEGMENT_OBJECT_INVALID;
+    ASSERT_TRUE(ii42_segment_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_page_count_required(
+        0,
+        page_content_bytes,
+        &page_count
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_page_count_required(
+        500,
+        II42_SEGMENT_PAGE_HEADER_SIZE,
+        &page_count
+    ) == II42_ERR_FORMAT);
+}
+
+static void
 test_segment_manifest_roundtrip_and_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -3505,6 +3618,7 @@ test_text_tokenize_text_with_diacritic_folding(void)
 int
 main(void)
 {
+    test_segment_page_header_roundtrip_and_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();

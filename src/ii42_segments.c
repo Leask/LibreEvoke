@@ -21,6 +21,9 @@
 #define II42_DOCUMENT_VERSION_RECORD_SIZE 48U
 #define II42_DOCUMENT_RETIREMENT_RECORD_SIZE 24U
 #define II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET 120U
+#define II42_SEGMENT_PAGE_MAGIC UINT32_C(0x47504932)
+#define II42_SEGMENT_PAGE_VERSION UINT16_C(1)
+#define II42_SEGMENT_PAGE_CHECKSUM_OFFSET 56U
 
 #define II42_SEGMENT_MANIFEST_KNOWN_FLAGS                              \
     (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
@@ -154,6 +157,20 @@ ii42_checksum_update(uint64_t checksum, const uint8_t *bytes, size_t len)
     return checksum;
 }
 
+uint64_t
+ii42_segment_blob_checksum(const uint8_t *bytes, size_t size)
+{
+    if (bytes == NULL && size > 0)
+    {
+        return 0;
+    }
+    return ii42_checksum_update(
+        UINT64_C(14695981039346656037),
+        bytes,
+        size
+    );
+}
+
 static uint64_t
 ii42_manifest_checksum(const uint8_t *bytes, size_t size)
 {
@@ -246,6 +263,202 @@ ii42_flag_matches_range(
     bool has_range = start_block != 0 && block_count != 0;
 
     return has_flag == has_range;
+}
+
+static bool
+ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
+{
+    return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
+           kind <= II42_SEGMENT_OBJECT_IMPACT_FOLD;
+}
+
+ii42_status
+ii42_segment_page_count_required(
+    size_t object_bytes,
+    size_t page_content_bytes,
+    uint32_t *page_count_out
+)
+{
+    size_t payload_capacity;
+    size_t page_count;
+
+    if (page_count_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *page_count_out = 0;
+    if (object_bytes == 0 ||
+        page_content_bytes <= II42_SEGMENT_PAGE_HEADER_SIZE)
+    {
+        return II42_ERR_FORMAT;
+    }
+    payload_capacity =
+        page_content_bytes - II42_SEGMENT_PAGE_HEADER_SIZE;
+    page_count = object_bytes / payload_capacity;
+    if (object_bytes % payload_capacity != 0)
+    {
+        page_count++;
+    }
+    if (page_count == 0 || page_count > UINT32_MAX)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *page_count_out = (uint32_t) page_count;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_page_header_validate(
+    const ii42_segment_page_header *header,
+    size_t page_content_bytes
+)
+{
+    uint32_t expected_page_count;
+    size_t payload_capacity;
+    uint64_t page_offset;
+    uint64_t remaining;
+    uint32_t expected_used_bytes;
+    ii42_status status;
+
+    if (header == NULL ||
+        !ii42_segment_object_kind_valid(header->object_kind) ||
+        header->object_id == 0 ||
+        header->owner_manifest_id == 0 ||
+        header->object_bytes == 0 ||
+        header->object_checksum == 0 ||
+        header->object_bytes > SIZE_MAX)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_segment_page_count_required(
+        (size_t) header->object_bytes,
+        page_content_bytes,
+        &expected_page_count
+    );
+    if (status != II42_OK ||
+        header->page_count != expected_page_count ||
+        header->ordinal >= header->page_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    payload_capacity =
+        page_content_bytes - II42_SEGMENT_PAGE_HEADER_SIZE;
+    page_offset = (uint64_t) header->ordinal * payload_capacity;
+    if (page_offset >= header->object_bytes)
+    {
+        return II42_ERR_FORMAT;
+    }
+    remaining = header->object_bytes - page_offset;
+    expected_used_bytes = remaining > payload_capacity
+        ? (uint32_t) payload_capacity
+        : (uint32_t) remaining;
+    if (header->used_bytes != expected_used_bytes)
+    {
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_page_header_serialize(
+    const ii42_segment_page_header *header,
+    size_t page_content_bytes,
+    uint8_t *bytes_out,
+    size_t size_out
+)
+{
+    uint64_t checksum;
+
+    if (bytes_out == NULL ||
+        size_out < II42_SEGMENT_PAGE_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_segment_page_header_validate(
+            header,
+            page_content_bytes) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    memset(bytes_out, 0, II42_SEGMENT_PAGE_HEADER_SIZE);
+    ii42_write_u32_le(bytes_out, II42_SEGMENT_PAGE_MAGIC);
+    ii42_write_u16_le(bytes_out + 4, II42_SEGMENT_PAGE_VERSION);
+    ii42_write_u16_le(bytes_out + 6, (uint16_t) header->object_kind);
+    ii42_write_u64_le(bytes_out + 8, header->object_id);
+    ii42_write_u64_le(bytes_out + 16, header->owner_manifest_id);
+    ii42_write_u64_le(bytes_out + 24, header->object_bytes);
+    ii42_write_u64_le(bytes_out + 32, header->object_checksum);
+    ii42_write_u32_le(bytes_out + 40, header->ordinal);
+    ii42_write_u32_le(bytes_out + 44, header->page_count);
+    ii42_write_u32_le(bytes_out + 48, header->used_bytes);
+    checksum = ii42_checksum_with_zero_range(
+        bytes_out,
+        II42_SEGMENT_PAGE_HEADER_SIZE,
+        II42_SEGMENT_PAGE_CHECKSUM_OFFSET,
+        sizeof(uint64_t)
+    );
+    ii42_write_u64_le(
+        bytes_out + II42_SEGMENT_PAGE_CHECKSUM_OFFSET,
+        checksum
+    );
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_page_header_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    size_t page_content_bytes,
+    ii42_segment_page_header *header_out
+)
+{
+    ii42_segment_page_header header;
+    uint64_t checksum;
+
+    if (bytes == NULL || header_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (size < II42_SEGMENT_PAGE_HEADER_SIZE ||
+        ii42_read_u32_le(bytes) != II42_SEGMENT_PAGE_MAGIC ||
+        ii42_read_u16_le(bytes + 4) != II42_SEGMENT_PAGE_VERSION ||
+        ii42_read_u32_le(bytes + 52) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    checksum = ii42_read_u64_le(
+        bytes + II42_SEGMENT_PAGE_CHECKSUM_OFFSET
+    );
+    if (checksum == 0 ||
+        checksum != ii42_checksum_with_zero_range(
+            bytes,
+            II42_SEGMENT_PAGE_HEADER_SIZE,
+            II42_SEGMENT_PAGE_CHECKSUM_OFFSET,
+            sizeof(uint64_t)))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    memset(&header, 0, sizeof(header));
+    header.object_kind =
+        (ii42_segment_object_kind) ii42_read_u16_le(bytes + 6);
+    header.object_id = ii42_read_u64_le(bytes + 8);
+    header.owner_manifest_id = ii42_read_u64_le(bytes + 16);
+    header.object_bytes = ii42_read_u64_le(bytes + 24);
+    header.object_checksum = ii42_read_u64_le(bytes + 32);
+    header.ordinal = ii42_read_u32_le(bytes + 40);
+    header.page_count = ii42_read_u32_le(bytes + 44);
+    header.used_bytes = ii42_read_u32_le(bytes + 48);
+    if (ii42_segment_page_header_validate(
+            &header,
+            page_content_bytes) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *header_out = header;
+    return II42_OK;
 }
 
 void
