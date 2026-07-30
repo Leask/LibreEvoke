@@ -280,27 +280,28 @@ oracle and the bounded fanout performance matrix.
 
 ### CSG-6: Tiered Compaction
 
-- [ ] Implement geometric size classes and similar-size merge selection.
+- [x] Implement geometric size classes and similar-size merge selection.
   - The core now assigns overflow-safe geometric classes from canonical
-    payload bytes. The PostgreSQL writer and selector still need to persist
-    and consume the class.
-- [ ] Merge only selected segments and safe retirements.
+    payload bytes. The PostgreSQL writer persists them and the worker selects
+    four adjacent same-class segments after first handling extent pressure.
+- [x] Merge only selected segments and safe retirements.
   - A pure bounded transform now merges one contiguous descriptor range.
     It preserves tuple-version records, aborted holes, frozen retirements,
     posting kinds, and exact four-byte values while leaving every unselected
     payload unopened.
 - [ ] Bound segments per tier, write amplification, and free-page pressure.
-- [ ] Publish replacement descriptors atomically and reclaim only after the
-  snapshot horizon.
+- [x] Publish replacement descriptors atomically.
   - The logical directory replacement is complete: selected extents are
     removed, one replacement run set is inserted, and unchanged prefix/suffix
-    descriptors are reused with remapped segment indices. AM-level selection,
-    the latest-root compare-and-publish step, and safe reclamation remain open.
+    descriptors are reused with remapped segment indices.
   - The page-level COW writer now loads only a selected payload range, reuses
     all other immutable payloads and the query contract, and writes one merged
     payload, replacement directory, and descendant manifest. Its generic root
-    transition preserves active and pending L0 frontiers byte-for-byte; AM
-    selection and latest-root publication remain open.
+    transition preserves active and pending L0 frontiers byte-for-byte.
+  - The AM builds outside the append lock, then compares manifest/allocator
+    identity and publishes under the short append lock while preserving
+    concurrent active writes.
+- [ ] Reclaim replaced payloads only after the snapshot horizon.
 - [ ] Prove sustained writes converge without merging the largest segment for
   every small update.
 
@@ -418,6 +419,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I49 | P0 | Rotation creates an immutable pending L0, but no worker path yet classifies its XIDs at PostgreSQL's safe horizon, compiles one descendant segment, and atomically clears only that exact pending frontier. A second rotation therefore reaches bounded foreground backpressure. | Build unreachable COW objects from a pending-only snapshot, defer the complete seal on unsafe transaction state, then compare the latest root under the short append lock and publish only if its ancestor and pending identities still match. Preserve concurrent active L0 byte-for-byte. | Resolved |
 | CSG-I50 | P0 | A selective merge that rebuilds the complete directory or normalizes posting values would turn physical maintenance into a semantic rewrite and reopen every historical payload. | Merge only one contiguous selected range, preserve every MVCC and posting value byte, reuse unselected descriptors, and replace only selected directory extents. | Resolved |
 | CSG-I51 | P0 | Reusing the pending-seal root transition for compaction would clear an unrelated immutable pending frontier, while a full-snapshot writer would reopen every payload. | Add a range-only loader, COW replacement writer, and physical-only root transition that preserves both linked L0 frontiers exactly. | Resolved |
+| CSG-I52 | P0 | Pending-seal admission checked each new run independently, so two new extent kinds for one term could pass at old count seven and fail only after unreachable page writes began. | Aggregate new runs per term before COW, trigger compaction at six extents, and keep each compaction pass bounded to eight segments and 64 MiB. | Resolved |
 
 ## Decision Log
 
@@ -453,6 +455,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Preserve aborted slot reservations as immutable holes. | PostgreSQL transaction rollback must not force slot reuse, unbounded L0 retention, or a corpus-wide score-workspace renumbering. |
 | 2026-07-30 | Replay immutable and linked-L0 retirements through one bounded set. | Clearing a sealed L0 frontier is safe only if its compact retirement facts remain query-visible without a corpus bitmap or historical posting scan. |
 | 2026-07-30 | Treat tiered compaction as exact physical consolidation. | Compaction may change local document ids and extent layout, but it must not reinterpret posting values, remove MVCC facts, or read unselected payloads. |
+| 2026-07-30 | Bound one normal compaction pass to eight segments and 64 MiB. | Pending sealing may need several resumable passes under severe fragmentation, but one worker action must never become an implicit corpus rewrite. |
 
 ## Evidence Log
 
@@ -501,3 +504,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I49 pending seal publication | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-pending-seal-postfix.json` | The worker safely classified pending XIDs, compiled only that frontier, reused ancestor payloads, extended the vocabulary without invalidating immutable payloads, and atomically published a second sealed segment while preserving the two-record active L0. All 13 CRUD, MVCC, 2PC, rotation, restart, and query gates passed. |
 | 2026-07-30 | CSG-I50 exact selective merge core | `cmake --build build --parallel 8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Two selected payloads consolidated without opening an unselected payload path. The oracle preserved lexical-neutral, semantic-impact, lexical-impact, aborted-hole, and retirement data exactly; directory replacement reduced selected extents while keeping one global read directory. |
 | 2026-07-30 | CSG-I51 bounded replacement COW | Core root-transition tests, PG18 PGXS build, and `git diff --check` | A bounded loader opens only the selected descriptor range. The writer reuses unselected payload/query-contract objects and emits only replacement payload, directory, and manifest objects; physical-only publication preserves concurrent active and immutable pending L0 frontiers exactly. |
+| 2026-07-30 | CSG-I52 native selective compaction | `/tmp/ii42-v3-selective-compaction.json` from the 14-gate PG18 lifecycle smoke | Four sealed segments with 66,848 input bytes became one 66,508-byte payload. Query rows/scores, 13-document statistics, active and pending L0 frontiers were exact before/after publication and restart; CRUD, MVCC, 2PC, retirement, and v2 parity gates remained green. |

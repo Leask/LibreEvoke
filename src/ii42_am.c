@@ -209,6 +209,11 @@
     (UINT64_C(1024) * 1024 * 1024)
 #define II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES \
     (UINT64_C(512) * 1024 * 1024)
+#define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES \
+    (UINT64_C(64) * 1024 * 1024)
+#define II42_AM_SEGMENT_COMPACTION_TIER_WIDTH UINT32_C(4)
+#define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_SEGMENTS UINT32_C(8)
+#define II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE UINT32_C(6)
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
@@ -32588,7 +32593,7 @@ ii42_am_pending_l0_xids_are_safe(
 }
 
 static void
-ii42_am_pending_seal_codec_error(
+ii42_am_segment_maintenance_codec_error(
     const char *operation,
     ii42_status status
 )
@@ -32596,7 +32601,8 @@ ii42_am_pending_seal_codec_error(
     ereport(
         ERROR,
         (
-            errmsg("failed to %s for ii42 pending L0", operation),
+            errmsg("failed to %s during ii42 segment maintenance",
+                   operation),
             errdetail(
                 "Validation failed: %s.",
                 ii42_strerror(status)
@@ -32635,7 +32641,7 @@ ii42_am_pending_seal_clone_contract_index(
     );
     if (status != II42_OK)
     {
-        ii42_am_pending_seal_codec_error(
+        ii42_am_segment_maintenance_codec_error(
             "clone the query contract",
             status
         );
@@ -32874,7 +32880,7 @@ ii42_am_pending_seal_build(
             );
             if (status != II42_OK)
             {
-                ii42_am_pending_seal_codec_error(
+                ii42_am_segment_maintenance_codec_error(
                     "decode lexical atoms",
                     status
                 );
@@ -33001,7 +33007,7 @@ ii42_am_pending_seal_build(
     );
     if (status != II42_OK)
     {
-        ii42_am_pending_seal_codec_error(
+        ii42_am_segment_maintenance_codec_error(
             "build the lexical segment",
             status
         );
@@ -33016,7 +33022,7 @@ ii42_am_pending_seal_build(
     );
     if (status != II42_OK)
     {
-        ii42_am_pending_seal_codec_error(
+        ii42_am_segment_maintenance_codec_error(
             "build the segment payload",
             status
         );
@@ -33122,7 +33128,7 @@ ii42_am_pending_seal_build(
         );
         if (status != II42_OK)
         {
-            ii42_am_pending_seal_codec_error(
+            ii42_am_segment_maintenance_codec_error(
                 "build the next query contract",
                 status
             );
@@ -33170,21 +33176,31 @@ ii42_am_pending_seal_has_directory_capacity(
     const ii42_segment_payload *payload
 )
 {
-    for (uint32 run_index = 0;
-         run_index < payload->run_count;
-         run_index++)
+    uint32 run_index = 0;
+
+    while (run_index < payload->run_count)
     {
         uint32 term_id = payload->runs[run_index].term_id;
+        uint32 new_extent_count = 0;
         uint64 old_extent_count = 0;
 
+        while (run_index < payload->run_count &&
+               payload->runs[run_index].term_id == term_id)
+        {
+            new_extent_count++;
+            run_index++;
+        }
         if (term_id < old_directory->vocab_size)
         {
             old_extent_count =
                 old_directory->term_offsets[term_id + 1] -
                 old_directory->term_offsets[term_id];
         }
-        if (old_extent_count >=
-            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        if (new_extent_count >
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM ||
+            old_extent_count >
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM -
+                    new_extent_count)
         {
             return false;
         }
@@ -33193,11 +33209,12 @@ ii42_am_pending_seal_has_directory_capacity(
 }
 
 static bool
-ii42_am_publish_pending_seal(
+ii42_am_publish_cow_manifest(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *next_manifest,
-    const ii42_segment_cow_result *cow_result
+    const ii42_segment_cow_result *cow_result,
+    bool seal_pending
 )
 {
     ii42_am_meta_page latest_meta;
@@ -33212,7 +33229,7 @@ ii42_am_publish_pending_seal(
     if (index_relation == NULL || build_root == NULL ||
         next_manifest == NULL || cow_result == NULL)
     {
-        ereport(ERROR, (errmsg("invalid ii42 pending seal publication")));
+        ereport(ERROR, (errmsg("invalid ii42 COW manifest publication")));
     }
 
     ii42_am_lock_append(index_relation);
@@ -33236,9 +33253,10 @@ ii42_am_publish_pending_seal(
             !ii42_am_segment_object_ref_equal(
                 &latest_root.manifest,
                 &build_root->manifest) ||
-            !ii42_am_l0_frontier_equal(
+            (seal_pending &&
+             !ii42_am_l0_frontier_equal(
                 &latest_root.pending_l0,
-                &build_root->pending_l0))
+                &build_root->pending_l0)))
         {
             published = false;
         }
@@ -33259,20 +33277,26 @@ ii42_am_publish_pending_seal(
             );
             if (status != II42_OK)
             {
-                ii42_am_pending_seal_codec_error(
+                ii42_am_segment_maintenance_codec_error(
                     "validate the published manifest",
                     status
                 );
             }
             next_root = latest_root;
-            status = ii42_segment_read_root_seal_pending(
-                &next_root,
-                &cow_result->manifest,
-                (uint32) nblocks
-            );
+            status = seal_pending
+                ? ii42_segment_read_root_seal_pending(
+                      &next_root,
+                      &cow_result->manifest,
+                      (uint32) nblocks
+                  )
+                : ii42_segment_read_root_replace_manifest(
+                      &next_root,
+                      &cow_result->manifest,
+                      (uint32) nblocks
+                  );
             if (status != II42_OK)
             {
-                ii42_am_pending_seal_codec_error(
+                ii42_am_segment_maintenance_codec_error(
                     "advance the segment root",
                     status
                 );
@@ -33449,11 +33473,12 @@ ii42_am_try_seal_pending_l0(
                             &cleanup->payload,
                             &cow_result
                         );
-                        if (ii42_am_publish_pending_seal(
+                        if (ii42_am_publish_cow_manifest(
                                 index_relation,
                                 &build_root,
                                 &cleanup->next_manifest,
-                                &cow_result))
+                                &cow_result,
+                                true))
                         {
                             outcome =
                                 II42_AM_PENDING_SEAL_PUBLISHED;
@@ -33473,6 +33498,606 @@ ii42_am_try_seal_pending_l0(
     PG_FINALLY();
     {
         ii42_am_pending_seal_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return outcome;
+}
+
+typedef enum ii42_am_segment_compaction_outcome
+{
+    II42_AM_SEGMENT_COMPACTION_NONE = 0,
+    II42_AM_SEGMENT_COMPACTION_DEFERRED,
+    II42_AM_SEGMENT_COMPACTION_PUBLISHED
+} ii42_am_segment_compaction_outcome;
+
+typedef enum ii42_am_segment_compaction_reason
+{
+    II42_AM_SEGMENT_COMPACTION_REASON_NONE = 0,
+    II42_AM_SEGMENT_COMPACTION_REASON_EXTENTS,
+    II42_AM_SEGMENT_COMPACTION_REASON_TIER,
+    II42_AM_SEGMENT_COMPACTION_REASON_SEGMENT_LIMIT
+} ii42_am_segment_compaction_reason;
+
+typedef struct ii42_am_segment_compaction_plan
+{
+    uint32 first_segment_index;
+    uint32 segment_count;
+    uint64 input_bytes;
+    ii42_am_segment_compaction_reason reason;
+} ii42_am_segment_compaction_plan;
+
+typedef struct ii42_am_segment_compaction_cleanup
+{
+    ii42_segment_manifest old_manifest;
+    ii42_segment_manifest next_manifest;
+    ii42_term_directory old_directory;
+    ii42_segment_payload *input_payloads;
+    uint32 input_payload_count;
+    ii42_segment_payload replacement_payload;
+} ii42_am_segment_compaction_cleanup;
+
+static void
+ii42_am_segment_compaction_cleanup_init(
+    ii42_am_segment_compaction_cleanup *cleanup
+)
+{
+    memset(cleanup, 0, sizeof(*cleanup));
+    ii42_segment_manifest_init(&cleanup->old_manifest);
+    ii42_segment_manifest_init(&cleanup->next_manifest);
+    ii42_term_directory_init(&cleanup->old_directory);
+    ii42_segment_payload_init(&cleanup->replacement_payload);
+}
+
+static void
+ii42_am_segment_compaction_cleanup_free(
+    ii42_am_segment_compaction_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    ii42_segment_pages_free_payloads(
+        cleanup->input_payloads,
+        cleanup->input_payload_count
+    );
+    ii42_segment_payload_free(&cleanup->replacement_payload);
+    ii42_term_directory_free(&cleanup->old_directory);
+    ii42_segment_manifest_free(&cleanup->next_manifest);
+    ii42_segment_manifest_free(&cleanup->old_manifest);
+    memset(cleanup, 0, sizeof(*cleanup));
+}
+
+static bool
+ii42_am_segment_compaction_measure_range(
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    uint32 segment_count,
+    uint64 *input_bytes_out
+)
+{
+    uint64 input_bytes = 0;
+    uint32 segment_index;
+
+    if (manifest == NULL || input_bytes_out == NULL ||
+        segment_count < 2 ||
+        segment_count >
+            II42_AM_SEGMENT_COMPACTION_MAX_INPUT_SEGMENTS ||
+        first_segment_index >= manifest->segment_count ||
+        segment_count >
+            manifest->segment_count - first_segment_index)
+    {
+        return false;
+    }
+    for (segment_index = first_segment_index;
+         segment_index < first_segment_index + segment_count;
+         segment_index++)
+    {
+        uint64 payload_bytes =
+            manifest->segments[segment_index].payload_bytes;
+
+        if (payload_bytes == 0 ||
+            payload_bytes >
+                II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES ||
+            input_bytes >
+                II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES -
+                    payload_bytes)
+        {
+            return false;
+        }
+        input_bytes += payload_bytes;
+    }
+    *input_bytes_out = input_bytes;
+    return true;
+}
+
+static bool
+ii42_am_segment_compaction_plan_is_better(
+    const ii42_am_segment_compaction_plan *candidate,
+    const ii42_am_segment_compaction_plan *current
+)
+{
+    return current->segment_count == 0 ||
+        candidate->segment_count < current->segment_count ||
+        (candidate->segment_count == current->segment_count &&
+         candidate->input_bytes < current->input_bytes) ||
+        (candidate->segment_count == current->segment_count &&
+         candidate->input_bytes == current->input_bytes &&
+         candidate->first_segment_index <
+            current->first_segment_index);
+}
+
+static void
+ii42_am_segment_compaction_consider(
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    uint32 segment_count,
+    ii42_am_segment_compaction_reason reason,
+    ii42_am_segment_compaction_plan *plan
+)
+{
+    ii42_am_segment_compaction_plan candidate = {0};
+
+    if (!ii42_am_segment_compaction_measure_range(
+            manifest,
+            first_segment_index,
+            segment_count,
+            &candidate.input_bytes))
+    {
+        return;
+    }
+    candidate.first_segment_index = first_segment_index;
+    candidate.segment_count = segment_count;
+    candidate.reason = reason;
+    if (ii42_am_segment_compaction_plan_is_better(
+            &candidate,
+            plan))
+    {
+        *plan = candidate;
+    }
+}
+
+static bool
+ii42_am_segment_compaction_select(
+    const ii42_segment_manifest *manifest,
+    const ii42_term_directory *directory,
+    ii42_am_segment_compaction_plan *plan_out
+)
+{
+    ii42_am_segment_compaction_plan plan = {0};
+    ii42_status status;
+    uint32 term_id;
+
+    if (manifest == NULL || directory == NULL || plan_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 compaction selection")));
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        ii42_am_segment_maintenance_codec_error(
+            "validate the compaction manifest",
+            status
+        );
+    }
+    status = ii42_term_directory_validate(directory, manifest);
+    if (status != II42_OK)
+    {
+        ii42_am_segment_maintenance_codec_error(
+            "validate the compaction directory",
+            status
+        );
+    }
+
+    for (term_id = 0; term_id < directory->vocab_size; term_id++)
+    {
+        uint64 start = directory->term_offsets[term_id];
+        uint64 end = directory->term_offsets[term_id + 1];
+
+        if (end - start <
+            II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE)
+        {
+            continue;
+        }
+        for (uint64 left_index = start;
+             left_index < end;
+             left_index++)
+        {
+            const ii42_term_extent_descriptor *left =
+                &directory->extents[left_index];
+
+            for (uint64 right_index = left_index + 1;
+                 right_index < end;
+                 right_index++)
+            {
+                const ii42_term_extent_descriptor *right =
+                    &directory->extents[right_index];
+                uint32 first_segment_index;
+                uint32 last_segment_index;
+
+                if (left->kind != right->kind ||
+                    left->segment_index == right->segment_index)
+                {
+                    continue;
+                }
+                first_segment_index = Min(
+                    left->segment_index,
+                    right->segment_index
+                );
+                last_segment_index = Max(
+                    left->segment_index,
+                    right->segment_index
+                );
+                ii42_am_segment_compaction_consider(
+                    manifest,
+                    first_segment_index,
+                    last_segment_index - first_segment_index + 1,
+                    II42_AM_SEGMENT_COMPACTION_REASON_EXTENTS,
+                    &plan
+                );
+            }
+        }
+    }
+    if (plan.segment_count > 0)
+    {
+        *plan_out = plan;
+        return true;
+    }
+
+    for (uint32 first_segment_index = 0;
+         first_segment_index +
+             II42_AM_SEGMENT_COMPACTION_TIER_WIDTH <=
+             manifest->segment_count;
+         first_segment_index++)
+    {
+        uint32 size_class =
+            manifest->segments[first_segment_index].size_class;
+        bool same_class = true;
+
+        for (uint32 offset = 1;
+             offset < II42_AM_SEGMENT_COMPACTION_TIER_WIDTH;
+             offset++)
+        {
+            if (manifest->segments[
+                    first_segment_index + offset
+                ].size_class != size_class)
+            {
+                same_class = false;
+                break;
+            }
+        }
+        if (same_class)
+        {
+            ii42_am_segment_compaction_consider(
+                manifest,
+                first_segment_index,
+                II42_AM_SEGMENT_COMPACTION_TIER_WIDTH,
+                II42_AM_SEGMENT_COMPACTION_REASON_TIER,
+                &plan
+            );
+        }
+    }
+    if (plan.segment_count > 0)
+    {
+        *plan_out = plan;
+        return true;
+    }
+
+    if (manifest->segment_count + 1 >=
+        II42_SEGMENT_MANIFEST_MAX_SEGMENTS)
+    {
+        for (uint32 first_segment_index = 0;
+             first_segment_index + 1 < manifest->segment_count;
+             first_segment_index++)
+        {
+            ii42_am_segment_compaction_consider(
+                manifest,
+                first_segment_index,
+                2,
+                II42_AM_SEGMENT_COMPACTION_REASON_SEGMENT_LIMIT,
+                &plan
+            );
+        }
+    }
+    *plan_out = plan;
+    return plan.segment_count > 0;
+}
+
+static const char *
+ii42_am_segment_compaction_reason_name(
+    ii42_am_segment_compaction_reason reason
+)
+{
+    switch (reason)
+    {
+        case II42_AM_SEGMENT_COMPACTION_REASON_EXTENTS:
+            return "extent_pressure";
+        case II42_AM_SEGMENT_COMPACTION_REASON_TIER:
+            return "tier_pressure";
+        case II42_AM_SEGMENT_COMPACTION_REASON_SEGMENT_LIMIT:
+            return "segment_limit";
+        case II42_AM_SEGMENT_COMPACTION_REASON_NONE:
+        default:
+            return "no_bounded_candidate";
+    }
+}
+
+static void
+ii42_am_segment_compaction_build_manifest(
+    const ii42_segment_read_root *build_root,
+    const ii42_am_segment_compaction_plan *plan,
+    ii42_am_segment_compaction_cleanup *cleanup
+)
+{
+    const ii42_segment_manifest *old_manifest =
+        &cleanup->old_manifest;
+    ii42_segment_manifest *next_manifest =
+        &cleanup->next_manifest;
+    ii42_segment_descriptor *replacement_descriptor;
+    uint32 replaced_end =
+        plan->first_segment_index + plan->segment_count;
+    uint64 selected_document_length = 0;
+    uint32 descriptor_flags = II42_SEGMENT_FLAG_SEALED;
+    uint32 segment_index;
+
+    if (build_root == NULL || plan == NULL || cleanup == NULL ||
+        plan->segment_count < 2 ||
+        replaced_end > old_manifest->segment_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 compaction manifest build")));
+    }
+    next_manifest->flags =
+        old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE;
+    next_manifest->manifest_id = build_root->next_segment_id;
+    next_manifest->parent_manifest_id = old_manifest->manifest_id;
+    next_manifest->max_sequence = old_manifest->max_sequence;
+    next_manifest->statistics_epoch =
+        old_manifest->statistics_epoch;
+    next_manifest->visible_document_count =
+        old_manifest->visible_document_count;
+    next_manifest->document_slot_count =
+        old_manifest->document_slot_count;
+    next_manifest->total_document_length =
+        old_manifest->total_document_length;
+    next_manifest->reclaim_before_sequence =
+        old_manifest->reclaim_before_sequence;
+    next_manifest->vocab_size = old_manifest->vocab_size;
+    next_manifest->query_contract = old_manifest->query_contract;
+    memcpy(
+        next_manifest->contract_hash,
+        old_manifest->contract_hash,
+        sizeof(next_manifest->contract_hash)
+    );
+    next_manifest->segment_count =
+        old_manifest->segment_count - plan->segment_count + 1;
+    next_manifest->segments = calloc(
+        next_manifest->segment_count,
+        sizeof(*next_manifest->segments)
+    );
+    next_manifest->doc_frequencies = calloc(
+        next_manifest->vocab_size,
+        sizeof(*next_manifest->doc_frequencies)
+    );
+    if (next_manifest->segments == NULL ||
+        (next_manifest->vocab_size > 0 &&
+         next_manifest->doc_frequencies == NULL))
+    {
+        ii42_am_oom();
+    }
+    if (next_manifest->vocab_size > 0)
+    {
+        memcpy(
+            next_manifest->doc_frequencies,
+            old_manifest->doc_frequencies,
+            (size_t) next_manifest->vocab_size *
+                sizeof(*next_manifest->doc_frequencies)
+        );
+    }
+    if (plan->first_segment_index > 0)
+    {
+        memcpy(
+            next_manifest->segments,
+            old_manifest->segments,
+            (size_t) plan->first_segment_index *
+                sizeof(*next_manifest->segments)
+        );
+    }
+    if (replaced_end < old_manifest->segment_count)
+    {
+        memcpy(
+            &next_manifest->segments[
+                plan->first_segment_index + 1
+            ],
+            &old_manifest->segments[replaced_end],
+            (size_t) (
+                old_manifest->segment_count - replaced_end
+            ) * sizeof(*next_manifest->segments)
+        );
+    }
+
+    for (segment_index = plan->first_segment_index;
+         segment_index < replaced_end;
+         segment_index++)
+    {
+        const ii42_segment_descriptor *descriptor =
+            &old_manifest->segments[segment_index];
+
+        if (selected_document_length >
+            UINT64_MAX - descriptor->total_document_length)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 compaction document length overflow"))
+            );
+        }
+        selected_document_length += descriptor->total_document_length;
+        descriptor_flags |=
+            descriptor->flags & II42_SEGMENT_FLAG_QUARANTINE;
+    }
+    for (uint32 run_index = 0;
+         run_index < cleanup->replacement_payload.run_count;
+         run_index++)
+    {
+        ii42_posting_extent_kind kind =
+            cleanup->replacement_payload.runs[run_index].kind;
+
+        if (kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+        {
+            descriptor_flags |= II42_SEGMENT_FLAG_SEMANTIC;
+        }
+        else
+        {
+            descriptor_flags |= II42_SEGMENT_FLAG_LEXICAL;
+        }
+    }
+    if (cleanup->replacement_payload.retirement_count > 0)
+    {
+        descriptor_flags |= II42_SEGMENT_FLAG_RETIREMENTS;
+    }
+
+    replacement_descriptor =
+        &next_manifest->segments[plan->first_segment_index];
+    replacement_descriptor->segment_id =
+        next_manifest->manifest_id;
+    replacement_descriptor->min_sequence =
+        old_manifest->segments[
+            plan->first_segment_index
+        ].min_sequence;
+    replacement_descriptor->max_sequence =
+        old_manifest->segments[replaced_end - 1].max_sequence;
+    replacement_descriptor->posting_count =
+        cleanup->replacement_payload.posting_count;
+    replacement_descriptor->retirement_count =
+        cleanup->replacement_payload.retirement_count;
+    replacement_descriptor->document_count =
+        cleanup->replacement_payload.version_count;
+    replacement_descriptor->total_document_length =
+        selected_document_length;
+    replacement_descriptor->first_document_slot =
+        cleanup->replacement_payload.local_document_count > 0
+            ? cleanup->replacement_payload.document_id_map[0]
+            : 0;
+    replacement_descriptor->document_slot_count =
+        cleanup->replacement_payload.local_document_count;
+    replacement_descriptor->flags = descriptor_flags;
+}
+
+static ii42_am_segment_compaction_outcome
+ii42_am_try_compact_segments(
+    Relation index_relation,
+    const char **reason_out,
+    ii42_am_segment_compaction_plan *published_plan_out
+)
+{
+    ii42_am_segment_compaction_cleanup *cleanup;
+    ii42_am_segment_compaction_plan plan = {0};
+    ii42_segment_read_root build_root;
+    ii42_am_meta_page build_meta;
+    ii42_segment_cow_result cow_result;
+    ii42_am_segment_compaction_outcome outcome =
+        II42_AM_SEGMENT_COMPACTION_NONE;
+    ii42_status status;
+
+    if (index_relation == NULL || reason_out == NULL ||
+        published_plan_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 compaction request")));
+    }
+    *reason_out = "no_bounded_candidate";
+    memset(published_plan_out, 0, sizeof(*published_plan_out));
+    memset(&cow_result, 0, sizeof(cow_result));
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_am_segment_compaction_cleanup_init(cleanup);
+
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &build_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &build_meta,
+            &build_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(&build_meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 compaction root")));
+        }
+        ii42_segment_pages_load_sealed_manifest(
+            index_relation,
+            &build_root,
+            &cleanup->old_manifest
+        );
+        ii42_segment_pages_load_term_directory(
+            index_relation,
+            &cleanup->old_manifest,
+            &cleanup->old_directory
+        );
+        if (ii42_am_segment_compaction_select(
+                &cleanup->old_manifest,
+                &cleanup->old_directory,
+                &plan))
+        {
+            cleanup->input_payload_count = plan.segment_count;
+            ii42_segment_pages_load_payload_range(
+                index_relation,
+                &cleanup->old_manifest,
+                plan.first_segment_index,
+                plan.segment_count,
+                &cleanup->input_payloads
+            );
+            status = ii42_segment_payload_merge(
+                &cleanup->old_manifest,
+                plan.first_segment_index,
+                cleanup->input_payloads,
+                plan.segment_count,
+                build_root.next_segment_id,
+                &cleanup->replacement_payload
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_segment_maintenance_codec_error(
+                    "merge selected segments",
+                    status
+                );
+            }
+            ii42_am_segment_compaction_build_manifest(
+                &build_root,
+                &plan,
+                cleanup
+            );
+            ii42_segment_pages_write_cow_replace(
+                index_relation,
+                &build_root,
+                &cleanup->old_manifest,
+                &cleanup->old_directory,
+                &cleanup->next_manifest,
+                plan.first_segment_index,
+                plan.segment_count,
+                &cleanup->replacement_payload,
+                &cow_result
+            );
+            if (ii42_am_publish_cow_manifest(
+                    index_relation,
+                    &build_root,
+                    &cleanup->next_manifest,
+                    &cow_result,
+                    false))
+            {
+                outcome = II42_AM_SEGMENT_COMPACTION_PUBLISHED;
+                *reason_out =
+                    ii42_am_segment_compaction_reason_name(plan.reason);
+                *published_plan_out = plan;
+            }
+            else
+            {
+                outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
+                *reason_out = "root_changed";
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_am_segment_compaction_cleanup_free(cleanup);
         pfree(cleanup);
     }
     PG_END_TRY();
@@ -53765,6 +54390,54 @@ ii42_am_try_maintain_index_oid(
                     &seal_reason
                 );
 
+            if (seal_outcome ==
+                II42_AM_PENDING_SEAL_COMPACTION_REQUIRED)
+            {
+                const char *compaction_reason = NULL;
+                ii42_am_segment_compaction_plan compaction_plan = {0};
+                ii42_am_segment_compaction_outcome compaction_outcome =
+                    ii42_am_try_compact_segments(
+                        indexRelation,
+                        &compaction_reason,
+                        &compaction_plan
+                    );
+                bool maintained =
+                    compaction_outcome ==
+                    II42_AM_SEGMENT_COMPACTION_PUBLISHED;
+
+                if (compaction_outcome ==
+                    II42_AM_SEGMENT_COMPACTION_DEFERRED)
+                {
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
+                }
+                if (maintained)
+                {
+                    /*
+                     * The immutable pending L0 still needs sealing against
+                     * the new manifest on the next bounded worker pass.
+                     */
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
+                }
+                result = cstring_to_text(psprintf(
+                    "ii42_maintenance_result(maintained=%s, "
+                    "reason=%s, mode=segment_compaction, "
+                    "pending_blocked=true, first_segment=%u, "
+                    "segment_count=%u, input_bytes=" UINT64_FORMAT ")",
+                    maintained ? "true" : "false",
+                    compaction_reason,
+                    compaction_plan.first_segment_index,
+                    compaction_plan.segment_count,
+                    compaction_plan.input_bytes
+                ));
+                use_online = true;
+                goto maintenance_selected;
+            }
             if (seal_outcome != II42_AM_PENDING_SEAL_NONE)
             {
                 bool maintained =
@@ -53772,6 +54445,17 @@ ii42_am_try_maintain_index_oid(
 
                 if (!maintained)
                 {
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
+                }
+                else
+                {
+                    /*
+                     * A second pass enforces tier and extent bounds after
+                     * the newly sealed segment becomes immutable.
+                     */
                     ii42_am_work_hint_mark(
                         index_oid,
                         II42_AM_WORK_HINT_MAINTENANCE
@@ -53790,6 +54474,48 @@ ii42_am_try_maintain_index_oid(
                 ));
                 use_online = true;
                 goto maintenance_selected;
+            }
+            else
+            {
+                const char *compaction_reason = NULL;
+                ii42_am_segment_compaction_plan compaction_plan = {0};
+                ii42_am_segment_compaction_outcome compaction_outcome =
+                    ii42_am_try_compact_segments(
+                        indexRelation,
+                        &compaction_reason,
+                        &compaction_plan
+                    );
+
+                if (compaction_outcome !=
+                    II42_AM_SEGMENT_COMPACTION_NONE)
+                {
+                    bool maintained =
+                        compaction_outcome ==
+                        II42_AM_SEGMENT_COMPACTION_PUBLISHED;
+
+                    if (maintained ||
+                        compaction_outcome ==
+                            II42_AM_SEGMENT_COMPACTION_DEFERRED)
+                    {
+                        ii42_am_work_hint_mark(
+                            index_oid,
+                            II42_AM_WORK_HINT_MAINTENANCE
+                        );
+                    }
+                    result = cstring_to_text(psprintf(
+                        "ii42_maintenance_result(maintained=%s, "
+                        "reason=%s, mode=segment_compaction, "
+                        "pending_blocked=false, first_segment=%u, "
+                        "segment_count=%u, input_bytes=" UINT64_FORMAT ")",
+                        maintained ? "true" : "false",
+                        compaction_reason,
+                        compaction_plan.first_segment_index,
+                        compaction_plan.segment_count,
+                        compaction_plan.input_bytes
+                    ));
+                    use_online = true;
+                    goto maintenance_selected;
+                }
             }
         }
         use_online = ii42_am_background_policy_active(indexRelation);

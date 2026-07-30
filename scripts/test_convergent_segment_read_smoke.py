@@ -336,6 +336,21 @@ def fetch_status(
     return row[0]
 
 
+def try_maintain(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> str:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_try_maintain(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], str):
+        raise AssertionError(f'invalid maintenance result for {index_name}')
+    return row[0]
+
+
 def plan_uses_index(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -1235,9 +1250,204 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{restarted_rotation_checks}, '
                 f'status={restarted_rotation_status}'
             )
+
+        compaction_maintenance_results: list[str] = []
+        compaction_status = restarted_rotation_status
+        for _ in range(8):
+            if (
+                compaction_status['generation']['delta']['pending'][
+                    'records'
+                ]
+                == 0
+            ):
+                break
+            compaction_maintenance_results.append(
+                try_maintain(connection, 'parity.docs_v3_idx')
+            )
+            compaction_status = fetch_status(
+                connection,
+                'parity.docs_v3_idx',
+            )
+        else:
+            raise AssertionError(
+                'pending L0 did not seal before compaction test: '
+                f'{compaction_maintenance_results}'
+            )
+
+        compact_marker = 0
+        while (
+            compaction_status['generation']['primary']['segment_count']
+            < 4
+            and compact_marker < 6
+        ):
+            marker = f'ii42compactmarker{compact_marker}'
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.docs_v3 VALUES (%s, %s)',
+                    (40 + compact_marker, marker),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+            compaction_status = fetch_status(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            if (
+                compaction_status['generation']['delta']['pending'][
+                    'records'
+                ]
+                == 0
+            ):
+                raise AssertionError(
+                    'rotation did not publish a pending L0 during '
+                    f'compaction setup: {compaction_status}'
+                )
+            for _ in range(8):
+                compaction_maintenance_results.append(
+                    try_maintain(connection, 'parity.docs_v3_idx')
+                )
+                compaction_status = fetch_status(
+                    connection,
+                    'parity.docs_v3_idx',
+                )
+                if (
+                    compaction_status['generation']['delta']['pending'][
+                        'records'
+                    ]
+                    == 0
+                ):
+                    break
+            else:
+                raise AssertionError(
+                    'pending L0 did not seal during compaction setup: '
+                    f'{compaction_maintenance_results}'
+                )
+            compact_marker += 1
+
+        if (
+            compaction_status['generation']['primary']['segment_count']
+            != 4
+        ):
+            raise AssertionError(
+                'compaction setup did not produce four sealed segments: '
+                f'{compaction_status}, '
+                f'maintenance={compaction_maintenance_results}'
+            )
+        compaction_queries = (
+            'blue bird river',
+            'ii42rotationactiveone',
+            'ii42compactmarker0',
+            f'ii42compactmarker{compact_marker - 1}',
+        )
+        pre_compaction_hits = {
+            query: fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                query,
+            )
+            for query in compaction_queries
+        }
+        pre_compaction_delta = compaction_status['generation']['delta']
+        pre_compaction_docs = compaction_status['generation']['docs']
+        pre_compaction_high_watermark = (
+            compaction_status['generation']['primary'][
+                'published_block_high_watermark'
+            ]
+        )
+        compaction_result = try_maintain(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        compacted_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        post_compaction_hits = {
+            query: fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                query,
+            )
+            for query in compaction_queries
+        }
+        compaction_checks = {
+            'bounded_tier_selected': (
+                'maintained=true' in compaction_result
+                and 'mode=segment_compaction' in compaction_result
+                and 'reason=tier_pressure' in compaction_result
+                and 'segment_count=4' in compaction_result
+            ),
+            'four_segments_replaced_by_one': (
+                compacted_status['generation']['primary'][
+                    'segment_count'
+                ]
+                == 1
+            ),
+            'frontiers_preserved': (
+                compacted_status['generation']['delta']
+                == pre_compaction_delta
+            ),
+            'logical_statistics_preserved': (
+                compacted_status['generation']['docs']
+                == pre_compaction_docs
+            ),
+            'query_results_exact': (
+                post_compaction_hits == pre_compaction_hits
+            ),
+            'publication_advanced': (
+                compacted_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+                > pre_compaction_high_watermark
+            ),
+        }
+        if not all(compaction_checks.values()):
+            raise AssertionError(
+                'selective segment compaction failed: '
+                f'{compaction_checks}, result={compaction_result}, '
+                f'before={compaction_status}, after={compacted_status}'
+            )
+
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        restarted_compaction_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        restarted_compaction_hits = {
+            query: fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                query,
+            )
+            for query in compaction_queries
+        }
+        if (
+            restarted_compaction_status['generation']['primary'][
+                'segment_count'
+            ]
+            != 1
+            or restarted_compaction_status['generation']['delta']
+            != pre_compaction_delta
+            or restarted_compaction_hits != pre_compaction_hits
+        ):
+            raise AssertionError(
+                'compacted generation changed after restart: '
+                f'{restarted_compaction_status}'
+            )
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_repeat_vacuum_is_idempotent'] = True
         gates['v3_l0_rotation_keeps_reads_and_writes_live'] = True
+        gates['v3_selective_compaction_is_exact'] = True
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
@@ -1256,6 +1466,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             restarted_rotation_status
         )
         evidence['pending_was_sealed_after_restart'] = pending_was_sealed
+        evidence['compaction_maintenance_results'] = (
+            compaction_maintenance_results
+        )
+        evidence['compaction_result'] = compaction_result
+        evidence['pre_compaction_status'] = compaction_status
+        evidence['compacted_status'] = compacted_status
+        evidence['restarted_compaction_status'] = (
+            restarted_compaction_status
+        )
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
