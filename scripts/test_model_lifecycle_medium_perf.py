@@ -173,17 +173,16 @@ def query_diagnostics_sql(
         SELECT
             ARRAY(
                 SELECT atom.value::int4
-                FROM encoded,
-                     jsonb_array_elements_text(encoded.value->'atoms')
-                         AS atom(value)
+                FROM jsonb_array_elements_text(encoded.value->'atoms')
+                    AS atom(value)
             ) AS dims,
             ARRAY(
                 SELECT weight.value::real
-                FROM encoded,
-                     jsonb_array_elements_text(encoded.value->'weights')
-                         AS weight(value)
+                FROM jsonb_array_elements_text(encoded.value->'weights')
+                    AS weight(value)
             ) AS weights,
             encoded.value->>'runtime_signature' AS runtime_signature
+        FROM encoded
     ),
     raw AS MATERIALIZED (
         SELECT candidate.*
