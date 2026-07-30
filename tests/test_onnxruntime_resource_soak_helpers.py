@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from scripts import test_onnxruntime_resource_soak
+from scripts import test_onnxruntime_resource_soak as resource_soak
 
 
 def phase(
@@ -34,11 +34,11 @@ def test_settling_can_absorb_bounded_high_water_growth() -> None:
     )
 
     assert (
-        test_onnxruntime_resource_soak.phase_completed_without_churn(
+        resource_soak.phase_completed_without_churn(
             settling,
         )
     )
-    assert not test_onnxruntime_resource_soak.phase_memory_is_bounded(
+    assert not resource_soak.phase_memory_is_bounded(
         settling,
         16 * 1024,
         64.0,
@@ -52,7 +52,7 @@ def test_measured_phase_retains_growth_and_slope_limits() -> None:
         slope_kb=1.0,
     )
 
-    assert test_onnxruntime_resource_soak.phase_memory_is_bounded(
+    assert resource_soak.phase_memory_is_bounded(
         measured,
         16 * 1024,
         64.0,
@@ -61,7 +61,7 @@ def test_measured_phase_retains_growth_and_slope_limits() -> None:
     measured['worker_tail_slopes_kb_per_iteration'] = {
         '100': 65.0,
     }
-    assert not test_onnxruntime_resource_soak.phase_memory_is_bounded(
+    assert not resource_soak.phase_memory_is_bounded(
         measured,
         16 * 1024,
         64.0,
