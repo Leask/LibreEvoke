@@ -90,11 +90,18 @@ typedef enum ii42_posting_extent_kind
     II42_POSTING_EXTENT_LEXICAL_IMPACT = 3
 } ii42_posting_extent_kind;
 
+typedef union ii42_posting_value
+{
+    float impact;
+    uint32_t term_frequency;
+} ii42_posting_value;
+
 typedef struct ii42_posting_extent
 {
     const float *data;
     const uint32_t *indices;
     const uint32_t *term_frequencies;
+    const ii42_posting_value *values;
     const uint32_t *document_id_map;
     uint64_t len;
     uint32_t document_id_base;

@@ -74,8 +74,9 @@ CSG-7.
   whole-manifest checksum and bounded segment count.
 - [x] Reject corrupt/truncated manifests, overlapping sequence/page ranges,
   duplicate segment ids, stale impact epochs, and invalid active-L0 state.
-- [ ] Define the new storage version, manifest, segment descriptor, sequence
-  watermark, checksum, and block ownership.
+- [x] Define the core storage version, manifest, segment descriptor, sequence
+  watermark, checksums, canonical payload, and bounded term runs.
+- [ ] Bind manifest, directory, and segment payloads to native page ownership.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -204,6 +205,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
 | CSG-I12 | P0 | The first manifest draft equated live BM25 document count with stable score-workspace slots, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` and monotonic `document_slot_count`; add append-only version records next. | Resolved |
 | CSG-I13 | P0 | Reusing a logical-document slot across UPDATE would make old and replacement postings accumulate before snapshot-aware retirement. | Allocate one immutable slot per heap tuple version; UPDATE appends a replacement slot and retires the prior slot. | Resolved |
+| CSG-I14 | P1 | The first canonical four-byte value scorer selected TF/impact storage inside every posting iteration and exceeded the local eight-extent latency target. | Hoist value-source and document-map selection to the extent boundary, leaving branch-free posting loops. | Resolved |
+| CSG-I15 | P0 | Independent valid checksums did not prove that a directory term actually referenced the matching payload run, allowing a term/kind permutation to preserve byte coverage. | At attach, match every directory extent to the next canonical run by term, kind, offset, and count. | Resolved |
 
 ## Decision Log
 
@@ -216,6 +219,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Treat current/experimental physical formats as rebuild-only. | The beta should not accumulate migration debt for unpublished storage formats. |
 | 2026-07-30 | Keep score slots monotonic across ordinary maintenance. | Retiring a tuple version must not renumber unchanged postings or force a whole-index rewrite. |
 | 2026-07-30 | Assign one score slot to one immutable heap tuple version. | Reusing a logical slot would mix old and replacement term weights and break old-snapshot semantics. |
+| 2026-07-30 | Store one tagged-by-extent four-byte value per posting. | Explicit run kinds preserve neutral lexical TF and direct semantic impacts without duplicating value arrays or branching per posting. |
 
 ## Evidence Log
 
@@ -232,3 +236,5 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 term directory | `ctest --test-dir build --output-on-failure`, PGXS build, and `git diff --check` | Little-endian directory round-trip passed; truncated/corrupt inputs, invalid segment/range references, and over-eight extent lists were rejected. |
 | 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |
 | 2026-07-30 | CSG-5 mixed read view | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Directory-driven base+new-segment replay matched a full rebuild; mixed 1/2/4/8-extents ratios to impact were `1.0826x`, `1.0917x`, `1.0880x`, and `1.0833x`, with exact checksums. |
+| 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
+| 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |

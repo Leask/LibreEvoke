@@ -32,6 +32,8 @@
 
 #define II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID UINT16_C(0x0001)
 
+#define II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP UINT32_C(0x0001)
+
 typedef struct ii42_segment_descriptor
 {
     uint64_t segment_id;
@@ -94,6 +96,14 @@ typedef struct ii42_term_directory
     ii42_term_extent_descriptor *extents;
 } ii42_term_directory;
 
+typedef struct ii42_segment_term_run
+{
+    uint32_t term_id;
+    ii42_posting_extent_kind kind;
+    uint64_t posting_offset;
+    uint64_t posting_count;
+} ii42_segment_term_run;
+
 /*
  * A document slot identifies one immutable heap tuple version. UPDATE allocates
  * a new slot and retires the old slot; ordinary maintenance never renumbers
@@ -122,10 +132,32 @@ typedef struct ii42_document_retirement_record
     uint16_t reserved;
 } ii42_document_retirement_record;
 
+typedef struct ii42_segment_payload
+{
+    uint64_t segment_id;
+    uint32_t vocab_size;
+    uint32_t flags;
+    uint32_t document_id_base;
+    uint32_t local_document_count;
+    uint32_t run_count;
+    uint64_t posting_count;
+    ii42_segment_term_run *runs;
+    uint32_t *indices;
+    ii42_posting_value *values;
+    uint32_t *document_id_map;
+    ii42_document_version_record *versions;
+    uint32_t version_count;
+    ii42_document_retirement_record *retirements;
+    uint32_t retirement_count;
+} ii42_segment_payload;
+
 typedef struct ii42_segment_payload_view
 {
     uint64_t segment_id;
     uint64_t posting_count;
+    const ii42_segment_term_run *runs;
+    uint32_t run_count;
+    const ii42_posting_value *values;
     const float *data;
     const uint32_t *indices;
     const uint32_t *term_frequencies;
@@ -209,6 +241,70 @@ ii42_status ii42_document_version_records_validate(
     size_t version_count,
     const ii42_document_retirement_record *retirements,
     size_t retirement_count
+);
+
+ii42_status ii42_segment_payload_view_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    const ii42_segment_payload_view *payload,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    const ii42_document_retirement_record *retirements,
+    size_t retirement_count
+);
+
+ii42_status ii42_term_directory_build_from_payloads(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload_view *payloads,
+    size_t payload_count,
+    ii42_term_directory *directory_out
+);
+
+void ii42_segment_payload_init(ii42_segment_payload *payload);
+void ii42_segment_payload_free(ii42_segment_payload *payload);
+
+ii42_status ii42_segment_payload_validate(
+    const ii42_segment_payload *payload,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment
+);
+
+ii42_status ii42_segment_payload_serialized_size(
+    const ii42_segment_payload *payload,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    size_t *size_out
+);
+
+/*
+ * The target descriptor may have zero payload_bytes/payload_checksum while it
+ * is being built. Publish only after filling them from size_out/checksum_out
+ * and validating the complete manifest.
+ */
+ii42_status ii42_segment_payload_serialize(
+    const ii42_segment_payload *payload,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    uint8_t **bytes_out,
+    size_t *size_out,
+    uint64_t *checksum_out
+);
+
+/*
+ * payload_out must be initialized with ii42_segment_payload_init().
+ * A failed decode leaves the existing output unchanged.
+ */
+ii42_status ii42_segment_payload_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    ii42_segment_payload *payload_out
+);
+
+void ii42_segment_payload_as_view(
+    const ii42_segment_payload *payload,
+    ii42_segment_payload_view *view_out
 );
 
 void ii42_segment_read_view_init(ii42_segment_read_view *view);

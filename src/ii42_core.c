@@ -2915,7 +2915,8 @@ ii42_scores_from_ids_impl(
                 uint64_t j;
 
                 if (extent->len > 0 &&
-                    extent->data == NULL)
+                    extent->data == NULL &&
+                    extent->values == NULL)
                 {
                     free(filtered_ids);
                     free(scores);
@@ -2935,7 +2936,9 @@ ii42_scores_from_ids_impl(
                         uint32_t document_id =
                             extent->document_id_base + extent->indices[j];
 
-                        scores[document_id] += extent->data[j];
+                        scores[document_id] += extent->data == NULL ?
+                            extent->values[j].impact :
+                            extent->data[j];
                     }
                 }
                 else
@@ -2945,7 +2948,9 @@ ii42_scores_from_ids_impl(
                         uint32_t document_id =
                             extent->document_id_map[extent->indices[j]];
 
-                        scores[document_id] += extent->data[j];
+                        scores[document_id] += extent->data == NULL ?
+                            extent->values[j].impact :
+                            extent->data[j];
                     }
                 }
             }
@@ -3063,6 +3068,34 @@ ii42_score_tfc_cached(
     return cache->values[slot];
 }
 
+static inline void
+ii42_accumulate_neutral_posting(
+    const ii42_index *index,
+    uint32_t doc_id,
+    uint32_t term_frequency,
+    double idf,
+    double nonoccurrence,
+    double average_doc_length,
+    ii42_tfc_cache *tfc_cache,
+    float *scores
+)
+{
+    double tfc = ii42_score_tfc_cached(
+        index,
+        tfc_cache,
+        term_frequency,
+        index->doc_lengths[doc_id],
+        average_doc_length
+    );
+    double score = idf * tfc;
+
+    if (ii42_method_requires_nonoccurrence(index->params.method))
+    {
+        score -= nonoccurrence;
+    }
+    scores[doc_id] += (float) score;
+}
+
 static inline ii42_status
 ii42_accumulate_neutral_extent(
     const ii42_index *index,
@@ -3074,10 +3107,11 @@ ii42_accumulate_neutral_extent(
     float *scores
 )
 {
-    uint64_t i;
+    uint64_t posting_index;
 
     if (extent->len > 0 &&
-        (extent->indices == NULL || extent->term_frequencies == NULL))
+        (extent->indices == NULL ||
+         (extent->term_frequencies == NULL && extent->values == NULL)))
     {
         return II42_ERR_INVALID;
     }
@@ -3087,28 +3121,96 @@ ii42_accumulate_neutral_extent(
         return II42_ERR_INVALID;
     }
 
-    for (i = 0; i < extent->len; i++)
+    if (extent->document_id_map == NULL)
     {
-        uint32_t local_doc_id = extent->indices[i];
-        uint32_t doc_id = extent->document_id_map == NULL ?
-            extent->document_id_base + local_doc_id :
-            extent->document_id_map[local_doc_id];
-        double tfc;
-        double score;
-
-        tfc = ii42_score_tfc_cached(
-            index,
-            tfc_cache,
-            extent->term_frequencies[i],
-            index->doc_lengths[doc_id],
-            average_doc_length
-        );
-        score = idf * tfc;
-        if (ii42_method_requires_nonoccurrence(index->params.method))
+        if (extent->term_frequencies != NULL)
         {
-            score -= nonoccurrence;
+            for (posting_index = 0;
+                 posting_index < extent->len;
+                 posting_index++)
+            {
+                uint32_t doc_id =
+                    extent->document_id_base +
+                    extent->indices[posting_index];
+
+                ii42_accumulate_neutral_posting(
+                    index,
+                    doc_id,
+                    extent->term_frequencies[posting_index],
+                    idf,
+                    nonoccurrence,
+                    average_doc_length,
+                    tfc_cache,
+                    scores
+                );
+            }
         }
-        scores[doc_id] += (float) score;
+        else
+        {
+            for (posting_index = 0;
+                 posting_index < extent->len;
+                 posting_index++)
+            {
+                uint32_t doc_id =
+                    extent->document_id_base +
+                    extent->indices[posting_index];
+
+                ii42_accumulate_neutral_posting(
+                    index,
+                    doc_id,
+                    extent->values[posting_index].term_frequency,
+                    idf,
+                    nonoccurrence,
+                    average_doc_length,
+                    tfc_cache,
+                    scores
+                );
+            }
+        }
+    }
+    else if (extent->term_frequencies != NULL)
+    {
+        for (posting_index = 0;
+             posting_index < extent->len;
+             posting_index++)
+        {
+            uint32_t doc_id = extent->document_id_map[
+                extent->indices[posting_index]
+            ];
+
+            ii42_accumulate_neutral_posting(
+                index,
+                doc_id,
+                extent->term_frequencies[posting_index],
+                idf,
+                nonoccurrence,
+                average_doc_length,
+                tfc_cache,
+                scores
+            );
+        }
+    }
+    else
+    {
+        for (posting_index = 0;
+             posting_index < extent->len;
+             posting_index++)
+        {
+            uint32_t doc_id = extent->document_id_map[
+                extent->indices[posting_index]
+            ];
+
+            ii42_accumulate_neutral_posting(
+                index,
+                doc_id,
+                extent->values[posting_index].term_frequency,
+                idf,
+                nonoccurrence,
+                average_doc_length,
+                tfc_cache,
+                scores
+            );
+        }
     }
 
     return II42_OK;
@@ -3369,7 +3471,9 @@ ii42_accumulate_impact_extent(
 {
     uint64_t i;
 
-    if (extent->len > 0 && extent->data == NULL)
+    if (extent->len > 0 &&
+        extent->data == NULL &&
+        extent->values == NULL)
     {
         return II42_ERR_INVALID;
     }
@@ -3378,12 +3482,32 @@ ii42_accumulate_impact_extent(
         return II42_ERR_INVALID;
     }
 
-    if (extent->document_id_map == NULL)
+    if (extent->document_id_map == NULL && extent->data != NULL)
     {
         for (i = 0; i < extent->len; i++)
         {
             uint32_t document_id =
                 extent->document_id_base + extent->indices[i];
+
+            scores[document_id] += extent->data[i];
+        }
+    }
+    else if (extent->document_id_map == NULL)
+    {
+        for (i = 0; i < extent->len; i++)
+        {
+            uint32_t document_id =
+                extent->document_id_base + extent->indices[i];
+
+            scores[document_id] += extent->values[i].impact;
+        }
+    }
+    else if (extent->data != NULL)
+    {
+        for (i = 0; i < extent->len; i++)
+        {
+            uint32_t document_id =
+                extent->document_id_map[extent->indices[i]];
 
             scores[document_id] += extent->data[i];
         }
@@ -3395,7 +3519,7 @@ ii42_accumulate_impact_extent(
             uint32_t document_id =
                 extent->document_id_map[extent->indices[i]];
 
-            scores[document_id] += extent->data[i];
+            scores[document_id] += extent->values[i].impact;
         }
     }
     return II42_OK;

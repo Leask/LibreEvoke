@@ -13,6 +13,7 @@ typedef struct extent_view
 {
     ii42_term_extent_list *terms;
     ii42_posting_extent *extents;
+    ii42_posting_value *values;
 } extent_view;
 
 typedef enum benchmark_score_mode
@@ -76,7 +77,57 @@ extent_view_free(extent_view *view)
     }
     free(view->terms);
     free(view->extents);
+    free(view->values);
     memset(view, 0, sizeof(*view));
+}
+
+static ii42_status
+extent_view_use_canonical_values(
+    const ii42_index *index,
+    extent_view *view
+)
+{
+    uint32_t term_id;
+    uint64_t posting_index;
+
+    if (index == NULL || view == NULL ||
+        index->term_frequencies == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    view->values = calloc(index->data_len, sizeof(*view->values));
+    if (view->values == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    for (posting_index = 0;
+         posting_index < index->data_len;
+         posting_index++)
+    {
+        view->values[posting_index].term_frequency =
+            index->term_frequencies[posting_index];
+    }
+    for (term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        ii42_term_extent_list *list = &view->terms[term_id];
+        size_t extent_index;
+
+        for (extent_index = 0; extent_index < list->len; extent_index++)
+        {
+            ii42_posting_extent *extent =
+                (ii42_posting_extent *) &list->extents[extent_index];
+            ptrdiff_t offset =
+                extent->term_frequencies - index->term_frequencies;
+
+            if (offset < 0 || (uint64_t) offset >= index->data_len)
+            {
+                return II42_ERR_FORMAT;
+            }
+            extent->values = &view->values[offset];
+            extent->term_frequencies = NULL;
+        }
+    }
+    return II42_OK;
 }
 
 static ii42_status
@@ -820,6 +871,17 @@ main(int argc, char **argv)
             );
             goto fail;
         }
+        status = extent_view_use_canonical_values(&index, &view);
+        if (status != II42_OK)
+        {
+            fprintf(
+                stderr,
+                "canonical value view failed: %s\n",
+                ii42_strerror(status)
+            );
+            extent_view_free(&view);
+            goto fail;
+        }
         status = verify_mixed_exact(
             &index,
             &stats,
@@ -864,7 +926,7 @@ main(int argc, char **argv)
             goto fail;
         }
         printf(
-            "mode=mixed_fragmented extents=%zu avg_ms=%.6f qps=%.2f "
+            "mode=canonical_mixed extents=%zu avg_ms=%.6f qps=%.2f "
             "ratio_to_neutral=%.6f ratio_to_impact=%.6f "
             "checksum=%.6f exact=true\n",
             extent_count,

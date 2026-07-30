@@ -231,6 +231,22 @@ makes the new set visible atomically.
 No reader discovers segments by scanning relation pages. Segment discovery is
 bounded by the manifest and global term directory.
 
+### Canonical segment payload
+
+Each segment stores a checksummed little-endian payload with:
+
+- term-ordered runs carrying an explicit scoring kind;
+- segment-local document ids;
+- one four-byte value per posting, interpreted as neutral lexical TF or direct
+  impact solely from the run kind;
+- an optional strictly ordered local-to-global document-slot map;
+- immutable tuple-version records and transaction-owned retirements.
+
+The global term directory is derived from these runs and is independently
+checksummed. It is not another index authority. A canonical value array avoids
+duplicating TF and impact storage, while the scorer selects its source once per
+extent so the inner posting loop remains branch-free.
+
 ## Virtual-Contiguous Segmented CSC
 
 The reader must not execute an isolated search per segment.
