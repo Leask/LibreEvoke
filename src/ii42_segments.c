@@ -717,8 +717,7 @@ ii42_active_l0_frontier_validate(
         frontier->tail_block == 0 ||
         frontier->tail_block == II42_ACTIVE_L0_NO_NEXT_BLOCK ||
         frontier->page_count == 0 ||
-        frontier->page_count > II42_ACTIVE_L0_MAX_PAGES ||
-        frontier->page_count > frontier->record_count)
+        frontier->page_count > II42_ACTIVE_L0_MAX_PAGES)
     {
         return II42_ERR_FORMAT;
     }

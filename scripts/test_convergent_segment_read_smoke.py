@@ -608,16 +608,31 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         gates['reindex_restores_v3_contract_and_parity'] = True
 
-        mutation_error = expect_error(
-            lambda: connection.execute(
+        with connection.cursor() as cursor:
+            cursor.execute(
                 'INSERT INTO parity.docs_v3 VALUES '
                 "(7, 'new incremental lexical document')"
-            ),
-            'convergent segment mutation is not enabled',
-        )
-        with connection.cursor() as cursor:
+            )
+            cursor.execute(
+                'INSERT INTO parity.docs_v3 '
+                "SELECT 8, string_agg('l0_unique_' || term_id::text, ' ') "
+                'FROM generate_series(1, 2000) AS terms(term_id)'
+            )
+            docs_large_l0_status = fetch_status(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            cursor.execute(
+                'INSERT INTO parity.docs_v3 VALUES '
+                "(9, 'small inline tail record')"
+            )
+            cursor.execute(
+                'INSERT INTO parity.ids_v3 VALUES (5, ARRAY[4, 4, 8])'
+            )
             cursor.execute('SELECT count(*) FROM parity.docs_v3')
             v3_count = int(cursor.fetchone()[0])
+            cursor.execute('SELECT count(*) FROM parity.ids_v3')
+            v3_id_count = int(cursor.fetchone()[0])
             cursor.execute(
                 'INSERT INTO parity.docs_v2 VALUES '
                 "(7, 'new incremental lexical document')"
@@ -629,20 +644,63 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.docs_v2_idx',
             'incremental lexical',
         )
-        gates['v3_mutation_rolls_back_before_linked_l0'] = v3_count == 6
+        docs_l0_status = fetch_status(connection, 'parity.docs_v3_idx')
+        ids_l0_status = fetch_status(connection, 'parity.ids_v3_idx')
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        restarted_docs_l0_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        linked_l0_error = expect_error(
+            lambda: fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                'incremental lexical',
+            ),
+            'linked L0 query attachment is not available',
+        )
+        gates['v3_mutation_publishes_linked_l0'] = (
+            v3_count == 9
+            and v3_id_count == 5
+            and docs_l0_status['generation']['delta']['records'] == 3
+            and docs_l0_status['generation']['delta']['pages'] > 3
+            and docs_large_l0_status['generation']['delta']['records'] == 2
+            and docs_l0_status['generation']['delta']['pages']
+            == docs_large_l0_status['generation']['delta']['pages']
+            and ids_l0_status['generation']['delta']['records'] == 1
+            and ids_l0_status['generation']['delta']['pages'] == 1
+            and docs_l0_status['query_ready'] is False
+            and docs_l0_status['blocker'] == 'generation_invalid'
+            and docs_l0_status['generation']['health_reason']
+            == 'linked_l0_not_attached'
+            and restarted_docs_l0_status['generation']['delta']
+            == docs_l0_status['generation']['delta']
+        )
         gates['v2_mutation_path_remains_available'] = (
             v2_count == 7 and len(v2_incremental_hits) > 0
         )
         if not all(
             (
-                gates['v3_mutation_rolls_back_before_linked_l0'],
+                gates['v3_mutation_publishes_linked_l0'],
                 gates['v2_mutation_path_remains_available'],
             )
         ):
             raise AssertionError(
-                f'mutation isolation failed: v2={v2_count}, v3={v3_count}'
+                'mutation isolation failed: '
+                f'v2={v2_count}, v3={v3_count}, ids={v3_id_count}, '
+                f'docs_status={docs_l0_status}, ids_status={ids_l0_status}'
             )
-        evidence['mutation_error'] = mutation_error
+        evidence['linked_l0_error'] = linked_l0_error
+        evidence['docs_l0_status'] = docs_l0_status
+        evidence['docs_large_l0_status'] = docs_large_l0_status
+        evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
+        evidence['ids_l0_status'] = ids_l0_status
         evidence['v3_status'] = status
     except Exception:
         if log_path.is_file():

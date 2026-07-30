@@ -25,6 +25,13 @@ typedef struct ii42_segment_storage_snapshot
     ii42_corpus_stats corpus_stats;
 } ii42_segment_storage_snapshot;
 
+typedef struct ii42_l0_chain_write_result
+{
+    uint32 head_block;
+    uint32 tail_block;
+    uint32 page_count;
+} ii42_l0_chain_write_result;
+
 /*
  * Append one immutable object as a contiguous page chain. The object is not
  * reachable until its returned reference is published by the metapage.
@@ -95,6 +102,21 @@ void ii42_segment_pages_write_sealed_bundle(
     uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out
+);
+
+/*
+ * Append one complete, currently unreachable L0 record chain. The caller must
+ * publish the returned chain through the metapage read root before readers can
+ * discover it. Each page contains one independently checked fragment frame.
+ */
+void ii42_segment_pages_write_l0_record_chain(
+    Relation index_relation,
+    uint64 segment_id,
+    uint32 ordinal_base,
+    uint64 sequence,
+    const uint8 *record_bytes,
+    Size record_size,
+    ii42_l0_chain_write_result *result_out
 );
 
 #endif

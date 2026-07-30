@@ -26,6 +26,13 @@ ii42_segment_page_payload_capacity(void)
         II42_SEGMENT_PAGE_HEADER_SIZE;
 }
 
+static Size
+ii42_l0_page_payload_capacity(void)
+{
+    return ii42_segment_page_content_bytes() -
+        II42_ACTIVE_L0_PAGE_HEADER_SIZE;
+}
+
 static void
 ii42_segment_set_page_content_size(Page page, Size content_size)
 {
@@ -260,6 +267,223 @@ ii42_segment_pages_write(
             ereport(ERROR, (errmsg("ii42 segment page write was incomplete")));
         }
         *ref_out = ref;
+    }
+    PG_FINALLY();
+    {
+        if (extension_locked)
+        {
+            UnlockRelationForExtension(index_relation, ExclusiveLock);
+        }
+    }
+    PG_END_TRY();
+}
+
+void
+ii42_segment_pages_write_l0_record_chain(
+    Relation index_relation,
+    uint64 segment_id,
+    uint32 ordinal_base,
+    uint64 sequence,
+    const uint8 *record_bytes,
+    Size record_size,
+    ii42_l0_chain_write_result *result_out
+)
+{
+    ii42_l0_chain_write_result result;
+    Size fragment_capacity;
+    Size consumed = 0;
+    uint64 record_checksum;
+    uint64 page_count;
+    volatile bool extension_locked = false;
+
+    if (index_relation == NULL || segment_id == 0 || sequence == 0 ||
+        record_bytes == NULL || record_size < II42_L0_RECORD_HEADER_SIZE ||
+        record_size > UINT32_MAX || result_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 record chain write")));
+    }
+    fragment_capacity = ii42_l0_page_payload_capacity() -
+        II42_L0_FRAME_HEADER_SIZE;
+    if (fragment_capacity == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 L0 page has no fragment capacity")));
+    }
+    page_count =
+        1 + ((uint64) record_size - 1) / (uint64) fragment_capacity;
+    if (page_count > II42_ACTIVE_L0_MAX_PAGES ||
+        (uint64) ordinal_base + page_count >
+            II42_ACTIVE_L0_MAX_PAGES)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                errmsg("ii42 active L0 page bound exceeded")
+            )
+        );
+    }
+
+    memset(&result, 0, sizeof(result));
+    result.page_count = (uint32) page_count;
+    record_checksum = ii42_segment_blob_checksum(
+        record_bytes,
+        record_size
+    );
+
+    PG_TRY();
+    {
+        BlockNumber start_block;
+
+        LockRelationForExtension(index_relation, ExclusiveLock);
+        extension_locked = true;
+        start_block = RelationGetNumberOfBlocks(index_relation);
+        if (start_block == 0 ||
+            (uint64) start_block + page_count > InvalidBlockNumber)
+        {
+            ereport(ERROR, (errmsg("ii42 L0 page range is invalid")));
+        }
+        result.head_block = start_block;
+        result.tail_block =
+            start_block + (BlockNumber) page_count - 1;
+
+        for (uint32 page_index = 0;
+             page_index < result.page_count;
+             page_index++)
+        {
+            ii42_active_l0_page_header page_header;
+            ii42_l0_frame_header frame_header;
+            uint8 frame_bytes[II42_L0_FRAME_HEADER_SIZE];
+            Buffer buffer;
+            BlockNumber block_number;
+            Page page;
+            uint8 *page_content;
+            Size fragment_size = Min(
+                record_size - consumed,
+                fragment_capacity
+            );
+            Size used_bytes =
+                II42_L0_FRAME_HEADER_SIZE + fragment_size;
+            ii42_status status;
+
+            buffer = ExtendBufferedRel(
+                BMR_REL(index_relation),
+                MAIN_FORKNUM,
+                NULL,
+                EB_LOCK_FIRST | EB_SKIP_EXTENSION_LOCK
+            );
+            block_number = BufferGetBlockNumber(buffer);
+            if (block_number != start_block + page_index)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 L0 page chain is not contiguous"))
+                );
+            }
+
+            memset(&frame_header, 0, sizeof(frame_header));
+            frame_header.flags = 0;
+            if (consumed == 0)
+            {
+                frame_header.flags |= II42_L0_FRAME_FLAG_START;
+            }
+            if (consumed + fragment_size == record_size)
+            {
+                frame_header.flags |= II42_L0_FRAME_FLAG_END;
+            }
+            frame_header.sequence = sequence;
+            frame_header.record_checksum = record_checksum;
+            frame_header.record_bytes = (uint32) record_size;
+            frame_header.fragment_offset = (uint32) consumed;
+            frame_header.fragment_bytes = (uint32) fragment_size;
+            status = ii42_l0_frame_header_serialize(
+                &frame_header,
+                frame_bytes,
+                sizeof(frame_bytes)
+            );
+            if (status != II42_OK)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to encode ii42 L0 frame"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+
+            page = BufferGetPage(buffer);
+            PageInit(page, BLCKSZ, 0);
+            page_content = (uint8 *) PageGetContents(page);
+            memcpy(
+                page_content + II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+                frame_bytes,
+                sizeof(frame_bytes)
+            );
+            memcpy(
+                page_content + II42_ACTIVE_L0_PAGE_HEADER_SIZE +
+                    II42_L0_FRAME_HEADER_SIZE,
+                record_bytes + consumed,
+                fragment_size
+            );
+
+            memset(&page_header, 0, sizeof(page_header));
+            page_header.segment_id = segment_id;
+            page_header.min_sequence = sequence;
+            page_header.max_sequence = sequence;
+            page_header.payload_checksum = ii42_segment_blob_checksum(
+                page_content + II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+                used_bytes
+            );
+            page_header.ordinal = ordinal_base + page_index;
+            page_header.next_block =
+                page_index + 1 < result.page_count
+                    ? block_number + 1
+                    : II42_ACTIVE_L0_NO_NEXT_BLOCK;
+            page_header.frame_count = 1;
+            page_header.used_bytes = (uint32) used_bytes;
+            status = ii42_active_l0_page_header_serialize(
+                &page_header,
+                ii42_segment_page_content_bytes(),
+                page_content,
+                II42_ACTIVE_L0_PAGE_HEADER_SIZE
+            );
+            if (status != II42_OK)
+            {
+                UnlockReleaseBuffer(buffer);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to encode ii42 L0 page"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            ii42_segment_set_page_content_size(
+                page,
+                II42_ACTIVE_L0_PAGE_HEADER_SIZE + used_bytes
+            );
+            START_CRIT_SECTION();
+            ii42_segment_mark_buffer_dirty_with_wal(
+                index_relation,
+                buffer
+            );
+            END_CRIT_SECTION();
+            UnlockReleaseBuffer(buffer);
+            consumed += fragment_size;
+        }
+        if (consumed != record_size)
+        {
+            ereport(ERROR, (errmsg("ii42 L0 record chain is incomplete")));
+        }
+        *result_out = result;
     }
     PG_FINALLY();
     {

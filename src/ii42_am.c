@@ -2160,6 +2160,12 @@ static bool ii42_am_foreground_maintenance_enabled(
 );
 static void ii42_am_lock_append(Relation indexRelation);
 static void ii42_am_unlock_append(Relation indexRelation);
+static void ii42_am_append_convergent_l0_upsert(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid
+);
 static void ii42_am_lock_generation_barrier_oid(Oid index_oid);
 static void ii42_am_unlock_generation_barrier_oid(Oid index_oid);
 static LockAcquireResult ii42_am_lock_writer_barrier_oid(
@@ -18699,6 +18705,882 @@ ii42_unified_delta_append_unlock(Oid index_oid)
     {
         ereport(ERROR, (errmsg("ii42 append lock is not held")));
     }
+}
+
+static Size
+ii42_am_l0_page_content_bytes(void)
+{
+    return BLCKSZ - MAXALIGN(SizeOfPageHeaderData);
+}
+
+static Size
+ii42_am_l0_page_payload_capacity(void)
+{
+    return ii42_am_l0_page_content_bytes() -
+        II42_ACTIVE_L0_PAGE_HEADER_SIZE;
+}
+
+static void
+ii42_am_l0_require_meta_root(
+    const ii42_am_meta_page *meta,
+    const ii42_am_meta_page *expected
+)
+{
+    if (meta == NULL || expected == NULL ||
+        meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta) ||
+        meta->source_type != expected->source_type ||
+        memcmp(
+            meta->segment_read_root_bytes,
+            expected->segment_read_root_bytes,
+            sizeof(meta->segment_read_root_bytes)
+        ) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent segment root changed during append"))
+        );
+    }
+}
+
+static void
+ii42_am_l0_read_tail_header(
+    Page page,
+    const ii42_segment_read_root *root,
+    ii42_active_l0_page_header *header_out
+)
+{
+    PageHeader postgres_header = (PageHeader) page;
+    const uint8 *content;
+    Size minimum_content;
+    ii42_status status;
+
+    if (page == NULL || root == NULL || header_out == NULL ||
+        root->active_l0.record_count == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 tail request")));
+    }
+    content = (const uint8 *) PageGetContents(page);
+    status = ii42_active_l0_page_header_deserialize(
+        content,
+        II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+        ii42_am_l0_page_content_bytes(),
+        header_out
+    );
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 active L0 page header"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+    minimum_content =
+        MAXALIGN(SizeOfPageHeaderData) +
+        II42_ACTIVE_L0_PAGE_HEADER_SIZE +
+        header_out->used_bytes;
+    if (postgres_header->pd_lower < minimum_content ||
+        header_out->segment_id != root->active_l0.segment_id ||
+        header_out->ordinal + 1 != root->active_l0.page_count ||
+        header_out->max_sequence != root->active_l0.max_sequence ||
+        header_out->next_block != II42_ACTIVE_L0_NO_NEXT_BLOCK)
+    {
+        ereport(ERROR, (errmsg("ii42 active L0 tail does not match root")));
+    }
+    status = ii42_active_l0_page_payload_validate(
+        header_out,
+        content + II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+        header_out->used_bytes
+    );
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 active L0 page payload"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+}
+
+static void
+ii42_am_l0_advance_root(
+    ii42_segment_read_root *root,
+    const ii42_l0_record *record,
+    Size record_size,
+    const ii42_l0_chain_write_result *chain,
+    uint32 published_block_high_watermark
+)
+{
+    ii42_active_l0_frontier *frontier;
+    bool was_empty;
+    ii42_status status;
+
+    if (root == NULL || record == NULL ||
+        record->kind != II42_L0_RECORD_UPSERT ||
+        record->sequence != root->next_sequence ||
+        record->document_slot != root->next_document_slot ||
+        root->next_sequence == UINT64_MAX ||
+        root->next_document_slot >= UINT32_MAX ||
+        record_size == 0 ||
+        published_block_high_watermark <= 1)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 root advance")));
+    }
+
+    frontier = &root->active_l0;
+    was_empty = frontier->record_count == 0;
+    if (frontier->record_count == UINT32_MAX ||
+        frontier->payload_bytes > UINT64_MAX - (uint64) record_size)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                errmsg("ii42 active L0 frontier is exhausted")
+            )
+        );
+    }
+
+    if (chain != NULL)
+    {
+        if (chain->page_count == 0 ||
+            chain->head_block == 0 ||
+            chain->tail_block < chain->head_block ||
+            (uint64) frontier->page_count + chain->page_count >
+                II42_ACTIVE_L0_MAX_PAGES)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 active L0 chain")));
+        }
+        if (was_empty)
+        {
+            frontier->head_block = chain->head_block;
+            frontier->min_sequence = record->sequence;
+        }
+        frontier->tail_block = chain->tail_block;
+        frontier->page_count += chain->page_count;
+    }
+    else if (was_empty)
+    {
+        ereport(ERROR, (errmsg("empty ii42 active L0 requires a chain")));
+    }
+
+    frontier->max_sequence = record->sequence;
+    frontier->record_count++;
+    frontier->payload_bytes += (uint64) record_size;
+    root->next_sequence++;
+    root->next_document_slot++;
+    root->published_block_high_watermark =
+        published_block_high_watermark;
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 active L0 read root"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+}
+
+static void
+ii42_am_l0_store_root(
+    Page meta_page,
+    const ii42_segment_read_root *root
+)
+{
+    ii42_am_meta_page *meta;
+    ii42_status status;
+
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page);
+    status = ii42_segment_read_root_serialize(
+        root,
+        meta->segment_read_root_bytes,
+        sizeof(meta->segment_read_root_bytes)
+    );
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("failed to serialize ii42 active L0 read root"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+    ii42_am_set_generic_page_content_len(meta_page, sizeof(*meta));
+}
+
+static bool
+ii42_am_l0_tail_can_fit(
+    const ii42_active_l0_page_header *header,
+    Size record_size
+)
+{
+    Size required;
+
+    if (header == NULL ||
+        record_size > SIZE_MAX - II42_L0_FRAME_HEADER_SIZE)
+    {
+        return false;
+    }
+    required = II42_L0_FRAME_HEADER_SIZE + record_size;
+    return header->used_bytes <= ii42_am_l0_page_payload_capacity() &&
+        required <=
+            ii42_am_l0_page_payload_capacity() - header->used_bytes;
+}
+
+static void
+ii42_am_l0_append_inline(
+    Relation indexRelation,
+    const ii42_am_meta_page *expected_meta,
+    const ii42_segment_read_root *expected_root,
+    const ii42_l0_record *record,
+    const uint8 *record_bytes,
+    Size record_size
+)
+{
+    Buffer meta_buffer = InvalidBuffer;
+    Buffer tail_buffer = InvalidBuffer;
+    ii42_active_l0_page_header header;
+    ii42_segment_read_root next_root;
+    ii42_l0_frame_header frame;
+    uint8 frame_bytes[II42_L0_FRAME_HEADER_SIZE];
+    ii42_status status;
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    ii42_am_l0_require_meta_root(
+        (const ii42_am_meta_page *) PageGetContents(
+            BufferGetPage(meta_buffer)
+        ),
+        expected_meta
+    );
+    tail_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        expected_root->active_l0.tail_block,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(tail_buffer, BUFFER_LOCK_EXCLUSIVE);
+    ii42_am_l0_read_tail_header(
+        BufferGetPage(tail_buffer),
+        expected_root,
+        &header
+    );
+    if (!ii42_am_l0_tail_can_fit(&header, record_size) ||
+        header.frame_count == UINT32_MAX)
+    {
+        UnlockReleaseBuffer(tail_buffer);
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("ii42 active L0 tail capacity changed")));
+    }
+
+    memset(&frame, 0, sizeof(frame));
+    frame.flags = II42_L0_FRAME_FLAG_START | II42_L0_FRAME_FLAG_END;
+    frame.sequence = record->sequence;
+    frame.record_checksum = ii42_segment_blob_checksum(
+        record_bytes,
+        record_size
+    );
+    frame.record_bytes = (uint32) record_size;
+    frame.fragment_bytes = (uint32) record_size;
+    status = ii42_l0_frame_header_serialize(
+        &frame,
+        frame_bytes,
+        sizeof(frame_bytes)
+    );
+    if (status != II42_OK)
+    {
+        UnlockReleaseBuffer(tail_buffer);
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("failed to encode ii42 active L0 frame")));
+    }
+
+    next_root = *expected_root;
+    ii42_am_l0_advance_root(
+        &next_root,
+        record,
+        record_size,
+        NULL,
+        (uint32) RelationGetNumberOfBlocks(indexRelation)
+    );
+    {
+        GenericXLogState *state = GenericXLogStart(indexRelation);
+        Page next_meta_page = GenericXLogRegisterBuffer(
+            state,
+            meta_buffer,
+            0
+        );
+        Page next_tail_page = GenericXLogRegisterBuffer(
+            state,
+            tail_buffer,
+            0
+        );
+        uint8 *content = (uint8 *) PageGetContents(next_tail_page);
+        Size offset =
+            II42_ACTIVE_L0_PAGE_HEADER_SIZE + header.used_bytes;
+
+        memcpy(content + offset, frame_bytes, sizeof(frame_bytes));
+        memcpy(
+            content + offset + sizeof(frame_bytes),
+            record_bytes,
+            record_size
+        );
+        header.max_sequence = record->sequence;
+        header.frame_count++;
+        header.used_bytes +=
+            (uint32) (sizeof(frame_bytes) + record_size);
+        header.payload_checksum = ii42_segment_blob_checksum(
+            content + II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+            header.used_bytes
+        );
+        status = ii42_active_l0_page_header_serialize(
+            &header,
+            ii42_am_l0_page_content_bytes(),
+            content,
+            II42_ACTIVE_L0_PAGE_HEADER_SIZE
+        );
+        if (status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("failed to update ii42 active L0 tail")));
+        }
+        ii42_am_set_generic_page_content_len(
+            next_tail_page,
+            II42_ACTIVE_L0_PAGE_HEADER_SIZE + header.used_bytes
+        );
+        ii42_am_l0_store_root(next_meta_page, &next_root);
+        (void) GenericXLogFinish(state);
+    }
+    UnlockReleaseBuffer(tail_buffer);
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static void
+ii42_am_l0_publish_chain(
+    Relation indexRelation,
+    const ii42_am_meta_page *expected_meta,
+    const ii42_segment_read_root *expected_root,
+    const ii42_l0_record *record,
+    Size record_size,
+    const ii42_l0_chain_write_result *chain
+)
+{
+    Buffer meta_buffer = InvalidBuffer;
+    Buffer tail_buffer = InvalidBuffer;
+    ii42_active_l0_page_header tail_header;
+    ii42_segment_read_root next_root;
+    BlockNumber nblocks;
+    ii42_status status;
+
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (nblocks > UINT32_MAX ||
+        chain == NULL ||
+        chain->tail_block >= nblocks)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 publication")));
+    }
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    ii42_am_l0_require_meta_root(
+        (const ii42_am_meta_page *) PageGetContents(
+            BufferGetPage(meta_buffer)
+        ),
+        expected_meta
+    );
+    if (expected_root->active_l0.record_count != 0)
+    {
+        tail_buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            expected_root->active_l0.tail_block,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(tail_buffer, BUFFER_LOCK_EXCLUSIVE);
+        ii42_am_l0_read_tail_header(
+            BufferGetPage(tail_buffer),
+            expected_root,
+            &tail_header
+        );
+    }
+
+    next_root = *expected_root;
+    ii42_am_l0_advance_root(
+        &next_root,
+        record,
+        record_size,
+        chain,
+        (uint32) nblocks
+    );
+    {
+        GenericXLogState *state = GenericXLogStart(indexRelation);
+        Page next_meta_page = GenericXLogRegisterBuffer(
+            state,
+            meta_buffer,
+            0
+        );
+
+        if (BufferIsValid(tail_buffer))
+        {
+            Page next_tail_page = GenericXLogRegisterBuffer(
+                state,
+                tail_buffer,
+                0
+            );
+            uint8 *content =
+                (uint8 *) PageGetContents(next_tail_page);
+
+            tail_header.next_block = chain->head_block;
+            status = ii42_active_l0_page_header_serialize(
+                &tail_header,
+                ii42_am_l0_page_content_bytes(),
+                content,
+                II42_ACTIVE_L0_PAGE_HEADER_SIZE
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("failed to link ii42 active L0 chain"))
+                );
+            }
+        }
+        ii42_am_l0_store_root(next_meta_page, &next_root);
+        (void) GenericXLogFinish(state);
+    }
+    if (BufferIsValid(tail_buffer))
+    {
+        UnlockReleaseBuffer(tail_buffer);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static void
+ii42_am_append_convergent_l0_record(
+    Relation indexRelation,
+    ii42_l0_record *record
+)
+{
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    ii42_l0_chain_write_result chain;
+    uint8 *record_bytes = NULL;
+    size_t record_size = 0;
+    volatile bool append_locked = false;
+    ii42_status status;
+
+    if (indexRelation == NULL || record == NULL ||
+        record->kind != II42_L0_RECORD_UPSERT)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 record")));
+    }
+
+    ii42_am_pin_maintenance_xact(indexRelation);
+    ii42_am_lock_append(indexRelation);
+    append_locked = true;
+    PG_TRY();
+    {
+        bool inline_append = false;
+
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
+        {
+            ereport(ERROR, (errmsg("ii42 convergent segment root is missing")));
+        }
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
+        }
+        if (root.pending_l0.record_count != 0 ||
+            root.next_sequence == UINT64_MAX ||
+            root.next_document_slot >= UINT32_MAX ||
+            root.active_l0.record_count == UINT32_MAX)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                    errmsg("ii42 active L0 append is unavailable")
+                )
+            );
+        }
+
+        record->sequence = root.next_sequence;
+        record->document_slot = root.next_document_slot;
+        status = ii42_l0_record_serialize(
+            record,
+            &record_bytes,
+            &record_size
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to serialize ii42 active L0 record"),
+                    errdetail(
+                        "Validation failed: %s.",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+        if (record_size > UINT32_MAX ||
+            root.active_l0.payload_bytes >
+                UINT64_MAX - (uint64) record_size)
+        {
+            ereport(ERROR, (errmsg("ii42 active L0 record is too large")));
+        }
+
+        if (root.active_l0.record_count != 0)
+        {
+            Buffer tail_buffer;
+            Page tail_page;
+            ii42_active_l0_page_header tail_header;
+
+            tail_buffer = ReadBufferExtended(
+                indexRelation,
+                MAIN_FORKNUM,
+                root.active_l0.tail_block,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(tail_buffer, BUFFER_LOCK_SHARE);
+            tail_page = BufferGetPage(tail_buffer);
+            ii42_am_l0_read_tail_header(
+                tail_page,
+                &root,
+                &tail_header
+            );
+            inline_append = ii42_am_l0_tail_can_fit(
+                &tail_header,
+                record_size
+            );
+            UnlockReleaseBuffer(tail_buffer);
+        }
+
+        if (inline_append)
+        {
+            ii42_am_l0_append_inline(
+                indexRelation,
+                &meta,
+                &root,
+                record,
+                record_bytes,
+                record_size
+            );
+        }
+        else
+        {
+            memset(&chain, 0, sizeof(chain));
+            ii42_segment_pages_write_l0_record_chain(
+                indexRelation,
+                root.active_l0.segment_id,
+                root.active_l0.page_count,
+                record->sequence,
+                record_bytes,
+                record_size,
+                &chain
+            );
+            ii42_am_l0_publish_chain(
+                indexRelation,
+                &meta,
+                &root,
+                record,
+                record_size,
+                &chain
+            );
+        }
+        ii42_unified_local_delta_cache_invalidate(
+            RelationGetRelid(indexRelation)
+        );
+    }
+    PG_FINALLY();
+    {
+        if (record_bytes != NULL)
+        {
+            free(record_bytes);
+        }
+        if (append_locked)
+        {
+            ii42_am_unlock_append(indexRelation);
+        }
+    }
+    PG_END_TRY();
+}
+
+static int
+ii42_am_cmp_l0_text_atom(const void *left, const void *right)
+{
+    const char *const *left_token = left;
+    const char *const *right_token = right;
+
+    return strcmp(*left_token, *right_token);
+}
+
+static void
+ii42_am_append_convergent_l0_upsert(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid
+)
+{
+    ii42_l0_record record;
+    ii42_l0_lexical_atom *atoms = NULL;
+    ii42_doc_tokens text_doc = {0};
+    ii42_text_options text_options;
+    char **text_stopwords = NULL;
+    size_t text_stopword_len = 0;
+    Datum *numeric_datums = NULL;
+    bool *numeric_nulls = NULL;
+    uint32 *numeric_ids = NULL;
+    Oid source_type;
+    int numeric_len = 0;
+    int natts;
+    uint32 atom_count = 0;
+
+    if (indexRelation == NULL || values == NULL || isnull == NULL ||
+        heap_tid == NULL || !ItemPointerIsValid(heap_tid))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 upsert")));
+    }
+    natts = ii42_am_index_natts(indexRelation);
+    source_type = ii42_am_source_type(indexRelation);
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_UPSERT;
+    record.record_xid = GetCurrentTransactionId();
+    record.heap_block = ItemPointerGetBlockNumber(heap_tid);
+    record.heap_offset = ItemPointerGetOffsetNumber(heap_tid);
+
+    PG_TRY();
+    {
+        if (source_type == INT4ARRAYOID)
+        {
+            ArrayType *array;
+            int index;
+
+            if (natts != 1 || isnull[0])
+            {
+                ereport(ERROR, (errmsg("invalid ii42 int4[] L0 upsert")));
+            }
+            array = DatumGetArrayTypeP(values[0]);
+            deconstruct_array(
+                array,
+                INT4OID,
+                4,
+                true,
+                TYPALIGN_INT,
+                &numeric_datums,
+                &numeric_nulls,
+                &numeric_len
+            );
+            if (numeric_len < 0 ||
+                (uint64) numeric_len > UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 L0 document is too large")));
+            }
+            if (numeric_len > 0)
+            {
+                numeric_ids = palloc(
+                    sizeof(*numeric_ids) * (Size) numeric_len
+                );
+                atoms = palloc0(
+                    sizeof(*atoms) * (Size) numeric_len
+                );
+            }
+            for (index = 0; index < numeric_len; index++)
+            {
+                if (numeric_nulls[index])
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "indexed int4[] documents cannot "
+                                "contain NULLs"
+                            )
+                        )
+                    );
+                }
+                numeric_ids[index] =
+                    (uint32) DatumGetInt32(numeric_datums[index]);
+            }
+            if (numeric_len > 1)
+            {
+                qsort(
+                    numeric_ids,
+                    (size_t) numeric_len,
+                    sizeof(*numeric_ids),
+                    ii42_am_cmp_uint32_asc
+                );
+            }
+            for (index = 0; index < numeric_len;)
+            {
+                uint32 term_id = numeric_ids[index];
+                uint32 term_frequency = 1;
+
+                index++;
+                while (index < numeric_len &&
+                       numeric_ids[index] == term_id)
+                {
+                    term_frequency++;
+                    index++;
+                }
+                atoms[atom_count].term_id = term_id;
+                atoms[atom_count].term_frequency = term_frequency;
+                atom_count++;
+            }
+            record.term_encoding = II42_L0_TERM_ENCODING_NUMERIC;
+            record.document_length = (uint32) numeric_len;
+        }
+        else if (ii42_am_source_type_is_textlike(source_type))
+        {
+            size_t index;
+
+            ii42_text_options_init(&text_options);
+            if (ii42_am_source_type_is_scalar_text(source_type))
+            {
+                ii42_am_read_index_text_options(
+                    indexRelation,
+                    &text_options,
+                    &text_stopwords,
+                    &text_stopword_len
+                );
+            }
+            if (ii42_am_field_aware_enabled(indexRelation))
+            {
+                ii42_am_collect_field_token_doc_from_values(
+                    values,
+                    isnull,
+                    natts,
+                    source_type,
+                    &text_options,
+                    &text_doc
+                );
+            }
+            else
+            {
+                ii42_am_collect_token_doc_from_values(
+                    values,
+                    isnull,
+                    natts,
+                    source_type,
+                    &text_options,
+                    &text_doc
+                );
+            }
+            if (text_doc.len > UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 L0 document is too large")));
+            }
+            if (text_doc.len > 1)
+            {
+                qsort(
+                    (void *) text_doc.tokens,
+                    text_doc.len,
+                    sizeof(*text_doc.tokens),
+                    ii42_am_cmp_l0_text_atom
+                );
+            }
+            if (text_doc.len > 0)
+            {
+                atoms = palloc0(sizeof(*atoms) * text_doc.len);
+            }
+            for (index = 0; index < text_doc.len;)
+            {
+                const char *term = text_doc.tokens[index];
+                size_t term_len = strlen(term);
+                uint32 term_frequency = 1;
+
+                if (term_len == 0 || term_len > UINT32_MAX)
+                {
+                    ereport(ERROR, (errmsg("invalid ii42 L0 text term")));
+                }
+                index++;
+                while (index < text_doc.len &&
+                       strcmp(text_doc.tokens[index], term) == 0)
+                {
+                    term_frequency++;
+                    index++;
+                }
+                atoms[atom_count].term_frequency = term_frequency;
+                atoms[atom_count].term_bytes = (const uint8 *) term;
+                atoms[atom_count].term_bytes_len = (uint32) term_len;
+                atom_count++;
+            }
+            record.term_encoding = II42_L0_TERM_ENCODING_UTF8;
+            record.document_length = (uint32) text_doc.len;
+        }
+        else
+        {
+            ereport(ERROR, (errmsg("unsupported ii42 active L0 input")));
+        }
+
+        record.atoms = atoms;
+        record.atom_count = atom_count;
+        ii42_am_append_convergent_l0_record(indexRelation, &record);
+    }
+    PG_FINALLY();
+    {
+        if (atoms != NULL)
+        {
+            pfree(atoms);
+        }
+        if (numeric_ids != NULL)
+        {
+            pfree(numeric_ids);
+        }
+        if (numeric_datums != NULL)
+        {
+            pfree(numeric_datums);
+        }
+        if (numeric_nulls != NULL)
+        {
+            pfree(numeric_nulls);
+        }
+        ii42_am_free_token_doc(&text_doc);
+        ii42_am_free_query_tokens(
+            text_stopwords,
+            text_stopword_len
+        );
+    }
+    PG_END_TRY();
 }
 
 static void
@@ -35925,19 +36807,17 @@ ii42_aminsert(
             ii42_am_read_meta(indexRelation, &meta);
             if (ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
-                ereport(
-                    ERROR,
-                    (
-                        errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                        errmsg(
-                            "ii42 convergent segment mutation is not enabled"
-                        ),
-                        errdetail(
-                            "The v3 read path is under native parity "
-                            "qualification and cannot write a v2 delta."
-                        )
-                    )
-                );
+                if (has_index_values)
+                {
+                    ii42_am_append_convergent_l0_upsert(
+                        indexRelation,
+                        values,
+                        isnull,
+                        heap_tid
+                    );
+                    ii42_am_schedule_background_maintenance(indexRelation);
+                }
+                return false;
             }
             if (!ii42_am_bm25_generation_contract_matches(
                     indexRelation,

@@ -159,7 +159,17 @@ relation.
     normalized UTF-8 lexical terms. Independent fragment frames permit one
     logical row to span physical pages without imposing a row-size limit.
     The read root atomically reserves both the next sequence and next
-    document slot. Native page append, traversal, and rotation remain open.
+    document slot.
+  - Fresh pure-BM25 v3 indexes now append text and numeric UPSERT records to
+    the active linked L0. A record that fits the tail publishes the changed
+    tail and read root in one generic WAL record. A non-fitting or oversized
+    record is written first as one complete unreachable chain and is then
+    linked to the old tail together with the new root in one generic WAL
+    record. This keeps foreground work row-bounded and never republishes the
+    immutable manifest.
+  - Native traversal, UPDATE/DELETE retirement, rotation, and sealing remain
+    open. Until traversal is attached, a nonempty L0 remains deliberately
+    fail-closed for queries.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -292,6 +302,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I25 | P0 | An empty v3 index had no term-array allocation, but the mixed scorer required a non-null term pointer before applying its existing zero-document fast return. | Require term extents only for a nonempty vocabulary and cover the empty mixed scorer plus native empty-index query path. | Resolved |
 | CSG-I26 | P1 | Reporting the manifest start plus the relation high-water mark as one legacy primary range implied that fragmented immutable objects and future retired pages were contiguous live storage. | Keep legacy contiguous range fields zero for v3 and report fragmentation, the exact manifest range, published high-water mark, and logical manifest-owned bytes separately. | Resolved |
 | CSG-I27 | P0 | The linked-L0 page/frontier draft had no stable mutation-record contract. Reusing the v2 raw-value delta would defer tokenization to reads, reject terms absent from the immutable vocabulary, and retain a one-page row-size limit. | Store portable checksummed logical records with numeric or normalized UTF-8 atoms, frame them independently across pages, and reserve sequence plus document slot in the read root. | Resolved |
+| CSG-I28 | P0 | Requiring active-L0 page count to be no greater than logical record count rejects every valid record that spans multiple physical pages. | Bound pages and records independently; traversal must prove fragment and logical-record cardinality against the published frontier. | Resolved |
+| CSG-I29 | P0 | Linking fragments as they are written can expose a partial logical record after an error or crash. | Publish a complete-fit tail append with the root in one WAL record; otherwise write a complete unreachable chain first and atomically publish only its old-tail link plus the advanced root. | Resolved |
 
 ## Decision Log
 
@@ -315,6 +327,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Treat payload codec and page-envelope checksums as separate invariants. | The inner checksum detects payload-field corruption while the outer checksum proves exact immutable-object identity and page closure. |
 | 2026-07-30 | Keep active text terms as normalized UTF-8 bytes until L0 sealing assigns global term ids. | Foreground mutation must make a previously unseen term searchable without rewriting immutable query metadata or moving tokenization into query attachment. |
 | 2026-07-30 | Separate logical L0 mutation records from physical page fragments. | One changed row may exceed one page; corpus-independent foreground work requires a complete logical checksum and independently validated fragments rather than a hard row-size limit. |
+| 2026-07-30 | Publish only complete logical L0 records. | Small records update tail and root atomically; large records become reachable only after every checked fragment exists, so readers never observe a partial record. |
 
 ## Evidence Log
 
@@ -346,3 +359,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3/5 opt-in native v3 publication | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed: v2/v3 text/token/ID/native-order parity, status, empty index, restart, contract drift, REINDEX recovery, fail-closed v3 mutation, and unchanged v2 mutation. |
 | 2026-07-30 | Existing PG18 product regression | `python3 scripts/test_extension_regression_temp_pg.py ...` | `ii42_integration` passed against the staged library and SQL package; default v2 behavior did not change. |
 | 2026-07-30 | CSG-4 L0 mutation codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Numeric, UTF-8, and retirement records round-tripped with exact identity and whole-record checksums; malformed order/corruption failed closed; independent frame headers validated single- and multi-page record boundaries; read-root next-slot persistence passed. |
+| 2026-07-30 | CSG-4 native L0 append | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed after native mutation: three text records occupied seven L0 pages, an oversized 2,000-term record crossed pages, the following small record reused its tail page, one numeric record published independently, restart preserved both frontiers, v2 mutation remained available, and query stayed fail-closed pending L0 traversal. |

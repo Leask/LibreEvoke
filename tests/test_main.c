@@ -564,6 +564,12 @@ test_active_l0_header_and_frontier_validation(void)
         &frontier,
         false
     ) == II42_ERR_FORMAT);
+    frontier.page_count = 4;
+    frontier.record_count = 1;
+    ASSERT_STATUS_OK(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ));
 }
 
 static void
