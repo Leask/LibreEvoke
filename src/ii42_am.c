@@ -214,6 +214,10 @@
 #define II42_AM_SEGMENT_COMPACTION_TIER_WIDTH UINT32_C(4)
 #define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_SEGMENTS UINT32_C(8)
 #define II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE UINT32_C(6)
+#define II42_AM_TERM_FOLD_MAX_NEW_EXTENTS UINT32_C(3)
+#define II42_AM_TERM_FOLD_TARGET_TAIL_EXTENTS \
+    (II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM - \
+     II42_AM_TERM_FOLD_MAX_NEW_EXTENTS)
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
@@ -23504,6 +23508,15 @@ ii42_am_test_convergent_segment_build_enabled(void)
     );
 }
 
+static bool
+ii42_am_test_force_structural_term_fold_enabled(void)
+{
+    return ii42_am_test_setting_enabled(
+        "ii42.test_force_structural_term_fold",
+        "structural term-fold selection"
+    );
+}
+
 static uint32
 ii42_am_active_l0_rotation_record_limit(void)
 {
@@ -33606,6 +33619,82 @@ ii42_am_segment_compaction_cleanup_free(
     memset(cleanup, 0, sizeof(*cleanup));
 }
 
+typedef enum ii42_am_term_structural_fold_outcome
+{
+    II42_AM_TERM_STRUCTURAL_FOLD_NONE = 0,
+    II42_AM_TERM_STRUCTURAL_FOLD_BLOCKED,
+    II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED,
+    II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED
+} ii42_am_term_structural_fold_outcome;
+
+typedef struct ii42_am_term_structural_fold_plan
+{
+    uint32 term_id;
+    uint32 first_segment_index;
+    uint32 segment_count;
+    uint32 consumed_extent_count;
+    uint32 remaining_extent_count;
+    uint64 input_bytes;
+    uint64 coverage_sequence;
+} ii42_am_term_structural_fold_plan;
+
+typedef struct ii42_am_term_structural_fold_cleanup
+{
+    ii42_segment_manifest old_manifest;
+    ii42_segment_manifest next_manifest;
+    ii42_segment_payload *payloads;
+    uint32 payload_count;
+    ii42_segment_payload_view *payload_views;
+    uint32 *payload_segment_indices;
+    ii42_term_extent_descriptor *tail_extents;
+    ii42_term_fold_bundle prior_fold;
+    ii42_term_fold_bundle next_fold;
+} ii42_am_term_structural_fold_cleanup;
+
+static void
+ii42_am_term_structural_fold_cleanup_init(
+    ii42_am_term_structural_fold_cleanup *cleanup
+)
+{
+    memset(cleanup, 0, sizeof(*cleanup));
+    ii42_segment_manifest_init(&cleanup->old_manifest);
+    ii42_segment_manifest_init(&cleanup->next_manifest);
+    ii42_term_fold_bundle_init(&cleanup->prior_fold);
+    ii42_term_fold_bundle_init(&cleanup->next_fold);
+}
+
+static void
+ii42_am_term_structural_fold_cleanup_free(
+    ii42_am_term_structural_fold_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->tail_extents != NULL)
+    {
+        pfree(cleanup->tail_extents);
+    }
+    if (cleanup->payload_segment_indices != NULL)
+    {
+        pfree(cleanup->payload_segment_indices);
+    }
+    if (cleanup->payload_views != NULL)
+    {
+        pfree(cleanup->payload_views);
+    }
+    ii42_segment_pages_free_payloads(
+        cleanup->payloads,
+        cleanup->payload_count
+    );
+    ii42_term_fold_bundle_free(&cleanup->next_fold);
+    ii42_term_fold_bundle_free(&cleanup->prior_fold);
+    ii42_segment_manifest_free(&cleanup->next_manifest);
+    ii42_segment_manifest_free(&cleanup->old_manifest);
+    memset(cleanup, 0, sizeof(*cleanup));
+}
+
 static bool
 ii42_am_segment_compaction_measure_range(
     const ii42_segment_manifest *manifest,
@@ -33628,6 +33717,48 @@ ii42_am_segment_compaction_measure_range(
         return false;
     }
     for (segment_index = first_segment_index;
+         segment_index < first_segment_index + segment_count;
+         segment_index++)
+    {
+        uint64 payload_bytes =
+            manifest->segments[segment_index].payload_bytes;
+
+        if (payload_bytes == 0 ||
+            payload_bytes >
+                II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES ||
+            input_bytes >
+                II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES -
+                    payload_bytes)
+        {
+            return false;
+        }
+        input_bytes += payload_bytes;
+    }
+    *input_bytes_out = input_bytes;
+    return true;
+}
+
+static bool
+ii42_am_term_fold_measure_range(
+    const ii42_segment_manifest *manifest,
+    uint32 first_segment_index,
+    uint32 segment_count,
+    uint64 *input_bytes_out
+)
+{
+    uint64 input_bytes = 0;
+
+    if (manifest == NULL || input_bytes_out == NULL ||
+        segment_count == 0 ||
+        segment_count >
+            II42_AM_SEGMENT_COMPACTION_MAX_INPUT_SEGMENTS ||
+        first_segment_index >= manifest->segment_count ||
+        segment_count >
+            manifest->segment_count - first_segment_index)
+    {
+        return false;
+    }
+    for (uint32 segment_index = first_segment_index;
          segment_index < first_segment_index + segment_count;
          segment_index++)
     {
@@ -33744,6 +33875,11 @@ ii42_am_segment_compaction_select(
             "validate the compaction manifest",
             status
         );
+    }
+    if (ii42_am_test_force_structural_term_fold_enabled())
+    {
+        *plan_out = plan;
+        return false;
     }
 
     if (ii42_segment_pages_find_term_extent_pressure(
@@ -33964,6 +34100,326 @@ ii42_am_segment_fold_build_manifest(
                 sizeof(*next_manifest->segments)
         );
     }
+}
+
+static bool
+ii42_am_term_structural_fold_select(
+    const ii42_segment_manifest *manifest,
+    const ii42_term_cow_record *record,
+    ii42_am_term_structural_fold_plan *plan_out,
+    const char **reason_out
+)
+{
+    ii42_am_term_structural_fold_plan plan = {0};
+    uint32 required_extent_count;
+    bool started = false;
+
+    if (manifest == NULL || record == NULL || plan_out == NULL ||
+        reason_out == NULL ||
+        record->term_id >= manifest->vocab_size ||
+        record->extent_count <
+            II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 structural fold selection")));
+    }
+    *reason_out = "no_foldable_prefix";
+    plan.term_id = record->term_id;
+    required_extent_count =
+        record->extent_count > II42_AM_TERM_FOLD_TARGET_TAIL_EXTENTS
+            ? record->extent_count -
+                II42_AM_TERM_FOLD_TARGET_TAIL_EXTENTS
+            : 1;
+
+    for (uint32 segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        const ii42_segment_descriptor *segment =
+            &manifest->segments[segment_index];
+        uint32 segment_extent_count = 0;
+        bool has_lexical_impact = false;
+
+        for (uint32 extent_index = 0;
+             extent_index < record->extent_count;
+             extent_index++)
+        {
+            const ii42_stable_term_extent *extent =
+                &record->extents[extent_index];
+
+            if (extent->segment_id != segment->segment_id)
+            {
+                continue;
+            }
+            segment_extent_count++;
+            has_lexical_impact =
+                has_lexical_impact ||
+                extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT;
+        }
+        if (segment_extent_count == 0)
+        {
+            continue;
+        }
+        if (segment->max_sequence <=
+                record->neutral_fold_coverage ||
+            segment->min_sequence <=
+                record->neutral_fold_coverage)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 structural fold tail crosses its watermark"))
+            );
+        }
+        if (has_lexical_impact)
+        {
+            *reason_out = "lexical_impact_requires_epoch_fold";
+            *plan_out = plan;
+            return false;
+        }
+        if (!started)
+        {
+            plan.first_segment_index = segment_index;
+            started = true;
+        }
+        plan.segment_count =
+            segment_index - plan.first_segment_index + 1;
+        if (!ii42_am_term_fold_measure_range(
+                manifest,
+                plan.first_segment_index,
+                plan.segment_count,
+                &plan.input_bytes))
+        {
+            *reason_out = "term_fold_budget";
+            *plan_out = plan;
+            return false;
+        }
+        plan.consumed_extent_count += segment_extent_count;
+        if (plan.consumed_extent_count >= required_extent_count)
+        {
+            plan.remaining_extent_count =
+                record->extent_count - plan.consumed_extent_count;
+            plan.coverage_sequence = segment->max_sequence;
+            *plan_out = plan;
+            *reason_out = "extent_pressure";
+            return true;
+        }
+    }
+    *plan_out = plan;
+    return false;
+}
+
+static void
+ii42_am_term_structural_fold_build_extents(
+    const ii42_segment_manifest *manifest,
+    const ii42_term_cow_record *record,
+    ii42_term_extent_descriptor *extents_out
+)
+{
+    if (manifest == NULL || record == NULL ||
+        (record->extent_count > 0 && extents_out == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 structural fold extents")));
+    }
+    for (uint32 extent_index = 0;
+         extent_index < record->extent_count;
+         extent_index++)
+    {
+        const ii42_stable_term_extent *source =
+            &record->extents[extent_index];
+        ii42_term_extent_descriptor *target =
+            &extents_out[extent_index];
+        uint32 segment_index;
+
+        if (!ii42_am_manifest_segment_index(
+                manifest,
+                source->segment_id,
+                &segment_index))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 structural fold extent has no segment"))
+            );
+        }
+        target->segment_index = segment_index;
+        target->kind = source->kind;
+        target->posting_offset = source->posting_offset;
+        target->posting_count = source->posting_count;
+    }
+}
+
+static ii42_am_term_structural_fold_outcome
+ii42_am_try_structural_term_fold(
+    Relation index_relation,
+    const char **reason_out,
+    ii42_am_term_structural_fold_plan *published_plan_out
+)
+{
+    ii42_am_term_structural_fold_cleanup *cleanup;
+    ii42_am_term_structural_fold_plan plan = {0};
+    ii42_am_meta_page build_meta;
+    ii42_segment_read_root build_root;
+    ii42_segment_cow_result cow_result;
+    ii42_term_cow_record pressure_record;
+    ii42_am_term_structural_fold_outcome outcome =
+        II42_AM_TERM_STRUCTURAL_FOLD_NONE;
+    const ii42_term_fold_bundle *prior_fold = NULL;
+    ii42_status status;
+
+    if (index_relation == NULL || reason_out == NULL ||
+        published_plan_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 structural fold request")));
+    }
+    *reason_out = "no_extent_pressure";
+    memset(published_plan_out, 0, sizeof(*published_plan_out));
+    memset(&cow_result, 0, sizeof(cow_result));
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_am_term_structural_fold_cleanup_init(cleanup);
+
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &build_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &build_meta,
+            &build_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(&build_meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 structural fold root")));
+        }
+        ii42_segment_pages_load_maintenance_manifest(
+            index_relation,
+            &build_root,
+            &cleanup->old_manifest
+        );
+        if (!ii42_segment_pages_find_term_extent_pressure(
+                index_relation,
+                &build_root,
+                &cleanup->old_manifest,
+                II42_AM_SEGMENT_COMPACTION_EXTENT_PRESSURE,
+                &pressure_record))
+        {
+            outcome = II42_AM_TERM_STRUCTURAL_FOLD_NONE;
+        }
+        else if (!ii42_am_term_structural_fold_select(
+                     &cleanup->old_manifest,
+                     &pressure_record,
+                     &plan,
+                     reason_out))
+        {
+            outcome = II42_AM_TERM_STRUCTURAL_FOLD_BLOCKED;
+            *published_plan_out = plan;
+        }
+        else
+        {
+            cleanup->payload_count = plan.segment_count;
+            ii42_segment_pages_load_payload_range(
+                index_relation,
+                &cleanup->old_manifest,
+                plan.first_segment_index,
+                plan.segment_count,
+                &cleanup->payloads
+            );
+            cleanup->payload_views = palloc0(
+                (Size) plan.segment_count *
+                sizeof(*cleanup->payload_views)
+            );
+            cleanup->payload_segment_indices = palloc0(
+                (Size) plan.segment_count *
+                sizeof(*cleanup->payload_segment_indices)
+            );
+            cleanup->tail_extents = palloc0(
+                (Size) pressure_record.extent_count *
+                sizeof(*cleanup->tail_extents)
+            );
+            for (uint32 payload_index = 0;
+                 payload_index < plan.segment_count;
+                 payload_index++)
+            {
+                ii42_segment_payload_as_view(
+                    &cleanup->payloads[payload_index],
+                    &cleanup->payload_views[payload_index]
+                );
+                cleanup->payload_segment_indices[payload_index] =
+                    plan.first_segment_index + payload_index;
+            }
+            ii42_am_term_structural_fold_build_extents(
+                &cleanup->old_manifest,
+                &pressure_record,
+                cleanup->tail_extents
+            );
+            if ((pressure_record.flags &
+                 II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0)
+            {
+                ii42_segment_pages_load_neutral_fold_bundle(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    &pressure_record.neutral_fold,
+                    &cleanup->prior_fold
+                );
+                prior_fold = &cleanup->prior_fold;
+            }
+            ii42_am_segment_fold_build_manifest(
+                &build_root,
+                &cleanup->old_manifest,
+                &cleanup->next_manifest
+            );
+            status = ii42_term_fold_bundle_advance_neutral(
+                &cleanup->old_manifest,
+                pressure_record.term_id,
+                cleanup->tail_extents,
+                pressure_record.extent_count,
+                cleanup->payload_views,
+                cleanup->payload_segment_indices,
+                plan.segment_count,
+                prior_fold,
+                pressure_record.neutral_fold_coverage,
+                cleanup->next_manifest.manifest_id,
+                plan.coverage_sequence,
+                &cleanup->next_fold
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_segment_maintenance_codec_error(
+                    "compile the structural term fold",
+                    status
+                );
+            }
+            ii42_segment_pages_write_cow_neutral_fold(
+                index_relation,
+                &build_root,
+                &cleanup->old_manifest,
+                &cleanup->next_manifest,
+                pressure_record.term_id,
+                &cleanup->next_fold,
+                &cow_result
+            );
+            if (ii42_am_publish_cow_manifest(
+                    index_relation,
+                    &build_root,
+                    &cleanup->next_manifest,
+                    &cow_result,
+                    false))
+            {
+                outcome = II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED;
+                *reason_out = "extent_pressure";
+            }
+            else
+            {
+                outcome = II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
+                *reason_out = "root_changed";
+            }
+            *published_plan_out = plan;
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_am_term_structural_fold_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return outcome;
 }
 
 static void
@@ -55222,6 +55678,55 @@ ii42_am_try_maintain_index_oid(
                     II42_AM_SEGMENT_COMPACTION_PUBLISHED;
 
                 if (compaction_outcome ==
+                        II42_AM_SEGMENT_COMPACTION_NONE &&
+                    strcmp(seal_reason, "term_extent_limit") == 0)
+                {
+                    const char *fold_reason = NULL;
+                    ii42_am_term_structural_fold_plan fold_plan = {0};
+                    ii42_am_term_structural_fold_outcome fold_outcome =
+                        ii42_am_try_structural_term_fold(
+                            indexRelation,
+                            &fold_reason,
+                            &fold_plan
+                        );
+
+                    if (fold_outcome !=
+                        II42_AM_TERM_STRUCTURAL_FOLD_NONE)
+                    {
+                        maintained =
+                            fold_outcome ==
+                            II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED;
+                        if (maintained ||
+                            fold_outcome ==
+                                II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED)
+                        {
+                            ii42_am_work_hint_mark(
+                                index_oid,
+                                II42_AM_WORK_HINT_MAINTENANCE
+                            );
+                        }
+                        result = cstring_to_text(psprintf(
+                            "ii42_maintenance_result(maintained=%s, "
+                            "reason=%s, mode=term_structural_fold, "
+                            "pending_blocked=true, term_id=%u, "
+                            "coverage_sequence=" UINT64_FORMAT ", "
+                            "consumed_extents=%u, remaining_extents=%u, "
+                            "segment_count=%u, input_bytes="
+                            UINT64_FORMAT ")",
+                            maintained ? "true" : "false",
+                            fold_reason,
+                            fold_plan.term_id,
+                            fold_plan.coverage_sequence,
+                            fold_plan.consumed_extent_count,
+                            fold_plan.remaining_extent_count,
+                            fold_plan.segment_count,
+                            fold_plan.input_bytes
+                        ));
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
+                }
+                if (compaction_outcome ==
                     II42_AM_SEGMENT_COMPACTION_DEFERRED)
                 {
                     ii42_am_work_hint_mark(
@@ -55331,6 +55836,54 @@ ii42_am_try_maintain_index_oid(
                     ));
                     use_online = true;
                     goto maintenance_selected;
+                }
+                else
+                {
+                    const char *fold_reason = NULL;
+                    ii42_am_term_structural_fold_plan fold_plan = {0};
+                    ii42_am_term_structural_fold_outcome fold_outcome =
+                        ii42_am_try_structural_term_fold(
+                            indexRelation,
+                            &fold_reason,
+                            &fold_plan
+                        );
+
+                    if (fold_outcome !=
+                        II42_AM_TERM_STRUCTURAL_FOLD_NONE)
+                    {
+                        bool maintained =
+                            fold_outcome ==
+                            II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED;
+
+                        if (maintained ||
+                            fold_outcome ==
+                                II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED)
+                        {
+                            ii42_am_work_hint_mark(
+                                index_oid,
+                                II42_AM_WORK_HINT_MAINTENANCE
+                            );
+                        }
+                        result = cstring_to_text(psprintf(
+                            "ii42_maintenance_result(maintained=%s, "
+                            "reason=%s, mode=term_structural_fold, "
+                            "pending_blocked=false, term_id=%u, "
+                            "coverage_sequence=" UINT64_FORMAT ", "
+                            "consumed_extents=%u, remaining_extents=%u, "
+                            "segment_count=%u, input_bytes="
+                            UINT64_FORMAT ")",
+                            maintained ? "true" : "false",
+                            fold_reason,
+                            fold_plan.term_id,
+                            fold_plan.coverage_sequence,
+                            fold_plan.consumed_extent_count,
+                            fold_plan.remaining_extent_count,
+                            fold_plan.segment_count,
+                            fold_plan.input_bytes
+                        ));
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
                 }
             }
         }

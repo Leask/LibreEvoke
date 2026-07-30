@@ -218,6 +218,19 @@ void ii42_segment_pages_load_payload_range(
     ii42_segment_payload **payloads_out
 );
 
+/*
+ * Load one persistent neutral fold for bounded term-local maintenance. This
+ * opens only the referenced immutable object and validates it against the
+ * current published root and manifest.
+ */
+void ii42_segment_pages_load_neutral_fold_bundle(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *ref,
+    ii42_term_fold_bundle *bundle_out
+);
+
 void ii42_segment_pages_free_payloads(
     ii42_segment_payload *payloads,
     uint32 payload_count

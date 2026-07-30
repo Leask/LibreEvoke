@@ -624,6 +624,164 @@ def exercise_extent_pressure(
     }
 
 
+def exercise_structural_term_fold(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.structural_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.structural_docs VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute(
+            'CREATE INDEX structural_v2_idx '
+            'ON parity.structural_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX structural_v3_idx '
+            'ON parity.structural_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+        cursor.execute('SET ii42.test_force_structural_term_fold = true')
+
+    maintenance: list[str] = []
+    structural_folds: list[dict[str, str]] = []
+    try:
+        for row_offset in range(7):
+            row_id = 200 + row_offset
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.structural_docs VALUES '
+                    '(%s, ARRAY[1, %s])',
+                    (row_id, 1000 + row_offset),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+
+            for _ in range(12):
+                result = try_maintain(
+                    connection,
+                    'parity.structural_v3_idx',
+                )
+                maintenance.append(result)
+                fields = maintenance_result_fields(result)
+                status = fetch_status(
+                    connection,
+                    'parity.structural_v3_idx',
+                )
+                if fields.get('mode') == 'segment_compaction':
+                    raise AssertionError(
+                        'forced structural-fold setup compacted segments: '
+                        f'{result}'
+                    )
+                if fields.get('mode') == 'term_structural_fold':
+                    if fields.get('maintained') != 'true':
+                        raise AssertionError(
+                            'structural fold did not progress: '
+                            f'{result}'
+                        )
+                    structural_folds.append(fields)
+                    continue
+                if (
+                    status['generation']['delta']['pending']['records'] > 0
+                ):
+                    continue
+                if (
+                    fields.get('mode') == 'segment_seal'
+                    and fields.get('maintained') == 'true'
+                ):
+                    continue
+                break
+            else:
+                raise AssertionError(
+                    'structural-fold setup did not drain: '
+                    f'{maintenance[-12:]}'
+                )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+
+    if not structural_folds:
+        raise AssertionError(
+            'forced structural-fold setup produced no structural fold'
+        )
+    for fold in structural_folds:
+        if (
+            int(fold['segment_count']) > 8
+            or int(fold['input_bytes']) > 64 * 1024 * 1024
+            or int(fold['consumed_extents']) < 1
+            or int(fold['remaining_extents']) > 5
+        ):
+            raise AssertionError(
+                f'structural fold violated its hard budget: {fold}'
+            )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SET ii42.test_convergent_l0_rotation_records = '1'"
+        )
+        cursor.execute(
+            'INSERT INTO parity.structural_docs VALUES '
+            '(999, ARRAY[1, 2000])'
+        )
+        cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
+    tail_maintenance: list[str] = []
+    for _ in range(12):
+        result = try_maintain(
+            connection,
+            'parity.structural_v3_idx',
+        )
+        tail_maintenance.append(result)
+        fields = maintenance_result_fields(result)
+        status = fetch_status(connection, 'parity.structural_v3_idx')
+        if (
+            status['generation']['delta']['pending']['records'] == 0
+            and fields.get('mode') == 'segment_seal'
+            and fields.get('maintained') == 'true'
+        ):
+            break
+        if status['generation']['delta']['pending']['records'] > 0:
+            continue
+        if fields.get('maintained') != 'true':
+            break
+    else:
+        raise AssertionError(
+            f'post-fold tail did not drain: {tail_maintenance}'
+        )
+
+    v2_hits = fetch_ids(connection, 'parity.structural_v2_idx', [1])
+    v3_hits = fetch_ids(connection, 'parity.structural_v3_idx', [1])
+    assert_rows_close(v2_hits, v3_hits, label='structural-fold v2-v3')
+    status = fetch_status(connection, 'parity.structural_v3_idx')
+    if (
+        len(positive_result_ids(v3_hits)) != 9
+        or status['generation']['delta']['pending']['records'] != 0
+    ):
+        raise AssertionError(
+            'structural fold or its post-fold tail is incomplete: '
+            f'{status}, hits={v3_hits}'
+        )
+    return {
+        'maintenance': maintenance,
+        'structural_folds': structural_folds,
+        'tail_maintenance': tail_maintenance,
+        'status': status,
+        'v2_hits': v2_hits,
+        'v3_hits': v3_hits,
+    }
+
+
 def plan_uses_index(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -914,6 +1072,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'invalid term fold publication: {fold_probe}'
             )
         evidence['term_fold_probe'] = fold_probe
+        structural_fold = exercise_structural_term_fold(connection)
+        gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
+        evidence['structural_term_fold'] = structural_fold
 
         connection.close()
         connection = None
@@ -942,6 +1103,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'restart changed physical COW lookup: '
                 f'{cow_lookup} != {restarted_cow_lookup}'
             )
+        restarted_structural_hits = fetch_ids(
+            connection,
+            'parity.structural_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            structural_fold['v3_hits'],
+            restarted_structural_hits,
+            label='structural-fold restart',
+        )
+        gates['restart_preserves_structural_fold_and_tail'] = True
 
         with connection.cursor() as cursor:
             cursor.execute('ALTER INDEX parity.docs_v3_idx SET (k1 = 2.0)')

@@ -2506,6 +2506,39 @@ ii42_segment_pages_read_fold_bundle(
     return II42_OK;
 }
 
+void
+ii42_segment_pages_load_neutral_fold_bundle(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *ref,
+    ii42_term_fold_bundle *bundle_out
+)
+{
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        ref == NULL || bundle_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 neutral fold load")));
+    }
+    status = ii42_segment_pages_read_fold_bundle(
+        index_relation,
+        root,
+        manifest,
+        ref,
+        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        bundle_out
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "neutral term fold bundle",
+            status
+        );
+    }
+}
+
 static ii42_status
 ii42_segment_collect_fold_entries(
     const ii42_term_cow_fold_state *states,
