@@ -907,6 +907,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             == fold_probe['new_segment_count']
             and fold_probe['fold_run_count'] > 0
             and int(fold_probe['fold_posting_count']) > 0
+            and fold_probe['source_extent_count'] == 0
         )
         if not gates['term_fold_publication_is_exact']:
             raise AssertionError(

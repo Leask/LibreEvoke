@@ -3734,6 +3734,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
     ii42_term_cow_update_stats stats = {0};
     ii42_term_cow_record *record;
     uint64_t leaf_index;
+    uint32_t retained_extent_count = 0;
     bool is_manifest_boundary = false;
     bool consumed_extent = false;
     ii42_status status;
@@ -3832,18 +3833,31 @@ ii42_term_cow_build_external_neutral_fold_patch(
         if (segment->max_sequence <= coverage_sequence)
         {
             consumed_extent = true;
+            continue;
         }
-        else if (segment->min_sequence <= coverage_sequence)
+        if (segment->min_sequence <= coverage_sequence)
         {
             status = II42_ERR_FORMAT;
             goto fail;
         }
+        if (retained_extent_count != extent_index)
+        {
+            record->extents[retained_extent_count] = *extent;
+        }
+        retained_extent_count++;
     }
     if (!consumed_extent)
     {
         status = II42_ERR_FORMAT;
         goto fail;
     }
+    memset(
+        &record->extents[retained_extent_count],
+        0,
+        (size_t) (record->extent_count - retained_extent_count) *
+            sizeof(*record->extents)
+    );
+    record->extent_count = retained_extent_count;
 
     record->flags |= II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD;
     record->neutral_fold_coverage = coverage_sequence;

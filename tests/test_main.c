@@ -3619,6 +3619,8 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_segment_read_view view;
     ii42_segment_read_view folded_view;
     ii42_term_fold_bundle fold_bundle;
+    ii42_term_fold_bundle advanced_fold_bundle;
+    ii42_term_fold_bundle full_fold_bundle;
     ii42_term_fold_read_plan *fold_plans = NULL;
     ii42_index base;
     ii42_index delta;
@@ -3630,6 +3632,7 @@ test_segment_read_view_matches_expanded_index(void)
     float *segmented_scores = NULL;
     float *folded_scores = NULL;
     ii42_term_extent_list *original_terms;
+    uint32_t tail_payload_segment_indices[] = {1};
     uint32_t doc_id;
 
     ii42_index_init(&base);
@@ -3642,6 +3645,8 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_segment_read_view_init(&view);
     ii42_segment_read_view_init(&folded_view);
     ii42_term_fold_bundle_init(&fold_bundle);
+    ii42_term_fold_bundle_init(&advanced_fold_bundle);
+    ii42_term_fold_bundle_init(&full_fold_bundle);
     memset(payloads, 0, sizeof(payloads));
 
     ASSERT_STATUS_OK(ii42_build_index_from_ids(
@@ -3877,6 +3882,56 @@ test_segment_read_view_matches_expanded_index(void)
         (size_t) fold_bundle.posting_count *
             sizeof(*fold_bundle.values)
     ) == 0);
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_advance_neutral(
+        &manifest,
+        0,
+        &directory.extents[1],
+        1,
+        &payloads[1],
+        tail_payload_segment_indices,
+        1,
+        &fold_bundle,
+        manifest.segments[0].max_sequence,
+        manifest.manifest_id,
+        manifest.segments[1].max_sequence,
+        &advanced_fold_bundle
+    ));
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_build_neutral_prefix(
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        manifest.manifest_id,
+        0,
+        manifest.segments[1].max_sequence,
+        &full_fold_bundle
+    ));
+    ASSERT_TRUE(
+        advanced_fold_bundle.run_count ==
+        full_fold_bundle.run_count
+    );
+    ASSERT_TRUE(
+        advanced_fold_bundle.posting_count ==
+        full_fold_bundle.posting_count
+    );
+    ASSERT_TRUE(memcmp(
+        advanced_fold_bundle.runs,
+        full_fold_bundle.runs,
+        (size_t) full_fold_bundle.run_count *
+            sizeof(*full_fold_bundle.runs)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        advanced_fold_bundle.document_slots,
+        full_fold_bundle.document_slots,
+        (size_t) full_fold_bundle.posting_count *
+            sizeof(*full_fold_bundle.document_slots)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        advanced_fold_bundle.values,
+        full_fold_bundle.values,
+        (size_t) full_fold_bundle.posting_count *
+            sizeof(*full_fold_bundle.values)
+    ) == 0);
     fold_plans[0].neutral_coverage =
         fold_bundle.runs[0].coverage_sequence;
     fold_plans[0].neutral_run_count = 1;
@@ -3980,6 +4035,8 @@ test_segment_read_view_matches_expanded_index(void)
     free(fold_plans);
     free(base_values);
     free(delta_values);
+    ii42_term_fold_bundle_free(&full_fold_bundle);
+    ii42_term_fold_bundle_free(&advanced_fold_bundle);
     ii42_term_fold_bundle_free(&fold_bundle);
     ii42_segment_read_view_free(&folded_view);
     ii42_segment_read_view_free(&view);
@@ -4553,8 +4610,8 @@ test_term_cow_neutral_fold_patch(void)
         &fold_ref,
         sizeof(fold_ref)
     ) == 0);
-    ASSERT_TRUE(record.extent_count == 1);
-    ASSERT_TRUE(record.extents[0].segment_id == 100);
+    ASSERT_TRUE(record.extent_count == 0);
+    ASSERT_TRUE(record.raw_document_frequency == 1);
     ASSERT_STATUS_OK(ii42_term_cow_materialize_external(
         &patch.root,
         &next_manifest,

@@ -831,6 +831,28 @@ ii42_status ii42_term_fold_bundle_build_neutral_prefix(
 );
 
 /*
+ * Advance one term fold from an optional prior bundle by consuming only
+ * post-coverage tail extents. payload_segment_indices maps each supplied
+ * payload view to its immutable manifest segment. The caller may therefore
+ * load only segments touched by the selected term instead of reopening the
+ * complete corpus. bundle_out must be initialized.
+ */
+ii42_status ii42_term_fold_bundle_advance_neutral(
+    const ii42_segment_manifest *manifest,
+    uint32_t term_id,
+    const ii42_term_extent_descriptor *tail_extents,
+    size_t tail_extent_count,
+    const ii42_segment_payload_view *payloads,
+    const uint32_t *payload_segment_indices,
+    size_t payload_count,
+    const ii42_term_fold_bundle *prior_bundle,
+    uint64_t prior_coverage_sequence,
+    uint64_t owner_manifest_id,
+    uint64_t coverage_sequence,
+    ii42_term_fold_bundle *bundle_out
+);
+
+/*
  * bundle_out must be initialized with ii42_term_fold_bundle_init().
  * A failed decode leaves the existing output unchanged.
  */

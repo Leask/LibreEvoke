@@ -257,7 +257,10 @@ ii42_status ii42_term_cow_build_external_replace_patch(
 /*
  * Install one persistent neutral folded prefix by copying exactly one leaf
  * and its radix path. coverage_sequence must be a complete immutable segment
- * boundary for every consumed extent of the term.
+ * boundary for every consumed extent of the term. Covered source extents are
+ * removed from the term record; their source segments remain manifest-visible
+ * for unrelated terms, while this term continues as fold plus post-coverage
+ * tail.
  */
 ii42_status ii42_term_cow_build_external_neutral_fold_patch(
     const ii42_term_cow_ref *old_root,

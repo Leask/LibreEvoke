@@ -54067,6 +54067,7 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
     ii42_segment_read_root unchanged_root;
     ii42_segment_read_root published_root;
     ii42_segment_cow_result cow_result;
+    ii42_term_cow_record published_record;
     uint64 coverage_sequence;
     uint32 term_id;
     uint64 tail_extent_count;
@@ -54242,6 +54243,13 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             &published_root,
             &cleanup->after
         );
+        ii42_segment_pages_load_term_cow_record(
+            indexRelation,
+            &cleanup->after.manifest.term_directory,
+            cleanup->after.manifest.vocab_size,
+            term_id,
+            &published_record
+        );
         if (cleanup->after.manifest.segment_count !=
                 cleanup->before.manifest.segment_count ||
             cleanup->after.term_fold_states == NULL ||
@@ -54264,7 +54272,8 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             "\",\"old_segment_count\":%u,\"new_segment_count\":%u,"
             "\"fold_run_count\":%u,\"fold_posting_count\":\""
             UINT64_FORMAT "\",\"tail_extent_count\":\""
-            UINT64_FORMAT "\",\"unreachable_root_unchanged\":true,"
+            UINT64_FORMAT "\",\"source_extent_count\":%u,"
+            "\"unreachable_root_unchanged\":true,"
             "\"l0_frontiers_unchanged\":true}",
             term_id,
             coverage_sequence,
@@ -54274,7 +54283,8 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             cleanup->after.manifest.segment_count,
             cleanup->fold_bundle.run_count,
             cleanup->fold_bundle.posting_count,
-            tail_extent_count
+            tail_extent_count,
+            published_record.extent_count
         );
         result = DirectFunctionCall1(
             jsonb_in,
