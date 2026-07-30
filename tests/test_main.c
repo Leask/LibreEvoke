@@ -1,5 +1,6 @@
 #include "ii42_core.h"
 #include "ii42_query.h"
+#include "ii42_segments.h"
 #include "ii42_storage.h"
 #include "ii42_text.h"
 
@@ -206,6 +207,172 @@ write_u64_le(uint8_t *dst, uint64_t value)
     {
         dst[i] = (uint8_t) ((value >> (i * 8)) & 0xFFU);
     }
+}
+
+static void
+initialize_test_segment_manifest(ii42_segment_manifest *manifest)
+{
+    ii42_segment_manifest_init(manifest);
+    manifest->flags =
+        II42_SEGMENT_MANIFEST_FLAG_SAE |
+        II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+        II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |
+        II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD;
+    manifest->manifest_id = 9;
+    manifest->parent_manifest_id = 8;
+    manifest->max_sequence = 120;
+    manifest->statistics_epoch = 7;
+    manifest->visible_document_count = 5;
+    manifest->total_document_length = 12;
+    manifest->reclaim_before_sequence = 50;
+    manifest->neutral_fold_coverage = 100;
+    manifest->impact_fold_coverage = 100;
+    manifest->impact_statistics_epoch = 7;
+    manifest->vocab_size = 4;
+    manifest->term_directory_start_block = 30;
+    manifest->term_directory_block_count = 2;
+    manifest->neutral_fold_start_block = 40;
+    manifest->neutral_fold_block_count = 4;
+    manifest->impact_fold_start_block = 50;
+    manifest->impact_fold_block_count = 4;
+    manifest->segment_count = 2;
+    manifest->segments = calloc(
+        manifest->segment_count,
+        sizeof(*manifest->segments)
+    );
+    manifest->doc_frequencies = calloc(
+        manifest->vocab_size,
+        sizeof(*manifest->doc_frequencies)
+    );
+    ASSERT_TRUE(manifest->segments != NULL);
+    ASSERT_TRUE(manifest->doc_frequencies != NULL);
+
+    manifest->doc_frequencies[0] = 3;
+    manifest->doc_frequencies[1] = 2;
+    manifest->doc_frequencies[2] = 2;
+    manifest->doc_frequencies[3] = 2;
+    memset(manifest->contract_hash, 0x42, sizeof(manifest->contract_hash));
+
+    manifest->segments[0].segment_id = 1;
+    manifest->segments[0].min_sequence = 1;
+    manifest->segments[0].max_sequence = 100;
+    manifest->segments[0].posting_count = 7;
+    manifest->segments[0].document_count = 4;
+    manifest->segments[0].total_document_length = 9;
+    manifest->segments[0].first_document_slot = 0;
+    manifest->segments[0].document_slot_count = 4;
+    manifest->segments[0].payload_checksum = 11;
+    manifest->segments[0].start_block = 1;
+    manifest->segments[0].block_count = 8;
+    manifest->segments[0].size_class = 2;
+    manifest->segments[0].flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL |
+        II42_SEGMENT_FLAG_SEMANTIC;
+    manifest->segments[0].payload_bytes = 32768;
+
+    manifest->segments[1].segment_id = 2;
+    manifest->segments[1].min_sequence = 101;
+    manifest->segments[1].max_sequence = 120;
+    manifest->segments[1].posting_count = 2;
+    manifest->segments[1].retirement_count = 1;
+    manifest->segments[1].document_count = 1;
+    manifest->segments[1].total_document_length = 3;
+    manifest->segments[1].first_document_slot = 4;
+    manifest->segments[1].document_slot_count = 1;
+    manifest->segments[1].payload_checksum = 12;
+    manifest->segments[1].start_block = 20;
+    manifest->segments[1].block_count = 2;
+    manifest->segments[1].flags =
+        II42_SEGMENT_FLAG_ACTIVE |
+        II42_SEGMENT_FLAG_LEXICAL |
+        II42_SEGMENT_FLAG_PENDING |
+        II42_SEGMENT_FLAG_RETIREMENTS;
+    manifest->segments[1].payload_bytes = 8192;
+}
+
+static void
+test_segment_manifest_roundtrip_and_validation(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_manifest restored;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+
+    initialize_test_segment_manifest(&manifest);
+    ii42_segment_manifest_init(&restored);
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_manifest_serialize(
+        &manifest,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(bytes != NULL);
+    ASSERT_TRUE(size > 192);
+    ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(restored.manifest_id == manifest.manifest_id);
+    ASSERT_TRUE(restored.parent_manifest_id == manifest.parent_manifest_id);
+    ASSERT_TRUE(restored.segment_count == manifest.segment_count);
+    ASSERT_TRUE(restored.vocab_size == manifest.vocab_size);
+    ASSERT_TRUE(memcmp(
+        restored.contract_hash,
+        manifest.contract_hash,
+        sizeof(manifest.contract_hash)
+    ) == 0);
+    ASSERT_TRUE(restored.segments[1].segment_id == 2);
+    ASSERT_TRUE(restored.segments[1].flags == manifest.segments[1].flags);
+    assert_uint32_array(
+        restored.doc_frequencies,
+        manifest.doc_frequencies,
+        manifest.vocab_size
+    );
+
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_segment_manifest_deserialize(
+        mutated,
+        size,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_manifest_deserialize(
+        bytes,
+        size - 1,
+        &restored
+    ) == II42_ERR_FORMAT);
+    memcpy(mutated, bytes, size);
+    mutated[4] = 0xFFU;
+    ASSERT_TRUE(ii42_segment_manifest_deserialize(
+        mutated,
+        size,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    manifest.segments[1].min_sequence = 100;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.segments[1].min_sequence = 101;
+    manifest.segments[1].start_block = 8;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.segments[1].start_block = 20;
+    manifest.impact_statistics_epoch = 6;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.impact_statistics_epoch = 7;
+    manifest.segments[1].size_class = 1;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.segments[1].size_class = 0;
+    manifest.parent_manifest_id = manifest.manifest_id;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+
+    free(bytes);
+    free(mutated);
+    ii42_segment_manifest_free(&manifest);
+    ii42_segment_manifest_free(&restored);
 }
 
 static void
@@ -2534,6 +2701,7 @@ test_text_tokenize_text_with_diacritic_folding(void)
 int
 main(void)
 {
+    test_segment_manifest_roundtrip_and_validation();
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();

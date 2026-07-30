@@ -1,0 +1,730 @@
+#include "ii42_segments.h"
+
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 192U
+#define II42_SEGMENT_DESCRIPTOR_SIZE 104U
+#define II42_SEGMENT_CHECKSUM_OFFSET 184U
+
+#define II42_SEGMENT_MANIFEST_KNOWN_FLAGS                              \
+    (II42_SEGMENT_MANIFEST_FLAG_SAE |                                 \
+     II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |                      \
+     II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |                        \
+     II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD)
+
+#define II42_SEGMENT_KNOWN_FLAGS                                       \
+    (II42_SEGMENT_FLAG_ACTIVE |                                       \
+     II42_SEGMENT_FLAG_SEALED |                                       \
+     II42_SEGMENT_FLAG_LEXICAL |                                      \
+     II42_SEGMENT_FLAG_SEMANTIC |                                     \
+     II42_SEGMENT_FLAG_PENDING |                                      \
+     II42_SEGMENT_FLAG_RETIREMENTS |                                  \
+     II42_SEGMENT_FLAG_QUARANTINE)
+
+static void
+ii42_write_u16_le(uint8_t *dst, uint16_t value)
+{
+    dst[0] = (uint8_t) (value & UINT16_C(0x00FF));
+    dst[1] = (uint8_t) ((value >> 8) & UINT16_C(0x00FF));
+}
+
+static void
+ii42_write_u32_le(uint8_t *dst, uint32_t value)
+{
+    dst[0] = (uint8_t) (value & UINT32_C(0x000000FF));
+    dst[1] = (uint8_t) ((value >> 8) & UINT32_C(0x000000FF));
+    dst[2] = (uint8_t) ((value >> 16) & UINT32_C(0x000000FF));
+    dst[3] = (uint8_t) ((value >> 24) & UINT32_C(0x000000FF));
+}
+
+static void
+ii42_write_u64_le(uint8_t *dst, uint64_t value)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(value); i++)
+    {
+        dst[i] = (uint8_t) ((value >> (i * 8)) & UINT64_C(0xFF));
+    }
+}
+
+static uint16_t
+ii42_read_u16_le(const uint8_t *src)
+{
+    return (uint16_t) src[0] |
+           (uint16_t) ((uint16_t) src[1] << 8);
+}
+
+static uint32_t
+ii42_read_u32_le(const uint8_t *src)
+{
+    return (uint32_t) src[0] |
+           ((uint32_t) src[1] << 8) |
+           ((uint32_t) src[2] << 16) |
+           ((uint32_t) src[3] << 24);
+}
+
+static uint64_t
+ii42_read_u64_le(const uint8_t *src)
+{
+    uint64_t value = 0;
+    size_t i;
+
+    for (i = 0; i < sizeof(value); i++)
+    {
+        value |= (uint64_t) src[i] << (i * 8);
+    }
+    return value;
+}
+
+static bool
+ii42_checked_add_size(size_t left, size_t right, size_t *result_out)
+{
+    if (result_out == NULL || left > SIZE_MAX - right)
+    {
+        return false;
+    }
+    *result_out = left + right;
+    return true;
+}
+
+static bool
+ii42_checked_mul_size(size_t left, size_t right, size_t *result_out)
+{
+    if (result_out == NULL)
+    {
+        return false;
+    }
+    if (left == 0 || right == 0)
+    {
+        *result_out = 0;
+        return true;
+    }
+    if (left > SIZE_MAX / right)
+    {
+        return false;
+    }
+    *result_out = left * right;
+    return true;
+}
+
+static uint64_t
+ii42_checksum_update(uint64_t checksum, const uint8_t *bytes, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++)
+    {
+        checksum ^= bytes[i];
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
+static uint64_t
+ii42_manifest_checksum(const uint8_t *bytes, size_t size)
+{
+    static const uint8_t zeros[sizeof(uint64_t)] = {0};
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    checksum = ii42_checksum_update(
+        checksum,
+        bytes,
+        II42_SEGMENT_CHECKSUM_OFFSET
+    );
+    checksum = ii42_checksum_update(checksum, zeros, sizeof(zeros));
+    checksum = ii42_checksum_update(
+        checksum,
+        bytes + II42_SEGMENT_CHECKSUM_OFFSET + sizeof(uint64_t),
+        size - II42_SEGMENT_CHECKSUM_OFFSET - sizeof(uint64_t)
+    );
+    return checksum;
+}
+
+static bool
+ii42_block_range_is_valid(uint32_t start_block, uint32_t block_count)
+{
+    if (block_count == 0)
+    {
+        return start_block == 0;
+    }
+    if (start_block == 0)
+    {
+        return false;
+    }
+    return start_block <= UINT32_MAX - block_count;
+}
+
+static bool
+ii42_block_ranges_overlap(
+    uint32_t left_start,
+    uint32_t left_count,
+    uint32_t right_start,
+    uint32_t right_count
+)
+{
+    uint64_t left_end;
+    uint64_t right_end;
+
+    if (left_count == 0 || right_count == 0)
+    {
+        return false;
+    }
+    left_end = (uint64_t) left_start + left_count;
+    right_end = (uint64_t) right_start + right_count;
+    return (uint64_t) left_start < right_end &&
+           (uint64_t) right_start < left_end;
+}
+
+static bool
+ii42_flag_matches_range(
+    uint32_t flags,
+    uint32_t flag,
+    uint32_t start_block,
+    uint32_t block_count
+)
+{
+    bool has_flag = (flags & flag) != 0;
+    bool has_range = start_block != 0 && block_count != 0;
+
+    return has_flag == has_range;
+}
+
+void
+ii42_segment_manifest_init(ii42_segment_manifest *manifest)
+{
+    if (manifest != NULL)
+    {
+        memset(manifest, 0, sizeof(*manifest));
+    }
+}
+
+void
+ii42_segment_manifest_free(ii42_segment_manifest *manifest)
+{
+    if (manifest == NULL)
+    {
+        return;
+    }
+    free(manifest->segments);
+    free(manifest->doc_frequencies);
+    memset(manifest, 0, sizeof(*manifest));
+}
+
+ii42_status
+ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
+{
+    uint32_t active_segments = 0;
+    uint32_t i;
+
+    if (manifest == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if ((manifest->flags & ~II42_SEGMENT_MANIFEST_KNOWN_FLAGS) != 0 ||
+        manifest->manifest_id == 0 ||
+        (manifest->parent_manifest_id != 0 &&
+         manifest->parent_manifest_id >= manifest->manifest_id) ||
+        manifest->statistics_epoch == 0 ||
+        manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        (manifest->segment_count > 0 && manifest->segments == NULL) ||
+        (manifest->vocab_size > 0 && manifest->doc_frequencies == NULL) ||
+        manifest->reclaim_before_sequence > manifest->max_sequence ||
+        manifest->neutral_fold_coverage > manifest->max_sequence ||
+        manifest->impact_fold_coverage > manifest->max_sequence)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (!ii42_flag_matches_range(
+            manifest->flags,
+            II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY,
+            manifest->term_directory_start_block,
+            manifest->term_directory_block_count) ||
+        !ii42_flag_matches_range(
+            manifest->flags,
+            II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD,
+            manifest->neutral_fold_start_block,
+            manifest->neutral_fold_block_count) ||
+        !ii42_flag_matches_range(
+            manifest->flags,
+            II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
+            manifest->impact_fold_start_block,
+            manifest->impact_fold_block_count))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (!ii42_block_range_is_valid(
+            manifest->term_directory_start_block,
+            manifest->term_directory_block_count) ||
+        !ii42_block_range_is_valid(
+            manifest->neutral_fold_start_block,
+            manifest->neutral_fold_block_count) ||
+        !ii42_block_range_is_valid(
+            manifest->impact_fold_start_block,
+            manifest->impact_fold_block_count))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (manifest->segment_count > 0 &&
+        manifest->vocab_size > 0 &&
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if ((manifest->flags & II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD) != 0 &&
+        ((manifest->flags &
+          II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD) == 0 ||
+         manifest->impact_statistics_epoch != manifest->statistics_epoch))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (ii42_block_ranges_overlap(
+            manifest->term_directory_start_block,
+            manifest->term_directory_block_count,
+            manifest->neutral_fold_start_block,
+            manifest->neutral_fold_block_count) ||
+        ii42_block_ranges_overlap(
+            manifest->term_directory_start_block,
+            manifest->term_directory_block_count,
+            manifest->impact_fold_start_block,
+            manifest->impact_fold_block_count) ||
+        ii42_block_ranges_overlap(
+            manifest->neutral_fold_start_block,
+            manifest->neutral_fold_block_count,
+            manifest->impact_fold_start_block,
+            manifest->impact_fold_block_count))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (i = 0; i < manifest->vocab_size; i++)
+    {
+        if ((uint64_t) manifest->doc_frequencies[i] >
+            manifest->visible_document_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
+    for (i = 0; i < manifest->segment_count; i++)
+    {
+        const ii42_segment_descriptor *segment = &manifest->segments[i];
+        uint32_t j;
+
+        if (segment->segment_id == 0 ||
+            segment->min_sequence == 0 ||
+            segment->min_sequence > segment->max_sequence ||
+            segment->max_sequence > manifest->max_sequence ||
+            segment->payload_checksum == 0 ||
+            segment->payload_bytes == 0 ||
+            (segment->flags & ~II42_SEGMENT_KNOWN_FLAGS) != 0 ||
+            (segment->flags &
+             (II42_SEGMENT_FLAG_LEXICAL |
+              II42_SEGMENT_FLAG_SEMANTIC |
+              II42_SEGMENT_FLAG_RETIREMENTS)) == 0 ||
+            !ii42_block_range_is_valid(
+                segment->start_block,
+                segment->block_count))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if ((segment->flags & II42_SEGMENT_FLAG_ACTIVE) != 0)
+        {
+            active_segments++;
+            if (i + 1 != manifest->segment_count ||
+                segment->size_class != 0 ||
+                (segment->flags & II42_SEGMENT_FLAG_SEALED) != 0)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        else if ((segment->flags & II42_SEGMENT_FLAG_SEALED) == 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (i > 0 &&
+            manifest->segments[i - 1].max_sequence >=
+            segment->min_sequence)
+        {
+            return II42_ERR_FORMAT;
+        }
+
+        if (ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->term_directory_start_block,
+                manifest->term_directory_block_count) ||
+            ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->neutral_fold_start_block,
+                manifest->neutral_fold_block_count) ||
+            ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->impact_fold_start_block,
+                manifest->impact_fold_block_count))
+        {
+            return II42_ERR_FORMAT;
+        }
+
+        for (j = 0; j < i; j++)
+        {
+            const ii42_segment_descriptor *other = &manifest->segments[j];
+
+            if (other->segment_id == segment->segment_id ||
+                ii42_block_ranges_overlap(
+                    other->start_block,
+                    other->block_count,
+                    segment->start_block,
+                    segment->block_count))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    if (active_segments > 1)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (manifest->segment_count > 0 &&
+        manifest->segments[manifest->segment_count - 1].max_sequence !=
+        manifest->max_sequence)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_manifest_serialized_size(
+    const ii42_segment_manifest *manifest,
+    size_t *size_out
+)
+{
+    size_t descriptor_bytes;
+    size_t frequency_bytes;
+    size_t total_size;
+    ii42_status status;
+
+    if (size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *size_out = 0;
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (!ii42_checked_mul_size(
+            manifest->segment_count,
+            II42_SEGMENT_DESCRIPTOR_SIZE,
+            &descriptor_bytes) ||
+        !ii42_checked_mul_size(
+            manifest->vocab_size,
+            sizeof(uint32_t),
+            &frequency_bytes) ||
+        !ii42_checked_add_size(
+            II42_SEGMENT_MANIFEST_HEADER_SIZE,
+            descriptor_bytes,
+            &total_size) ||
+        !ii42_checked_add_size(
+            total_size,
+            frequency_bytes,
+            &total_size))
+    {
+        return II42_ERR_RANGE;
+    }
+
+    *size_out = total_size;
+    return II42_OK;
+}
+
+static void
+ii42_serialize_descriptor(
+    uint8_t *bytes,
+    const ii42_segment_descriptor *segment
+)
+{
+    ii42_write_u64_le(bytes + 0, segment->segment_id);
+    ii42_write_u64_le(bytes + 8, segment->min_sequence);
+    ii42_write_u64_le(bytes + 16, segment->max_sequence);
+    ii42_write_u64_le(bytes + 24, segment->posting_count);
+    ii42_write_u64_le(bytes + 32, segment->retirement_count);
+    ii42_write_u64_le(bytes + 40, segment->document_count);
+    ii42_write_u64_le(bytes + 48, segment->total_document_length);
+    ii42_write_u64_le(bytes + 56, segment->first_document_slot);
+    ii42_write_u64_le(bytes + 64, segment->document_slot_count);
+    ii42_write_u64_le(bytes + 72, segment->payload_checksum);
+    ii42_write_u32_le(bytes + 80, segment->start_block);
+    ii42_write_u32_le(bytes + 84, segment->block_count);
+    ii42_write_u32_le(bytes + 88, segment->size_class);
+    ii42_write_u32_le(bytes + 92, segment->flags);
+    ii42_write_u64_le(bytes + 96, segment->payload_bytes);
+}
+
+ii42_status
+ii42_segment_manifest_serialize(
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    uint8_t *bytes;
+    size_t total_size;
+    size_t segment_offset = II42_SEGMENT_MANIFEST_HEADER_SIZE;
+    size_t frequency_offset;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_segment_manifest_serialized_size(manifest, &total_size);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    bytes = calloc(total_size, 1);
+    if (bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    frequency_offset =
+        segment_offset +
+        (size_t) manifest->segment_count * II42_SEGMENT_DESCRIPTOR_SIZE;
+
+    ii42_write_u32_le(bytes + 0, II42_SEGMENT_MANIFEST_MAGIC);
+    ii42_write_u16_le(bytes + 4, II42_SEGMENT_MANIFEST_VERSION);
+    ii42_write_u16_le(bytes + 6, II42_SEGMENT_MANIFEST_HEADER_SIZE);
+    ii42_write_u16_le(bytes + 8, II42_SEGMENT_DESCRIPTOR_SIZE);
+    ii42_write_u32_le(bytes + 12, manifest->flags);
+    ii42_write_u64_le(bytes + 16, manifest->manifest_id);
+    ii42_write_u64_le(bytes + 24, manifest->parent_manifest_id);
+    ii42_write_u64_le(bytes + 32, manifest->max_sequence);
+    ii42_write_u64_le(bytes + 40, manifest->statistics_epoch);
+    ii42_write_u64_le(bytes + 48, manifest->visible_document_count);
+    ii42_write_u64_le(bytes + 56, manifest->total_document_length);
+    ii42_write_u64_le(bytes + 64, manifest->reclaim_before_sequence);
+    ii42_write_u64_le(bytes + 72, manifest->neutral_fold_coverage);
+    ii42_write_u64_le(bytes + 80, manifest->impact_fold_coverage);
+    ii42_write_u64_le(bytes + 88, manifest->impact_statistics_epoch);
+    ii42_write_u32_le(bytes + 96, manifest->vocab_size);
+    ii42_write_u32_le(bytes + 100, manifest->segment_count);
+    ii42_write_u32_le(
+        bytes + 104,
+        manifest->term_directory_start_block
+    );
+    ii42_write_u32_le(
+        bytes + 108,
+        manifest->term_directory_block_count
+    );
+    ii42_write_u32_le(bytes + 112, manifest->neutral_fold_start_block);
+    ii42_write_u32_le(bytes + 116, manifest->neutral_fold_block_count);
+    ii42_write_u32_le(bytes + 120, manifest->impact_fold_start_block);
+    ii42_write_u32_le(bytes + 124, manifest->impact_fold_block_count);
+    ii42_write_u64_le(bytes + 128, frequency_offset);
+    ii42_write_u64_le(bytes + 136, segment_offset);
+    ii42_write_u64_le(bytes + 144, total_size);
+    memcpy(
+        bytes + 152,
+        manifest->contract_hash,
+        sizeof(manifest->contract_hash)
+    );
+
+    for (i = 0; i < manifest->segment_count; i++)
+    {
+        ii42_serialize_descriptor(
+            bytes + segment_offset +
+                (size_t) i * II42_SEGMENT_DESCRIPTOR_SIZE,
+            &manifest->segments[i]
+        );
+    }
+    for (i = 0; i < manifest->vocab_size; i++)
+    {
+        ii42_write_u32_le(
+            bytes + frequency_offset + (size_t) i * sizeof(uint32_t),
+            manifest->doc_frequencies[i]
+        );
+    }
+    ii42_write_u64_le(
+        bytes + II42_SEGMENT_CHECKSUM_OFFSET,
+        ii42_manifest_checksum(bytes, total_size)
+    );
+
+    *bytes_out = bytes;
+    *size_out = total_size;
+    return II42_OK;
+}
+
+static void
+ii42_deserialize_descriptor(
+    const uint8_t *bytes,
+    ii42_segment_descriptor *segment
+)
+{
+    segment->segment_id = ii42_read_u64_le(bytes + 0);
+    segment->min_sequence = ii42_read_u64_le(bytes + 8);
+    segment->max_sequence = ii42_read_u64_le(bytes + 16);
+    segment->posting_count = ii42_read_u64_le(bytes + 24);
+    segment->retirement_count = ii42_read_u64_le(bytes + 32);
+    segment->document_count = ii42_read_u64_le(bytes + 40);
+    segment->total_document_length = ii42_read_u64_le(bytes + 48);
+    segment->first_document_slot = ii42_read_u64_le(bytes + 56);
+    segment->document_slot_count = ii42_read_u64_le(bytes + 64);
+    segment->payload_checksum = ii42_read_u64_le(bytes + 72);
+    segment->start_block = ii42_read_u32_le(bytes + 80);
+    segment->block_count = ii42_read_u32_le(bytes + 84);
+    segment->size_class = ii42_read_u32_le(bytes + 88);
+    segment->flags = ii42_read_u32_le(bytes + 92);
+    segment->payload_bytes = ii42_read_u64_le(bytes + 96);
+}
+
+ii42_status
+ii42_segment_manifest_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_segment_manifest *manifest_out
+)
+{
+    ii42_segment_manifest manifest;
+    uint64_t expected_checksum;
+    uint64_t total_size;
+    uint64_t frequency_offset;
+    uint64_t segment_offset;
+    size_t expected_frequency_offset;
+    uint32_t i;
+    ii42_status status;
+
+    if (bytes == NULL || manifest_out == NULL ||
+        size < II42_SEGMENT_MANIFEST_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) != II42_SEGMENT_MANIFEST_MAGIC ||
+        ii42_read_u16_le(bytes + 4) != II42_SEGMENT_MANIFEST_VERSION ||
+        ii42_read_u16_le(bytes + 6) !=
+            II42_SEGMENT_MANIFEST_HEADER_SIZE ||
+        ii42_read_u16_le(bytes + 8) != II42_SEGMENT_DESCRIPTOR_SIZE)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    total_size = ii42_read_u64_le(bytes + 144);
+    segment_offset = ii42_read_u64_le(bytes + 136);
+    frequency_offset = ii42_read_u64_le(bytes + 128);
+    expected_checksum =
+        ii42_read_u64_le(bytes + II42_SEGMENT_CHECKSUM_OFFSET);
+    if (total_size != size ||
+        segment_offset != II42_SEGMENT_MANIFEST_HEADER_SIZE ||
+        expected_checksum != ii42_manifest_checksum(bytes, size))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    manifest.flags = ii42_read_u32_le(bytes + 12);
+    manifest.manifest_id = ii42_read_u64_le(bytes + 16);
+    manifest.parent_manifest_id = ii42_read_u64_le(bytes + 24);
+    manifest.max_sequence = ii42_read_u64_le(bytes + 32);
+    manifest.statistics_epoch = ii42_read_u64_le(bytes + 40);
+    manifest.visible_document_count = ii42_read_u64_le(bytes + 48);
+    manifest.total_document_length = ii42_read_u64_le(bytes + 56);
+    manifest.reclaim_before_sequence = ii42_read_u64_le(bytes + 64);
+    manifest.neutral_fold_coverage = ii42_read_u64_le(bytes + 72);
+    manifest.impact_fold_coverage = ii42_read_u64_le(bytes + 80);
+    manifest.impact_statistics_epoch = ii42_read_u64_le(bytes + 88);
+    manifest.vocab_size = ii42_read_u32_le(bytes + 96);
+    manifest.segment_count = ii42_read_u32_le(bytes + 100);
+    manifest.term_directory_start_block = ii42_read_u32_le(bytes + 104);
+    manifest.term_directory_block_count = ii42_read_u32_le(bytes + 108);
+    manifest.neutral_fold_start_block = ii42_read_u32_le(bytes + 112);
+    manifest.neutral_fold_block_count = ii42_read_u32_le(bytes + 116);
+    manifest.impact_fold_start_block = ii42_read_u32_le(bytes + 120);
+    manifest.impact_fold_block_count = ii42_read_u32_le(bytes + 124);
+    memcpy(
+        manifest.contract_hash,
+        bytes + 152,
+        sizeof(manifest.contract_hash)
+    );
+
+    if (manifest.segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        (size_t) manifest.segment_count >
+            (SIZE_MAX - II42_SEGMENT_MANIFEST_HEADER_SIZE) /
+            II42_SEGMENT_DESCRIPTOR_SIZE)
+    {
+        return II42_ERR_FORMAT;
+    }
+    expected_frequency_offset =
+        II42_SEGMENT_MANIFEST_HEADER_SIZE +
+        (size_t) manifest.segment_count * II42_SEGMENT_DESCRIPTOR_SIZE;
+    if (frequency_offset != expected_frequency_offset ||
+        manifest.vocab_size >
+            (size - expected_frequency_offset) / sizeof(uint32_t) ||
+        expected_frequency_offset +
+            (size_t) manifest.vocab_size * sizeof(uint32_t) != size)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    if (manifest.segment_count > 0)
+    {
+        manifest.segments = calloc(
+            manifest.segment_count,
+            sizeof(*manifest.segments)
+        );
+        if (manifest.segments == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+    if (manifest.vocab_size > 0)
+    {
+        manifest.doc_frequencies = calloc(
+            manifest.vocab_size,
+            sizeof(*manifest.doc_frequencies)
+        );
+        if (manifest.doc_frequencies == NULL)
+        {
+            ii42_segment_manifest_free(&manifest);
+            return II42_ERR_NOMEM;
+        }
+    }
+
+    for (i = 0; i < manifest.segment_count; i++)
+    {
+        ii42_deserialize_descriptor(
+            bytes + II42_SEGMENT_MANIFEST_HEADER_SIZE +
+                (size_t) i * II42_SEGMENT_DESCRIPTOR_SIZE,
+            &manifest.segments[i]
+        );
+    }
+    for (i = 0; i < manifest.vocab_size; i++)
+    {
+        manifest.doc_frequencies[i] = ii42_read_u32_le(
+            bytes + expected_frequency_offset +
+                (size_t) i * sizeof(uint32_t)
+        );
+    }
+
+    status = ii42_segment_manifest_validate(&manifest);
+    if (status != II42_OK)
+    {
+        ii42_segment_manifest_free(&manifest);
+        return status;
+    }
+
+    ii42_segment_manifest_free(manifest_out);
+    *manifest_out = manifest;
+    return II42_OK;
+}

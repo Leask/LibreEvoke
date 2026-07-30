@@ -70,6 +70,10 @@ CSG-7.
 
 ### CSG-3: Native Segment And Manifest Format
 
+- [x] Implement a standalone little-endian manifest/descriptor codec with a
+  whole-manifest checksum and bounded segment count.
+- [x] Reject corrupt/truncated manifests, overlapping sequence/page ranges,
+  duplicate segment ids, stale impact epochs, and invalid active-L0 state.
 - [ ] Define the new storage version, manifest, segment descriptor, sequence
   watermark, checksum, and block ownership.
 - [ ] Define stable document-version identity and retirement semantics.
@@ -207,3 +211,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-1 extent cost | `./build/ii42_extent_bench 250000 300 50` | Ratios for 1/2/4/8 extents: `0.9997x`, `0.9971x`, `1.0062x`, `1.0013x`; exact checksums. |
 | 2026-07-30 | CSG-2 statistics change | `ctest --test-dir build --output-on-failure` | Old base postings plus a new extent exactly reproduced the expanded corpus; all five methods matched. |
 | 2026-07-30 | CSG-2 neutral cost | `./build/ii42_extent_bench 250000 300 50` | Neutral contiguous `1.0966x`; neutral 8-extents `1.1051x`; impact specialization remains `1.00x`. |
+| 2026-07-30 | CSG-3 format core | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest round-trip and corruption/overlap/epoch validation passed in both core and extension builds. |

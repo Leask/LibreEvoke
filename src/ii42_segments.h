@@ -1,0 +1,99 @@
+#ifndef II42_SEGMENTS_H
+#define II42_SEGMENTS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ii42_core.h"
+
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(1)
+#define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
+#define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
+
+#define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
+#define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
+#define II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD UINT32_C(0x0004)
+#define II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD UINT32_C(0x0008)
+
+#define II42_SEGMENT_FLAG_ACTIVE UINT32_C(0x0001)
+#define II42_SEGMENT_FLAG_SEALED UINT32_C(0x0002)
+#define II42_SEGMENT_FLAG_LEXICAL UINT32_C(0x0004)
+#define II42_SEGMENT_FLAG_SEMANTIC UINT32_C(0x0008)
+#define II42_SEGMENT_FLAG_PENDING UINT32_C(0x0010)
+#define II42_SEGMENT_FLAG_RETIREMENTS UINT32_C(0x0020)
+#define II42_SEGMENT_FLAG_QUARANTINE UINT32_C(0x0040)
+
+typedef struct ii42_segment_descriptor
+{
+    uint64_t segment_id;
+    uint64_t min_sequence;
+    uint64_t max_sequence;
+    uint64_t posting_count;
+    uint64_t retirement_count;
+    uint64_t document_count;
+    uint64_t total_document_length;
+    uint64_t first_document_slot;
+    uint64_t document_slot_count;
+    uint64_t payload_checksum;
+    uint32_t start_block;
+    uint32_t block_count;
+    uint32_t size_class;
+    uint32_t flags;
+    uint64_t payload_bytes;
+} ii42_segment_descriptor;
+
+typedef struct ii42_segment_manifest
+{
+    uint32_t flags;
+    uint64_t manifest_id;
+    uint64_t parent_manifest_id;
+    uint64_t max_sequence;
+    uint64_t statistics_epoch;
+    uint64_t visible_document_count;
+    uint64_t total_document_length;
+    uint64_t reclaim_before_sequence;
+    uint64_t neutral_fold_coverage;
+    uint64_t impact_fold_coverage;
+    uint64_t impact_statistics_epoch;
+    uint32_t vocab_size;
+    uint32_t term_directory_start_block;
+    uint32_t term_directory_block_count;
+    uint32_t neutral_fold_start_block;
+    uint32_t neutral_fold_block_count;
+    uint32_t impact_fold_start_block;
+    uint32_t impact_fold_block_count;
+    uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
+    ii42_segment_descriptor *segments;
+    uint32_t segment_count;
+    uint32_t *doc_frequencies;
+} ii42_segment_manifest;
+
+void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
+void ii42_segment_manifest_free(ii42_segment_manifest *manifest);
+
+ii42_status ii42_segment_manifest_validate(
+    const ii42_segment_manifest *manifest
+);
+
+ii42_status ii42_segment_manifest_serialized_size(
+    const ii42_segment_manifest *manifest,
+    size_t *size_out
+);
+
+ii42_status ii42_segment_manifest_serialize(
+    const ii42_segment_manifest *manifest,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+/*
+ * manifest_out must be initialized with ii42_segment_manifest_init().
+ * A failed decode leaves the existing output unchanged.
+ */
+ii42_status ii42_segment_manifest_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_segment_manifest *manifest_out
+);
+
+#endif
