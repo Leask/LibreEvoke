@@ -4039,6 +4039,231 @@ ii42_term_directory_append_payload(
     return II42_OK;
 }
 
+ii42_status
+ii42_term_directory_replace_payloads(
+    const ii42_term_directory *old_directory,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    uint32_t first_segment_index,
+    uint32_t replaced_segment_count,
+    const ii42_segment_payload_view *replacement_payload,
+    ii42_term_directory *directory_out
+)
+{
+    ii42_term_directory directory;
+    uint32_t *replacement_run_counts = NULL;
+    uint32_t replaced_end;
+    uint32_t replacement_run_index = 0;
+    uint64_t extent_count = 0;
+    uint64_t extent_cursor = 0;
+    uint32_t term_id;
+    uint32_t segment_index;
+    ii42_status status;
+
+    if (old_directory == NULL || old_manifest == NULL ||
+        next_manifest == NULL || replacement_payload == NULL ||
+        directory_out == NULL || replaced_segment_count < 2 ||
+        first_segment_index >= old_manifest->segment_count ||
+        replaced_segment_count >
+            old_manifest->segment_count - first_segment_index ||
+        next_manifest->segment_count !=
+            old_manifest->segment_count - replaced_segment_count + 1 ||
+        next_manifest->segments == NULL ||
+        next_manifest->vocab_size != old_manifest->vocab_size ||
+        next_manifest->manifest_id <= old_manifest->manifest_id ||
+        next_manifest->parent_manifest_id != old_manifest->manifest_id ||
+        memcmp(
+            next_manifest->contract_hash,
+            old_manifest->contract_hash,
+            II42_SEGMENT_CONTRACT_HASH_BYTES
+        ) != 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    replaced_end = first_segment_index + replaced_segment_count;
+    status = ii42_term_directory_validate(old_directory, old_manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (segment_index = 0;
+         segment_index < first_segment_index;
+         segment_index++)
+    {
+        if (!ii42_segment_descriptor_equal(
+                &old_manifest->segments[segment_index],
+                &next_manifest->segments[segment_index]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (segment_index = replaced_end;
+         segment_index < old_manifest->segment_count;
+         segment_index++)
+    {
+        uint32_t next_segment_index =
+            segment_index - replaced_segment_count + 1;
+
+        if (!ii42_segment_descriptor_equal(
+                &old_manifest->segments[segment_index],
+                &next_manifest->segments[next_segment_index]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    status = ii42_segment_posting_payload_validate(
+        next_manifest,
+        &next_manifest->segments[first_segment_index],
+        replacement_payload
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    ii42_term_directory_init(&directory);
+    directory.vocab_size = next_manifest->vocab_size;
+    replacement_run_counts = calloc(
+        directory.vocab_size,
+        sizeof(*replacement_run_counts)
+    );
+    if (directory.vocab_size > 0 && replacement_run_counts == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    for (uint32_t run_index = 0;
+         run_index < replacement_payload->run_count;
+         run_index++)
+    {
+        replacement_run_counts[
+            replacement_payload->runs[run_index].term_id
+        ]++;
+    }
+    for (term_id = 0; term_id < directory.vocab_size; term_id++)
+    {
+        uint64_t start = old_directory->term_offsets[term_id];
+        uint64_t end = old_directory->term_offsets[term_id + 1];
+        uint64_t retained_count = 0;
+
+        for (uint64_t old_extent_index = start;
+             old_extent_index < end;
+             old_extent_index++)
+        {
+            uint32_t old_segment_index =
+                old_directory->extents[old_extent_index].segment_index;
+
+            if (old_segment_index < first_segment_index ||
+                old_segment_index >= replaced_end)
+            {
+                retained_count++;
+            }
+        }
+        if (retained_count + replacement_run_counts[term_id] >
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM ||
+            extent_count > UINT32_MAX -
+                retained_count - replacement_run_counts[term_id])
+        {
+            free(replacement_run_counts);
+            return II42_ERR_FORMAT;
+        }
+        extent_count +=
+            retained_count + replacement_run_counts[term_id];
+    }
+
+    directory.extent_count = (uint32_t) extent_count;
+    directory.term_offsets = calloc(
+        (size_t) directory.vocab_size + 1,
+        sizeof(*directory.term_offsets)
+    );
+    if (directory.extent_count > 0)
+    {
+        directory.extents = calloc(
+            directory.extent_count,
+            sizeof(*directory.extents)
+        );
+    }
+    if (directory.term_offsets == NULL ||
+        (directory.extent_count > 0 && directory.extents == NULL))
+    {
+        free(replacement_run_counts);
+        ii42_term_directory_free(&directory);
+        return II42_ERR_NOMEM;
+    }
+
+    for (term_id = 0; term_id < directory.vocab_size; term_id++)
+    {
+        uint64_t start = old_directory->term_offsets[term_id];
+        uint64_t end = old_directory->term_offsets[term_id + 1];
+
+        directory.term_offsets[term_id] = extent_cursor;
+        for (uint64_t old_extent_index = start;
+             old_extent_index < end;
+             old_extent_index++)
+        {
+            const ii42_term_extent_descriptor *old_extent =
+                &old_directory->extents[old_extent_index];
+
+            if (old_extent->segment_index >= first_segment_index)
+            {
+                break;
+            }
+            directory.extents[extent_cursor++] = *old_extent;
+        }
+        while (replacement_run_index <
+                   replacement_payload->run_count &&
+               replacement_payload->runs[replacement_run_index].term_id ==
+                   term_id)
+        {
+            const ii42_segment_term_run *run =
+                &replacement_payload->runs[replacement_run_index++];
+            ii42_term_extent_descriptor *extent =
+                &directory.extents[extent_cursor++];
+
+            extent->segment_index = first_segment_index;
+            extent->kind = run->kind;
+            extent->posting_offset = run->posting_offset;
+            extent->posting_count = run->posting_count;
+        }
+        for (uint64_t old_extent_index = start;
+             old_extent_index < end;
+             old_extent_index++)
+        {
+            const ii42_term_extent_descriptor *old_extent =
+                &old_directory->extents[old_extent_index];
+            ii42_term_extent_descriptor *extent;
+
+            if (old_extent->segment_index < replaced_end)
+            {
+                continue;
+            }
+            extent = &directory.extents[extent_cursor++];
+            *extent = *old_extent;
+            extent->segment_index =
+                old_extent->segment_index - replaced_segment_count + 1;
+        }
+    }
+    directory.term_offsets[directory.vocab_size] = extent_cursor;
+    free(replacement_run_counts);
+    if (replacement_run_index != replacement_payload->run_count ||
+        extent_cursor != directory.extent_count)
+    {
+        ii42_term_directory_free(&directory);
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_term_directory_validate_logical(
+        &directory,
+        next_manifest
+    );
+    if (status != II42_OK)
+    {
+        ii42_term_directory_free(&directory);
+        return status;
+    }
+    ii42_term_directory_free(directory_out);
+    *directory_out = directory;
+    return II42_OK;
+}
+
 typedef struct ii42_segment_payload_layout
 {
     size_t runs_offset;
@@ -4073,6 +4298,20 @@ ii42_segment_payload_free(ii42_segment_payload *payload)
     free(payload->versions);
     free(payload->retirements);
     memset(payload, 0, sizeof(*payload));
+}
+
+uint32_t
+ii42_segment_size_class(uint64_t payload_bytes)
+{
+    uint32_t size_class = 0;
+
+    while (payload_bytes > II42_SEGMENT_SIZE_CLASS_BASE_BYTES)
+    {
+        payload_bytes =
+            payload_bytes / 2 + payload_bytes % 2;
+        size_class++;
+    }
+    return size_class;
 }
 
 static ii42_status
@@ -4437,6 +4676,442 @@ ii42_segment_payload_validate(
         }
     }
     return II42_OK;
+}
+
+typedef struct ii42_segment_merge_posting
+{
+    uint32_t document_id;
+    ii42_posting_value value;
+} ii42_segment_merge_posting;
+
+static int
+ii42_compare_document_version(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_document_version_record *left_record = left;
+    const ii42_document_version_record *right_record = right;
+
+    return (left_record->document_slot >
+            right_record->document_slot) -
+        (left_record->document_slot < right_record->document_slot);
+}
+
+static int
+ii42_compare_document_retirement(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_document_retirement_record *left_record = left;
+    const ii42_document_retirement_record *right_record = right;
+
+    return (left_record->document_slot >
+            right_record->document_slot) -
+        (left_record->document_slot < right_record->document_slot);
+}
+
+static int
+ii42_compare_merge_posting(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_segment_merge_posting *left_posting = left;
+    const ii42_segment_merge_posting *right_posting = right;
+
+    return (left_posting->document_id >
+            right_posting->document_id) -
+        (left_posting->document_id <
+         right_posting->document_id);
+}
+
+static bool
+ii42_segment_merge_find_document(
+    const uint32_t *document_ids,
+    uint32_t document_count,
+    uint32_t document_id,
+    uint32_t *local_document_id_out
+)
+{
+    uint32_t low = 0;
+    uint32_t high = document_count;
+
+    while (low < high)
+    {
+        uint32_t middle = low + (high - low) / 2;
+
+        if (document_ids[middle] < document_id)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    if (low >= document_count || document_ids[low] != document_id)
+    {
+        return false;
+    }
+    *local_document_id_out = low;
+    return true;
+}
+
+ii42_status
+ii42_segment_payload_merge(
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32_t payload_count,
+    uint64_t merged_segment_id,
+    ii42_segment_payload *payload_out
+)
+{
+    ii42_segment_payload merged;
+    ii42_segment_merge_posting *posting_buffer = NULL;
+    uint32_t *run_cursors = NULL;
+    uint64_t total_posting_count = 0;
+    uint64_t total_version_count = 0;
+    uint64_t total_retirement_count = 0;
+    uint64_t total_run_count = 0;
+    uint64_t posting_cursor = 0;
+    uint32_t version_cursor = 0;
+    uint32_t retirement_cursor = 0;
+    uint32_t output_run_count = 0;
+    ii42_status status;
+
+    if (manifest == NULL || payloads == NULL || payload_out == NULL ||
+        payload_count < 2 || merged_segment_id == 0 ||
+        first_segment_index >= manifest->segment_count ||
+        payload_count >
+            manifest->segment_count - first_segment_index)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (uint32_t payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_descriptor *segment =
+            &manifest->segments[first_segment_index + payload_index];
+        const ii42_segment_payload *payload = &payloads[payload_index];
+
+        status = ii42_segment_payload_validate(
+            payload,
+            manifest,
+            segment
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        if (total_posting_count >
+                UINT64_MAX - payload->posting_count ||
+            total_version_count >
+                UINT64_MAX - payload->version_count ||
+            total_retirement_count >
+                UINT64_MAX - payload->retirement_count ||
+            total_run_count > UINT64_MAX - payload->run_count)
+        {
+            return II42_ERR_RANGE;
+        }
+        total_posting_count += payload->posting_count;
+        total_version_count += payload->version_count;
+        total_retirement_count += payload->retirement_count;
+        total_run_count += payload->run_count;
+    }
+    if (total_posting_count >
+            SIZE_MAX / sizeof(*posting_buffer) ||
+        total_posting_count >
+            SIZE_MAX / sizeof(*merged.indices) ||
+        total_posting_count >
+            SIZE_MAX / sizeof(*merged.values) ||
+        total_version_count > UINT32_MAX ||
+        total_retirement_count > UINT32_MAX ||
+        total_run_count > UINT32_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
+
+    ii42_segment_payload_init(&merged);
+    merged.segment_id = merged_segment_id;
+    merged.vocab_size = manifest->vocab_size;
+    merged.local_document_count = (uint32_t) total_version_count;
+    merged.version_count = (uint32_t) total_version_count;
+    merged.retirement_count = (uint32_t) total_retirement_count;
+    merged.posting_count = total_posting_count;
+    if (merged.local_document_count > 0)
+    {
+        merged.flags |= II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP;
+        merged.document_id_map = malloc(
+            (size_t) merged.local_document_count *
+                sizeof(*merged.document_id_map)
+        );
+        merged.versions = malloc(
+            (size_t) merged.version_count *
+                sizeof(*merged.versions)
+        );
+    }
+    if (merged.retirement_count > 0)
+    {
+        merged.retirements = malloc(
+            (size_t) merged.retirement_count *
+                sizeof(*merged.retirements)
+        );
+    }
+    if (merged.posting_count > 0)
+    {
+        merged.indices = malloc(
+            (size_t) merged.posting_count * sizeof(*merged.indices)
+        );
+        merged.values = malloc(
+            (size_t) merged.posting_count * sizeof(*merged.values)
+        );
+        posting_buffer = malloc(
+            (size_t) merged.posting_count * sizeof(*posting_buffer)
+        );
+    }
+    if (total_run_count > 0)
+    {
+        merged.runs = calloc(
+            (size_t) total_run_count,
+            sizeof(*merged.runs)
+        );
+    }
+    run_cursors = calloc(payload_count, sizeof(*run_cursors));
+    if ((merged.local_document_count > 0 &&
+         (merged.document_id_map == NULL || merged.versions == NULL)) ||
+        (merged.retirement_count > 0 && merged.retirements == NULL) ||
+        (merged.posting_count > 0 &&
+         (merged.indices == NULL || merged.values == NULL ||
+          posting_buffer == NULL)) ||
+        (total_run_count > 0 && merged.runs == NULL) ||
+        run_cursors == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+
+    for (uint32_t payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_payload *payload = &payloads[payload_index];
+
+        if (payload->version_count > 0)
+        {
+            memcpy(
+                &merged.versions[version_cursor],
+                payload->versions,
+                (size_t) payload->version_count *
+                    sizeof(*merged.versions)
+            );
+            version_cursor += payload->version_count;
+        }
+        if (payload->retirement_count > 0)
+        {
+            memcpy(
+                &merged.retirements[retirement_cursor],
+                payload->retirements,
+                (size_t) payload->retirement_count *
+                    sizeof(*merged.retirements)
+            );
+            retirement_cursor += payload->retirement_count;
+        }
+    }
+    if (version_cursor != merged.version_count ||
+        retirement_cursor != merged.retirement_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    if (merged.version_count > 1)
+    {
+        qsort(
+            merged.versions,
+            merged.version_count,
+            sizeof(*merged.versions),
+            ii42_compare_document_version
+        );
+    }
+    for (uint32_t version_index = 0;
+         version_index < merged.version_count;
+         version_index++)
+    {
+        if (merged.versions[version_index].document_slot > UINT32_MAX ||
+            (version_index > 0 &&
+             merged.versions[version_index - 1].document_slot >=
+                merged.versions[version_index].document_slot))
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        merged.document_id_map[version_index] =
+            (uint32_t) merged.versions[version_index].document_slot;
+    }
+    if (merged.retirement_count > 1)
+    {
+        qsort(
+            merged.retirements,
+            merged.retirement_count,
+            sizeof(*merged.retirements),
+            ii42_compare_document_retirement
+        );
+    }
+    for (uint32_t retirement_index = 1;
+         retirement_index < merged.retirement_count;
+         retirement_index++)
+    {
+        if (merged.retirements[retirement_index - 1].document_slot >=
+            merged.retirements[retirement_index].document_slot)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+
+    while (true)
+    {
+        uint32_t minimum_term_id = UINT32_MAX;
+        ii42_posting_extent_kind minimum_kind =
+            II42_POSTING_EXTENT_LEXICAL_IMPACT;
+        uint64_t run_start = posting_cursor;
+        bool found_run = false;
+
+        for (uint32_t payload_index = 0;
+             payload_index < payload_count;
+             payload_index++)
+        {
+            const ii42_segment_payload *payload =
+                &payloads[payload_index];
+            uint32_t run_index = run_cursors[payload_index];
+
+            if (run_index >= payload->run_count)
+            {
+                continue;
+            }
+            if (!found_run ||
+                payload->runs[run_index].term_id < minimum_term_id ||
+                (payload->runs[run_index].term_id == minimum_term_id &&
+                 payload->runs[run_index].kind < minimum_kind))
+            {
+                minimum_term_id = payload->runs[run_index].term_id;
+                minimum_kind = payload->runs[run_index].kind;
+                found_run = true;
+            }
+        }
+        if (!found_run)
+        {
+            break;
+        }
+        for (uint32_t payload_index = 0;
+             payload_index < payload_count;
+             payload_index++)
+        {
+            const ii42_segment_payload *payload =
+                &payloads[payload_index];
+            uint32_t run_index = run_cursors[payload_index];
+            const ii42_segment_term_run *run;
+
+            if (run_index >= payload->run_count)
+            {
+                continue;
+            }
+            run = &payload->runs[run_index];
+            if (run->term_id != minimum_term_id ||
+                run->kind != minimum_kind)
+            {
+                continue;
+            }
+            for (uint64_t source_index = run->posting_offset;
+                 source_index <
+                    run->posting_offset + run->posting_count;
+                 source_index++)
+            {
+                uint32_t source_local_id =
+                    payload->indices[source_index];
+                uint32_t global_document_id =
+                    payload->document_id_map != NULL
+                        ? payload->document_id_map[source_local_id]
+                        : payload->document_id_base + source_local_id;
+                uint32_t merged_local_id;
+
+                if (!ii42_segment_merge_find_document(
+                        merged.document_id_map,
+                        merged.local_document_count,
+                        global_document_id,
+                        &merged_local_id))
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                posting_buffer[posting_cursor].document_id =
+                    merged_local_id;
+                posting_buffer[posting_cursor].value =
+                    payload->values[source_index];
+                posting_cursor++;
+            }
+            run_cursors[payload_index]++;
+        }
+        if (posting_cursor == run_start)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        qsort(
+            &posting_buffer[run_start],
+            (size_t) (posting_cursor - run_start),
+            sizeof(*posting_buffer),
+            ii42_compare_merge_posting
+        );
+        for (uint64_t output_index = run_start;
+             output_index < posting_cursor;
+             output_index++)
+        {
+            if (output_index > run_start &&
+                posting_buffer[output_index - 1].document_id >=
+                    posting_buffer[output_index].document_id)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            merged.indices[output_index] =
+                posting_buffer[output_index].document_id;
+            merged.values[output_index] =
+                posting_buffer[output_index].value;
+        }
+        merged.runs[output_run_count].term_id = minimum_term_id;
+        merged.runs[output_run_count].kind = minimum_kind;
+        merged.runs[output_run_count].posting_offset = run_start;
+        merged.runs[output_run_count].posting_count =
+            posting_cursor - run_start;
+        output_run_count++;
+    }
+    if (posting_cursor != merged.posting_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    merged.run_count = output_run_count;
+
+    free(run_cursors);
+    free(posting_buffer);
+    ii42_segment_payload_free(payload_out);
+    *payload_out = merged;
+    return II42_OK;
+
+cleanup:
+    free(run_cursors);
+    free(posting_buffer);
+    ii42_segment_payload_free(&merged);
+    return status;
 }
 
 static ii42_status

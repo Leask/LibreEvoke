@@ -281,10 +281,21 @@ oracle and the bounded fanout performance matrix.
 ### CSG-6: Tiered Compaction
 
 - [ ] Implement geometric size classes and similar-size merge selection.
+  - The core now assigns overflow-safe geometric classes from canonical
+    payload bytes. The PostgreSQL writer and selector still need to persist
+    and consume the class.
 - [ ] Merge only selected segments and safe retirements.
+  - A pure bounded transform now merges one contiguous descriptor range.
+    It preserves tuple-version records, aborted holes, frozen retirements,
+    posting kinds, and exact four-byte values while leaving every unselected
+    payload unopened.
 - [ ] Bound segments per tier, write amplification, and free-page pressure.
 - [ ] Publish replacement descriptors atomically and reclaim only after the
   snapshot horizon.
+  - The logical directory replacement is complete: selected extents are
+    removed, one replacement run set is inserted, and unchanged prefix/suffix
+    descriptors are reused with remapped segment indices. Page-level COW and
+    the root compare-and-publish step remain open.
 - [ ] Prove sustained writes converge without merging the largest segment for
   every small update.
 
@@ -400,6 +411,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I47 | P0 | Manifest validation bounded raw posting DF by live document count even though query replay subtracts retirements later, so a legal retirement of a high-DF document could make an immutable manifest fail validation. | Bound raw DF by monotonic document slots, subtract checked retired posting membership at read time, and reject any corrected live DF above visible `N`. | Resolved |
 | CSG-I48 | P0 | Immutable retirement payloads dropped the exact retired document length carried by L0, so later selective compaction could not reconstruct live-length changes from the selected segments alone. | Persist length in the fixed-width retirement record, validate all reserved bytes, and bump the rebuild-only segment payload format to v2. | Resolved |
 | CSG-I49 | P0 | Rotation creates an immutable pending L0, but no worker path yet classifies its XIDs at PostgreSQL's safe horizon, compiles one descendant segment, and atomically clears only that exact pending frontier. A second rotation therefore reaches bounded foreground backpressure. | Build unreachable COW objects from a pending-only snapshot, defer the complete seal on unsafe transaction state, then compare the latest root under the short append lock and publish only if its ancestor and pending identities still match. Preserve concurrent active L0 byte-for-byte. | Resolved |
+| CSG-I50 | P0 | A selective merge that rebuilds the complete directory or normalizes posting values would turn physical maintenance into a semantic rewrite and reopen every historical payload. | Merge only one contiguous selected range, preserve every MVCC and posting value byte, reuse unselected descriptors, and replace only selected directory extents. | Resolved |
 
 ## Decision Log
 
@@ -434,6 +446,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Derive a sealing directory from prior metadata plus the new payload only. | A complete logical read directory remains atomic and query-efficient, while maintenance never reopens unchanged posting payloads merely to republish derived metadata. |
 | 2026-07-30 | Preserve aborted slot reservations as immutable holes. | PostgreSQL transaction rollback must not force slot reuse, unbounded L0 retention, or a corpus-wide score-workspace renumbering. |
 | 2026-07-30 | Replay immutable and linked-L0 retirements through one bounded set. | Clearing a sealed L0 frontier is safe only if its compact retirement facts remain query-visible without a corpus bitmap or historical posting scan. |
+| 2026-07-30 | Treat tiered compaction as exact physical consolidation. | Compaction may change local document ids and extent layout, but it must not reinterpret posting values, remove MVCC facts, or read unselected payloads. |
 
 ## Evidence Log
 
@@ -480,3 +493,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I47 raw/live DF contract | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-raw-df-retirement-smoke.json` | Manifest validation accepted raw posting DF above live `N` only within the monotonic slot bound; mixed scoring rejected any retirement-corrected live DF above visible `N`; all isolated lifecycle gates passed. |
 | 2026-07-30 | CSG-I48 self-contained retirements | Core tests, PG18 PGXS build, `git diff --check`, and isolated v3 lifecycle smoke | Segment payload v2 round-tripped exact retired length in a fixed 32-byte record, rejected nonzero reserved state, and retained rebuild-only storage semantics. |
 | 2026-07-30 | CSG-I49 pending seal publication | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-pending-seal-postfix.json` | The worker safely classified pending XIDs, compiled only that frontier, reused ancestor payloads, extended the vocabulary without invalidating immutable payloads, and atomically published a second sealed segment while preserving the two-record active L0. All 13 CRUD, MVCC, 2PC, rotation, restart, and query gates passed. |
+| 2026-07-30 | CSG-I50 exact selective merge core | `cmake --build build --parallel 8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Two selected payloads consolidated without opening an unselected payload path. The oracle preserved lexical-neutral, semantic-impact, lexical-impact, aborted-hole, and retirement data exactly; directory replacement reduced selected extents while keeping one global read directory. |

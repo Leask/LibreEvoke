@@ -19,6 +19,7 @@
 #define II42_ACTIVE_L0_MAX_RECORDS UINT32_C(131072)
 #define II42_ACTIVE_L0_NO_NEXT_BLOCK UINT32_MAX
 #define II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE 200U
+#define II42_SEGMENT_SIZE_CLASS_BASE_BYTES UINT64_C(65536)
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
 #define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
@@ -627,8 +628,24 @@ ii42_status ii42_term_directory_append_payload(
     ii42_term_directory *directory_out
 );
 
+/*
+ * Replace one contiguous descriptor range with one merged payload. Unchanged
+ * directory extents are remapped without opening their payloads.
+ */
+ii42_status ii42_term_directory_replace_payloads(
+    const ii42_term_directory *old_directory,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    uint32_t first_segment_index,
+    uint32_t replaced_segment_count,
+    const ii42_segment_payload_view *replacement_payload,
+    ii42_term_directory *directory_out
+);
+
 void ii42_segment_payload_init(ii42_segment_payload *payload);
 void ii42_segment_payload_free(ii42_segment_payload *payload);
+
+uint32_t ii42_segment_size_class(uint64_t payload_bytes);
 
 /*
  * Convert one contiguous lexical index into a statistics-neutral canonical
@@ -648,6 +665,19 @@ ii42_status ii42_segment_payload_validate(
     const ii42_segment_payload *payload,
     const ii42_segment_manifest *manifest,
     const ii42_segment_descriptor *segment
+);
+
+/*
+ * Merge one contiguous immutable descriptor range without changing posting
+ * values, document-version identity, or retirement facts.
+ */
+ii42_status ii42_segment_payload_merge(
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32_t payload_count,
+    uint64_t merged_segment_id,
+    ii42_segment_payload *payload_out
 );
 
 ii42_status ii42_segment_payload_serialized_size(
