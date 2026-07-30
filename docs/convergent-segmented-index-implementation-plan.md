@@ -302,8 +302,12 @@ oracle and the bounded fanout performance matrix.
     identity and publishes under the short append lock while preserving
     concurrent active writes.
 - [ ] Reclaim replaced payloads only after the snapshot horizon.
-- [ ] Prove sustained writes converge without merging the largest segment for
+- [x] Prove sustained writes converge without merging the largest segment for
   every small update.
+  - Thirty-two forced one-record rotations stayed within four immutable
+    segments and converged to two. Ten geometric tier merges each read no more
+    than eight segments or 64 MiB, while exact v2 rows/scores and restart state
+    remained unchanged.
 
 Acceptance: bytes read/written are proportional to selected segments; crash,
 cancel, and retry are idempotent.
@@ -420,6 +424,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I50 | P0 | A selective merge that rebuilds the complete directory or normalizes posting values would turn physical maintenance into a semantic rewrite and reopen every historical payload. | Merge only one contiguous selected range, preserve every MVCC and posting value byte, reuse unselected descriptors, and replace only selected directory extents. | Resolved |
 | CSG-I51 | P0 | Reusing the pending-seal root transition for compaction would clear an unrelated immutable pending frontier, while a full-snapshot writer would reopen every payload. | Add a range-only loader, COW replacement writer, and physical-only root transition that preserves both linked L0 frontiers exactly. | Resolved |
 | CSG-I52 | P0 | Pending-seal admission checked each new run independently, so two new extent kinds for one term could pass at old count seven and fail only after unreachable page writes began. | Aggregate new runs per term before COW, trigger compaction at six extents, and keep each compaction pass bounded to eight segments and 64 MiB. | Resolved |
+| CSG-I53 | P1 | One hand-built four-segment merge did not prove that repeated foreground rotations converge instead of accumulating immutable fragments or rewriting the largest segment for each update. | Drive 32 one-record rotations through the native worker, require every compaction to stay within the segment/byte budget, compare every result to a v2 oracle, and restart at the converged root. | Resolved |
 
 ## Decision Log
 
@@ -428,6 +433,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep fold as an optional convergence optimization, not a correctness requirement. | Quiescent indexes must recover peak locality while active indexes remain immediately searchable. |
 | 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
+| 2026-07-30 | Use four-way geometric carry for ordinary equal-size L0 segments. | Repeated one-record rotations converged within four visible segments without touching the largest segment for every write; extent pressure remains a separate exceptional path. |
 | 2026-07-30 | Separate neutral lexical facts from global BM25 statistics. | Without this, every statistics change requires whole-index impact rewriting. |
 | 2026-07-30 | Treat current/experimental physical formats as rebuild-only. | The beta should not accumulate migration debt for unpublished storage formats. |
 | 2026-07-30 | Keep score slots monotonic across ordinary maintenance. | Retiring a tuple version must not renumber unchanged postings or force a whole-index rewrite. |
@@ -505,3 +511,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I50 exact selective merge core | `cmake --build build --parallel 8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Two selected payloads consolidated without opening an unselected payload path. The oracle preserved lexical-neutral, semantic-impact, lexical-impact, aborted-hole, and retirement data exactly; directory replacement reduced selected extents while keeping one global read directory. |
 | 2026-07-30 | CSG-I51 bounded replacement COW | Core root-transition tests, PG18 PGXS build, and `git diff --check` | A bounded loader opens only the selected descriptor range. The writer reuses unselected payload/query-contract objects and emits only replacement payload, directory, and manifest objects; physical-only publication preserves concurrent active and immutable pending L0 frontiers exactly. |
 | 2026-07-30 | CSG-I52 native selective compaction | `/tmp/ii42-v3-selective-compaction.json` from the 14-gate PG18 lifecycle smoke | Four sealed segments with 66,848 input bytes became one 66,508-byte payload. Query rows/scores, 13-document statistics, active and pending L0 frontiers were exact before/after publication and restart; CRUD, MVCC, 2PC, retirement, and v2 parity gates remained green. |
+| 2026-07-30 | CSG-I53 sustained geometric convergence | `/tmp/ii42-v3-sustained-compaction.json` from the 15-gate PG18 lifecycle smoke | Thirty-two forced rotations exercised ten bounded tier compactions. Visible immutable segments never exceeded four and converged to two; all 33 rows, exact v2 scores, pending drain, and restart identity passed. |

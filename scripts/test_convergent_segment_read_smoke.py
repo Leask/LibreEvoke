@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import socket
 import subprocess
@@ -349,6 +350,19 @@ def try_maintain(
     if row is None or not isinstance(row[0], str):
         raise AssertionError(f'invalid maintenance result for {index_name}')
     return row[0]
+
+
+def maintenance_result_fields(result: str) -> dict[str, str]:
+    match = re.fullmatch(r'ii42_maintenance_result\((.*)\)', result)
+    if match is None:
+        raise AssertionError(f'invalid maintenance result: {result}')
+    fields: dict[str, str] = {}
+    for item in match.group(1).split(', '):
+        name, separator, value = item.partition('=')
+        if not separator or not name or not value:
+            raise AssertionError(f'invalid maintenance field: {item}')
+        fields[name] = value
+    return fields
 
 
 def plan_uses_index(
@@ -1444,10 +1458,191 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'compacted generation changed after restart: '
                 f'{restarted_compaction_status}'
             )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'CREATE TABLE parity.sustained_docs ('
+                'id int PRIMARY KEY, body text NOT NULL)'
+            )
+            cursor.execute(
+                "INSERT INTO parity.sustained_docs VALUES "
+                "(1, 'ii42sustainedcommon ii42sustainedbase')"
+            )
+            cursor.execute(
+                'CREATE INDEX sustained_v2_idx '
+                'ON parity.sustained_docs USING ii42 (body) '
+                'WITH (sae=false, consistency=realtime)'
+            )
+            cursor.execute(
+                'SET ii42.test_convergent_segment_build = true'
+            )
+            cursor.execute(
+                'CREATE INDEX sustained_v3_idx '
+                'ON parity.sustained_docs USING ii42 (body) '
+                'WITH (sae=false, consistency=realtime)'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_segment_build'
+            )
+
+        sustained_maintenance: list[str] = []
+        sustained_compactions: list[dict[str, str]] = []
+        sustained_max_segments = 1
+        for marker_index in range(32):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.sustained_docs VALUES (%s, %s)',
+                    (
+                        100 + marker_index,
+                        (
+                            'ii42sustainedcommon '
+                            f'ii42sustainedmarker{marker_index:02d}'
+                        ),
+                    ),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+
+            for maintenance_pass in range(12):
+                maintenance_result = try_maintain(
+                    connection,
+                    'parity.sustained_v3_idx',
+                )
+                sustained_maintenance.append(maintenance_result)
+                fields = maintenance_result_fields(maintenance_result)
+                sustained_status = fetch_status(
+                    connection,
+                    'parity.sustained_v3_idx',
+                )
+                segment_count = sustained_status['generation']['primary'][
+                    'segment_count'
+                ]
+                sustained_max_segments = max(
+                    sustained_max_segments,
+                    segment_count,
+                )
+                if fields.get('mode') == 'segment_compaction':
+                    if fields.get('maintained') != 'true':
+                        raise AssertionError(
+                            'sustained compaction did not make progress: '
+                            f'{maintenance_result}'
+                        )
+                    if (
+                        int(fields['segment_count']) > 8
+                        or int(fields['input_bytes']) > 64 * 1024 * 1024
+                    ):
+                        raise AssertionError(
+                            'sustained compaction exceeded its budget: '
+                            f'{maintenance_result}'
+                        )
+                    sustained_compactions.append(fields)
+                    continue
+                if (
+                    sustained_status['generation']['delta']['pending'][
+                        'records'
+                    ]
+                    > 0
+                ):
+                    continue
+                if (
+                    fields.get('mode') == 'segment_seal'
+                    and fields.get('maintained') == 'true'
+                ):
+                    continue
+                break
+            else:
+                raise AssertionError(
+                    'sustained maintenance did not drain after marker '
+                    f'{marker_index}: {sustained_maintenance[-12:]}'
+                )
+
+        sustained_status = fetch_status(
+            connection,
+            'parity.sustained_v3_idx',
+        )
+        sustained_v2_hits = fetch_search(
+            connection,
+            'parity.sustained_v2_idx',
+            'ii42sustainedcommon',
+        )
+        sustained_v3_hits = fetch_search(
+            connection,
+            'parity.sustained_v3_idx',
+            'ii42sustainedcommon',
+        )
+        assert_rows_close(
+            sustained_v2_hits,
+            sustained_v3_hits,
+            label='sustained v2-v3 parity',
+        )
+        sustained_checks = {
+            'all_rows_searchable': (
+                len(positive_result_ids(sustained_v3_hits)) == 33
+            ),
+            'pending_drained': (
+                sustained_status['generation']['delta']['pending'][
+                    'records'
+                ]
+                == 0
+            ),
+            'geometric_segment_bound': (
+                sustained_status['generation']['primary'][
+                    'segment_count'
+                ]
+                <= 8
+                and sustained_max_segments <= 8
+            ),
+            'compaction_exercised': len(sustained_compactions) >= 8,
+        }
+        if not all(sustained_checks.values()):
+            raise AssertionError(
+                'sustained segment convergence failed: '
+                f'{sustained_checks}, status={sustained_status}, '
+                f'compactions={sustained_compactions}'
+            )
+
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        restarted_sustained_status = fetch_status(
+            connection,
+            'parity.sustained_v3_idx',
+        )
+        restarted_sustained_hits = fetch_search(
+            connection,
+            'parity.sustained_v3_idx',
+            'ii42sustainedcommon',
+        )
+        assert_rows_close(
+            sustained_v2_hits,
+            restarted_sustained_hits,
+            label='sustained v3 restart',
+        )
+        if (
+            restarted_sustained_status['generation']['primary'][
+                'segment_count'
+            ]
+            != sustained_status['generation']['primary']['segment_count']
+            or restarted_sustained_status['generation']['delta']
+            != sustained_status['generation']['delta']
+        ):
+            raise AssertionError(
+                'sustained generation changed after restart: '
+                f'{restarted_sustained_status}'
+            )
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_repeat_vacuum_is_idempotent'] = True
         gates['v3_l0_rotation_keeps_reads_and_writes_live'] = True
         gates['v3_selective_compaction_is_exact'] = True
+        gates['v3_sustained_writes_converge_geometrically'] = True
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
@@ -1474,6 +1669,13 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['compacted_status'] = compacted_status
         evidence['restarted_compaction_status'] = (
             restarted_compaction_status
+        )
+        evidence['sustained_maintenance'] = sustained_maintenance
+        evidence['sustained_compactions'] = sustained_compactions
+        evidence['sustained_max_segments'] = sustained_max_segments
+        evidence['sustained_status'] = sustained_status
+        evidence['restarted_sustained_status'] = (
+            restarted_sustained_status
         )
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
