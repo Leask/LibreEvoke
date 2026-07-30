@@ -99,6 +99,10 @@ CSG-7.
     closure, every payload chain, optional fold chains, query contract, and
     term directory. It reconstructs only scorer/query metadata and one
     directory-backed read view; metapage and linked-L0 attachment remain open.
+  - A serialized bundle writer now appends query contract, canonical payloads,
+    derived directory, and manifest in dependency order, validates the full
+    closure below one high-water mark, and returns an unpublished read root.
+    The AM publication lock and metapage switch remain open.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -246,6 +250,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I17 | P0 | Listing a mutable active L0 descriptor inside the immutable manifest would require rewriting the manifest for every foreground append. | Keep sealed segments in the immutable manifest; atomically snapshot the active linked-L0 identity/frontier beside the manifest reference in the metapage read root. | Resolved |
 | CSG-I18 | P0 | Removing the legacy serialized index would also remove BM25 parameters and the text vocabulary needed to compile queries. | Store a checksummed manifest-owned query contract containing only global scorer and vocabulary metadata, never duplicate postings. | Resolved |
 | CSG-I19 | P0 | Rebuilding only params and corpus statistics could silently score a posting against a zero document length when its tuple-version metadata was missing. | Reconstruct slot lengths from unique immutable version records at attach time and reject every posting whose global slot has no version owner. | Resolved |
+| CSG-I20 | P0 | Term-directory serialization originally required its final manifest object ref, but that ref exists only after serialization and native page append. | Separate logical directory validation used during build/serialization from full published-manifest validation used at attach. | Resolved |
 
 ## Decision Log
 
@@ -263,6 +268,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Store complete object references for every manifest-owned derived surface. | A block range alone cannot prove object completeness, ownership, or checksum before recovery or attach. |
 | 2026-07-30 | Persist query metadata separately from posting payloads. | Text lookup and BM25 parameters are required at read time, but retaining the legacy serialized posting matrix would duplicate index authority and storage. |
 | 2026-07-30 | Reconstruct global index metadata rather than retaining the old matrix. | Segmented scoring needs params, vocabulary, document lengths, and global statistics, but posting ownership must remain exclusively in canonical payloads. |
+| 2026-07-30 | Serialize relation-owned bundles under one publication lock. | A published block high-water mark is safe only when another writer cannot interleave unreachable object pages before the atomic metapage switch. |
 
 ## Evidence Log
 
@@ -281,6 +287,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-5 mixed read view | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Directory-driven base+new-segment replay matched a full rebuild; mixed 1/2/4/8-extents ratios to impact were `1.0826x`, `1.0917x`, `1.0880x`, and `1.0833x`, with exact checksums. |
 | 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
 | 2026-07-30 | CSG-3 sealed snapshot attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Query/scorer metadata was reconstructed without posting duplication; text lookup and segmented score parity passed, missing version ownership failed closed, and native immutable loader assembly compiled. |
+| 2026-07-30 | CSG-3 sealed bundle write | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and unpublished-directory unit case | Logical directory serialization no longer has a physical-ref cycle; the native writer emits objects in dependency order and validates one unpublished read root before AM publication. |
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |

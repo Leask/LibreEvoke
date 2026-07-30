@@ -396,6 +396,10 @@ ii42_status ii42_term_directory_validate(
     const ii42_segment_manifest *manifest
 );
 
+/*
+ * Sizing and serialization validate logical segment references but permit the
+ * directory's own object ref to be absent until native page publication.
+ */
 ii42_status ii42_term_directory_serialized_size(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,

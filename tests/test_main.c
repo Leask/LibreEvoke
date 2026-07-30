@@ -965,9 +965,11 @@ test_term_directory_roundtrip_and_validation(void)
     };
     uint64_t excessive_offsets[] = {0, 9, 9, 9, 9};
     ii42_term_extent_descriptor excessive_extents[9] = {0};
+    ii42_segment_object_ref published_directory_ref;
     uint8_t *bytes = NULL;
     uint8_t *mutated = NULL;
     size_t size = 0;
+    size_t unpublished_size = 0;
 
     initialize_test_segment_manifest(&manifest);
     ii42_term_directory_init(&directory);
@@ -978,6 +980,21 @@ test_term_directory_roundtrip_and_validation(void)
     directory.extents = extents;
 
     ASSERT_STATUS_OK(ii42_term_directory_validate(&directory, &manifest));
+    published_directory_ref = manifest.term_directory;
+    manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    memset(&manifest.term_directory, 0, sizeof(manifest.term_directory));
+    ASSERT_STATUS_OK(ii42_term_directory_serialized_size(
+        &directory,
+        &manifest,
+        &unpublished_size
+    ));
+    ASSERT_TRUE(unpublished_size > 0);
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.term_directory = published_directory_ref;
     ASSERT_STATUS_OK(ii42_term_directory_serialize(
         &directory,
         &manifest,

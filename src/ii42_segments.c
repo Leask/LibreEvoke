@@ -2007,8 +2007,8 @@ ii42_term_directory_free(ii42_term_directory *directory)
     memset(directory, 0, sizeof(*directory));
 }
 
-ii42_status
-ii42_term_directory_validate(
+static ii42_status
+ii42_term_directory_validate_logical(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest
 )
@@ -2020,7 +2020,8 @@ ii42_term_directory_validate(
     {
         return II42_ERR_INVALID;
     }
-    if (ii42_segment_manifest_validate(manifest) != II42_OK ||
+    if (manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        (manifest->segment_count > 0 && manifest->segments == NULL) ||
         directory->vocab_size != manifest->vocab_size ||
         directory->term_offsets == NULL ||
         (directory->extent_count > 0 && directory->extents == NULL) ||
@@ -2086,6 +2087,21 @@ ii42_term_directory_validate(
 }
 
 ii42_status
+ii42_term_directory_validate(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest
+)
+{
+    ii42_status status = ii42_segment_manifest_validate(manifest);
+
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_term_directory_validate_logical(directory, manifest);
+}
+
+ii42_status
 ii42_term_directory_serialized_size(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,
@@ -2102,7 +2118,10 @@ ii42_term_directory_serialized_size(
         return II42_ERR_INVALID;
     }
     *size_out = 0;
-    status = ii42_term_directory_validate(directory, manifest);
+    status = ii42_term_directory_validate_logical(
+        directory,
+        manifest
+    );
     if (status != II42_OK)
     {
         return status;
@@ -2708,7 +2727,10 @@ ii42_term_directory_build_from_payloads(
         }
     }
 
-    status = ii42_term_directory_validate(&directory, manifest);
+    status = ii42_term_directory_validate_logical(
+        &directory,
+        manifest
+    );
     free(write_offsets);
     if (status != II42_OK)
     {

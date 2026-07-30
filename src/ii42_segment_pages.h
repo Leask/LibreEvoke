@@ -67,4 +67,22 @@ void ii42_segment_pages_load_sealed_snapshot(
     ii42_segment_storage_snapshot *snapshot_out
 );
 
+/*
+ * Append a complete immutable bundle and return a validated read root ready
+ * for one later metapage switch. This function does not publish that root.
+ * manifest physical refs and descriptor page fields must initially be zero.
+ * The caller must serialize bundle writes with the relation publication lock
+ * so the returned high-water mark cannot include another unpublished bundle.
+ */
+void ii42_segment_pages_write_sealed_bundle(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    uint64 root_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+);
+
 #endif

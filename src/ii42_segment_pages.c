@@ -777,3 +777,387 @@ ii42_segment_pages_load_sealed_snapshot(
     }
     PG_END_TRY();
 }
+
+typedef struct ii42_segment_bundle_write_cleanup
+{
+    uint8 *serialized_bytes;
+    ii42_segment_payload_view *payload_views;
+    ii42_term_directory term_directory;
+} ii42_segment_bundle_write_cleanup;
+
+static bool
+ii42_segment_object_ref_is_zero(
+    const ii42_segment_object_ref *ref
+)
+{
+    static const ii42_segment_object_ref zero_ref = {0};
+
+    return memcmp(ref, &zero_ref, sizeof(*ref)) == 0;
+}
+
+static void
+ii42_segment_bundle_write_cleanup_free(
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    free(cleanup->serialized_bytes);
+    if (cleanup->payload_views != NULL)
+    {
+        pfree(cleanup->payload_views);
+    }
+    ii42_term_directory_free(&cleanup->term_directory);
+    pfree(cleanup);
+}
+
+static void
+ii42_segment_pages_require_unpublished_manifest(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count
+)
+{
+    uint32 segment_index;
+
+    if (manifest == NULL || manifest->manifest_id == 0 ||
+        manifest->statistics_epoch == 0 ||
+        manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        (manifest->segment_count > 0 && manifest->segments == NULL) ||
+        (manifest->vocab_size > 0 &&
+         manifest->doc_frequencies == NULL) ||
+        manifest->visible_document_count >
+            manifest->document_slot_count ||
+        manifest->document_slot_count > UINT32_MAX ||
+        payload_count != manifest->segment_count ||
+        (payload_count > 0 && payloads == NULL) ||
+        !ii42_segment_object_ref_is_zero(&manifest->query_contract) ||
+        !ii42_segment_object_ref_is_zero(&manifest->term_directory) ||
+        !ii42_segment_object_ref_is_zero(&manifest->neutral_fold) ||
+        !ii42_segment_object_ref_is_zero(&manifest->impact_fold) ||
+        (manifest->flags &
+         (II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+          II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |
+          II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD)) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 segment manifest is already published"))
+        );
+    }
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        const ii42_segment_descriptor *descriptor =
+            &manifest->segments[segment_index];
+
+        if (descriptor->start_block != 0 ||
+            descriptor->block_count != 0 ||
+            descriptor->payload_bytes != 0 ||
+            descriptor->payload_checksum != 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg(
+                    "ii42 segment descriptor is already published"
+                ))
+            );
+        }
+    }
+}
+
+static void
+ii42_segment_pages_write_query_contract(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    size_t size = 0;
+    ii42_status status;
+
+    status = ii42_segment_query_contract_serialize(
+        query_contract,
+        manifest,
+        &cleanup->serialized_bytes,
+        &size
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "query contract",
+            status
+        );
+    }
+    ii42_segment_pages_write(
+        index_relation,
+        II42_SEGMENT_OBJECT_QUERY_CONTRACT,
+        manifest->manifest_id,
+        manifest->manifest_id,
+        cleanup->serialized_bytes,
+        size,
+        &manifest->query_contract
+    );
+    free(cleanup->serialized_bytes);
+    cleanup->serialized_bytes = NULL;
+}
+
+static void
+ii42_segment_pages_write_payloads(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    uint32 segment_index;
+
+    if (manifest->segment_count > 0)
+    {
+        cleanup->payload_views = palloc0(
+            (Size) manifest->segment_count *
+            sizeof(*cleanup->payload_views)
+        );
+    }
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        ii42_segment_descriptor *descriptor =
+            &manifest->segments[segment_index];
+        ii42_segment_object_ref ref;
+        size_t size = 0;
+        uint64 checksum = 0;
+        ii42_status status;
+
+        status = ii42_segment_payload_serialize(
+            &payloads[segment_index],
+            manifest,
+            descriptor,
+            &cleanup->serialized_bytes,
+            &size,
+            &checksum
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "segment payload",
+                status
+            );
+        }
+        ii42_segment_pages_write(
+            index_relation,
+            II42_SEGMENT_OBJECT_PAYLOAD,
+            descriptor->segment_id,
+            manifest->manifest_id,
+            cleanup->serialized_bytes,
+            size,
+            &ref
+        );
+        if (ref.object_bytes != size ||
+            ref.object_checksum != checksum)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 segment payload identity mismatch"))
+            );
+        }
+        descriptor->start_block = ref.start_block;
+        descriptor->block_count = ref.page_count;
+        descriptor->payload_bytes = ref.object_bytes;
+        descriptor->payload_checksum = ref.object_checksum;
+        free(cleanup->serialized_bytes);
+        cleanup->serialized_bytes = NULL;
+        ii42_segment_payload_as_view(
+            &payloads[segment_index],
+            &cleanup->payload_views[segment_index]
+        );
+    }
+}
+
+static void
+ii42_segment_pages_write_term_directory(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    size_t size = 0;
+    ii42_status status;
+
+    status = ii42_term_directory_build_from_payloads(
+        manifest,
+        cleanup->payload_views,
+        manifest->segment_count,
+        &cleanup->term_directory
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "term directory build",
+            status
+        );
+    }
+    status = ii42_term_directory_serialize(
+        &cleanup->term_directory,
+        manifest,
+        &cleanup->serialized_bytes,
+        &size
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "term directory",
+            status
+        );
+    }
+    ii42_segment_pages_write(
+        index_relation,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        manifest->manifest_id,
+        manifest->manifest_id,
+        cleanup->serialized_bytes,
+        size,
+        &manifest->term_directory
+    );
+    manifest->flags |= II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    free(cleanup->serialized_bytes);
+    cleanup->serialized_bytes = NULL;
+}
+
+static void
+ii42_segment_pages_write_manifest(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_bundle_write_cleanup *cleanup,
+    ii42_segment_object_ref *manifest_ref_out
+)
+{
+    size_t size = 0;
+    ii42_status status;
+
+    status = ii42_segment_manifest_serialize(
+        manifest,
+        &cleanup->serialized_bytes,
+        &size
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("manifest", status);
+    }
+    ii42_segment_pages_write(
+        index_relation,
+        II42_SEGMENT_OBJECT_MANIFEST,
+        manifest->manifest_id,
+        manifest->manifest_id,
+        cleanup->serialized_bytes,
+        size,
+        manifest_ref_out
+    );
+    free(cleanup->serialized_bytes);
+    cleanup->serialized_bytes = NULL;
+}
+
+void
+ii42_segment_pages_write_sealed_bundle(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    uint64 root_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+)
+{
+    ii42_segment_bundle_write_cleanup *cleanup;
+    ii42_segment_read_root root;
+    ii42_status status;
+
+    if (index_relation == NULL || manifest == NULL ||
+        query_contract == NULL || root_out == NULL ||
+        root_id == 0 || next_sequence <= manifest->max_sequence)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 sealed bundle write")));
+    }
+    ii42_segment_pages_require_unpublished_manifest(
+        manifest,
+        payloads,
+        payload_count
+    );
+    status = ii42_segment_query_contract_validate(
+        query_contract,
+        manifest
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "query contract",
+            status
+        );
+    }
+
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_term_directory_init(&cleanup->term_directory);
+    memset(&root, 0, sizeof(root));
+
+    PG_TRY();
+    {
+        ii42_segment_pages_write_query_contract(
+            index_relation,
+            manifest,
+            query_contract,
+            cleanup
+        );
+        ii42_segment_pages_write_payloads(
+            index_relation,
+            manifest,
+            payloads,
+            cleanup
+        );
+        ii42_segment_pages_write_term_directory(
+            index_relation,
+            manifest,
+            cleanup
+        );
+        ii42_segment_pages_write_manifest(
+            index_relation,
+            manifest,
+            cleanup,
+            &root.manifest
+        );
+        root.root_id = root_id;
+        root.next_sequence = next_sequence;
+        root.published_block_high_watermark =
+            RelationGetNumberOfBlocks(index_relation);
+        status = ii42_segment_manifest_validate_published(
+            manifest,
+            &root.manifest,
+            root.published_block_high_watermark
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "published manifest closure",
+                status
+            );
+        }
+        status = ii42_segment_read_root_validate(&root);
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error("read root", status);
+        }
+        *root_out = root;
+        ii42_segment_bundle_write_cleanup_free(cleanup);
+    }
+    PG_CATCH();
+    {
+        ii42_segment_bundle_write_cleanup_free(cleanup);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}
