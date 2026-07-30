@@ -1161,15 +1161,19 @@ ii42_segment_pages_load_l0_frontier(
     PG_END_TRY();
 }
 
-void
-ii42_segment_pages_load_l0_snapshot(
+static void
+ii42_segment_pages_load_l0_frontiers(
     Relation index_relation,
     const ii42_segment_read_root *root,
+    bool include_pending,
+    bool include_active,
     ii42_l0_storage_snapshot *snapshot_out
 )
 {
     ii42_l0_storage_snapshot snapshot;
     uint64 total_records;
+    uint64 expected_payload_bytes;
+    uint32 expected_page_count;
     ii42_status status;
 
     if (index_relation == NULL || root == NULL || snapshot_out == NULL)
@@ -1182,8 +1186,18 @@ ii42_segment_pages_load_l0_snapshot(
         ii42_segment_pages_report_codec_error("read root", status);
     }
     total_records =
-        (uint64) root->pending_l0.record_count +
-        root->active_l0.record_count;
+        (include_pending
+            ? (uint64) root->pending_l0.record_count
+            : 0) +
+        (include_active
+            ? (uint64) root->active_l0.record_count
+            : 0);
+    expected_page_count =
+        (include_pending ? root->pending_l0.page_count : 0) +
+        (include_active ? root->active_l0.page_count : 0);
+    expected_payload_bytes =
+        (include_pending ? root->pending_l0.payload_bytes : 0) +
+        (include_active ? root->active_l0.payload_bytes : 0);
     if (total_records >
         (uint64) II42_ACTIVE_L0_MAX_RECORDS * 2)
     {
@@ -1199,27 +1213,29 @@ ii42_segment_pages_load_l0_snapshot(
     }
     PG_TRY();
     {
-        ii42_segment_pages_load_l0_frontier(
-            index_relation,
-            root,
-            &root->pending_l0,
-            (uint32) total_records,
-            &snapshot
-        );
-        ii42_segment_pages_load_l0_frontier(
-            index_relation,
-            root,
-            &root->active_l0,
-            (uint32) total_records,
-            &snapshot
-        );
+        if (include_pending)
+        {
+            ii42_segment_pages_load_l0_frontier(
+                index_relation,
+                root,
+                &root->pending_l0,
+                (uint32) total_records,
+                &snapshot
+            );
+        }
+        if (include_active)
+        {
+            ii42_segment_pages_load_l0_frontier(
+                index_relation,
+                root,
+                &root->active_l0,
+                (uint32) total_records,
+                &snapshot
+            );
+        }
         if (snapshot.record_count != total_records ||
-            snapshot.page_count !=
-                root->pending_l0.page_count +
-                root->active_l0.page_count ||
-            snapshot.payload_bytes !=
-                root->pending_l0.payload_bytes +
-                root->active_l0.payload_bytes)
+            snapshot.page_count != expected_page_count ||
+            snapshot.payload_bytes != expected_payload_bytes)
         {
             ereport(ERROR, (errmsg("invalid ii42 linked L0 snapshot")));
         }
@@ -1232,6 +1248,38 @@ ii42_segment_pages_load_l0_snapshot(
         ii42_l0_storage_snapshot_free(&snapshot);
     }
     PG_END_TRY();
+}
+
+void
+ii42_segment_pages_load_l0_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_l0_storage_snapshot *snapshot_out
+)
+{
+    ii42_segment_pages_load_l0_frontiers(
+        index_relation,
+        root,
+        true,
+        true,
+        snapshot_out
+    );
+}
+
+void
+ii42_segment_pages_load_pending_l0_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_l0_storage_snapshot *snapshot_out
+)
+{
+    ii42_segment_pages_load_l0_frontiers(
+        index_relation,
+        root,
+        true,
+        false,
+        snapshot_out
+    );
 }
 
 void
@@ -1283,7 +1331,7 @@ ii42_segment_pages_load_sealed_manifest(
     }
 }
 
-static void
+void
 ii42_segment_pages_load_query_contract(
     Relation index_relation,
     const ii42_segment_manifest *manifest,
@@ -1339,7 +1387,7 @@ ii42_segment_pages_initialize_empty_directory(
     }
 }
 
-static void
+void
 ii42_segment_pages_load_term_directory(
     Relation index_relation,
     const ii42_segment_manifest *manifest,

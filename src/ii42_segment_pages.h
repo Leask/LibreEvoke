@@ -103,6 +103,22 @@ void ii42_segment_pages_load_sealed_manifest(
 );
 
 /*
+ * Load bounded manifest metadata needed by copy-on-write maintenance without
+ * opening any immutable posting payload.
+ */
+void ii42_segment_pages_load_query_contract(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract_out
+);
+
+void ii42_segment_pages_load_term_directory(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest,
+    ii42_term_directory *directory_out
+);
+
+/*
  * Read and attach every manifest-owned immutable object. Active and pending
  * L0 frontiers remain described by snapshot->root and must be attached before
  * this snapshot can serve as a complete mutable-index query view.
@@ -183,6 +199,16 @@ void ii42_l0_storage_snapshot_free(
  * fragment, logical record, sequence, and published frontier is validated.
  */
 void ii42_segment_pages_load_l0_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_l0_storage_snapshot *snapshot_out
+);
+
+/*
+ * Load only the immutable pending frontier selected for sealing. Concurrent
+ * active records are deliberately excluded.
+ */
+void ii42_segment_pages_load_pending_l0_snapshot(
     Relation index_relation,
     const ii42_segment_read_root *root,
     ii42_l0_storage_snapshot *snapshot_out
