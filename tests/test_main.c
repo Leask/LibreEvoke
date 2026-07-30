@@ -406,6 +406,121 @@ test_segment_page_header_roundtrip_and_validation(void)
 }
 
 static void
+test_active_l0_header_and_frontier_validation(void)
+{
+    static const uint8_t payload[] = {
+        0x01U, 0x03U, 0x05U, 0x07U, 0x09U
+    };
+    ii42_active_l0_page_header header;
+    ii42_active_l0_page_header restored;
+    ii42_active_l0_frontier frontier;
+    uint8_t bytes[II42_ACTIVE_L0_PAGE_HEADER_SIZE];
+    uint8_t mutated[II42_ACTIVE_L0_PAGE_HEADER_SIZE];
+    const size_t page_content_bytes = 256;
+
+    memset(&header, 0, sizeof(header));
+    header.segment_id = 17;
+    header.min_sequence = 101;
+    header.max_sequence = 105;
+    header.payload_checksum = ii42_segment_blob_checksum(
+        payload,
+        sizeof(payload)
+    );
+    header.ordinal = 2;
+    header.next_block = II42_ACTIVE_L0_NO_NEXT_BLOCK;
+    header.record_count = 3;
+    header.used_bytes = sizeof(payload);
+    ASSERT_STATUS_OK(ii42_active_l0_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ));
+    memset(&restored, 0, sizeof(restored));
+    ASSERT_STATUS_OK(ii42_active_l0_page_header_deserialize(
+        bytes,
+        sizeof(bytes),
+        page_content_bytes,
+        &restored
+    ));
+    ASSERT_TRUE(restored.segment_id == header.segment_id);
+    ASSERT_TRUE(restored.min_sequence == header.min_sequence);
+    ASSERT_TRUE(restored.max_sequence == header.max_sequence);
+    ASSERT_TRUE(restored.ordinal == header.ordinal);
+    ASSERT_TRUE(restored.next_block == header.next_block);
+    ASSERT_TRUE(restored.record_count == header.record_count);
+    ASSERT_TRUE(restored.used_bytes == header.used_bytes);
+    ASSERT_STATUS_OK(ii42_active_l0_page_payload_validate(
+        &restored,
+        payload,
+        sizeof(payload)
+    ));
+
+    memcpy(mutated, bytes, sizeof(mutated));
+    mutated[24] ^= 0x1U;
+    ASSERT_TRUE(ii42_active_l0_page_header_deserialize(
+        mutated,
+        sizeof(mutated),
+        page_content_bytes,
+        &restored
+    ) == II42_ERR_FORMAT);
+    mutated[0] = payload[0] ^ 0x1U;
+    ASSERT_TRUE(ii42_active_l0_page_payload_validate(
+        &header,
+        mutated,
+        sizeof(payload)
+    ) == II42_ERR_FORMAT);
+
+    header.next_block = 0;
+    ASSERT_TRUE(ii42_active_l0_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ) == II42_ERR_FORMAT);
+    header.next_block = II42_ACTIVE_L0_NO_NEXT_BLOCK;
+    header.used_bytes = page_content_bytes;
+    ASSERT_TRUE(ii42_active_l0_page_header_serialize(
+        &header,
+        page_content_bytes,
+        bytes,
+        sizeof(bytes)
+    ) == II42_ERR_FORMAT);
+
+    memset(&frontier, 0, sizeof(frontier));
+    ASSERT_STATUS_OK(ii42_active_l0_frontier_validate(
+        &frontier,
+        true
+    ));
+    ASSERT_TRUE(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ) == II42_ERR_FORMAT);
+
+    frontier.segment_id = 18;
+    ASSERT_STATUS_OK(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ));
+    frontier.min_sequence = 201;
+    frontier.max_sequence = 220;
+    frontier.payload_bytes = 4096;
+    frontier.head_block = 40;
+    frontier.tail_block = 45;
+    frontier.page_count = 3;
+    frontier.record_count = 12;
+    ASSERT_STATUS_OK(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ));
+    frontier.page_count = II42_ACTIVE_L0_MAX_PAGES + 1;
+    ASSERT_TRUE(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ) == II42_ERR_FORMAT);
+}
+
+static void
 test_segment_manifest_roundtrip_and_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -3619,6 +3734,7 @@ int
 main(void)
 {
     test_segment_page_header_roundtrip_and_validation();
+    test_active_l0_header_and_frontier_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();

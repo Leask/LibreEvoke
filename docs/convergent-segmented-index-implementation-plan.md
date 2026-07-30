@@ -106,6 +106,10 @@ relation.
   - The read root is now specified as one metapage snapshot containing the
     sealed-manifest reference plus the active linked-L0 frontier. The
     immutable manifest is not rewritten for every foreground mutation.
+  - The core linked-page and frontier codecs now enforce one segment identity,
+    monotonic per-page sequence bounds, exact payload checksums, a hard
+    1,024-page bound, and valid empty/absent states. Native append and rotate
+    remain open.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -251,3 +255,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I14 canonical hot loop | `./build/ii42_extent_bench 250000 300 50` | After extent-level dispatch, canonical 2/4/8-extent averages were `1.1305x`, `1.1302x`, and `1.1227x` impact baseline with exact checksums; qualification-host p95 remains open. |
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |
+| 2026-07-30 | CSG-4 linked-L0 core | `ctest --test-dir build --output-on-failure` and PGXS build | Active page header/payload corruption failed closed; present, empty, absent, and over-limit frontier states were validated without adding a manifest-per-write dependency. |

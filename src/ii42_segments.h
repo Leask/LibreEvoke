@@ -12,6 +12,9 @@
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
+#define II42_ACTIVE_L0_PAGE_HEADER_SIZE 64U
+#define II42_ACTIVE_L0_MAX_PAGES UINT32_C(1024)
+#define II42_ACTIVE_L0_NO_NEXT_BLOCK UINT32_MAX
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
 #define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
@@ -60,6 +63,30 @@ typedef struct ii42_segment_page_header
     uint32_t page_count;
     uint32_t used_bytes;
 } ii42_segment_page_header;
+
+typedef struct ii42_active_l0_page_header
+{
+    uint64_t segment_id;
+    uint64_t min_sequence;
+    uint64_t max_sequence;
+    uint64_t payload_checksum;
+    uint32_t ordinal;
+    uint32_t next_block;
+    uint32_t record_count;
+    uint32_t used_bytes;
+} ii42_active_l0_page_header;
+
+typedef struct ii42_active_l0_frontier
+{
+    uint64_t segment_id;
+    uint64_t min_sequence;
+    uint64_t max_sequence;
+    uint64_t payload_bytes;
+    uint32_t head_block;
+    uint32_t tail_block;
+    uint32_t page_count;
+    uint32_t record_count;
+} ii42_active_l0_frontier;
 
 typedef struct ii42_segment_descriptor
 {
@@ -221,6 +248,31 @@ ii42_status ii42_segment_page_header_deserialize(
     size_t size,
     size_t page_content_bytes,
     ii42_segment_page_header *header_out
+);
+
+ii42_status ii42_active_l0_page_header_serialize(
+    const ii42_active_l0_page_header *header,
+    size_t page_content_bytes,
+    uint8_t *bytes_out,
+    size_t size_out
+);
+
+ii42_status ii42_active_l0_page_header_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    size_t page_content_bytes,
+    ii42_active_l0_page_header *header_out
+);
+
+ii42_status ii42_active_l0_page_payload_validate(
+    const ii42_active_l0_page_header *header,
+    const uint8_t *payload,
+    size_t payload_size
+);
+
+ii42_status ii42_active_l0_frontier_validate(
+    const ii42_active_l0_frontier *frontier,
+    bool allow_absent
 );
 
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
