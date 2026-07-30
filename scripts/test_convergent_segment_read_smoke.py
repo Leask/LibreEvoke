@@ -192,6 +192,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_term_fold_publish(regclass) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_term_fold_publish' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE TABLE parity.docs_v2 ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
@@ -389,6 +395,21 @@ def read_term_cow_probe(
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(f'invalid COW page lookup for {index_name}')
+    return row[0]
+
+
+def publish_term_fold_probe(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_term_fold_publish(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid term fold probe for {index_name}')
     return row[0]
 
 
@@ -868,6 +889,31 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['physical_cow_probe'] = cow_probe
 
+        fold_probe = publish_term_fold_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        folded_surfaces = collect_surfaces(connection, version='v3')
+        assert_surface_maps_close(
+            v3_surfaces,
+            folded_surfaces,
+            label='term fold publication',
+        )
+        gates['term_fold_publication_is_exact'] = (
+            fold_probe['unreachable_root_unchanged'] is True
+            and fold_probe['l0_frontiers_unchanged'] is True
+            and fold_probe['old_root_id'] != fold_probe['new_root_id']
+            and fold_probe['old_segment_count']
+            == fold_probe['new_segment_count']
+            and fold_probe['fold_run_count'] > 0
+            and int(fold_probe['fold_posting_count']) > 0
+        )
+        if not gates['term_fold_publication_is_exact']:
+            raise AssertionError(
+                f'invalid term fold publication: {fold_probe}'
+            )
+        evidence['term_fold_probe'] = fold_probe
+
         connection.close()
         connection = None
         stop_cluster(pg_ctl, data_dir)
@@ -877,7 +923,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         connection = connect(socket_dir, port)
         restarted_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
-            v3_surfaces,
+            folded_surfaces,
             restarted_surfaces,
             label='v3 restart',
         )

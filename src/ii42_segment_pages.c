@@ -4132,3 +4132,314 @@ ii42_segment_pages_write_cow_replace(
     }
     PG_END_TRY();
 }
+
+static void
+ii42_segment_pages_require_cow_neutral_fold(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    uint32 term_id,
+    const ii42_term_fold_bundle *fold_bundle
+)
+{
+    uint64 coverage_sequence;
+    ii42_status status;
+
+    if (build_root == NULL || old_manifest == NULL ||
+        next_manifest == NULL || fold_bundle == NULL ||
+        fold_bundle->run_count == 0 ||
+        term_id >= old_manifest->vocab_size)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW neutral fold")));
+    }
+    status = ii42_segment_read_root_validate(build_root);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("read root", status);
+    }
+    status = ii42_segment_manifest_validate_published(
+        old_manifest,
+        &build_root->manifest,
+        build_root->published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW fold ancestor manifest",
+            status
+        );
+    }
+    status = ii42_term_fold_bundle_validate(fold_bundle);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW neutral fold bundle",
+            status
+        );
+    }
+    coverage_sequence = fold_bundle->runs[0].coverage_sequence;
+    if (build_root->root_id != old_manifest->manifest_id ||
+        (old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) == 0 ||
+        (old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY) != 0 ||
+        next_manifest->manifest_id != build_root->next_segment_id ||
+        next_manifest->parent_manifest_id != old_manifest->manifest_id ||
+        next_manifest->segment_count != old_manifest->segment_count ||
+        (next_manifest->segment_count > 0 &&
+         next_manifest->segments == NULL) ||
+        next_manifest->flags !=
+            (old_manifest->flags &
+             ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+               II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY)) ||
+        next_manifest->max_sequence != old_manifest->max_sequence ||
+        next_manifest->statistics_epoch !=
+            old_manifest->statistics_epoch ||
+        next_manifest->visible_document_count !=
+            old_manifest->visible_document_count ||
+        next_manifest->document_slot_count !=
+            old_manifest->document_slot_count ||
+        next_manifest->total_document_length !=
+            old_manifest->total_document_length ||
+        next_manifest->reclaim_before_sequence !=
+            old_manifest->reclaim_before_sequence ||
+        next_manifest->vocab_size != old_manifest->vocab_size ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->query_contract,
+            &old_manifest->query_contract) ||
+        memcmp(
+            next_manifest->contract_hash,
+            old_manifest->contract_hash,
+            II42_SEGMENT_CONTRACT_HASH_BYTES
+        ) != 0 ||
+        !ii42_segment_object_ref_is_zero(
+            &next_manifest->term_directory) ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->neutral_fold,
+            &old_manifest->neutral_fold) ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->impact_fold,
+            &old_manifest->impact_fold) ||
+        next_manifest->neutral_fold_coverage !=
+            old_manifest->neutral_fold_coverage ||
+        next_manifest->impact_fold_coverage !=
+            old_manifest->impact_fold_coverage ||
+        next_manifest->impact_statistics_epoch !=
+            old_manifest->impact_statistics_epoch ||
+        next_manifest->doc_frequencies != NULL ||
+        fold_bundle->object_kind !=
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD ||
+        fold_bundle->owner_manifest_id != next_manifest->manifest_id ||
+        coverage_sequence == 0 ||
+        coverage_sequence > old_manifest->max_sequence)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW fold transition")));
+    }
+    for (uint32 segment_index = 0;
+         segment_index < old_manifest->segment_count;
+         segment_index++)
+    {
+        if (!ii42_segment_descriptor_equal(
+                &old_manifest->segments[segment_index],
+                &next_manifest->segments[segment_index]))
+        {
+            ereport(ERROR, (errmsg("ii42 COW fold segment set changed")));
+        }
+    }
+    for (uint32 run_index = 0;
+         run_index < fold_bundle->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run =
+            &fold_bundle->runs[run_index];
+
+        if (run->term_id != term_id ||
+            run->coverage_sequence != coverage_sequence)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW fold bundle spans multiple terms"))
+            );
+        }
+    }
+}
+
+void
+ii42_segment_pages_write_cow_neutral_fold(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    uint32 term_id,
+    const ii42_term_fold_bundle *fold_bundle,
+    ii42_segment_cow_result *result_out
+)
+{
+    ii42_segment_bundle_write_cleanup *cleanup;
+    ii42_term_cow_page_loader_context loader;
+    ii42_term_cow_update_stats update_stats;
+    ii42_segment_cow_result result;
+    ii42_segment_object_ref fold_ref;
+    ii42_segment_read_root next_root;
+    ii42_segment_manifest checked_manifest;
+    uint64 fold_checksum = 0;
+    size_t fold_size = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || result_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW neutral fold write")));
+    }
+    ii42_segment_pages_require_cow_neutral_fold(
+        build_root,
+        old_manifest,
+        next_manifest,
+        term_id,
+        fold_bundle
+    );
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_term_directory_init(&cleanup->term_directory);
+    ii42_term_cow_tree_init(&cleanup->term_cow_tree);
+    memset(&loader, 0, sizeof(loader));
+    memset(&update_stats, 0, sizeof(update_stats));
+    memset(&result, 0, sizeof(result));
+    memset(&fold_ref, 0, sizeof(fold_ref));
+    ii42_segment_manifest_init(&checked_manifest);
+
+    PG_TRY();
+    {
+        status = ii42_term_fold_bundle_serialize(
+            fold_bundle,
+            &cleanup->serialized_bytes,
+            &fold_size,
+            &fold_checksum
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW neutral fold bundle",
+                status
+            );
+        }
+        ii42_segment_pages_write(
+            index_relation,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+            (uint64) term_id + 1,
+            next_manifest->manifest_id,
+            cleanup->serialized_bytes,
+            fold_size,
+            &fold_ref
+        );
+        free(cleanup->serialized_bytes);
+        cleanup->serialized_bytes = NULL;
+        if (fold_ref.object_bytes != fold_size ||
+            fold_ref.object_checksum != fold_checksum)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW neutral fold identity mismatch"))
+            );
+        }
+
+        status = ii42_segment_pages_open_term_cow(
+            index_relation,
+            &old_manifest->term_directory,
+            build_root->published_block_high_watermark,
+            old_manifest->manifest_id,
+            &loader
+        );
+        if (status == II42_OK)
+        {
+            status = ii42_term_cow_build_external_neutral_fold_patch(
+                &loader.root_object.ref,
+                old_manifest,
+                next_manifest->manifest_id,
+                term_id,
+                &fold_ref,
+                fold_bundle->runs[0].coverage_sequence,
+                ii42_segment_pages_load_term_cow_object,
+                &loader,
+                &cleanup->term_cow_tree,
+                &update_stats
+            );
+        }
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW neutral fold term patch",
+                status
+            );
+        }
+        ii42_segment_pages_write_term_cow_objects(
+            index_relation,
+            &cleanup->term_cow_tree,
+            1,
+            next_manifest->manifest_id,
+            &next_manifest->term_directory
+        );
+        next_manifest->flags &=
+            ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+        next_manifest->flags |=
+            II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
+        ii42_segment_pages_write_manifest(
+            index_relation,
+            next_manifest,
+            cleanup,
+            &result.manifest
+        );
+        result.published_block_high_watermark =
+            RelationGetNumberOfBlocks(index_relation);
+        status = ii42_segment_manifest_validate_published(
+            next_manifest,
+            &result.manifest,
+            result.published_block_high_watermark
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW neutral fold manifest closure",
+                status
+            );
+        }
+
+        next_root = *build_root;
+        status = ii42_segment_read_root_replace_manifest(
+            &next_root,
+            &result.manifest,
+            result.published_block_high_watermark
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW neutral fold descendant root",
+                status
+            );
+        }
+        ii42_segment_pages_load_sealed_manifest(
+            index_relation,
+            &next_root,
+            &checked_manifest
+        );
+        if (checked_manifest.manifest_id !=
+                next_manifest->manifest_id ||
+            !ii42_segment_object_refs_equal(
+                &checked_manifest.term_directory,
+                &next_manifest->term_directory))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW neutral fold cold closure differs"))
+            );
+        }
+        *result_out = result;
+        ii42_segment_manifest_free(&checked_manifest);
+        ii42_segment_bundle_write_cleanup_free(cleanup);
+    }
+    PG_CATCH();
+    {
+        ii42_segment_manifest_free(&checked_manifest);
+        ii42_segment_bundle_write_cleanup_free(cleanup);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}

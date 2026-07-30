@@ -814,6 +814,23 @@ ii42_status ii42_term_fold_bundle_serialize(
 );
 
 /*
+ * Compile one previously-unfolded term prefix without scanning unrelated
+ * terms. coverage_sequence must be a complete immutable segment boundary.
+ * The output contains exactly the lexical-neutral and/or semantic-impact
+ * postings consumed from directory; lexical-impact input is rejected.
+ */
+ii42_status ii42_term_fold_bundle_build_neutral_prefix(
+    const ii42_segment_manifest *manifest,
+    const ii42_term_directory *directory,
+    const ii42_segment_payload_view *payloads,
+    size_t payload_count,
+    uint64_t owner_manifest_id,
+    uint32_t term_id,
+    uint64_t coverage_sequence,
+    ii42_term_fold_bundle *bundle_out
+);
+
+/*
  * bundle_out must be initialized with ii42_term_fold_bundle_init().
  * A failed decode leaves the existing output unchanged.
  */

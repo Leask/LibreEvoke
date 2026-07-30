@@ -3836,45 +3836,47 @@ test_segment_read_view_matches_expanded_index(void)
         &manifest
     ));
 
-    fold_bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
-    fold_bundle.owner_manifest_id = manifest.manifest_id;
-    fold_bundle.run_count = 1;
-    fold_bundle.posting_count = base_runs[0].posting_count;
-    fold_bundle.runs = calloc(
-        fold_bundle.run_count,
-        sizeof(*fold_bundle.runs)
+    ASSERT_TRUE(ii42_term_fold_bundle_build_neutral_prefix(
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        manifest.manifest_id,
+        0,
+        manifest.segments[0].max_sequence - 1,
+        &fold_bundle
+    ) == II42_ERR_FORMAT);
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_build_neutral_prefix(
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        manifest.manifest_id,
+        0,
+        manifest.segments[0].max_sequence,
+        &fold_bundle
+    ));
+    ASSERT_TRUE(fold_bundle.run_count == 1);
+    ASSERT_TRUE(
+        fold_bundle.posting_count == base_runs[0].posting_count
     );
-    fold_bundle.document_slots = calloc(
-        (size_t) fold_bundle.posting_count,
-        sizeof(*fold_bundle.document_slots)
+    ASSERT_TRUE(fold_bundle.runs[0].term_id == 0);
+    ASSERT_TRUE(
+        fold_bundle.runs[0].kind ==
+            II42_POSTING_EXTENT_LEXICAL_NEUTRAL
     );
-    fold_bundle.values = calloc(
-        (size_t) fold_bundle.posting_count,
-        sizeof(*fold_bundle.values)
-    );
-    ASSERT_TRUE(fold_bundle.runs != NULL);
-    ASSERT_TRUE(fold_bundle.document_slots != NULL);
-    ASSERT_TRUE(fold_bundle.values != NULL);
-    fold_bundle.runs[0].term_id = 0;
-    fold_bundle.runs[0].kind =
-        II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
-    fold_bundle.runs[0].coverage_sequence =
-        manifest.segments[0].max_sequence;
-    fold_bundle.runs[0].posting_count =
-        fold_bundle.posting_count;
-    memcpy(
+    ASSERT_TRUE(memcmp(
         fold_bundle.document_slots,
         &base.indices[base_runs[0].posting_offset],
         (size_t) fold_bundle.posting_count *
             sizeof(*fold_bundle.document_slots)
-    );
-    memcpy(
+    ) == 0);
+    ASSERT_TRUE(memcmp(
         fold_bundle.values,
         &base_values[base_runs[0].posting_offset],
         (size_t) fold_bundle.posting_count *
             sizeof(*fold_bundle.values)
-    );
-    ASSERT_STATUS_OK(ii42_term_fold_bundle_validate(&fold_bundle));
+    ) == 0);
     fold_plans[0].neutral_coverage =
         fold_bundle.runs[0].coverage_sequence;
     fold_plans[0].neutral_run_count = 1;

@@ -1552,6 +1552,7 @@ Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS);
+Datum ii42_test_term_fold_publish(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
     ii42_am_scan_opaque *opaque
@@ -29505,6 +29506,7 @@ ii42_am_convergent_generation_status_datum(
 )
 {
     ii42_am_payload_health_state health;
+    ii42_am_convergent_mutation_debt debt;
     ii42_segment_read_root root;
     ii42_segment_manifest manifest;
     uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
@@ -29570,6 +29572,19 @@ ii42_am_convergent_generation_status_datum(
         delta_pages =
             (uint64) root.active_l0.page_count +
             (uint64) root.pending_l0.page_count;
+        ii42_am_convergent_mutation_debt_read(
+            indexRelation,
+            meta,
+            &debt
+        );
+        if (debt.records != delta_records ||
+            debt.bytes != delta_bytes)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 linked L0 debt identity mismatch"))
+            );
+        }
         delta_start_block = root.active_l0.head_block != 0
             ? root.active_l0.head_block
             : root.pending_l0.head_block;
@@ -29614,6 +29629,8 @@ ii42_am_convergent_generation_status_datum(
             "\"physical\":\"bm25s\",\"storage\":"
             "\"convergent_segments\",\"matches\":%s},"
             "\"docs\":" UINT64_FORMAT ","
+            "\"docs_scope\":\"sealed_generation\","
+            "\"sealed_docs\":" UINT64_FORMAT ","
             "\"rebuilds\":" UINT64_FORMAT ","
             "\"primary\":{\"role\":\"bm25s\","
             "\"storage\":\"convergent_segments\","
@@ -29629,7 +29646,8 @@ ii42_am_convergent_generation_status_datum(
             "\"record_count\":0,\"bytes\":0,\"pages\":0,"
             "\"start_block\":0,\"signature\":\"\"},"
             "\"delta\":{\"records\":" UINT64_FORMAT ","
-            "\"bytes\":" UINT64_FORMAT ",\"pages\":" UINT64_FORMAT ","
+            "\"bytes\":" UINT64_FORMAT ",\"upserts\":%u,"
+            "\"retirements\":%u,\"pages\":" UINT64_FORMAT ","
             "\"start_block\":%u,"
             "\"active\":{\"segment_id\":" UINT64_FORMAT ","
             "\"records\":%u,\"bytes\":" UINT64_FORMAT ",\"pages\":%u},"
@@ -29649,6 +29667,7 @@ ii42_am_convergent_generation_status_datum(
             health_reason,
             layout_matches ? "true" : "false",
             manifest.visible_document_count,
+            manifest.visible_document_count,
             meta->rebuild_count,
             root.manifest.start_block,
             root.manifest.page_count,
@@ -29658,6 +29677,8 @@ ii42_am_convergent_generation_status_datum(
             manifest.segment_count,
             delta_records,
             delta_bytes,
+            debt.upserts,
+            debt.retirements,
             delta_pages,
             delta_start_block,
             root.active_l0.segment_id,
@@ -33877,6 +33898,71 @@ ii42_am_segment_compaction_reason_name(
         case II42_AM_SEGMENT_COMPACTION_REASON_NONE:
         default:
             return "no_bounded_candidate";
+    }
+}
+
+static void
+ii42_am_segment_fold_build_manifest(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest
+)
+{
+    if (build_root == NULL || old_manifest == NULL ||
+        next_manifest == NULL ||
+        build_root->root_id != old_manifest->manifest_id ||
+        build_root->next_segment_id <= old_manifest->manifest_id)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 fold manifest build")));
+    }
+    next_manifest->flags =
+        old_manifest->flags &
+        ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
+          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY);
+    next_manifest->manifest_id = build_root->next_segment_id;
+    next_manifest->parent_manifest_id = old_manifest->manifest_id;
+    next_manifest->max_sequence = old_manifest->max_sequence;
+    next_manifest->statistics_epoch = old_manifest->statistics_epoch;
+    next_manifest->visible_document_count =
+        old_manifest->visible_document_count;
+    next_manifest->document_slot_count =
+        old_manifest->document_slot_count;
+    next_manifest->total_document_length =
+        old_manifest->total_document_length;
+    next_manifest->reclaim_before_sequence =
+        old_manifest->reclaim_before_sequence;
+    next_manifest->neutral_fold_coverage =
+        old_manifest->neutral_fold_coverage;
+    next_manifest->impact_fold_coverage =
+        old_manifest->impact_fold_coverage;
+    next_manifest->impact_statistics_epoch =
+        old_manifest->impact_statistics_epoch;
+    next_manifest->vocab_size = old_manifest->vocab_size;
+    next_manifest->query_contract = old_manifest->query_contract;
+    next_manifest->neutral_fold = old_manifest->neutral_fold;
+    next_manifest->impact_fold = old_manifest->impact_fold;
+    memcpy(
+        next_manifest->contract_hash,
+        old_manifest->contract_hash,
+        sizeof(next_manifest->contract_hash)
+    );
+    next_manifest->segment_count = old_manifest->segment_count;
+    if (next_manifest->segment_count > 0)
+    {
+        next_manifest->segments = calloc(
+            next_manifest->segment_count,
+            sizeof(*next_manifest->segments)
+        );
+        if (next_manifest->segments == NULL)
+        {
+            ii42_am_oom();
+        }
+        memcpy(
+            next_manifest->segments,
+            old_manifest->segments,
+            (size_t) next_manifest->segment_count *
+                sizeof(*next_manifest->segments)
+        );
     }
 }
 
@@ -53912,6 +53998,299 @@ ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS)
     PG_FINALLY();
     {
         index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
+}
+
+typedef struct ii42_am_term_fold_test_cleanup
+{
+    ii42_segment_storage_snapshot before;
+    ii42_segment_storage_snapshot unreachable;
+    ii42_segment_storage_snapshot after;
+    ii42_segment_manifest next_manifest;
+    ii42_term_fold_bundle fold_bundle;
+} ii42_am_term_fold_test_cleanup;
+
+static bool
+ii42_am_test_term_fold_candidate(
+    const ii42_segment_storage_snapshot *snapshot,
+    uint32 term_id,
+    uint64 coverage_sequence
+)
+{
+    uint64 start;
+    uint64 end;
+    bool consumed = false;
+
+    if (snapshot == NULL ||
+        term_id >= snapshot->manifest.vocab_size)
+    {
+        return false;
+    }
+    start = snapshot->term_directory.term_offsets[term_id];
+    end = snapshot->term_directory.term_offsets[term_id + 1];
+    for (uint64 extent_index = start;
+         extent_index < end;
+         extent_index++)
+    {
+        const ii42_term_extent_descriptor *extent =
+            &snapshot->term_directory.extents[extent_index];
+        const ii42_segment_descriptor *segment =
+            &snapshot->manifest.segments[extent->segment_index];
+
+        if (segment->max_sequence > coverage_sequence)
+        {
+            continue;
+        }
+        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
+        {
+            return false;
+        }
+        consumed = true;
+    }
+    return consumed;
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_term_fold_publish);
+Datum
+ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_term_fold_test_cleanup *cleanup;
+    ii42_am_meta_page build_meta;
+    ii42_am_meta_page unchanged_meta;
+    ii42_am_meta_page published_meta;
+    ii42_segment_read_root build_root;
+    ii42_segment_read_root unchanged_root;
+    ii42_segment_read_root published_root;
+    ii42_segment_cow_result cow_result;
+    uint64 coverage_sequence;
+    uint32 term_id;
+    uint64 tail_extent_count;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+    bool published;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 term fold probe is superuser-only")
+            )
+        );
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_segment_storage_snapshot_init(&cleanup->before);
+    ii42_segment_storage_snapshot_init(&cleanup->unreachable);
+    ii42_segment_storage_snapshot_init(&cleanup->after);
+    ii42_segment_manifest_init(&cleanup->next_manifest);
+    ii42_term_fold_bundle_init(&cleanup->fold_bundle);
+    memset(&cow_result, 0, sizeof(cow_result));
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessExclusiveLock);
+
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_read_meta(indexRelation, &build_meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&build_meta) ||
+            ii42_am_segment_read_root_from_meta(
+                &build_meta,
+                &build_root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 term fold probe requires a convergent index"))
+            );
+        }
+        ii42_segment_pages_load_sealed_snapshot(
+            indexRelation,
+            &build_root,
+            &cleanup->before
+        );
+        if (cleanup->before.manifest.segment_count == 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 term fold probe requires a sealed segment"))
+            );
+        }
+        coverage_sequence =
+            cleanup->before.manifest.segments[0].max_sequence;
+        for (term_id = 0;
+             term_id < cleanup->before.manifest.vocab_size;
+             term_id++)
+        {
+            if (cleanup->before.term_fold_states != NULL &&
+                cleanup->before.term_fold_states[
+                    term_id
+                ].neutral_coverage != 0)
+            {
+                continue;
+            }
+            if (ii42_am_test_term_fold_candidate(
+                    &cleanup->before,
+                    term_id,
+                    coverage_sequence))
+            {
+                break;
+            }
+        }
+        if (term_id == cleanup->before.manifest.vocab_size)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 term fold probe found no foldable term"))
+            );
+        }
+        ii42_am_segment_fold_build_manifest(
+            &build_root,
+            &cleanup->before.manifest,
+            &cleanup->next_manifest
+        );
+        if (ii42_term_fold_bundle_build_neutral_prefix(
+                &cleanup->before.manifest,
+                &cleanup->before.term_directory,
+                cleanup->before.payload_views,
+                cleanup->before.manifest.segment_count,
+                cleanup->next_manifest.manifest_id,
+                term_id,
+                coverage_sequence,
+                &cleanup->fold_bundle) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("failed to compile ii42 term fold probe"))
+            );
+        }
+        ii42_segment_pages_write_cow_neutral_fold(
+            indexRelation,
+            &build_root,
+            &cleanup->before.manifest,
+            &cleanup->next_manifest,
+            term_id,
+            &cleanup->fold_bundle,
+            &cow_result
+        );
+
+        ii42_am_read_meta(indexRelation, &unchanged_meta);
+        if (ii42_am_segment_read_root_from_meta(
+                &unchanged_meta,
+                &unchanged_root) != II42_OK ||
+            unchanged_root.root_id != build_root.root_id ||
+            !ii42_am_segment_object_ref_equal(
+                &unchanged_root.manifest,
+                &build_root.manifest))
+        {
+            ereport(
+                ERROR,
+                (errmsg("unreachable ii42 fold changed the read root"))
+            );
+        }
+        ii42_segment_pages_load_sealed_snapshot(
+            indexRelation,
+            &unchanged_root,
+            &cleanup->unreachable
+        );
+        if (cleanup->unreachable.term_fold_states != NULL &&
+            cleanup->unreachable.term_fold_states[
+                term_id
+            ].neutral_coverage != 0)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unreachable ii42 fold became query visible"))
+            );
+        }
+
+        published = ii42_am_publish_cow_manifest(
+            indexRelation,
+            &build_root,
+            &cleanup->next_manifest,
+            &cow_result,
+            false
+        );
+        if (!published)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 term fold publication lost root race"))
+            );
+        }
+        ii42_am_read_meta(indexRelation, &published_meta);
+        if (ii42_am_segment_read_root_from_meta(
+                &published_meta,
+                &published_root) != II42_OK ||
+            published_root.root_id !=
+                cleanup->next_manifest.manifest_id ||
+            !ii42_am_l0_frontier_equal(
+                &published_root.pending_l0,
+                &build_root.pending_l0) ||
+            !ii42_am_l0_frontier_equal(
+                &published_root.active_l0,
+                &build_root.active_l0))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 published fold root")));
+        }
+        ii42_segment_pages_load_sealed_snapshot(
+            indexRelation,
+            &published_root,
+            &cleanup->after
+        );
+        if (cleanup->after.manifest.segment_count !=
+                cleanup->before.manifest.segment_count ||
+            cleanup->after.term_fold_states == NULL ||
+            cleanup->after.term_fold_states[
+                term_id
+            ].neutral_coverage != coverage_sequence ||
+            cleanup->after.neutral_fold_bundle_count == 0)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 published term fold")));
+        }
+        tail_extent_count =
+            cleanup->after.term_directory.term_offsets[term_id + 1] -
+            cleanup->after.term_directory.term_offsets[term_id];
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"term_id\":%u,\"coverage_sequence\":\""
+            UINT64_FORMAT "\",\"old_root_id\":\"" UINT64_FORMAT
+            "\",\"new_root_id\":\"" UINT64_FORMAT
+            "\",\"old_segment_count\":%u,\"new_segment_count\":%u,"
+            "\"fold_run_count\":%u,\"fold_posting_count\":\""
+            UINT64_FORMAT "\",\"tail_extent_count\":\""
+            UINT64_FORMAT "\",\"unreachable_root_unchanged\":true,"
+            "\"l0_frontiers_unchanged\":true}",
+            term_id,
+            coverage_sequence,
+            build_root.root_id,
+            published_root.root_id,
+            cleanup->before.manifest.segment_count,
+            cleanup->after.manifest.segment_count,
+            cleanup->fold_bundle.run_count,
+            cleanup->fold_bundle.posting_count,
+            tail_extent_count
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_term_fold_bundle_free(&cleanup->fold_bundle);
+        ii42_segment_manifest_free(&cleanup->next_manifest);
+        ii42_segment_storage_snapshot_free(&cleanup->after);
+        ii42_segment_storage_snapshot_free(&cleanup->unreachable);
+        ii42_segment_storage_snapshot_free(&cleanup->before);
+        pfree(cleanup);
+        index_close(indexRelation, AccessExclusiveLock);
     }
     PG_END_TRY();
 

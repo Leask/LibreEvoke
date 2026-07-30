@@ -295,6 +295,23 @@ void ii42_segment_pages_write_cow_replace(
 );
 
 /*
+ * Publish one exact, term-local neutral fold as a physical-only descendant.
+ * The immutable segment set, query contract, statistics, and both linked L0
+ * frontiers remain unchanged. The fold bundle and copied COW path are written
+ * unreachable; callers must perform a latest-root compare-and-publish before
+ * readers can discover the descendant manifest.
+ */
+void ii42_segment_pages_write_cow_neutral_fold(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    uint32 term_id,
+    const ii42_term_fold_bundle *fold_bundle,
+    ii42_segment_cow_result *result_out
+);
+
+/*
  * Append one complete, currently unreachable L0 record chain. The caller must
  * publish the returned chain through the metapage read root before readers can
  * discover it. Each page contains one independently checked fragment frame.
