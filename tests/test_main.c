@@ -2010,6 +2010,30 @@ test_mixed_extent_scoring_combines_lexical_and_semantic(void)
 }
 
 static void
+test_empty_mixed_extent_scoring(void)
+{
+    ii42_index index;
+    ii42_corpus_stats stats;
+    uint32_t query[] = {0};
+    float *scores = NULL;
+
+    ii42_index_init(&index);
+    memset(&stats, 0, sizeof(stats));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &index,
+        &stats,
+        NULL,
+        0,
+        query,
+        1,
+        NULL,
+        &scores
+    ));
+    ASSERT_TRUE(scores == NULL);
+    ii42_index_free(&index);
+}
+
+static void
 test_lucene_index_layout(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -4370,6 +4394,7 @@ main(void)
     test_lexical_index_builds_canonical_segment();
     test_segment_read_view_matches_expanded_index();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
+    test_empty_mixed_extent_scoring();
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();

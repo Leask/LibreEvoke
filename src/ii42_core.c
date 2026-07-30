@@ -3546,7 +3546,8 @@ ii42_scores_from_ids_mixed(
     double nonoccurrence_sum = 0.0;
     ii42_tfc_cache tfc_cache;
 
-    if (index == NULL || stats == NULL || term_extents == NULL ||
+    if (index == NULL || stats == NULL ||
+        (index->vocab_size > 0 && term_extents == NULL) ||
         scores_out == NULL || (query_len > 0 && query_ids == NULL) ||
         num_term_extent_lists < (size_t) index->vocab_size)
     {

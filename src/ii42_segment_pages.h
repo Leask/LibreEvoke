@@ -58,6 +58,17 @@ void ii42_segment_storage_snapshot_free(
 );
 
 /*
+ * Load only the immutable manifest and validate its published object closure.
+ * This is the bounded control-plane path for status and contract checks; it
+ * does not materialize posting payloads.
+ */
+void ii42_segment_pages_load_sealed_manifest(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_manifest *manifest_out
+);
+
+/*
  * Read and attach every manifest-owned immutable object. Active and pending
  * L0 frontiers remain described by snapshot->root and must be attached before
  * this snapshot can serve as a complete mutable-index query view.

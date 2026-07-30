@@ -3528,7 +3528,7 @@ ii42_segment_payload_serialize(
 
     *bytes_out = bytes;
     *size_out = layout.total_size;
-    *checksum_out = checksum;
+    *checksum_out = ii42_segment_blob_checksum(bytes, layout.total_size);
     return II42_OK;
 }
 
@@ -3606,12 +3606,13 @@ ii42_segment_payload_deserialize(
         bytes + II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET
     );
     if (checksum == 0 ||
-        checksum != segment->payload_checksum ||
         checksum != ii42_checksum_with_zero_range(
             bytes,
             size,
             II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET,
             sizeof(uint64_t)) ||
+        segment->payload_checksum !=
+            ii42_segment_blob_checksum(bytes, size) ||
         segment->payload_bytes != size)
     {
         return II42_ERR_FORMAT;

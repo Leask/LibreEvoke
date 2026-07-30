@@ -1518,6 +1518,10 @@ static Datum ii42_am_generation_status_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
+static Datum ii42_am_convergent_generation_status_datum(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
 static bool ii42_am_try_truncate_retired_tail(
     Relation indexRelation,
     ii42_am_meta_page *meta_inout
@@ -1956,6 +1960,14 @@ static void ii42_am_runtime_signature(
     Relation indexRelation,
     char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
 );
+static void ii42_am_runtime_contract_hash(
+    Relation indexRelation,
+    uint8 hash_out[II42_SEGMENT_CONTRACT_HASH_BYTES]
+);
+static void ii42_am_contract_hash_signature(
+    const uint8 hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+);
 static void ii42_am_runtime_signature_for_generation(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -1964,6 +1976,10 @@ static void ii42_am_runtime_signature_for_generation(
 static bool ii42_am_bm25_generation_contract_matches(
     Relation indexRelation,
     const ii42_am_meta_page *meta
+);
+static void ii42_am_require_segment_runtime_contract(
+    Relation indexRelation,
+    const ii42_segment_storage_snapshot *snapshot
 );
 static void ii42_am_require_exact_bm25_index(Relation indexRelation);
 static text *ii42_am_describe_relation(Relation indexRelation);
@@ -2042,6 +2058,14 @@ static void ii42_am_publish_segmented_meta(
     Relation indexRelation,
     const ii42_am_generation_manifest *manifest
 );
+static void ii42_am_publish_convergent_segment_meta(
+    Relation indexRelation,
+    const ii42_segment_read_root *root,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
+);
 static void ii42_am_publish_replacement_generation(
     Relation indexRelation,
     const ii42_am_replacement *replacement,
@@ -2051,6 +2075,12 @@ static void ii42_am_publish_replacement_generation(
     uint32 pending_writes,
     uint32 pending_deletes,
     uint64 rebuild_count
+);
+static void ii42_am_write_convergent_segment_relation(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags
 );
 static uint32 ii42_am_write_delta_tail_pages_at(
     Relation indexRelation,
@@ -14133,6 +14163,69 @@ ii42_am_runtime_signature(
     );
 }
 
+static uint8
+ii42_am_hex_value(char value)
+{
+    if (value >= '0' && value <= '9')
+    {
+        return (uint8) (value - '0');
+    }
+    if (value >= 'a' && value <= 'f')
+    {
+        return (uint8) (value - 'a' + 10);
+    }
+    if (value >= 'A' && value <= 'F')
+    {
+        return (uint8) (value - 'A' + 10);
+    }
+    ereport(ERROR, (errmsg("invalid ii42 generation contract digest")));
+    pg_unreachable();
+}
+
+static void
+ii42_am_runtime_contract_hash(
+    Relation indexRelation,
+    uint8 hash_out[II42_SEGMENT_CONTRACT_HASH_BYTES]
+)
+{
+    char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    size_t i;
+
+    ii42_am_runtime_signature(indexRelation, signature);
+    if (!ii42_am_semantic_signature_valid(signature) ||
+        II42_AM_SEMANTIC_SIGNATURE_LEN / 2 >
+            II42_SEGMENT_CONTRACT_HASH_BYTES)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 generation contract digest")));
+    }
+    memset(hash_out, 0, II42_SEGMENT_CONTRACT_HASH_BYTES);
+    for (i = 0; i < II42_AM_SEMANTIC_SIGNATURE_LEN / 2; i++)
+    {
+        hash_out[i] =
+            (uint8) (ii42_am_hex_value(signature[i * 2]) << 4) |
+            ii42_am_hex_value(signature[i * 2 + 1]);
+    }
+}
+
+static void
+ii42_am_contract_hash_signature(
+    const uint8 hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
+    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
+)
+{
+    size_t i;
+
+    if (hash == NULL || signature_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 generation contract digest")));
+    }
+    for (i = 0; i < II42_AM_SEMANTIC_SIGNATURE_LEN / 2; i++)
+    {
+        snprintf(signature_out + i * 2, 3, "%02x", hash[i]);
+    }
+    signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN] = '\0';
+}
+
 static bool
 ii42_am_bm25_generation_contract_matches(
     Relation indexRelation,
@@ -20193,6 +20286,112 @@ ii42_am_publish_segmented_meta(
 }
 
 static void
+ii42_am_publish_convergent_segment_meta(
+    Relation indexRelation,
+    const ii42_segment_read_root *root,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+    ii42_am_meta_page next_meta;
+    uint8 root_bytes[II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE];
+    ii42_status status;
+    XLogRecPtr publish_lsn = InvalidXLogRecPtr;
+    BlockNumber nblocks;
+
+    if (root == NULL || replacement == NULL ||
+        !replacement->index_valid ||
+        replacement->semantic_bytes != NULL ||
+        replacement->semantic_file != NULL ||
+        replacement->semantic_bytes_len != 0 ||
+        rebuild_count == 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 convergent segment publication"))
+        );
+    }
+    status = ii42_segment_read_root_serialize(
+        root,
+        root_bytes,
+        sizeof(root_bytes)
+    );
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 convergent segment root"),
+                errdetail("Validation failed: %s.", ii42_strerror(status))
+            )
+        );
+    }
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (nblocks > UINT32_MAX ||
+        root->published_block_high_watermark != (uint32) nblocks)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent segment high-water mark is stale"))
+        );
+    }
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    memset(&next_meta, 0, sizeof(next_meta));
+    next_meta.magic = II42_AM_MAGIC;
+    next_meta.version = II42_AM_VERSION;
+    next_meta.page_kind = II42_AM_PAGE_META;
+    next_meta.flags = flags;
+    next_meta.cache_epoch = cache_epoch;
+    next_meta.source_type = replacement->source_type;
+    next_meta.num_docs = (uint32) replacement->num_docs;
+    next_meta.rebuild_count = rebuild_count;
+    next_meta.storage_version = II42_AM_STORAGE_CONVERGENT_SEGMENTS;
+    memcpy(
+        next_meta.segment_read_root_bytes,
+        root_bytes,
+        sizeof(next_meta.segment_read_root_bytes)
+    );
+
+    START_CRIT_SECTION();
+    *meta = next_meta;
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        publish_lsn = PageGetLSN(meta_page_raw);
+    }
+    END_CRIT_SECTION();
+    UnlockReleaseBuffer(meta_buffer);
+
+    if (publish_lsn != InvalidXLogRecPtr)
+    {
+        XLogFlush(publish_lsn);
+    }
+}
+
+static void
 ii42_am_publish_replacement_generation(
     Relation indexRelation,
     const ii42_am_replacement *replacement,
@@ -20411,6 +20610,248 @@ ii42_am_write_replacement_relation(
             flags,
             tail == NULL ? 0 : tail->pending_writes,
             tail == NULL ? 0 : tail->pending_deletes,
+            rebuild_count
+        );
+    }
+    PG_FINALLY();
+    {
+        ii42_am_unlock_generation_barrier(indexRelation);
+    }
+    PG_END_TRY();
+}
+
+static void
+ii42_am_publish_replacement_segments(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
+)
+{
+    struct ii42_am_segment_publish_cleanup
+    {
+        ii42_segment_manifest manifest;
+        ii42_segment_query_contract query_contract;
+        ii42_segment_payload payload;
+        ii42_document_version_record *versions;
+    } *cleanup;
+    ii42_segment_read_root root;
+    ii42_segment_descriptor *segment = NULL;
+    uint64 manifest_id;
+    uint64 segment_id;
+    uint64 active_l0_segment_id;
+    uint64 total_document_length = 0;
+    ii42_status status;
+    size_t document_index;
+
+    if (replacement == NULL || !replacement->index_valid ||
+        replacement->index.num_docs != replacement->num_docs ||
+        (replacement->num_docs > 0 && replacement->doc_tids == NULL) ||
+        replacement->semantic_bytes != NULL ||
+        replacement->semantic_file != NULL ||
+        replacement->semantic_bytes_len != 0 ||
+        replacement->num_docs > UINT32_MAX ||
+        rebuild_count == 0 ||
+        rebuild_count > (UINT64_MAX >> 2))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 convergent replacement")));
+    }
+
+    manifest_id = (rebuild_count << 2) | UINT64_C(1);
+    segment_id = (rebuild_count << 2) | UINT64_C(2);
+    active_l0_segment_id = (rebuild_count << 2) | UINT64_C(3);
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_segment_manifest_init(&cleanup->manifest);
+    ii42_segment_query_contract_init(&cleanup->query_contract);
+    ii42_segment_payload_init(&cleanup->payload);
+    memset(&root, 0, sizeof(root));
+
+    PG_TRY();
+    {
+        ii42_segment_manifest *manifest = &cleanup->manifest;
+        const ii42_index *index = &replacement->index;
+
+        manifest->manifest_id = manifest_id;
+        manifest->max_sequence = replacement->num_docs;
+        manifest->statistics_epoch = manifest_id;
+        manifest->visible_document_count = replacement->num_docs;
+        manifest->document_slot_count = replacement->num_docs;
+        manifest->vocab_size = index->vocab_size;
+        ii42_am_runtime_contract_hash(
+            indexRelation,
+            manifest->contract_hash
+        );
+        if (manifest->vocab_size > 0)
+        {
+            manifest->doc_frequencies = calloc(
+                manifest->vocab_size,
+                sizeof(*manifest->doc_frequencies)
+            );
+            if (manifest->doc_frequencies == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory")));
+            }
+            memcpy(
+                manifest->doc_frequencies,
+                index->doc_frequencies,
+                (size_t) manifest->vocab_size *
+                    sizeof(*manifest->doc_frequencies)
+            );
+        }
+        if (replacement->num_docs > 0)
+        {
+            manifest->segment_count = 1;
+            manifest->segments = calloc(1, sizeof(*manifest->segments));
+            cleanup->versions = palloc0(
+                replacement->num_docs * sizeof(*cleanup->versions)
+            );
+            if (manifest->segments == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory")));
+            }
+
+            for (document_index = 0;
+                 document_index < replacement->num_docs;
+                 document_index++)
+            {
+                const ItemPointerData *tid =
+                    &replacement->doc_tids[document_index];
+                ii42_document_version_record *version =
+                    &cleanup->versions[document_index];
+
+                if (!ItemPointerIsValid(tid))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 replacement tuple identity"))
+                    );
+                }
+                version->document_slot = document_index;
+                version->born_sequence = document_index + 1;
+                version->heap_block = ItemPointerGetBlockNumber(tid);
+                version->heap_offset = ItemPointerGetOffsetNumber(tid);
+                version->document_length = index->doc_lengths[document_index];
+                version->flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+                total_document_length += version->document_length;
+            }
+
+            segment = &manifest->segments[0];
+            segment->segment_id = segment_id;
+            segment->min_sequence = 1;
+            segment->max_sequence = replacement->num_docs;
+            segment->posting_count = index->data_len;
+            segment->document_count = replacement->num_docs;
+            segment->total_document_length = total_document_length;
+            segment->document_slot_count = replacement->num_docs;
+            segment->flags =
+                II42_SEGMENT_FLAG_SEALED |
+                II42_SEGMENT_FLAG_LEXICAL;
+            status = ii42_segment_payload_build_lexical(
+                index,
+                segment_id,
+                0,
+                cleanup->versions,
+                replacement->num_docs,
+                &cleanup->payload
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to build ii42 lexical segment"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+        }
+        manifest->total_document_length = total_document_length;
+        status = ii42_segment_query_contract_build(
+            index,
+            manifest,
+            &cleanup->query_contract
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to build ii42 segment query contract"),
+                    errdetail(
+                        "Validation failed: %s.",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+        ii42_segment_pages_write_sealed_bundle(
+            indexRelation,
+            manifest,
+            &cleanup->query_contract,
+            manifest->segment_count == 0 ? NULL : &cleanup->payload,
+            manifest->segment_count,
+            active_l0_segment_id,
+            manifest->max_sequence + 1,
+            &root
+        );
+        ii42_am_publish_convergent_segment_meta(
+            indexRelation,
+            &root,
+            replacement,
+            cache_epoch,
+            flags,
+            rebuild_count
+        );
+    }
+    PG_FINALLY();
+    {
+        if (cleanup->versions != NULL)
+        {
+            pfree(cleanup->versions);
+        }
+        ii42_segment_payload_free(&cleanup->payload);
+        ii42_segment_query_contract_free(&cleanup->query_contract);
+        ii42_segment_manifest_free(&cleanup->manifest);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+}
+
+static void
+ii42_am_write_convergent_segment_relation(
+    Relation indexRelation,
+    const ii42_am_replacement *replacement,
+    uint16 cache_epoch,
+    uint16 flags
+)
+{
+    ii42_am_meta_page empty_meta;
+    uint64 rebuild_count;
+
+    memset(&empty_meta, 0, sizeof(empty_meta));
+    empty_meta.magic = II42_AM_MAGIC;
+    empty_meta.version = II42_AM_VERSION;
+    empty_meta.page_kind = II42_AM_PAGE_META;
+
+    ii42_am_lock_generation_barrier(indexRelation);
+    PG_TRY();
+    {
+        rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+        RelationTruncate(indexRelation, 0);
+        ii42_am_write_new_page(
+            indexRelation,
+            &empty_meta,
+            sizeof(empty_meta)
+        );
+        ii42_am_publish_replacement_segments(
+            indexRelation,
+            replacement,
+            cache_epoch,
+            flags,
             rebuild_count
         );
     }
@@ -21962,6 +22403,15 @@ ii42_am_test_setting_enabled(
         );
     }
     return true;
+}
+
+static bool
+ii42_am_test_convergent_segment_build_enabled(void)
+{
+    return ii42_am_test_setting_enabled(
+        "ii42.test_convergent_segment_build",
+        "convergent-segment build"
+    );
 }
 
 static Size
@@ -26984,6 +27434,11 @@ ii42_am_runtime_signature_for_generation(
     char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
 )
 {
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ii42_am_runtime_signature(indexRelation, signature_out);
+        return;
+    }
     ii42_am_runtime_signature_for_contract(
         indexRelation,
         ii42_am_persisted_generation_contract_version(indexRelation, meta),
@@ -27727,6 +28182,296 @@ ii42_semantic_reader_close(Ii42SemanticReader *reader)
     pfree(reader);
 }
 
+static uint64
+ii42_am_segment_object_bytes_add(uint64 left, uint64 right)
+{
+    if (left > UINT64_MAX - right)
+    {
+        return UINT64_MAX;
+    }
+    return left + right;
+}
+
+static uint64
+ii42_am_segment_manifest_object_bytes(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 *payload_bytes_out
+)
+{
+    uint64 object_bytes;
+    uint64 payload_bytes = 0;
+    uint32 segment_index;
+
+    if (root == NULL || manifest == NULL || payload_bytes_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 segment byte accounting")));
+    }
+    object_bytes = root->manifest.object_bytes;
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        manifest->query_contract.object_bytes
+    );
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        manifest->term_directory.object_bytes
+    );
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        manifest->neutral_fold.object_bytes
+    );
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        manifest->impact_fold.object_bytes
+    );
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        payload_bytes = ii42_am_segment_object_bytes_add(
+            payload_bytes,
+            manifest->segments[segment_index].payload_bytes
+        );
+    }
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        payload_bytes
+    );
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        root->active_l0.payload_bytes
+    );
+    object_bytes = ii42_am_segment_object_bytes_add(
+        object_bytes,
+        root->pending_l0.payload_bytes
+    );
+    *payload_bytes_out = payload_bytes;
+    return object_bytes;
+}
+
+static uint64
+ii42_am_convergent_object_bytes(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    uint64 object_bytes = 0;
+    uint64 payload_bytes;
+
+    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
+    }
+    ii42_segment_manifest_init(&manifest);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_sealed_manifest(
+            indexRelation,
+            &root,
+            &manifest
+        );
+        object_bytes = ii42_am_segment_manifest_object_bytes(
+            &root,
+            &manifest,
+            &payload_bytes
+        );
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+    return object_bytes;
+}
+
+static Datum
+ii42_am_convergent_generation_status_datum(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_am_payload_health_state health;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
+    char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    uint64 object_bytes;
+    uint64 payload_bytes;
+    uint64 delta_records;
+    uint64 delta_bytes;
+    uint64 delta_pages;
+    uint32 delta_start_block;
+    bool contract_matches;
+    bool l0_query_supported;
+    bool layout_matches;
+    bool generation_valid;
+    const char *health_reason;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (indexRelation == NULL || meta == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent generation metadata is required"))
+        );
+    }
+    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_sealed_manifest(
+            indexRelation,
+            &root,
+            &manifest
+        );
+        ii42_am_payload_health(indexRelation, meta, &health);
+        ii42_am_runtime_contract_hash(indexRelation, runtime_hash);
+        contract_matches = memcmp(
+            runtime_hash,
+            manifest.contract_hash,
+            sizeof(runtime_hash)
+        ) == 0;
+        ii42_am_contract_hash_signature(
+            manifest.contract_hash,
+            contract_signature
+        );
+        object_bytes = ii42_am_segment_manifest_object_bytes(
+            &root,
+            &manifest,
+            &payload_bytes
+        );
+        delta_records =
+            (uint64) root.active_l0.record_count +
+            (uint64) root.pending_l0.record_count;
+        delta_bytes = ii42_am_segment_object_bytes_add(
+            root.active_l0.payload_bytes,
+            root.pending_l0.payload_bytes
+        );
+        delta_pages =
+            (uint64) root.active_l0.page_count +
+            (uint64) root.pending_l0.page_count;
+        delta_start_block = root.active_l0.head_block != 0
+            ? root.active_l0.head_block
+            : root.pending_l0.head_block;
+        l0_query_supported = delta_records == 0;
+        layout_matches = !ii42_am_sae_enabled(indexRelation);
+        generation_valid =
+            !health.corrupt &&
+            layout_matches &&
+            l0_query_supported &&
+            manifest.visible_document_count == meta->num_docs;
+        if (health.corrupt)
+        {
+            health_reason = health.reason;
+        }
+        else if (!layout_matches)
+        {
+            health_reason = "layout_mismatch";
+        }
+        else if (!l0_query_supported)
+        {
+            health_reason = "linked_l0_not_attached";
+        }
+        else if (manifest.visible_document_count != meta->num_docs)
+        {
+            health_reason = "document_count_mismatch";
+        }
+        else
+        {
+            health_reason = health.reason;
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"generation_id\":\"%u/%u/" UINT64_FORMAT "\","
+            "\"generation\":" UINT64_FORMAT ",\"cache_epoch\":%u,"
+            "\"atomic\":true,\"valid\":%s,"
+            "\"contract_signature\":\"%s\","
+            "\"runtime_contract_matches\":%s,"
+            "\"health\":\"%s\",\"health_reason\":\"%s\","
+            "\"layout\":{\"requested\":\"bm25s\","
+            "\"physical\":\"bm25s\",\"storage\":"
+            "\"convergent_segments\",\"matches\":%s},"
+            "\"docs\":" UINT64_FORMAT ","
+            "\"rebuilds\":" UINT64_FORMAT ","
+            "\"primary\":{\"role\":\"bm25s\","
+            "\"storage\":\"convergent_segments\","
+            "\"fragmented\":true,\"start_block\":0,\"pages\":0,"
+            "\"manifest_start_block\":%u,\"manifest_pages\":%u,"
+            "\"published_block_high_watermark\":%u,"
+            "\"tid_bytes\":0,\"identity\":\"segment_versions\","
+            "\"payload_bytes\":" UINT64_FORMAT ","
+            "\"bytes\":" UINT64_FORMAT ","
+            "\"segment_count\":%u},"
+            "\"posting\":{\"role\":\"none\",\"present\":false,"
+            "\"valid\":false,\"active\":false,\"reason\":\"absent\","
+            "\"record_count\":0,\"bytes\":0,\"pages\":0,"
+            "\"start_block\":0,\"signature\":\"\"},"
+            "\"delta\":{\"records\":" UINT64_FORMAT ","
+            "\"bytes\":" UINT64_FORMAT ",\"pages\":" UINT64_FORMAT ","
+            "\"start_block\":%u,"
+            "\"active\":{\"segment_id\":" UINT64_FORMAT ","
+            "\"records\":%u,\"bytes\":" UINT64_FORMAT ",\"pages\":%u},"
+            "\"pending\":{\"segment_id\":" UINT64_FORMAT ","
+            "\"records\":%u,\"bytes\":" UINT64_FORMAT ",\"pages\":%u},"
+            "\"semantic_completion\":{\"enabled\":false,"
+            "\"pending\":0,\"converged\":true}}}",
+            indexRelation->rd_locator.relNumber,
+            meta->cache_epoch,
+            root.root_id,
+            root.root_id,
+            meta->cache_epoch,
+            generation_valid ? "true" : "false",
+            contract_signature,
+            contract_matches ? "true" : "false",
+            health.status,
+            health_reason,
+            layout_matches ? "true" : "false",
+            manifest.visible_document_count,
+            meta->rebuild_count,
+            root.manifest.start_block,
+            root.manifest.page_count,
+            root.published_block_high_watermark,
+            payload_bytes,
+            object_bytes,
+            manifest.segment_count,
+            delta_records,
+            delta_bytes,
+            delta_pages,
+            delta_start_block,
+            root.active_l0.segment_id,
+            root.active_l0.record_count,
+            root.active_l0.payload_bytes,
+            root.active_l0.page_count,
+            root.pending_l0.segment_id,
+            root.pending_l0.record_count,
+            root.pending_l0.payload_bytes,
+            root.pending_l0.page_count
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+
+    return result;
+}
+
 static Datum
 ii42_am_generation_status_datum(
     Relation indexRelation,
@@ -27779,6 +28524,13 @@ ii42_am_generation_status_datum(
     if (meta == NULL)
     {
         ereport(ERROR, (errmsg("ii42 generation metadata is required")));
+    }
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        return ii42_am_convergent_generation_status_datum(
+            indexRelation,
+            meta
+        );
     }
     sae_enabled = ii42_am_sae_enabled(indexRelation);
     semantic_completion_enabled = sae_enabled &&
@@ -29671,6 +30423,10 @@ ii42_am_get_cached_segment_index(
             indexRelation,
             initial_meta))
     {
+        ii42_am_require_segment_runtime_contract(
+            indexRelation,
+            entry->generation.segment_snapshot
+        );
         ii42_am_cache_maybe_shrink_idle_workspace(entry);
         ii42_am_cache_acquire_lease(entry);
         return entry;
@@ -29764,6 +30520,10 @@ ii42_am_get_cached_segment_index(
         ii42_segment_pages_load_sealed_snapshot(
             indexRelation,
             &root,
+            entry->generation.segment_snapshot
+        );
+        ii42_am_require_segment_runtime_contract(
+            indexRelation,
             entry->generation.segment_snapshot
         );
         entry->generation.index =
@@ -30500,12 +31260,56 @@ ii42_am_require_index_read(Relation indexRelation)
 }
 
 static void
+ii42_am_require_segment_runtime_contract(
+    Relation indexRelation,
+    const ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
+
+    if (snapshot == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 segment snapshot is missing")));
+    }
+    ii42_am_runtime_contract_hash(indexRelation, runtime_hash);
+    if (memcmp(
+            runtime_hash,
+            snapshot->manifest.contract_hash,
+            sizeof(runtime_hash)) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                errmsg(
+                    "ii42 segment generation does not match the "
+                    "configured index options"
+                ),
+                errhint(
+                    "REINDEX the ii42 index after changing scoring, "
+                    "tokenization, field, or index-type options."
+                )
+            )
+        );
+    }
+}
+
+static void
 ii42_am_require_exact_bm25_index(Relation indexRelation)
 {
     ii42_am_meta_page meta;
+    ii42_segment_read_root root;
     char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 
     ii42_am_read_meta(indexRelation, &meta);
+    if (!ii42_am_sae_enabled(indexRelation) &&
+        ii42_am_meta_uses_convergent_segment_storage(&meta) &&
+        (meta.flags &
+         (II42_AM_FLAG_CORRUPT | II42_AM_FLAG_REBUILD_REQUIRED)) == 0 &&
+        ii42_am_segment_read_root_from_meta(&meta, &root) == II42_OK)
+    {
+        return;
+    }
     if (!ii42_am_sae_enabled(indexRelation) &&
         meta.index_bytes_len > 0 &&
         meta.semantic_data_pages == 0 &&
@@ -30568,10 +31372,20 @@ ii42_am_describe_relation(Relation indexRelation)
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     pages = RelationGetNumberOfBlocks(indexRelation);
-    index_bytes = ii42_am_rebuild_estimate_add(
-        meta.index_bytes_len,
-        meta.semantic_bytes_len
-    );
+    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        index_bytes = ii42_am_convergent_object_bytes(
+            indexRelation,
+            &meta
+        );
+    }
+    else
+    {
+        index_bytes = ii42_am_rebuild_estimate_add(
+            meta.index_bytes_len,
+            meta.semantic_bytes_len
+        );
+    }
     result = psprintf(
         "ii42_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, "
         "stale=%s, payload_health=%s, rebuild_required=%s)",
@@ -31294,13 +32108,19 @@ ii42_am_build_common(
     IndexBuildResult *result;
     uint16 cache_epoch;
     bool stream_build;
+    bool convergent_segment_build;
 
     ii42_am_validate_relation_policy(indexRelation);
+    convergent_segment_build =
+        !ii42_am_sae_enabled(indexRelation) &&
+        ii42_am_test_convergent_segment_build_enabled();
     builder = ii42_am_choose_explicit_build_builder(
         heapRelation,
         indexRelation
     );
-    stream_build = builder != II42_AM_REBUILD_BUILDER_STANDARD;
+    stream_build =
+        builder != II42_AM_REBUILD_BUILDER_STANDARD ||
+        convergent_segment_build;
     ii42_am_build_replacement(
         heapRelation,
         indexRelation,
@@ -31316,19 +32136,34 @@ ii42_am_build_common(
      * or spill. Otherwise a large controlled rebuild still allocates a full
      * serialized index copy at the final write stage.
      */
-    ii42_am_write_replacement_relation(
-        indexRelation,
-        &replacement,
-        NULL,
-        cache_epoch,
-        0
-    );
+    if (convergent_segment_build)
+    {
+        ii42_am_write_convergent_segment_relation(
+            indexRelation,
+            &replacement,
+            cache_epoch,
+            0
+        );
+    }
+    else
+    {
+        ii42_am_write_replacement_relation(
+            indexRelation,
+            &replacement,
+            NULL,
+            cache_epoch,
+            0
+        );
+    }
     ii42_am_read_meta(indexRelation, &current_meta);
     ii42_am_shared_preload_retire_obsolete(
         indexRelation,
         &current_meta
     );
-    ii42_am_schedule_auto_preload(indexRelation);
+    if (!convergent_segment_build)
+    {
+        ii42_am_schedule_auto_preload(indexRelation);
+    }
 
     result = palloc0(sizeof(*result));
     result->heap_tuples = replacement.heap_tuples;
@@ -35088,6 +35923,22 @@ ii42_aminsert(
         if (!ii42_am_sae_enabled(indexRelation))
         {
             ii42_am_read_meta(indexRelation, &meta);
+            if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                        errmsg(
+                            "ii42 convergent segment mutation is not enabled"
+                        ),
+                        errdetail(
+                            "The v3 read path is under native parity "
+                            "qualification and cannot write a v2 delta."
+                        )
+                    )
+                );
+            }
             if (!ii42_am_bm25_generation_contract_matches(
                     indexRelation,
                     &meta))
@@ -49042,8 +49893,12 @@ ii42_index_generation_signature_internal_c(PG_FUNCTION_ARGS)
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
     ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    char signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     text *result = NULL;
     bool has_generation = false;
+    bool manifest_initialized = false;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
@@ -49054,12 +49909,43 @@ ii42_index_generation_signature_internal_c(PG_FUNCTION_ARGS)
         if (ii42_am_relation_nblocks(indexRelation) > 0)
         {
             ii42_am_read_meta(indexRelation, &meta);
-            result = cstring_to_text(meta.semantic_signature);
+            if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+            {
+                if (ii42_am_segment_read_root_from_meta(
+                        &meta,
+                        &root) != II42_OK)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 convergent segment root"))
+                    );
+                }
+                ii42_segment_manifest_init(&manifest);
+                manifest_initialized = true;
+                ii42_segment_pages_load_sealed_manifest(
+                    indexRelation,
+                    &root,
+                    &manifest
+                );
+                ii42_am_contract_hash_signature(
+                    manifest.contract_hash,
+                    signature
+                );
+                result = cstring_to_text(signature);
+            }
+            else
+            {
+                result = cstring_to_text(meta.semantic_signature);
+            }
             has_generation = true;
         }
     }
     PG_FINALLY();
     {
+        if (manifest_initialized)
+        {
+            ii42_segment_manifest_free(&manifest);
+        }
         index_close(indexRelation, AccessShareLock);
     }
     PG_END_TRY();
@@ -49101,10 +49987,20 @@ ii42_index_details(PG_FUNCTION_ARGS)
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
-    index_bytes = ii42_am_rebuild_estimate_add(
-        meta.index_bytes_len,
-        meta.semantic_bytes_len
-    );
+    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        index_bytes = ii42_am_convergent_object_bytes(
+            indexRelation,
+            &meta
+        );
+    }
+    else
+    {
+        index_bytes = ii42_am_rebuild_estimate_add(
+            meta.index_bytes_len,
+            meta.semantic_bytes_len
+        );
+    }
     if (index_bytes > PG_INT64_MAX)
     {
         ereport(

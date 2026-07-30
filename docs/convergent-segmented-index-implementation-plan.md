@@ -102,7 +102,11 @@ CSG-7.
   - A serialized bundle writer now appends query contract, canonical payloads,
     derived directory, and manifest in dependency order, validates the full
     closure below one high-water mark, and returns an unpublished read root.
-    The AM publication lock and metapage switch remain open.
+  - An opt-in fresh-build path now writes that sealed bundle under the AM
+    publication lock and atomically switches one clean v3 metapage root.
+    Runtime status/signature/byte accounting understand the new authority
+    without loading posting payloads. Default publication remains disabled
+    until linked-L0 CRUD is complete.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -130,6 +134,9 @@ CSG-7.
     root blob as the sole v3 generation identity. Sealed snapshots are freed
     before their owning memory context, while the existing v2 DSM identity is
     unchanged.
+  - Fresh pure-BM25 v3 builds now persist the runtime contract digest in the
+    immutable manifest, clear every legacy physical-authority field, flush the
+    WAL publication LSN, and expose no partially published root.
 - [ ] Fail old native formats with `rebuild_required`; do not add experimental
   compatibility translation.
 
@@ -175,8 +182,10 @@ independent of corpus size.
   - Ordered and field-aware full scoring now dispatch through one wrapper to
     the canonical mixed read view. One posting cursor now drives legacy CSC or
     segmented extents for filtered, boolean, and phrase candidate generation.
-    V3 still uses a complete mixed ranking rather than a specialized sparse
-    hot path, so builders remain unpublished until native parity is proven.
+    The isolated PG18 smoke proves text, token, ID, public search, and native
+    ordered rank parity through restart. V3 still uses a complete mixed
+    ranking rather than a specialized sparse hot path, so default builders
+    remain disabled until linked-L0 traversal and the performance gate pass.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -271,6 +280,12 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I18 | P0 | Removing the legacy serialized index would also remove BM25 parameters and the text vocabulary needed to compile queries. | Store a checksummed manifest-owned query contract containing only global scorer and vocabulary metadata, never duplicate postings. | Resolved |
 | CSG-I19 | P0 | Rebuilding only params and corpus statistics could silently score a posting against a zero document length when its tuple-version metadata was missing. | Reconstruct slot lengths from unique immutable version records at attach time and reject every posting whose global slot has no version owner. | Resolved |
 | CSG-I20 | P0 | Term-directory serialization originally required its final manifest object ref, but that ref exists only after serialization and native page append. | Separate logical directory validation used during build/serialization from full published-manifest validation used at attach. | Resolved |
+| CSG-I21 | P0 | A v3 metapage intentionally clears the legacy generation signature, so accepting its checked physical root alone would not detect changed BM25/tokenization reloptions. | Persist the current generation-contract digest in the immutable manifest and validate it against runtime options on every cache acquisition. | Resolved |
+| CSG-I22 | P0 | Publishing v3 by default before linked-L0 CRUD exists would let foreground writes fall back into the incompatible v2 delta format. | Keep the first native v3 build behind a superuser-only test switch and fail v3 mutation paths closed until CSG-4 replaces the switch with linked-L0 append. | Open |
+| CSG-I23 | P0 | The first page writer conflated the payload's embedded zero-range checksum with the page envelope's complete-object checksum, so a valid canonical payload could not be published. | Keep the embedded codec checksum for payload corruption and store the complete blob checksum in the descriptor/object ref used by page closure validation. | Resolved |
+| CSG-I24 | P0 | The first query-capable v3 generation was reported as invalid because generation status, signature, and logical byte accounting only interpreted v2 physical fields. | Load only the checked immutable manifest for control-plane reporting and expose v3 storage, contract, segments, L0 frontiers, and bytes through the existing status API. | Resolved |
+| CSG-I25 | P0 | An empty v3 index had no term-array allocation, but the mixed scorer required a non-null term pointer before applying its existing zero-document fast return. | Require term extents only for a nonempty vocabulary and cover the empty mixed scorer plus native empty-index query path. | Resolved |
+| CSG-I26 | P1 | Reporting the manifest start plus the relation high-water mark as one legacy primary range implied that fragmented immutable objects and future retired pages were contiguous live storage. | Keep legacy contiguous range fields zero for v3 and report fragmentation, the exact manifest range, published high-water mark, and logical manifest-owned bytes separately. | Resolved |
 
 ## Decision Log
 
@@ -290,6 +305,8 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Reconstruct global index metadata rather than retaining the old matrix. | Segmented scoring needs params, vocabulary, document lengths, and global statistics, but posting ownership must remain exclusively in canonical payloads. |
 | 2026-07-30 | Serialize relation-owned bundles under one publication lock. | A published block high-water mark is safe only when another writer cannot interleave unreachable object pages before the atomic metapage switch. |
 | 2026-07-30 | Persist the read root as a fixed checksummed blob. | Atomic publication must not depend on compiler layout, host padding, or a partially valid in-memory struct. |
+| 2026-07-30 | Keep initial v3 publication behind a hidden superuser test switch. | Sealed native read parity can be qualified without exposing a storage version whose foreground CRUD path is not yet linked-L0 aware. |
+| 2026-07-30 | Treat payload codec and page-envelope checksums as separate invariants. | The inner checksum detects payload-field corruption while the outer checksum proves exact immutable-object identity and page closure. |
 
 ## Evidence Log
 
@@ -318,3 +335,5 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |
 | 2026-07-30 | CSG-4 linked-L0 core | `ctest --test-dir build --output-on-failure` and PGXS build | Active page header/payload corruption failed closed; present, empty, absent, and over-limit frontier states were validated without adding a manifest-per-write dependency. |
 | 2026-07-30 | CSG-3 read-root contract | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest ownership/range, active/pending L0 ordering, next sequence, and published high-water mark validation passed; invalid cross-identity and out-of-range roots failed closed. |
+| 2026-07-30 | CSG-3/5 opt-in native v3 publication | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed: v2/v3 text/token/ID/native-order parity, status, empty index, restart, contract drift, REINDEX recovery, fail-closed v3 mutation, and unchanged v2 mutation. |
+| 2026-07-30 | Existing PG18 product regression | `python3 scripts/test_extension_regression_temp_pg.py ...` | `ii42_integration` passed against the staged library and SQL package; default v2 behavior did not change. |

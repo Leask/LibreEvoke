@@ -1,0 +1,682 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+import psycopg
+
+from ii42_test_support import (
+    create_short_socket_root,
+    extension_control_root,
+)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
+TEXT_ROWS = (
+    (1, 'blue bird flies over the river'),
+    (2, 'red fox sleeps beside a tree'),
+    (3, 'blue fox and blue bird share a forest'),
+    (4, 'postgresql inverted index supports fast lexical search'),
+    (5, 'semantic retrieval and lexical retrieval cooperate'),
+    (6, 'bird migration follows the river valley'),
+)
+ID_ROWS = (
+    (1, [0, 0, 1]),
+    (2, [1, 2]),
+    (3, [0, 2, 2]),
+    (4, [3]),
+)
+TEXT_QUERIES = (
+    'blue bird river',
+    'lexical retrieval',
+    'fox forest',
+)
+TOKEN_QUERIES = (
+    ['blue', 'bird', 'river'],
+    ['lexical', 'retrieval'],
+)
+ID_QUERIES = ([0, 2], [1, 3])
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Validate opt-in v3 sealed-segment parity in isolated PG18.'
+        ),
+    )
+    parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
+    parser.add_argument('--extension-libdir', type=Path, required=True)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        required=True,
+        help=(
+            'PostgreSQL share root containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
+    parser.add_argument('--output', type=Path)
+    return parser.parse_args()
+
+
+def reserve_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(('127.0.0.1', 0))
+        return int(listener.getsockname()[1])
+
+
+def run(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        command,
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result
+
+
+def pg_config_value(pg_bin: Path, option: str) -> Path:
+    result = run([str(pg_bin / 'pg_config'), option])
+    return Path(result.stdout.strip()).resolve()
+
+
+def quote_config(value: Path) -> str:
+    return str(value).replace("'", "''")
+
+
+def configure_cluster(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    *,
+    extension_libdir: Path,
+    system_libdir: Path,
+    extension_control_dir: Path,
+    system_sharedir: Path,
+) -> None:
+    config = data_dir / 'postgresql.conf'
+    with config.open('a', encoding='utf-8') as handle:
+        handle.write("\nshared_preload_libraries = 'ii42'\n")
+        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("listen_addresses = ''\n")
+        handle.write(
+            f"unix_socket_directories = '{quote_config(socket_dir)}'\n"
+        )
+        handle.write(f'port = {port}\n')
+        handle.write('max_worker_processes = 16\n')
+        handle.write(
+            "dynamic_library_path = '"
+            f'{quote_config(extension_libdir)}:'
+            f"{quote_config(system_libdir)}'\n"
+        )
+        handle.write(
+            "extension_control_path = '"
+            f'{quote_config(extension_control_dir)}:'
+            f"{quote_config(system_sharedir)}'\n"
+        )
+
+
+def start_cluster(pg_ctl: Path, data_dir: Path, log_path: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            '-l',
+            str(log_path),
+            'start',
+            '-w',
+        ]
+    )
+
+
+def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            'stop',
+            '-m',
+            'fast',
+            '-w',
+        ],
+        check=False,
+    )
+
+
+def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
+    return psycopg.connect(
+        dbname='postgres',
+        user='postgres',
+        host=str(socket_dir),
+        port=port,
+        autocommit=True,
+    )
+
+
+def setup(connection: psycopg.Connection[Any]) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE EXTENSION ii42')
+        cursor.execute('CREATE SCHEMA parity')
+        cursor.execute(
+            'CREATE TABLE parity.docs_v2 ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE TABLE parity.docs_v3 ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO parity.docs_v2 VALUES (%s, %s)',
+            TEXT_ROWS,
+        )
+        cursor.executemany(
+            'INSERT INTO parity.docs_v3 VALUES (%s, %s)',
+            TEXT_ROWS,
+        )
+        cursor.execute(
+            'CREATE INDEX docs_v2_idx ON parity.docs_v2 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX docs_v3_idx ON parity.docs_v3 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.ids_v2 ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE TABLE parity.ids_v3 ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO parity.ids_v2 VALUES (%s, %s)',
+            ID_ROWS,
+        )
+        cursor.executemany(
+            'INSERT INTO parity.ids_v3 VALUES (%s, %s)',
+            ID_ROWS,
+        )
+        cursor.execute(
+            'CREATE INDEX ids_v2_idx ON parity.ids_v2 '
+            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX ids_v3_idx ON parity.ids_v3 '
+            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.empty_v3 ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX empty_v3_idx ON parity.empty_v3 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+
+def fetch_search(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query: str,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT doc_id, score::float8 '
+            'FROM ii42_search(%s::regclass, %s, 100)',
+            (index_name, query),
+        )
+        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def fetch_tokens(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query: list[str],
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT doc_id, score::float8 '
+            'FROM ii42_query_tokens(%s::regclass, %s::text[], 100)',
+            (index_name, query),
+        )
+        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def fetch_ids(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query: list[int],
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT doc_id, score::float8 '
+            'FROM ii42_query_ids(%s::regclass, %s::int4[], 100)',
+            (index_name, query),
+        )
+        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def fetch_ordered(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    query: str,
+) -> list[tuple[int, float]]:
+    statement = (
+        f'SELECT id, body <=> '
+        f'ii42_order_tokens(%s::regclass, %s) AS distance '
+        f'FROM {table_name} '
+        f'ORDER BY body <=> ii42_order_tokens(%s::regclass, %s) '
+        f'ASC LIMIT 100'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            statement,
+            (index_name, query, index_name, query),
+        )
+        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
+def fetch_status(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid status for {index_name}')
+    return row[0]
+
+
+def plan_uses_index(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    query: str,
+) -> bool:
+    statement = (
+        f'EXPLAIN (FORMAT JSON, COSTS OFF) '
+        f'SELECT id FROM {table_name} '
+        f'ORDER BY body <=> ii42_order_tokens(%s::regclass, %s) '
+        f'ASC LIMIT 3'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_seqscan = false')
+        cursor.execute(statement, (index_name, query))
+        plan = cursor.fetchone()
+        cursor.execute('RESET enable_seqscan')
+    return plan is not None and index_name.split('.')[-1] in json.dumps(plan[0])
+
+
+def assert_rows_close(
+    left: list[tuple[int, float]],
+    right: list[tuple[int, float]],
+    *,
+    label: str,
+) -> None:
+    if len(left) != len(right):
+        raise AssertionError(
+            f'{label}: row count differs: {len(left)} != {len(right)}'
+        )
+    for rank, (left_row, right_row) in enumerate(zip(left, right)):
+        if left_row[0] != right_row[0]:
+            raise AssertionError(
+                f'{label}: rank {rank} id differs: '
+                f'{left_row[0]} != {right_row[0]}'
+            )
+        if not math.isclose(
+            left_row[1],
+            right_row[1],
+            rel_tol=2e-6,
+            abs_tol=2e-6,
+        ):
+            raise AssertionError(
+                f'{label}: rank {rank} score differs: '
+                f'{left_row[1]} != {right_row[1]}'
+            )
+
+
+def collect_surfaces(
+    connection: psycopg.Connection[Any],
+    *,
+    version: str,
+) -> dict[str, list[list[float | int]]]:
+    text_index = f'parity.docs_{version}_idx'
+    id_index = f'parity.ids_{version}_idx'
+    table_name = f'parity.docs_{version}'
+    surfaces: dict[str, list[list[float | int]]] = {}
+    for query in TEXT_QUERIES:
+        surfaces[f'search:{query}'] = [
+            [doc_id, score]
+            for doc_id, score in fetch_search(
+                connection,
+                text_index,
+                query,
+            )
+        ]
+        surfaces[f'ordered:{query}'] = [
+            [doc_id, score]
+            for doc_id, score in fetch_ordered(
+                connection,
+                table_name,
+                text_index,
+                query,
+            )
+        ]
+    for query in TOKEN_QUERIES:
+        surfaces[f'tokens:{" ".join(query)}'] = [
+            [doc_id, score]
+            for doc_id, score in fetch_tokens(
+                connection,
+                text_index,
+                query,
+            )
+        ]
+    for query in ID_QUERIES:
+        surfaces[f'ids:{query}'] = [
+            [doc_id, score]
+            for doc_id, score in fetch_ids(
+                connection,
+                id_index,
+                list(query),
+            )
+        ]
+    return surfaces
+
+
+def assert_surface_maps_close(
+    left: dict[str, list[list[float | int]]],
+    right: dict[str, list[list[float | int]]],
+    *,
+    label: str,
+) -> None:
+    if left.keys() != right.keys():
+        raise AssertionError(f'{label}: surface names differ')
+    for name in left:
+        assert_rows_close(
+            [(int(row[0]), float(row[1])) for row in left[name]],
+            [(int(row[0]), float(row[1])) for row in right[name]],
+            label=f'{label}:{name}',
+        )
+
+
+def expect_error(
+    action: Callable[[], None],
+    expected_text: str,
+) -> str:
+    try:
+        action()
+    except psycopg.Error as exc:
+        message = str(exc)
+        if expected_text not in message:
+            raise AssertionError(
+                f'expected error containing {expected_text!r}, got {message!r}'
+            ) from exc
+        return message.splitlines()[0]
+    raise AssertionError(f'expected error containing {expected_text!r}')
+
+
+def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
+    extension_libdir = args.extension_libdir.expanduser().resolve()
+    extension_control_dir = extension_control_root(
+        args.extension_control_dir
+    )
+    extension_libraries = [
+        extension_libdir / name for name in ('ii42.so', 'ii42.dylib')
+    ]
+    if not any(path.is_file() for path in extension_libraries):
+        raise FileNotFoundError(
+            f'ii42 library is missing from {extension_libdir}'
+        )
+
+    initdb = args.pg_bin / 'initdb'
+    pg_ctl = args.pg_bin / 'pg_ctl'
+    system_libdir = pg_config_value(args.pg_bin, '--pkglibdir')
+    system_sharedir = pg_config_value(args.pg_bin, '--sharedir')
+    root = create_short_socket_root('ii42-v3-read-')
+    data_dir = root / 'data'
+    socket_dir = root / 's'
+    log_path = root / 'postgres.log'
+    port = reserve_port()
+    socket_dir.mkdir()
+    gates: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+    started = False
+    connection: psycopg.Connection[Any] | None = None
+
+    try:
+        run(
+            [
+                str(initdb),
+                '-D',
+                str(data_dir),
+                '-A',
+                'trust',
+                '-U',
+                'postgres',
+            ]
+        )
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        setup(connection)
+
+        v2_surfaces = collect_surfaces(connection, version='v2')
+        v3_surfaces = collect_surfaces(connection, version='v3')
+        assert_surface_maps_close(
+            v2_surfaces,
+            v3_surfaces,
+            label='v2-v3 parity',
+        )
+        gates['v2_v3_rank_and_score_parity'] = True
+        evidence['v3_surfaces'] = v3_surfaces
+
+        status = fetch_status(connection, 'parity.docs_v3_idx')
+        generation = status['generation']
+        gates['v3_status_is_query_ready'] = (
+            status['query_ready'] is True
+            and status['runtime_signature_matches'] is True
+            and generation['valid'] is True
+            and generation['layout']['storage'] == 'convergent_segments'
+            and generation['primary']['segment_count'] == 1
+            and generation['primary']['fragmented'] is True
+            and generation['primary']['start_block'] == 0
+            and generation['primary']['pages'] == 0
+            and generation['primary']['manifest_start_block'] > 0
+            and generation['primary']['manifest_pages'] > 0
+            and generation['primary']['published_block_high_watermark'] > 1
+            and status['details']['index_bytes'] > 0
+        )
+        if not gates['v3_status_is_query_ready']:
+            raise AssertionError(f'invalid v3 status: {status}')
+        gates['native_ordered_scan_uses_v3_index'] = plan_uses_index(
+            connection,
+            'parity.docs_v3',
+            'parity.docs_v3_idx',
+            TEXT_QUERIES[0],
+        )
+        if not gates['native_ordered_scan_uses_v3_index']:
+            raise AssertionError('v3 ORDER BY did not use the ii42 index')
+
+        empty_status = fetch_status(connection, 'parity.empty_v3_idx')
+        empty_hits = fetch_search(
+            connection,
+            'parity.empty_v3_idx',
+            'anything',
+        )
+        gates['empty_v3_index_is_query_ready'] = (
+            empty_status['query_ready'] is True
+            and empty_status['generation']['docs'] == 0
+            and empty_hits == []
+        )
+        if not gates['empty_v3_index_is_query_ready']:
+            raise AssertionError(
+                f'empty v3 index failed: {empty_status}, {empty_hits}'
+            )
+
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        restarted_surfaces = collect_surfaces(connection, version='v3')
+        assert_surface_maps_close(
+            v3_surfaces,
+            restarted_surfaces,
+            label='v3 restart',
+        )
+        gates['restart_preserves_v3_surfaces'] = True
+
+        with connection.cursor() as cursor:
+            cursor.execute('ALTER INDEX parity.docs_v3_idx SET (k1 = 2.0)')
+        contract_error = expect_error(
+            lambda: fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                TEXT_QUERIES[0],
+            ),
+            'does not match the configured index options',
+        )
+        mismatch_status = fetch_status(connection, 'parity.docs_v3_idx')
+        gates['contract_drift_fails_closed'] = (
+            mismatch_status['query_ready'] is False
+            and mismatch_status['runtime_signature_matches'] is False
+            and mismatch_status['blocker'] == 'runtime_generation_mismatch'
+            and mismatch_status['generation']['valid'] is True
+            and mismatch_status['generation']['runtime_contract_matches']
+            is False
+        )
+        if not gates['contract_drift_fails_closed']:
+            raise AssertionError(
+                f'contract drift was not reported: {mismatch_status}'
+            )
+        evidence['contract_error'] = contract_error
+
+        with connection.cursor() as cursor:
+            cursor.execute('ALTER INDEX parity.docs_v3_idx RESET (k1)')
+            cursor.execute('SET ii42.test_convergent_segment_build = true')
+            cursor.execute('REINDEX INDEX parity.docs_v3_idx')
+            cursor.execute('RESET ii42.test_convergent_segment_build')
+        rebuilt_surfaces = collect_surfaces(connection, version='v3')
+        assert_surface_maps_close(
+            v2_surfaces,
+            rebuilt_surfaces,
+            label='v3 reindex',
+        )
+        gates['reindex_restores_v3_contract_and_parity'] = True
+
+        mutation_error = expect_error(
+            lambda: connection.execute(
+                'INSERT INTO parity.docs_v3 VALUES '
+                "(7, 'new incremental lexical document')"
+            ),
+            'convergent segment mutation is not enabled',
+        )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT count(*) FROM parity.docs_v3')
+            v3_count = int(cursor.fetchone()[0])
+            cursor.execute(
+                'INSERT INTO parity.docs_v2 VALUES '
+                "(7, 'new incremental lexical document')"
+            )
+            cursor.execute('SELECT count(*) FROM parity.docs_v2')
+            v2_count = int(cursor.fetchone()[0])
+        v2_incremental_hits = fetch_search(
+            connection,
+            'parity.docs_v2_idx',
+            'incremental lexical',
+        )
+        gates['v3_mutation_rolls_back_before_linked_l0'] = v3_count == 6
+        gates['v2_mutation_path_remains_available'] = (
+            v2_count == 7 and len(v2_incremental_hits) > 0
+        )
+        if not all(
+            (
+                gates['v3_mutation_rolls_back_before_linked_l0'],
+                gates['v2_mutation_path_remains_available'],
+            )
+        ):
+            raise AssertionError(
+                f'mutation isolation failed: v2={v2_count}, v3={v3_count}'
+            )
+        evidence['mutation_error'] = mutation_error
+        evidence['v3_status'] = status
+    except Exception:
+        if log_path.is_file():
+            print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+        raise
+    finally:
+        if connection is not None:
+            connection.close()
+        if started:
+            stop_cluster(pg_ctl, data_dir)
+        shutil.rmtree(root, ignore_errors=True)
+
+    return {
+        'api_version': 'ii42_index_v1',
+        'route': 'opt-in convergent segment v3 read parity',
+        'gates': gates,
+        'passed_gates': sum(gates.values()),
+        'total_gates': len(gates),
+        'all_gates_passed': all(gates.values()),
+        'evidence': evidence,
+    }
+
+
+def main() -> None:
+    args = parse_args()
+    report = run_smoke(args)
+    rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding='utf-8')
+    print(rendered, end='')
+    if not report['all_gates_passed']:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

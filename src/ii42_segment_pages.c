@@ -490,17 +490,26 @@ ii42_segment_pages_report_codec_error(
     );
 }
 
-static void
-ii42_segment_pages_load_manifest(
+void
+ii42_segment_pages_load_sealed_manifest(
     Relation index_relation,
     const ii42_segment_read_root *root,
-    ii42_segment_manifest *manifest
+    ii42_segment_manifest *manifest_out
 )
 {
     uint8 *bytes;
     Size size;
     ii42_status status;
 
+    if (index_relation == NULL || root == NULL || manifest_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 sealed manifest load")));
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("read root", status);
+    }
     bytes = ii42_segment_pages_read(
         index_relation,
         &root->manifest,
@@ -509,7 +518,7 @@ ii42_segment_pages_load_manifest(
     status = ii42_segment_manifest_deserialize(
         bytes,
         size,
-        manifest
+        manifest_out
     );
     pfree(bytes);
     if (status != II42_OK)
@@ -517,7 +526,7 @@ ii42_segment_pages_load_manifest(
         ii42_segment_pages_report_codec_error("manifest", status);
     }
     status = ii42_segment_manifest_validate_published(
-        manifest,
+        manifest_out,
         &root->manifest,
         root->published_block_high_watermark
     );
@@ -742,7 +751,7 @@ ii42_segment_pages_load_sealed_snapshot(
 
     PG_TRY();
     {
-        ii42_segment_pages_load_manifest(
+        ii42_segment_pages_load_sealed_manifest(
             index_relation,
             root,
             &snapshot->manifest
