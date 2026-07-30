@@ -439,6 +439,16 @@ ii42_status ii42_segment_read_root_rotate_l0(
     ii42_segment_read_root *root
 );
 
+/*
+ * Publish one already-written descendant manifest that seals the complete
+ * pending frontier. The active frontier is preserved byte-for-byte.
+ */
+ii42_status ii42_segment_read_root_seal_pending(
+    ii42_segment_read_root *root,
+    const ii42_segment_object_ref *manifest_ref,
+    uint32_t published_block_high_watermark
+);
+
 ii42_status ii42_segment_read_root_serialize(
     const ii42_segment_read_root *root,
     uint8_t *bytes_out,

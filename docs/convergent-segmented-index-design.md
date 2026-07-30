@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.7
+Design version: 1.8
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -258,6 +258,12 @@ Each immutable segment descriptor contains at least:
 - document-version range or sparse identity map;
 - posting and retirement counts;
 - lexical/semantic completeness state;
+- size class;
+- checksum and format version;
+- immutable payload owner manifest;
+- statistics contribution;
+- term-directory contribution;
+- oldest snapshot or transaction dependency.
 
 Immutable objects retain their original owner identity across copy-on-write
 manifest publication. In particular, a descendant manifest may reference an
@@ -266,12 +272,6 @@ unchanged. The reference must preserve the exact object identity, byte range,
 size, and checksum. A changed vocabulary requires a new query-contract object;
 seal must never rewrite an unchanged full vocabulary merely to transfer
 ownership.
-- size class;
-- checksum and format version;
-- immutable payload owner manifest;
-- statistics contribution;
-- term-directory contribution;
-- oldest snapshot or transaction dependency.
 
 The immutable manifest lists the exact sealed segment set. The metapage is the
 single read root: one snapshot binds that manifest reference to an optional
@@ -290,6 +290,12 @@ metadata; it never copies an unchanged payload merely to transfer ownership.
 Publication writes all new pages first, validates them, WAL-logs the manifest
 reference, L0 frontier, and published block high-water mark as one metapage
 switch, then makes the new read root visible atomically.
+
+The pending-to-immutable publication transition preserves the active frontier
+byte-for-byte. It replaces only the manifest reference, clears only the fully
+sealed pending frontier, advances the published page high-water mark, and
+consumes exactly one manifest identity. Publication cannot silently discard
+writes that arrived after rotation.
 
 No reader discovers segments by scanning relation pages. Sealed-segment
 discovery is bounded by the manifest and global term directory; the metapage

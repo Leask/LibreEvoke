@@ -897,6 +897,62 @@ test_segment_read_root_validation(void)
     ASSERT_TRUE(
         ii42_segment_read_root_rotate_l0(&root) == II42_ERR_FORMAT
     );
+
+    {
+        ii42_active_l0_frontier active;
+        ii42_segment_object_ref manifest_ref;
+
+        root.active_l0.min_sequence = 13;
+        root.active_l0.max_sequence = 14;
+        root.active_l0.payload_bytes = 256;
+        root.active_l0.head_block = 40;
+        root.active_l0.tail_block = 41;
+        root.active_l0.page_count = 2;
+        root.active_l0.record_count = 2;
+        root.next_sequence = 15;
+        active = root.active_l0;
+        initialize_test_object_ref(
+            &manifest_ref,
+            II42_SEGMENT_OBJECT_MANIFEST,
+            root.published_block_high_watermark - 1,
+            2,
+            root.next_segment_id,
+            0x1234
+        );
+        ASSERT_TRUE(
+            ii42_segment_read_root_seal_pending(
+                &root,
+                &manifest_ref,
+                root.published_block_high_watermark + 2
+            ) == II42_ERR_FORMAT
+        );
+
+        manifest_ref.start_block =
+            root.published_block_high_watermark;
+        ASSERT_STATUS_OK(ii42_segment_read_root_seal_pending(
+            &root,
+            &manifest_ref,
+            root.published_block_high_watermark + 2
+        ));
+        ASSERT_TRUE(root.root_id == manifest_ref.object_id);
+        ASSERT_TRUE(root.next_segment_id == manifest_ref.object_id + 1);
+        ASSERT_TRUE(root.pending_l0.segment_id == 0);
+        ASSERT_TRUE(memcmp(
+            &root.active_l0,
+            &active,
+            sizeof(active)
+        ) == 0);
+
+        manifest_ref.object_id = root.next_segment_id + 1;
+        manifest_ref.owner_manifest_id = manifest_ref.object_id;
+        ASSERT_TRUE(
+            ii42_segment_read_root_seal_pending(
+                &root,
+                &manifest_ref,
+                root.published_block_high_watermark + 2
+            ) == II42_ERR_FORMAT
+        );
+    }
 }
 
 static void
