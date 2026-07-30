@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.3
+Design version: 1.4
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -304,9 +304,12 @@ Each segment stores a checksummed little-endian payload with:
 - immutable tuple-version records and transaction-owned retirements.
 
 The global term directory is derived from these runs and is independently
-checksummed. It is not another index authority. A canonical value array avoids
-duplicating TF and impact storage, while the scorer selects its source once per
-extent so the inner posting loop remains branch-free.
+checksummed. It is not another index authority. Appending one immutable segment
+constructs the next complete directory from the prior validated directory and
+the new segment's ordered runs; it does not inspect older posting payloads.
+A canonical value array avoids duplicating TF and impact storage, while the
+scorer selects its source once per extent so the inner posting loop remains
+branch-free.
 
 ## Virtual-Contiguous Segmented CSC
 
@@ -471,11 +474,12 @@ through the same global score workspace.
 The worker seals pending L0 by building its local term dictionary and
 immutable posting blocks without reading or rewriting older payloads. It
 publishes a copy-on-write manifest that retains exact ancestor-owned payload
-references, adds the new segment, and replaces only derived metadata such as
-the global term directory and an expanded text vocabulary. It must finish
-before the new active L0 reaches its hard limit; otherwise bounded
-backpressure is preferable to unbounded query fanout or foreground
-compaction.
+references, adds the new segment, and replaces only derived metadata. The next
+global term directory is assembled from the prior checked directory plus the
+new payload's runs, and the text vocabulary is append-only for newly observed
+terms. Sealing therefore does not need old posting bytes. It must finish before
+the new active L0 reaches its hard limit; otherwise bounded backpressure is
+preferable to unbounded query fanout or foreground compaction.
 
 ## Compaction And Fold
 

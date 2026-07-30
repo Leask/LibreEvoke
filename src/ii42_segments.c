@@ -3614,6 +3614,207 @@ ii42_term_directory_build_from_payloads(
     return II42_OK;
 }
 
+static bool
+ii42_segment_descriptor_equal(
+    const ii42_segment_descriptor *left,
+    const ii42_segment_descriptor *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->segment_id == right->segment_id &&
+        left->min_sequence == right->min_sequence &&
+        left->max_sequence == right->max_sequence &&
+        left->posting_count == right->posting_count &&
+        left->retirement_count == right->retirement_count &&
+        left->document_count == right->document_count &&
+        left->total_document_length == right->total_document_length &&
+        left->first_document_slot == right->first_document_slot &&
+        left->document_slot_count == right->document_slot_count &&
+        left->payload_checksum == right->payload_checksum &&
+        left->start_block == right->start_block &&
+        left->block_count == right->block_count &&
+        left->size_class == right->size_class &&
+        left->flags == right->flags &&
+        left->payload_bytes == right->payload_bytes &&
+        left->payload_owner_manifest_id ==
+            right->payload_owner_manifest_id;
+}
+
+ii42_status
+ii42_term_directory_append_payload(
+    const ii42_term_directory *old_directory,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_payload_view *new_payload,
+    ii42_term_directory *directory_out
+)
+{
+    ii42_term_directory directory;
+    uint32_t *new_run_counts = NULL;
+    uint64_t extent_count;
+    uint64_t extent_cursor = 0;
+    uint32_t new_segment_index;
+    uint32_t term_id;
+    uint32_t run_index;
+    ii42_status status;
+
+    if (old_directory == NULL || old_manifest == NULL ||
+        next_manifest == NULL || new_payload == NULL ||
+        directory_out == NULL ||
+        old_manifest->segment_count >=
+            II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        next_manifest->segment_count != old_manifest->segment_count + 1 ||
+        next_manifest->segments == NULL ||
+        next_manifest->vocab_size < old_manifest->vocab_size ||
+        next_manifest->manifest_id <= old_manifest->manifest_id ||
+        next_manifest->parent_manifest_id != old_manifest->manifest_id ||
+        memcmp(
+            next_manifest->contract_hash,
+            old_manifest->contract_hash,
+            II42_SEGMENT_CONTRACT_HASH_BYTES
+        ) != 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_term_directory_validate(old_directory, old_manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (new_segment_index = 0;
+         new_segment_index < old_manifest->segment_count;
+         new_segment_index++)
+    {
+        if (!ii42_segment_descriptor_equal(
+                &old_manifest->segments[new_segment_index],
+                &next_manifest->segments[new_segment_index]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    new_segment_index = old_manifest->segment_count;
+    status = ii42_segment_posting_payload_validate(
+        next_manifest,
+        &next_manifest->segments[new_segment_index],
+        new_payload
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (new_payload->run_count >
+        UINT32_MAX - old_directory->extent_count)
+    {
+        return II42_ERR_RANGE;
+    }
+
+    ii42_term_directory_init(&directory);
+    directory.vocab_size = next_manifest->vocab_size;
+    extent_count =
+        (uint64_t) old_directory->extent_count + new_payload->run_count;
+    directory.extent_count = (uint32_t) extent_count;
+    directory.term_offsets = calloc(
+        (size_t) directory.vocab_size + 1,
+        sizeof(*directory.term_offsets)
+    );
+    new_run_counts = calloc(
+        (size_t) directory.vocab_size,
+        sizeof(*new_run_counts)
+    );
+    if (directory.term_offsets == NULL ||
+        (directory.vocab_size > 0 && new_run_counts == NULL))
+    {
+        free(new_run_counts);
+        ii42_term_directory_free(&directory);
+        return II42_ERR_NOMEM;
+    }
+    if (directory.extent_count > 0)
+    {
+        directory.extents = calloc(
+            directory.extent_count,
+            sizeof(*directory.extents)
+        );
+        if (directory.extents == NULL)
+        {
+            free(new_run_counts);
+            ii42_term_directory_free(&directory);
+            return II42_ERR_NOMEM;
+        }
+    }
+
+    for (run_index = 0; run_index < new_payload->run_count; run_index++)
+    {
+        new_run_counts[new_payload->runs[run_index].term_id]++;
+    }
+    run_index = 0;
+    for (term_id = 0; term_id < directory.vocab_size; term_id++)
+    {
+        uint64_t old_start = 0;
+        uint64_t old_end = 0;
+        uint64_t term_extent_count;
+
+        if (term_id < old_directory->vocab_size)
+        {
+            old_start = old_directory->term_offsets[term_id];
+            old_end = old_directory->term_offsets[term_id + 1];
+        }
+        term_extent_count =
+            old_end - old_start + new_run_counts[term_id];
+        if (term_extent_count >
+            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        {
+            free(new_run_counts);
+            ii42_term_directory_free(&directory);
+            return II42_ERR_FORMAT;
+        }
+        directory.term_offsets[term_id] = extent_cursor;
+        if (old_end > old_start)
+        {
+            memcpy(
+                &directory.extents[extent_cursor],
+                &old_directory->extents[old_start],
+                (size_t) (old_end - old_start) *
+                    sizeof(*directory.extents)
+            );
+            extent_cursor += old_end - old_start;
+        }
+        while (run_index < new_payload->run_count &&
+               new_payload->runs[run_index].term_id == term_id)
+        {
+            const ii42_segment_term_run *run =
+                &new_payload->runs[run_index++];
+            ii42_term_extent_descriptor *extent =
+                &directory.extents[extent_cursor++];
+
+            extent->segment_index = new_segment_index;
+            extent->kind = run->kind;
+            extent->posting_offset = run->posting_offset;
+            extent->posting_count = run->posting_count;
+        }
+    }
+    directory.term_offsets[directory.vocab_size] = extent_cursor;
+    free(new_run_counts);
+    if (run_index != new_payload->run_count ||
+        extent_cursor != directory.extent_count)
+    {
+        ii42_term_directory_free(&directory);
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_term_directory_validate_logical(
+        &directory,
+        next_manifest
+    );
+    if (status != II42_OK)
+    {
+        ii42_term_directory_free(&directory);
+        return status;
+    }
+    ii42_term_directory_free(directory_out);
+    *directory_out = directory;
+    return II42_OK;
+}
+
 typedef struct ii42_segment_payload_layout
 {
     size_t runs_offset;

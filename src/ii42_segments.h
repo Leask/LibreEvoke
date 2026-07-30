@@ -584,6 +584,18 @@ ii42_status ii42_term_directory_build_from_payloads(
     ii42_term_directory *directory_out
 );
 
+/*
+ * Build the next directory from one validated immutable directory plus the
+ * newly appended segment. Unchanged payloads are not required or read.
+ */
+ii42_status ii42_term_directory_append_payload(
+    const ii42_term_directory *old_directory,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_payload_view *new_payload,
+    ii42_term_directory *directory_out
+);
+
 void ii42_segment_payload_init(ii42_segment_payload *payload);
 void ii42_segment_payload_free(ii42_segment_payload *payload);
 

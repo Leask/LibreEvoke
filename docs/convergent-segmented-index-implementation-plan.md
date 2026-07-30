@@ -119,6 +119,11 @@ CSG-7.
     those records. Retirement visibility and reuse horizons remain open.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
+  - Appending one immutable segment now derives the next complete directory
+    from the validated prior directory plus only the new payload's canonical
+    runs. Exact-prefix validation prevents accidental descriptor mutation, and
+    the result is byte-equivalent to a full logical rebuild without reading
+    any old posting payload.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
@@ -354,6 +359,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Rotate active L0, fold only an immutable sequence prefix copy-on-write, and atomically publish its coverage while writes continue in the new active L0. | Open |
 | CSG-I36 | P0 | A second active-L0 threshold can be reached while the prior pending L0 is still unsealed. | Give pending sealing worker priority, prove bounded completion, and apply explicit bounded backpressure rather than foreground compaction or unbounded fanout. | Open |
 | CSG-I37 | P0 | Payload ownership was inferred from the current manifest, so a descendant manifest could not reuse an unchanged ancestor payload and every seal would silently become a full payload rewrite. | Persist `payload_owner_manifest_id` in each checksummed descriptor and validate the exact ancestor-owned object reference without transferring ownership. | Resolved |
+| CSG-I38 | P0 | Rebuilding the complete global term directory from all segment payload views would make every seal read all historical posting bytes even after payload ownership became copy-on-write. | Validate the unchanged descriptor prefix, copy prior directory extents, and append only the new segment's ordered runs; compare against the full logical rebuild oracle. | Resolved |
 
 ## Decision Log
 
@@ -385,6 +391,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and model inference must remain outside foreground writes and query execution. |
 | 2026-07-30 | Make L0 rotation a short foreground-safe root switch, but keep sealing in the worker. | Crossing a hard append threshold must not perform corpus work; writes can continue in a new active chain while one immutable pending chain is sealed asynchronously. |
 | 2026-07-30 | Keep immutable payload ownership with the manifest that created it. | Descendant manifests explicitly bind ancestor-owned payload object identities, allowing true copy-on-write publication instead of ownership-driven payload copying. |
+| 2026-07-30 | Derive a sealing directory from prior metadata plus the new payload only. | A complete logical read directory remains atomic and query-efficient, while maintenance never reopens unchanged posting payloads merely to republish derived metadata. |
 
 ## Evidence Log
 
@@ -423,3 +430,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-4 transaction boundaries | `/tmp/ii42-v3-transaction-boundaries-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 12 gates passed. Current-transaction L0 rows were visible only to their owner; rollback, savepoint rollback, prepared-transaction invisibility, `COMMIT PREPARED`, and repeat-VACUUM idempotence were exact. |
 | 2026-07-30 | CSG-4 active-to-pending rotation | `/tmp/ii42-v3-l0-rotation-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 13 gates passed. Ten old active records atomically became pending, a fresh active accepted two writes while pending remained unsealed, both frontiers were query-visible through one scorer, and restart preserved exact frontier identity. |
 | 2026-07-30 | CSG-I37 COW payload ownership | Core unit tests, PG18 PGXS build, and `/tmp/ii42-v3-cow-ownership-smoke.json` | Manifest v6 round-tripped ancestor payload ownership, rejected future owners, and validated exact page identities. All 13 isolated lifecycle gates passed without rewriting or weakening the v2 route. |
+| 2026-07-30 | CSG-I38 incremental term directory | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | The next directory built from one prior checked directory plus one new payload matched the full two-payload rebuild exactly; unchanged payload views were neither required nor read. |

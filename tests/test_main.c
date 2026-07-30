@@ -1969,7 +1969,10 @@ test_segment_read_view_matches_expanded_index(void)
         }
     };
     ii42_segment_manifest manifest;
+    ii42_segment_manifest old_manifest;
     ii42_term_directory directory;
+    ii42_term_directory incremental_directory;
+    ii42_term_directory old_directory;
     ii42_segment_payload_view payloads[2];
     ii42_segment_read_view view;
     ii42_index base;
@@ -1987,6 +1990,8 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_index_init(&delta);
     ii42_index_init(&expanded);
     ii42_term_directory_init(&directory);
+    ii42_term_directory_init(&incremental_directory);
+    ii42_term_directory_init(&old_directory);
     ii42_segment_read_view_init(&view);
     memset(payloads, 0, sizeof(payloads));
 
@@ -2045,12 +2050,59 @@ test_segment_read_view_matches_expanded_index(void)
     payloads[1].document_id_base = base.num_docs;
     payloads[1].local_document_count = delta.num_docs;
 
+    old_manifest = manifest;
+    old_manifest.segment_count = 1;
+    old_manifest.max_sequence = manifest.segments[0].max_sequence;
+    old_manifest.visible_document_count = base.num_docs;
+    old_manifest.document_slot_count = base.num_docs;
+    old_manifest.total_document_length = 9;
+    ASSERT_STATUS_OK(ii42_term_directory_build_from_payloads(
+        &old_manifest,
+        payloads,
+        1,
+        &old_directory
+    ));
+    manifest.parent_manifest_id = old_manifest.manifest_id;
+    manifest.manifest_id++;
+    manifest.query_contract.object_id = manifest.manifest_id;
+    manifest.query_contract.owner_manifest_id = manifest.manifest_id;
+    manifest.term_directory.object_id = manifest.manifest_id;
+    manifest.term_directory.owner_manifest_id = manifest.manifest_id;
+    manifest.neutral_fold.object_id = manifest.manifest_id;
+    manifest.neutral_fold.owner_manifest_id = manifest.manifest_id;
+    manifest.impact_fold.object_id = manifest.manifest_id;
+    manifest.impact_fold.owner_manifest_id = manifest.manifest_id;
+    manifest.segments[1].payload_owner_manifest_id =
+        manifest.manifest_id;
+    ASSERT_STATUS_OK(ii42_term_directory_append_payload(
+        &old_directory,
+        &old_manifest,
+        &manifest,
+        &payloads[1],
+        &incremental_directory
+    ));
     ASSERT_STATUS_OK(ii42_term_directory_build_from_payloads(
         &manifest,
         payloads,
         2,
         &directory
     ));
+    ASSERT_TRUE(
+        incremental_directory.vocab_size == directory.vocab_size
+    );
+    ASSERT_TRUE(
+        incremental_directory.extent_count == directory.extent_count
+    );
+    assert_uint64_array(
+        incremental_directory.term_offsets,
+        directory.term_offsets,
+        (size_t) directory.vocab_size + 1
+    );
+    ASSERT_TRUE(memcmp(
+        incremental_directory.extents,
+        directory.extents,
+        sizeof(*directory.extents) * directory.extent_count
+    ) == 0);
     ASSERT_TRUE(directory.extent_count == 6);
     ASSERT_TRUE(directory.term_offsets[1] == 2);
     ASSERT_TRUE(directory.extents[1].segment_index == 1);
@@ -2140,6 +2192,8 @@ test_segment_read_view_matches_expanded_index(void)
     free(base_values);
     free(delta_values);
     ii42_segment_read_view_free(&view);
+    ii42_term_directory_free(&old_directory);
+    ii42_term_directory_free(&incremental_directory);
     ii42_term_directory_free(&directory);
     ii42_segment_manifest_free(&manifest);
     ii42_index_free(&base);
