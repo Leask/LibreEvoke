@@ -19229,7 +19229,8 @@ ii42_am_append_convergent_l0_record(
         if (root.pending_l0.record_count != 0 ||
             root.next_sequence == UINT64_MAX ||
             root.next_document_slot >= UINT32_MAX ||
-            root.active_l0.record_count == UINT32_MAX)
+            root.active_l0.record_count >=
+                II42_ACTIVE_L0_MAX_RECORDS)
         {
             ereport(
                 ERROR,
@@ -31370,24 +31371,6 @@ ii42_am_get_cached_segment_index(
                 )
             );
         }
-        if (root.active_l0.record_count != 0 ||
-            root.pending_l0.record_count != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                    errmsg(
-                        "ii42 linked L0 query attachment is not available"
-                    ),
-                    errdetail(
-                        "The published root contains active or pending "
-                        "records that cannot be ignored safely."
-                    )
-                )
-            );
-        }
-
         entry->mcxt = AllocSetContextCreate(
             ii42_am_cache.mcxt,
             "ii42 segment cache entry",
@@ -31408,6 +31391,23 @@ ii42_am_get_cached_segment_index(
             indexRelation,
             entry->generation.segment_snapshot
         );
+        if (entry->generation.segment_snapshot->
+                l0_snapshot.record_count != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg(
+                        "ii42 linked L0 query attachment is not available"
+                    ),
+                    errdetail(
+                        "The checked L0 records cannot yet be ignored or "
+                        "scored safely."
+                    )
+                )
+            );
+        }
         entry->generation.index =
             entry->generation.segment_snapshot->index_metadata;
         entry->generation.doc_tids =

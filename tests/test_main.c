@@ -549,7 +549,7 @@ test_active_l0_header_and_frontier_validation(void)
         false
     ));
     frontier.min_sequence = 201;
-    frontier.max_sequence = 220;
+    frontier.max_sequence = 212;
     frontier.payload_bytes = 4096;
     frontier.head_block = 40;
     frontier.tail_block = 45;
@@ -566,10 +566,18 @@ test_active_l0_header_and_frontier_validation(void)
     ) == II42_ERR_FORMAT);
     frontier.page_count = 4;
     frontier.record_count = 1;
+    frontier.max_sequence = frontier.min_sequence;
     ASSERT_STATUS_OK(ii42_active_l0_frontier_validate(
         &frontier,
         false
     ));
+    frontier.record_count = II42_ACTIVE_L0_MAX_RECORDS + 1;
+    frontier.max_sequence =
+        frontier.min_sequence + frontier.record_count - 1;
+    ASSERT_TRUE(ii42_active_l0_frontier_validate(
+        &frontier,
+        false
+    ) == II42_ERR_FORMAT);
 }
 
 static void
@@ -775,14 +783,14 @@ test_segment_read_root_validation(void)
     root.pending_l0.head_block = 20;
     root.pending_l0.tail_block = 22;
     root.pending_l0.page_count = 2;
-    root.pending_l0.record_count = 5;
+    root.pending_l0.record_count = 8;
     root.active_l0.min_sequence = 9;
     root.active_l0.max_sequence = 12;
     root.active_l0.payload_bytes = 2048;
     root.active_l0.head_block = 30;
     root.active_l0.tail_block = 35;
     root.active_l0.page_count = 3;
-    root.active_l0.record_count = 8;
+    root.active_l0.record_count = 4;
     root.next_sequence = 13;
     ASSERT_STATUS_OK(ii42_segment_read_root_validate(&root));
     ASSERT_STATUS_OK(ii42_segment_read_root_serialize(

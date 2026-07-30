@@ -7,9 +7,31 @@
 
 #include "ii42_segments.h"
 
+typedef struct ii42_l0_chain_write_result
+{
+    uint32 head_block;
+    uint32 tail_block;
+    uint32 page_count;
+} ii42_l0_chain_write_result;
+
+typedef struct ii42_l0_stored_record
+{
+    uint8 *bytes;
+    Size size;
+    ii42_l0_record_view view;
+} ii42_l0_stored_record;
+
+typedef struct ii42_l0_storage_snapshot
+{
+    ii42_l0_stored_record *records;
+    uint32 record_count;
+    uint32 page_count;
+    uint64 payload_bytes;
+} ii42_l0_storage_snapshot;
+
 /*
- * Decoded immutable portion of one read root. The root's active and pending
- * L0 frontiers are retained but are not attached to read_view yet.
+ * Decoded immutable portion and checked L0 records of one read root. L0
+ * records are retained but are not attached to read_view yet.
  */
 typedef struct ii42_segment_storage_snapshot
 {
@@ -23,14 +45,8 @@ typedef struct ii42_segment_storage_snapshot
     ItemPointerData *doc_tids;
     ii42_segment_read_view read_view;
     ii42_corpus_stats corpus_stats;
+    ii42_l0_storage_snapshot l0_snapshot;
 } ii42_segment_storage_snapshot;
-
-typedef struct ii42_l0_chain_write_result
-{
-    uint32 head_block;
-    uint32 tail_block;
-    uint32 page_count;
-} ii42_l0_chain_write_result;
 
 /*
  * Append one immutable object as a contiguous page chain. The object is not
@@ -117,6 +133,24 @@ void ii42_segment_pages_write_l0_record_chain(
     const uint8 *record_bytes,
     Size record_size,
     ii42_l0_chain_write_result *result_out
+);
+
+void ii42_l0_storage_snapshot_init(
+    ii42_l0_storage_snapshot *snapshot
+);
+
+void ii42_l0_storage_snapshot_free(
+    ii42_l0_storage_snapshot *snapshot
+);
+
+/*
+ * Read pending then active L0 records from one checked root. Every page,
+ * fragment, logical record, sequence, and published frontier is validated.
+ */
+void ii42_segment_pages_load_l0_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_l0_storage_snapshot *snapshot_out
 );
 
 #endif

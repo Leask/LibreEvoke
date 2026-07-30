@@ -168,8 +168,11 @@ relation.
     record. This keeps foreground work row-bounded and never republishes the
     immutable manifest.
   - Native traversal, UPDATE/DELETE retirement, rotation, and sealing remain
-    open. Until traversal is attached, a nonempty L0 remains deliberately
-    fail-closed for queries.
+    open. The page reader now follows pending then active chains, rejects
+    cycles and frontier drift, validates every page and fragment, reassembles
+    oversized records, and proves sequence/record/byte closure. Until those
+    checked records are attached to scoring, a nonempty L0 remains
+    deliberately fail-closed for queries.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -304,6 +307,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I27 | P0 | The linked-L0 page/frontier draft had no stable mutation-record contract. Reusing the v2 raw-value delta would defer tokenization to reads, reject terms absent from the immutable vocabulary, and retain a one-page row-size limit. | Store portable checksummed logical records with numeric or normalized UTF-8 atoms, frame them independently across pages, and reserve sequence plus document slot in the read root. | Resolved |
 | CSG-I28 | P0 | Requiring active-L0 page count to be no greater than logical record count rejects every valid record that spans multiple physical pages. | Bound pages and records independently; traversal must prove fragment and logical-record cardinality against the published frontier. | Resolved |
 | CSG-I29 | P0 | Linking fragments as they are written can expose a partial logical record after an error or crash. | Publish a complete-fit tail append with the root in one WAL record; otherwise write a complete unreachable chain first and atomically publish only its old-tail link plus the advanced root. | Resolved |
+| CSG-I30 | P0 | A corrupt frontier could advertise an unbounded logical record count before page traversal and force a large cache allocation. | Bound each frontier to 131,072 logical records, bound total attach allocation, and prove exact contiguous sequence cardinality before accepting the root. | Resolved |
 
 ## Decision Log
 
@@ -328,6 +332,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Keep active text terms as normalized UTF-8 bytes until L0 sealing assigns global term ids. | Foreground mutation must make a previously unseen term searchable without rewriting immutable query metadata or moving tokenization into query attachment. |
 | 2026-07-30 | Separate logical L0 mutation records from physical page fragments. | One changed row may exceed one page; corpus-independent foreground work requires a complete logical checksum and independently validated fragments rather than a hard row-size limit. |
 | 2026-07-30 | Publish only complete logical L0 records. | Small records update tail and root atomically; large records become reachable only after every checked fragment exists, so readers never observe a partial record. |
+| 2026-07-30 | Require contiguous logical sequence coverage inside each L0 frontier. | Exact `min..max` cardinality lets attachment prove that no logical mutation disappeared even when one record spans several pages. |
 
 ## Evidence Log
 
@@ -360,3 +365,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | Existing PG18 product regression | `python3 scripts/test_extension_regression_temp_pg.py ...` | `ii42_integration` passed against the staged library and SQL package; default v2 behavior did not change. |
 | 2026-07-30 | CSG-4 L0 mutation codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Numeric, UTF-8, and retirement records round-tripped with exact identity and whole-record checksums; malformed order/corruption failed closed; independent frame headers validated single- and multi-page record boundaries; read-root next-slot persistence passed. |
 | 2026-07-30 | CSG-4 native L0 append | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed after native mutation: three text records occupied seven L0 pages, an oversized 2,000-term record crossed pages, the following small record reused its tail page, one numeric record published independently, restart preserved both frontiers, v2 mutation remained available, and query stayed fail-closed pending L0 traversal. |
+| 2026-07-30 | CSG-4 checked L0 traversal | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and the 9-gate convergent smoke | Query attachment reconstructed all checked pending/active logical records before its deliberate scorer gate; traversal proved page identity/order, cycle freedom, frame boundaries, whole-record checksums, exact sequence coverage, logical byte counts, and restart stability. |

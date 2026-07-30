@@ -615,6 +615,7 @@ ii42_segment_storage_snapshot_init(
     ii42_term_directory_init(&snapshot->term_directory);
     ii42_index_init(&snapshot->index_metadata);
     ii42_segment_read_view_init(&snapshot->read_view);
+    ii42_l0_storage_snapshot_init(&snapshot->l0_snapshot);
 }
 
 void
@@ -628,6 +629,7 @@ ii42_segment_storage_snapshot_free(
     {
         return;
     }
+    ii42_l0_storage_snapshot_free(&snapshot->l0_snapshot);
     ii42_segment_read_view_free(&snapshot->read_view);
     ii42_index_free(&snapshot->index_metadata);
     if (snapshot->doc_tids != NULL)
@@ -712,6 +714,423 @@ ii42_segment_pages_report_codec_error(
             ii42_strerror(status)
         ))
     );
+}
+
+void
+ii42_l0_storage_snapshot_init(ii42_l0_storage_snapshot *snapshot)
+{
+    if (snapshot != NULL)
+    {
+        memset(snapshot, 0, sizeof(*snapshot));
+    }
+}
+
+void
+ii42_l0_storage_snapshot_free(ii42_l0_storage_snapshot *snapshot)
+{
+    uint32 record_index;
+
+    if (snapshot == NULL)
+    {
+        return;
+    }
+    for (record_index = 0;
+         record_index < snapshot->record_count;
+         record_index++)
+    {
+        if (snapshot->records[record_index].bytes != NULL)
+        {
+            pfree(snapshot->records[record_index].bytes);
+        }
+    }
+    if (snapshot->records != NULL)
+    {
+        pfree(snapshot->records);
+    }
+    memset(snapshot, 0, sizeof(*snapshot));
+}
+
+static void
+ii42_segment_pages_load_l0_frontier(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_active_l0_frontier *frontier,
+    uint32 record_capacity,
+    ii42_l0_storage_snapshot *snapshot
+)
+{
+    uint32 *visited_blocks = NULL;
+    uint8 *record_bytes = NULL;
+    uint32 start_record_count;
+    uint64 start_payload_bytes;
+    uint64 expected_sequence;
+    uint64 previous_page_max = 0;
+    uint64 record_checksum = 0;
+    uint32 record_bytes_expected = 0;
+    uint32 record_bytes_used = 0;
+    uint32 current_block;
+    volatile Buffer active_buffer = InvalidBuffer;
+
+    if (frontier->record_count == 0)
+    {
+        return;
+    }
+    if (snapshot->record_count > record_capacity ||
+        frontier->record_count > record_capacity - snapshot->record_count ||
+        frontier->payload_bytes >
+            (uint64) frontier->page_count * BLCKSZ)
+    {
+        ereport(ERROR, (errmsg("ii42 linked L0 frontier is too large")));
+    }
+
+    visited_blocks = palloc(
+        sizeof(*visited_blocks) * (Size) frontier->page_count
+    );
+    start_record_count = snapshot->record_count;
+    start_payload_bytes = snapshot->payload_bytes;
+    expected_sequence = frontier->min_sequence;
+    current_block = frontier->head_block;
+
+    PG_TRY();
+    {
+        for (uint32 page_index = 0;
+             page_index < frontier->page_count;
+             page_index++)
+        {
+            Page page;
+            PageHeader postgres_header;
+            const uint8 *content;
+            const uint8 *payload;
+            ii42_active_l0_page_header page_header;
+            uint64 observed_min_sequence = 0;
+            uint64 observed_max_sequence = 0;
+            Size minimum_content;
+            Size offset = 0;
+            ii42_status status;
+
+            if (current_block == 0 ||
+                current_block == II42_ACTIVE_L0_NO_NEXT_BLOCK ||
+                current_block >= root->published_block_high_watermark)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 linked L0 block")));
+            }
+            for (uint32 visited_index = 0;
+                 visited_index < page_index;
+                 visited_index++)
+            {
+                if (visited_blocks[visited_index] == current_block)
+                {
+                    ereport(ERROR, (errmsg("cyclic ii42 linked L0 chain")));
+                }
+            }
+            visited_blocks[page_index] = current_block;
+            active_buffer = ReadBufferExtended(
+                index_relation,
+                MAIN_FORKNUM,
+                current_block,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(active_buffer, BUFFER_LOCK_SHARE);
+            page = BufferGetPage(active_buffer);
+            if (PageIsNew(page))
+            {
+                ereport(ERROR, (errmsg("empty ii42 linked L0 page")));
+            }
+            postgres_header = (PageHeader) page;
+            content = (const uint8 *) PageGetContents(page);
+            status = ii42_active_l0_page_header_deserialize(
+                content,
+                II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+                ii42_segment_page_content_bytes(),
+                &page_header
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "linked L0 page header",
+                    status
+                );
+            }
+            minimum_content =
+                MAXALIGN(SizeOfPageHeaderData) +
+                II42_ACTIVE_L0_PAGE_HEADER_SIZE +
+                page_header.used_bytes;
+            if (postgres_header->pd_lower < minimum_content ||
+                page_header.segment_id != frontier->segment_id ||
+                page_header.ordinal != page_index ||
+                page_header.min_sequence < frontier->min_sequence ||
+                page_header.max_sequence > frontier->max_sequence ||
+                (page_index == 0 &&
+                 page_header.min_sequence != frontier->min_sequence) ||
+                (page_index > 0 &&
+                 (page_header.min_sequence < previous_page_max ||
+                  page_header.min_sequence > previous_page_max + 1)))
+            {
+                ereport(ERROR, (errmsg("invalid ii42 linked L0 page order")));
+            }
+            payload = content + II42_ACTIVE_L0_PAGE_HEADER_SIZE;
+            status = ii42_active_l0_page_payload_validate(
+                &page_header,
+                payload,
+                page_header.used_bytes
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "linked L0 page payload",
+                    status
+                );
+            }
+
+            for (uint32 frame_index = 0;
+                 frame_index < page_header.frame_count;
+                 frame_index++)
+            {
+                ii42_l0_frame_header frame;
+                bool is_start;
+                bool is_end;
+
+                if (offset > page_header.used_bytes ||
+                    page_header.used_bytes - offset <
+                        II42_L0_FRAME_HEADER_SIZE)
+                {
+                    ereport(ERROR, (errmsg("truncated ii42 L0 frame")));
+                }
+                status = ii42_l0_frame_header_deserialize(
+                    payload + offset,
+                    II42_L0_FRAME_HEADER_SIZE,
+                    &frame
+                );
+                if (status != II42_OK)
+                {
+                    ii42_segment_pages_report_codec_error(
+                        "linked L0 frame",
+                        status
+                    );
+                }
+                offset += II42_L0_FRAME_HEADER_SIZE;
+                if (frame.fragment_bytes >
+                    page_header.used_bytes - offset)
+                {
+                    ereport(ERROR, (errmsg("truncated ii42 L0 fragment")));
+                }
+                if (frame.sequence < page_header.min_sequence ||
+                    frame.sequence > page_header.max_sequence)
+                {
+                    ereport(ERROR, (errmsg("invalid ii42 L0 frame sequence")));
+                }
+                if (observed_min_sequence == 0)
+                {
+                    observed_min_sequence = frame.sequence;
+                }
+                if (observed_max_sequence > frame.sequence)
+                {
+                    ereport(ERROR, (errmsg("unordered ii42 L0 frames")));
+                }
+                observed_max_sequence = frame.sequence;
+                is_start =
+                    (frame.flags & II42_L0_FRAME_FLAG_START) != 0;
+                is_end =
+                    (frame.flags & II42_L0_FRAME_FLAG_END) != 0;
+
+                if (is_start)
+                {
+                    if (record_bytes != NULL ||
+                        frame.sequence != expected_sequence ||
+                        frame.record_bytes > frontier->payload_bytes ||
+                        frame.record_bytes >
+                            (uint64) frontier->page_count * BLCKSZ)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("invalid ii42 L0 record start"))
+                        );
+                    }
+                    record_bytes = palloc(frame.record_bytes);
+                    record_checksum = frame.record_checksum;
+                    record_bytes_expected = frame.record_bytes;
+                    record_bytes_used = 0;
+                }
+                if (record_bytes == NULL ||
+                    frame.sequence != expected_sequence ||
+                    frame.record_checksum != record_checksum ||
+                    frame.record_bytes != record_bytes_expected ||
+                    frame.fragment_offset != record_bytes_used)
+                {
+                    ereport(ERROR, (errmsg("invalid ii42 L0 fragment chain")));
+                }
+                memcpy(
+                    record_bytes + record_bytes_used,
+                    payload + offset,
+                    frame.fragment_bytes
+                );
+                record_bytes_used += frame.fragment_bytes;
+                offset += frame.fragment_bytes;
+
+                if (is_end)
+                {
+                    ii42_l0_stored_record *stored;
+
+                    if (record_bytes_used != record_bytes_expected ||
+                        ii42_segment_blob_checksum(
+                            record_bytes,
+                            record_bytes_used
+                        ) != record_checksum ||
+                        snapshot->record_count >= record_capacity)
+                    {
+                        ereport(ERROR, (errmsg("invalid ii42 L0 record end")));
+                    }
+                    stored = &snapshot->records[snapshot->record_count];
+                    status = ii42_l0_record_view_parse(
+                        record_bytes,
+                        record_bytes_used,
+                        &stored->view
+                    );
+                    if (status != II42_OK ||
+                        stored->view.sequence != expected_sequence ||
+                        stored->view.document_slot >=
+                            root->next_document_slot)
+                    {
+                        ii42_segment_pages_report_codec_error(
+                            "linked L0 logical record",
+                            status == II42_OK ? II42_ERR_FORMAT : status
+                        );
+                    }
+                    stored->bytes = record_bytes;
+                    stored->size = record_bytes_used;
+                    snapshot->record_count++;
+                    snapshot->payload_bytes += record_bytes_used;
+                    record_bytes = NULL;
+                    record_checksum = 0;
+                    record_bytes_expected = 0;
+                    record_bytes_used = 0;
+                    expected_sequence++;
+                }
+            }
+            if (offset != page_header.used_bytes ||
+                observed_min_sequence != page_header.min_sequence ||
+                observed_max_sequence != page_header.max_sequence)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 L0 page closure")));
+            }
+            previous_page_max = page_header.max_sequence;
+            if (page_index + 1 == frontier->page_count)
+            {
+                if (current_block != frontier->tail_block ||
+                    page_header.next_block !=
+                        II42_ACTIVE_L0_NO_NEXT_BLOCK)
+                {
+                    ereport(ERROR, (errmsg("invalid ii42 L0 chain tail")));
+                }
+            }
+            else if (page_header.next_block ==
+                         II42_ACTIVE_L0_NO_NEXT_BLOCK)
+            {
+                ereport(ERROR, (errmsg("truncated ii42 L0 page chain")));
+            }
+            current_block = page_header.next_block;
+            UnlockReleaseBuffer(active_buffer);
+            active_buffer = InvalidBuffer;
+        }
+
+        if (record_bytes != NULL ||
+            snapshot->record_count - start_record_count !=
+                frontier->record_count ||
+            snapshot->payload_bytes - start_payload_bytes !=
+                frontier->payload_bytes ||
+            expected_sequence != frontier->max_sequence + 1)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 frontier")));
+        }
+        snapshot->page_count += frontier->page_count;
+    }
+    PG_FINALLY();
+    {
+        if (BufferIsValid(active_buffer))
+        {
+            UnlockReleaseBuffer(active_buffer);
+        }
+        if (record_bytes != NULL)
+        {
+            pfree(record_bytes);
+        }
+        pfree(visited_blocks);
+    }
+    PG_END_TRY();
+}
+
+void
+ii42_segment_pages_load_l0_snapshot(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_l0_storage_snapshot *snapshot_out
+)
+{
+    ii42_l0_storage_snapshot snapshot;
+    uint64 total_records;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || snapshot_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 linked L0 snapshot load")));
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error("read root", status);
+    }
+    total_records =
+        (uint64) root->pending_l0.record_count +
+        root->active_l0.record_count;
+    if (total_records >
+        (uint64) II42_ACTIVE_L0_MAX_RECORDS * 2)
+    {
+        ereport(ERROR, (errmsg("ii42 linked L0 record bound exceeded")));
+    }
+
+    ii42_l0_storage_snapshot_init(&snapshot);
+    if (total_records > 0)
+    {
+        snapshot.records = palloc0(
+            sizeof(*snapshot.records) * (Size) total_records
+        );
+    }
+    PG_TRY();
+    {
+        ii42_segment_pages_load_l0_frontier(
+            index_relation,
+            root,
+            &root->pending_l0,
+            (uint32) total_records,
+            &snapshot
+        );
+        ii42_segment_pages_load_l0_frontier(
+            index_relation,
+            root,
+            &root->active_l0,
+            (uint32) total_records,
+            &snapshot
+        );
+        if (snapshot.record_count != total_records ||
+            snapshot.page_count !=
+                root->pending_l0.page_count +
+                root->active_l0.page_count ||
+            snapshot.payload_bytes !=
+                root->pending_l0.payload_bytes +
+                root->active_l0.payload_bytes)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 snapshot")));
+        }
+        ii42_l0_storage_snapshot_free(snapshot_out);
+        *snapshot_out = snapshot;
+        ii42_l0_storage_snapshot_init(&snapshot);
+    }
+    PG_FINALLY();
+    {
+        ii42_l0_storage_snapshot_free(&snapshot);
+    }
+    PG_END_TRY();
 }
 
 void
@@ -1041,6 +1460,11 @@ ii42_segment_pages_load_sealed_snapshot(
             snapshot->manifest.doc_frequencies;
         snapshot->corpus_stats.vocab_size =
             snapshot->manifest.vocab_size;
+        ii42_segment_pages_load_l0_snapshot(
+            index_relation,
+            root,
+            &snapshot->l0_snapshot
+        );
 
         ii42_segment_storage_snapshot_free(snapshot_out);
         *snapshot_out = *snapshot;

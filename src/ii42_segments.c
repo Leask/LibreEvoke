@@ -711,6 +711,9 @@ ii42_active_l0_frontier_validate(
     }
     if (frontier->min_sequence == 0 ||
         frontier->min_sequence > frontier->max_sequence ||
+        frontier->record_count > II42_ACTIVE_L0_MAX_RECORDS ||
+        frontier->max_sequence - frontier->min_sequence !=
+            (uint64_t) frontier->record_count - 1 ||
         frontier->payload_bytes == 0 ||
         frontier->head_block == 0 ||
         frontier->head_block == II42_ACTIVE_L0_NO_NEXT_BLOCK ||
