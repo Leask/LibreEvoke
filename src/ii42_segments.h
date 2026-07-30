@@ -310,6 +310,18 @@ ii42_status ii42_segment_manifest_validate(
     const ii42_segment_manifest *manifest
 );
 
+ii42_status ii42_segment_descriptor_payload_ref(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    ii42_segment_object_ref *ref_out
+);
+
+ii42_status ii42_segment_manifest_validate_published(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *manifest_ref,
+    uint32_t published_block_high_watermark
+);
+
 ii42_status ii42_segment_manifest_serialized_size(
     const ii42_segment_manifest *manifest,
     size_t *size_out

@@ -1009,6 +1009,132 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 }
 
 ii42_status
+ii42_segment_descriptor_payload_ref(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    ii42_segment_object_ref *ref_out
+)
+{
+    ii42_segment_object_ref ref;
+    ii42_status status;
+
+    if (manifest == NULL || segment == NULL || ref_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&ref, 0, sizeof(ref));
+    ref.object_kind = II42_SEGMENT_OBJECT_PAYLOAD;
+    ref.start_block = segment->start_block;
+    ref.page_count = segment->block_count;
+    ref.object_id = segment->segment_id;
+    ref.owner_manifest_id = manifest->manifest_id;
+    ref.object_bytes = segment->payload_bytes;
+    ref.object_checksum = segment->payload_checksum;
+    status = ii42_segment_object_ref_validate(&ref, UINT32_MAX);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *ref_out = ref;
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_manifest_validate_published(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *manifest_ref,
+    uint32_t published_block_high_watermark
+)
+{
+    const ii42_segment_object_ref *owned_refs[3];
+    ii42_status status;
+    uint32_t i;
+
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (manifest_ref == NULL ||
+        manifest_ref->object_kind != II42_SEGMENT_OBJECT_MANIFEST ||
+        manifest_ref->object_id != manifest->manifest_id ||
+        manifest_ref->owner_manifest_id != manifest->manifest_id)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_segment_object_ref_validate(
+        manifest_ref,
+        published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    owned_refs[0] = &manifest->term_directory;
+    owned_refs[1] = &manifest->neutral_fold;
+    owned_refs[2] = &manifest->impact_fold;
+    for (i = 0; i < 3; i++)
+    {
+        if (ii42_segment_object_ref_is_absent(owned_refs[i]))
+        {
+            continue;
+        }
+        status = ii42_segment_object_ref_validate(
+            owned_refs[i],
+            published_block_high_watermark
+        );
+        if (status != II42_OK ||
+            ii42_block_ranges_overlap(
+                manifest_ref->start_block,
+                manifest_ref->page_count,
+                owned_refs[i]->start_block,
+                owned_refs[i]->page_count))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (i = 0; i < manifest->segment_count; i++)
+    {
+        ii42_segment_object_ref payload_ref;
+        uint32_t owned_index;
+
+        status = ii42_segment_descriptor_payload_ref(
+            manifest,
+            &manifest->segments[i],
+            &payload_ref
+        );
+        if (status != II42_OK ||
+            ii42_segment_object_ref_validate(
+                &payload_ref,
+                published_block_high_watermark
+            ) != II42_OK ||
+            ii42_block_ranges_overlap(
+                manifest_ref->start_block,
+                manifest_ref->page_count,
+                payload_ref.start_block,
+                payload_ref.page_count))
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (owned_index = 0; owned_index < 3; owned_index++)
+        {
+            if (!ii42_segment_object_ref_is_absent(
+                    owned_refs[owned_index]) &&
+                ii42_block_ranges_overlap(
+                    payload_ref.start_block,
+                    payload_ref.page_count,
+                    owned_refs[owned_index]->start_block,
+                    owned_refs[owned_index]->page_count))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
 ii42_segment_manifest_serialized_size(
     const ii42_segment_manifest *manifest,
     size_t *size_out

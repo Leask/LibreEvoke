@@ -720,6 +720,62 @@ test_segment_manifest_roundtrip_and_validation(void)
 }
 
 static void
+test_segment_manifest_published_closure(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_object_ref manifest_ref;
+    ii42_segment_object_ref payload_ref;
+
+    initialize_test_segment_manifest(&manifest);
+    initialize_test_object_ref(
+        &manifest_ref,
+        II42_SEGMENT_OBJECT_MANIFEST,
+        60,
+        2,
+        manifest.manifest_id,
+        104
+    );
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
+    ));
+    ASSERT_STATUS_OK(ii42_segment_descriptor_payload_ref(
+        &manifest,
+        &manifest.segments[1],
+        &payload_ref
+    ));
+    ASSERT_TRUE(
+        payload_ref.object_kind == II42_SEGMENT_OBJECT_PAYLOAD
+    );
+    ASSERT_TRUE(payload_ref.object_id == 2);
+    ASSERT_TRUE(payload_ref.owner_manifest_id == manifest.manifest_id);
+    ASSERT_TRUE(payload_ref.start_block == 20);
+    ASSERT_TRUE(payload_ref.page_count == 2);
+
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        53
+    ) == II42_ERR_FORMAT);
+    manifest_ref.start_block = 51;
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
+    ) == II42_ERR_FORMAT);
+    manifest_ref.start_block = 60;
+    manifest_ref.object_id++;
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
+    ) == II42_ERR_FORMAT);
+
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
 test_term_directory_roundtrip_and_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -4056,6 +4112,7 @@ main(void)
     test_active_l0_header_and_frontier_validation();
     test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
+    test_segment_manifest_published_closure();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
     test_segment_payload_roundtrip_and_validation();

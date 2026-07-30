@@ -89,6 +89,9 @@ CSG-7.
   - Manifest v4 now carries complete immutable object references for the term
     directory and both fold surfaces. A block range without exact object size,
     checksum, identity, and owner is no longer publishable.
+  - A published-closure validator now proves that the manifest object, every
+    derived surface, and every segment payload are owned by the same manifest,
+    lie below one block high-water mark, and do not overlap.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
