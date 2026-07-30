@@ -33,8 +33,8 @@
 #define II42_ACTIVE_L0_PAGE_VERSION UINT16_C(1)
 #define II42_ACTIVE_L0_PAGE_CHECKSUM_OFFSET 56U
 #define II42_L0_RECORD_MAGIC UINT32_C(0x524C4932)
-#define II42_L0_RECORD_VERSION UINT16_C(2)
-#define II42_L0_RECORD_CHECKSUM_OFFSET 72U
+#define II42_L0_RECORD_VERSION UINT16_C(3)
+#define II42_L0_RECORD_CHECKSUM_OFFSET 88U
 #define II42_L0_FRAME_MAGIC UINT32_C(0x464C4932)
 #define II42_L0_FRAME_VERSION UINT16_C(1)
 #define II42_SEGMENT_READ_ROOT_MAGIC UINT32_C(0x52524932)
@@ -769,6 +769,25 @@ ii42_l0_term_compare(
     return 0;
 }
 
+static bool
+ii42_l0_fingerprint_is_zero(const uint8_t *fingerprint)
+{
+    size_t index;
+
+    if (fingerprint == NULL)
+    {
+        return true;
+    }
+    for (index = 0; index < II42_DOCUMENT_FINGERPRINT_BYTES; index++)
+    {
+        if (fingerprint[index] != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static ii42_status
 ii42_l0_record_input_validate(
     const ii42_l0_record *record,
@@ -789,6 +808,10 @@ ii42_l0_record_input_validate(
         if (record->term_encoding != II42_L0_TERM_ENCODING_NONE ||
             record->heap_block != 0 || record->heap_offset != 0 ||
             record->atom_count != 0 || record->atoms != NULL ||
+            record->semantic_atoms != NULL ||
+            record->semantic_failure_count != 0 ||
+            record->semantic_error_code != 0 ||
+            record->semantic_retry_after != 0 ||
             record->semantic_input_fingerprint != NULL)
         {
             return II42_ERR_FORMAT;
@@ -796,10 +819,71 @@ ii42_l0_record_input_validate(
         *payload_size_out = 0;
         return II42_OK;
     }
+    if (record->kind == II42_L0_RECORD_SEMANTIC_QUARANTINE)
+    {
+        if (record->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+            record->heap_block != 0 || record->heap_offset != 0 ||
+            record->document_length != 0 ||
+            record->atom_count != 0 || record->atoms != NULL ||
+            record->semantic_atoms != NULL ||
+            record->semantic_failure_count == 0 ||
+            record->semantic_error_code == 0 ||
+            record->semantic_retry_after < 0 ||
+            ii42_l0_fingerprint_is_zero(
+                record->semantic_input_fingerprint))
+        {
+            return II42_ERR_FORMAT;
+        }
+        *payload_size_out = 0;
+        return II42_OK;
+    }
+    if (record->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+    {
+        if (record->term_encoding != II42_L0_TERM_ENCODING_NUMERIC ||
+            record->heap_block != 0 || record->heap_offset != 0 ||
+            record->document_length != 0 || record->atoms != NULL ||
+            record->semantic_failure_count != 0 ||
+            record->semantic_error_code != 0 ||
+            record->semantic_retry_after != 0 ||
+            ii42_l0_fingerprint_is_zero(
+                record->semantic_input_fingerprint) ||
+            (record->atom_count > 0 &&
+             record->semantic_atoms == NULL))
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (atom_index = 0;
+             atom_index < record->atom_count;
+             atom_index++)
+        {
+            const ii42_l0_semantic_atom *atom =
+                &record->semantic_atoms[atom_index];
+
+            if (!isfinite(atom->impact) || atom->impact <= 0.0f ||
+                (atom_index > 0 &&
+                 record->semantic_atoms[atom_index - 1].term_id >=
+                    atom->term_id))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        if (record->atom_count >
+            UINT32_MAX / (sizeof(uint32_t) * 2))
+        {
+            return II42_ERR_RANGE;
+        }
+        *payload_size_out =
+            (size_t) record->atom_count * sizeof(uint32_t) * 2;
+        return II42_OK;
+    }
     if (record->kind != II42_L0_RECORD_UPSERT ||
         (record->term_encoding != II42_L0_TERM_ENCODING_NUMERIC &&
          record->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
         record->heap_offset == 0 ||
+        record->semantic_atoms != NULL ||
+        record->semantic_failure_count != 0 ||
+        record->semantic_error_code != 0 ||
+        record->semantic_retry_after != 0 ||
         (record->atom_count > 0 && record->atoms == NULL))
     {
         return II42_ERR_FORMAT;
@@ -943,13 +1027,19 @@ ii42_l0_record_serialize(
     ii42_write_u32_le(bytes + 32, record->record_xid);
     ii42_write_u32_le(bytes + 36, record->heap_block);
     ii42_write_u16_le(bytes + 40, record->heap_offset);
+    ii42_write_u16_le(bytes + 42, record->semantic_failure_count);
     ii42_write_u32_le(bytes + 44, record->document_length);
     ii42_write_u32_le(bytes + 48, record->atom_count);
     ii42_write_u32_le(bytes + 52, (uint32_t) payload_size);
+    ii42_write_u32_le(bytes + 56, record->semantic_error_code);
+    ii42_write_u64_le(
+        bytes + 64,
+        (uint64_t) record->semantic_retry_after
+    );
     if (record->semantic_input_fingerprint != NULL)
     {
         memcpy(
-            bytes + 56,
+            bytes + 72,
             record->semantic_input_fingerprint,
             II42_DOCUMENT_FINGERPRINT_BYTES
         );
@@ -957,36 +1047,54 @@ ii42_l0_record_serialize(
 
     for (atom_index = 0; atom_index < record->atom_count; atom_index++)
     {
-        const ii42_l0_lexical_atom *atom = &record->atoms[atom_index];
-
-        if (record->term_encoding == II42_L0_TERM_ENCODING_NUMERIC)
+        if (record->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
         {
+            const ii42_l0_semantic_atom *atom =
+                &record->semantic_atoms[atom_index];
+            uint32_t impact_bits;
+
+            memcpy(&impact_bits, &atom->impact, sizeof(impact_bits));
             ii42_write_u32_le(bytes + offset, atom->term_id);
             ii42_write_u32_le(
                 bytes + offset + sizeof(uint32_t),
-                atom->term_frequency
+                impact_bits
             );
             offset += sizeof(uint32_t) * 2;
         }
         else
         {
-            size_t aligned_term_size;
+            const ii42_l0_lexical_atom *atom =
+                &record->atoms[atom_index];
 
-            (void) ii42_l0_aligned_size(
-                atom->term_bytes_len,
-                &aligned_term_size
-            );
-            ii42_write_u32_le(bytes + offset, atom->term_bytes_len);
-            ii42_write_u32_le(
-                bytes + offset + sizeof(uint32_t),
-                atom->term_frequency
-            );
-            memcpy(
-                bytes + offset + sizeof(uint32_t) * 2,
-                atom->term_bytes,
-                atom->term_bytes_len
-            );
-            offset += sizeof(uint32_t) * 2 + aligned_term_size;
+            if (record->term_encoding == II42_L0_TERM_ENCODING_NUMERIC)
+            {
+                ii42_write_u32_le(bytes + offset, atom->term_id);
+                ii42_write_u32_le(
+                    bytes + offset + sizeof(uint32_t),
+                    atom->term_frequency
+                );
+                offset += sizeof(uint32_t) * 2;
+            }
+            else
+            {
+                size_t aligned_term_size;
+
+                (void) ii42_l0_aligned_size(
+                    atom->term_bytes_len,
+                    &aligned_term_size
+                );
+                ii42_write_u32_le(bytes + offset, atom->term_bytes_len);
+                ii42_write_u32_le(
+                    bytes + offset + sizeof(uint32_t),
+                    atom->term_frequency
+                );
+                memcpy(
+                    bytes + offset + sizeof(uint32_t) * 2,
+                    atom->term_bytes,
+                    atom->term_bytes_len
+                );
+                offset += sizeof(uint32_t) * 2 + aligned_term_size;
+            }
         }
     }
     if (offset != total_size)
@@ -1021,29 +1129,80 @@ ii42_l0_record_view_validate_payload(
 
     if (view->kind == II42_L0_RECORD_RETIRE)
     {
-        uint32_t fingerprint_index;
-
         if (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
             view->heap_block != 0 || view->heap_offset != 0 ||
-            view->atom_count != 0 || view->payload_size != 0)
+            view->atom_count != 0 || view->payload_size != 0 ||
+            view->semantic_failure_count != 0 ||
+            view->semantic_error_code != 0 ||
+            view->semantic_retry_after != 0 ||
+            !ii42_l0_fingerprint_is_zero(
+                view->semantic_input_fingerprint))
         {
             return II42_ERR_FORMAT;
         }
-        for (fingerprint_index = 0;
-             fingerprint_index < II42_DOCUMENT_FINGERPRINT_BYTES;
-             fingerprint_index++)
+        return II42_OK;
+    }
+    if (view->kind == II42_L0_RECORD_SEMANTIC_QUARANTINE)
+    {
+        if (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+            view->heap_block != 0 || view->heap_offset != 0 ||
+            view->document_length != 0 ||
+            view->atom_count != 0 || view->payload_size != 0 ||
+            view->semantic_failure_count == 0 ||
+            view->semantic_error_code == 0 ||
+            view->semantic_retry_after < 0 ||
+            ii42_l0_fingerprint_is_zero(
+                view->semantic_input_fingerprint))
         {
-            if (view->semantic_input_fingerprint[fingerprint_index] != 0)
+            return II42_ERR_FORMAT;
+        }
+        return II42_OK;
+    }
+    if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+    {
+        if (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC ||
+            view->heap_block != 0 || view->heap_offset != 0 ||
+            view->document_length != 0 ||
+            view->semantic_failure_count != 0 ||
+            view->semantic_error_code != 0 ||
+            view->semantic_retry_after != 0 ||
+            ii42_l0_fingerprint_is_zero(
+                view->semantic_input_fingerprint) ||
+            view->atom_count >
+                view->payload_size / (sizeof(uint32_t) * 2) ||
+            view->payload_size !=
+                (size_t) view->atom_count * sizeof(uint32_t) * 2)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (atom_index = 0; atom_index < view->atom_count; atom_index++)
+        {
+            uint32_t term_id;
+            uint32_t impact_bits;
+            float impact;
+
+            term_id = ii42_read_u32_le(view->payload + offset);
+            impact_bits = ii42_read_u32_le(
+                view->payload + offset + sizeof(uint32_t)
+            );
+            memcpy(&impact, &impact_bits, sizeof(impact));
+            if (!isfinite(impact) || impact <= 0.0f ||
+                (atom_index > 0 && previous_term_id >= term_id))
             {
                 return II42_ERR_FORMAT;
             }
+            previous_term_id = term_id;
+            offset += sizeof(uint32_t) * 2;
         }
-        return II42_OK;
+        return offset == view->payload_size ? II42_OK : II42_ERR_FORMAT;
     }
     if (view->kind != II42_L0_RECORD_UPSERT ||
         (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC &&
          view->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
-        view->heap_offset == 0)
+        view->heap_offset == 0 ||
+        view->semantic_failure_count != 0 ||
+        view->semantic_error_code != 0 ||
+        view->semantic_retry_after != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -1129,7 +1288,7 @@ ii42_l0_record_view_parse(
         ii42_read_u16_le(bytes + 4) != II42_L0_RECORD_VERSION ||
         ii42_read_u16_le(bytes + 6) != II42_L0_RECORD_HEADER_SIZE ||
         ii42_read_u16_le(bytes + 14) != 0 ||
-        ii42_read_u16_le(bytes + 42) != 0)
+        ii42_read_u32_le(bytes + 60) != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -1159,11 +1318,14 @@ ii42_l0_record_view_parse(
     view.record_xid = ii42_read_u32_le(bytes + 32);
     view.heap_block = ii42_read_u32_le(bytes + 36);
     view.heap_offset = ii42_read_u16_le(bytes + 40);
+    view.semantic_failure_count = ii42_read_u16_le(bytes + 42);
     view.document_length = ii42_read_u32_le(bytes + 44);
     view.atom_count = ii42_read_u32_le(bytes + 48);
+    view.semantic_error_code = ii42_read_u32_le(bytes + 56);
+    view.semantic_retry_after = (int64_t) ii42_read_u64_le(bytes + 64);
     memcpy(
         view.semantic_input_fingerprint,
-        bytes + 56,
+        bytes + 72,
         sizeof(view.semantic_input_fingerprint)
     );
     view.payload = bytes + II42_L0_RECORD_HEADER_SIZE;
@@ -1191,6 +1353,7 @@ ii42_l0_record_view_atom(
     uint32_t current;
 
     if (view == NULL || atom_out == NULL ||
+        view->kind != II42_L0_RECORD_UPSERT ||
         atom_index >= view->atom_count ||
         (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC &&
          view->term_encoding != II42_L0_TERM_ENCODING_UTF8))
@@ -1257,6 +1420,7 @@ ii42_l0_record_view_decode_atoms(
     uint32_t atom_index;
 
     if (view == NULL ||
+        view->kind != II42_L0_RECORD_UPSERT ||
         (view->atom_count > 0 && atoms_out == NULL) ||
         atom_capacity < view->atom_count ||
         (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC &&
@@ -1303,6 +1467,70 @@ ii42_l0_record_view_decode_atoms(
         }
     }
     return offset == view->payload_size ? II42_OK : II42_ERR_FORMAT;
+}
+
+ii42_status
+ii42_l0_record_view_semantic_atom(
+    const ii42_l0_record_view *view,
+    uint32_t atom_index,
+    ii42_l0_semantic_atom *atom_out
+)
+{
+    size_t offset;
+    uint32_t impact_bits;
+
+    if (view == NULL || atom_out == NULL ||
+        view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE ||
+        view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC ||
+        atom_index >= view->atom_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    offset = (size_t) atom_index * sizeof(uint32_t) * 2;
+    if (offset > view->payload_size ||
+        view->payload_size - offset < sizeof(uint32_t) * 2)
+    {
+        return II42_ERR_FORMAT;
+    }
+    atom_out->term_id = ii42_read_u32_le(view->payload + offset);
+    impact_bits = ii42_read_u32_le(
+        view->payload + offset + sizeof(uint32_t)
+    );
+    memcpy(&atom_out->impact, &impact_bits, sizeof(atom_out->impact));
+    return II42_OK;
+}
+
+ii42_status
+ii42_l0_record_view_decode_semantic_atoms(
+    const ii42_l0_record_view *view,
+    ii42_l0_semantic_atom *atoms_out,
+    size_t atom_capacity
+)
+{
+    uint32_t atom_index;
+
+    if (view == NULL ||
+        view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE ||
+        view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC ||
+        (view->atom_count > 0 && atoms_out == NULL) ||
+        atom_capacity < view->atom_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    for (atom_index = 0; atom_index < view->atom_count; atom_index++)
+    {
+        ii42_status status = ii42_l0_record_view_semantic_atom(
+            view,
+            atom_index,
+            &atoms_out[atom_index]
+        );
+
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
+    return II42_OK;
 }
 
 static ii42_status

@@ -601,6 +601,9 @@ test_l0_record_and_frame_roundtrip(void)
     ii42_l0_lexical_atom text_atoms[2];
     ii42_l0_lexical_atom decoded_atoms[2];
     ii42_l0_lexical_atom restored_atom;
+    ii42_l0_semantic_atom semantic_atoms[2];
+    ii42_l0_semantic_atom decoded_semantic_atoms[2];
+    ii42_l0_semantic_atom restored_semantic_atom;
     ii42_l0_record record;
     ii42_l0_record_view view;
     ii42_l0_frame_header frame;
@@ -770,6 +773,116 @@ test_l0_record_and_frame_roundtrip(void)
     ASSERT_TRUE(view.atom_count == 0);
     ASSERT_TRUE(view.document_length == 4);
     free(bytes);
+    bytes = NULL;
+
+    memset(semantic_atoms, 0, sizeof(semantic_atoms));
+    semantic_atoms[0].term_id = 12;
+    semantic_atoms[0].impact = 0.75f;
+    semantic_atoms[1].term_id = 19;
+    semantic_atoms[1].impact = 1.5f;
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_SEMANTIC_COMPLETE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NUMERIC;
+    record.sequence = 14;
+    record.document_slot = 7;
+    record.record_xid = 4;
+    record.semantic_input_fingerprint = fingerprint;
+    record.semantic_atoms = semantic_atoms;
+    record.atom_count = 2;
+    ASSERT_STATUS_OK(ii42_l0_record_serialize(
+        &record,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size == II42_L0_RECORD_HEADER_SIZE + 16);
+    ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
+    ASSERT_TRUE(view.kind == II42_L0_RECORD_SEMANTIC_COMPLETE);
+    ASSERT_TRUE(view.document_slot == 7);
+    ASSERT_TRUE(view.atom_count == 2);
+    ASSERT_TRUE(memcmp(
+        view.semantic_input_fingerprint,
+        fingerprint,
+        sizeof(fingerprint)
+    ) == 0);
+    ASSERT_STATUS_OK(ii42_l0_record_view_semantic_atom(
+        &view,
+        1,
+        &restored_semantic_atom
+    ));
+    ASSERT_TRUE(restored_semantic_atom.term_id == 19);
+    assert_float_close(restored_semantic_atom.impact, 1.5f);
+    ASSERT_STATUS_OK(ii42_l0_record_view_decode_semantic_atoms(
+        &view,
+        decoded_semantic_atoms,
+        2
+    ));
+    ASSERT_TRUE(decoded_semantic_atoms[0].term_id == 12);
+    assert_float_close(decoded_semantic_atoms[0].impact, 0.75f);
+    ASSERT_TRUE(ii42_l0_record_view_atom(
+        &view,
+        0,
+        &restored_atom
+    ) == II42_ERR_INVALID);
+    free(bytes);
+    bytes = NULL;
+
+    semantic_atoms[0].impact = 0.0f;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
+    semantic_atoms[0].impact = NAN;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
+    semantic_atoms[0].impact = 0.75f;
+    semantic_atoms[1].term_id = 12;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
+    semantic_atoms[1].term_id = 19;
+
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_SEMANTIC_QUARANTINE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NONE;
+    record.sequence = 15;
+    record.document_slot = 7;
+    record.record_xid = 5;
+    record.semantic_failure_count = 3;
+    record.semantic_error_code = 17;
+    record.semantic_retry_after = 12345;
+    record.semantic_input_fingerprint = fingerprint;
+    ASSERT_STATUS_OK(ii42_l0_record_serialize(
+        &record,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size == II42_L0_RECORD_HEADER_SIZE);
+    ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
+    ASSERT_TRUE(view.kind == II42_L0_RECORD_SEMANTIC_QUARANTINE);
+    ASSERT_TRUE(view.semantic_failure_count == 3);
+    ASSERT_TRUE(view.semantic_error_code == 17);
+    ASSERT_TRUE(view.semantic_retry_after == 12345);
+    ASSERT_TRUE(memcmp(
+        view.semantic_input_fingerprint,
+        fingerprint,
+        sizeof(fingerprint)
+    ) == 0);
+    free(bytes);
+
+    record.semantic_retry_after = -1;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
+    record.semantic_retry_after = 0;
+    record.semantic_input_fingerprint = NULL;
+    ASSERT_TRUE(ii42_l0_record_serialized_size(
+        &record,
+        &size
+    ) == II42_ERR_FORMAT);
 }
 
 static void

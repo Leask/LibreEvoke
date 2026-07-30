@@ -13,7 +13,7 @@
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
 #define II42_ACTIVE_L0_PAGE_HEADER_SIZE 64U
-#define II42_L0_RECORD_HEADER_SIZE 80U
+#define II42_L0_RECORD_HEADER_SIZE 96U
 #define II42_L0_FRAME_HEADER_SIZE 40U
 #define II42_ACTIVE_L0_MAX_PAGES UINT32_C(1024)
 #define II42_ACTIVE_L0_MAX_RECORDS UINT32_C(131072)
@@ -63,7 +63,9 @@ typedef enum ii42_l0_record_kind
 {
     II42_L0_RECORD_INVALID = 0,
     II42_L0_RECORD_UPSERT = 1,
-    II42_L0_RECORD_RETIRE = 2
+    II42_L0_RECORD_RETIRE = 2,
+    II42_L0_RECORD_SEMANTIC_COMPLETE = 3,
+    II42_L0_RECORD_SEMANTIC_QUARANTINE = 4
 } ii42_l0_record_kind;
 
 typedef enum ii42_l0_term_encoding
@@ -146,6 +148,12 @@ typedef struct ii42_l0_lexical_atom
     uint32_t term_bytes_len;
 } ii42_l0_lexical_atom;
 
+typedef struct ii42_l0_semantic_atom
+{
+    uint32_t term_id;
+    float impact;
+} ii42_l0_semantic_atom;
+
 typedef struct ii42_l0_record
 {
     ii42_l0_record_kind kind;
@@ -156,9 +164,13 @@ typedef struct ii42_l0_record
     uint32_t record_xid;
     uint32_t heap_block;
     uint16_t heap_offset;
+    uint16_t semantic_failure_count;
     uint32_t document_length;
+    uint32_t semantic_error_code;
+    int64_t semantic_retry_after;
     const uint8_t *semantic_input_fingerprint;
     const ii42_l0_lexical_atom *atoms;
+    const ii42_l0_semantic_atom *semantic_atoms;
     uint32_t atom_count;
 } ii42_l0_record;
 
@@ -172,7 +184,10 @@ typedef struct ii42_l0_record_view
     uint32_t record_xid;
     uint32_t heap_block;
     uint16_t heap_offset;
+    uint16_t semantic_failure_count;
     uint32_t document_length;
+    uint32_t semantic_error_code;
+    int64_t semantic_retry_after;
     uint32_t atom_count;
     uint8_t semantic_input_fingerprint[
         II42_DOCUMENT_FINGERPRINT_BYTES
@@ -414,6 +429,18 @@ ii42_status ii42_l0_record_view_atom(
 ii42_status ii42_l0_record_view_decode_atoms(
     const ii42_l0_record_view *view,
     ii42_l0_lexical_atom *atoms_out,
+    size_t atom_capacity
+);
+
+ii42_status ii42_l0_record_view_semantic_atom(
+    const ii42_l0_record_view *view,
+    uint32_t atom_index,
+    ii42_l0_semantic_atom *atom_out
+);
+
+ii42_status ii42_l0_record_view_decode_semantic_atoms(
+    const ii42_l0_record_view *view,
+    ii42_l0_semantic_atom *atoms_out,
     size_t atom_capacity
 );
 

@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.13
+Design version: 1.14
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -523,11 +523,33 @@ The shared runtime worker:
 2. validates the current live tuple/version and input fingerprint;
 3. encodes a bounded batch;
 4. appends semantic completion or bounded quarantine state;
-5. publishes a new manifest view;
+5. leaves publication to the normal L0 rotation and COW seal lifecycle;
 6. schedules, but does not require, physical compaction.
 
 Query inference remains the highest runtime priority. Semantic completion is
 next. Compaction never consumes the model.
+
+Pending sealing does not wait for model inference. A lexical UPSERT may be
+sealed with one immutable document-version owner marked `SEMANTIC_PENDING`.
+A later completion or quarantine references that exact slot and input
+fingerprint but does not create another document-version owner. While it is in
+linked L0, the transition overlays the sealed or pending owner. When it seals,
+the immutable payload stores the same transition as a state event alongside
+any semantic-impact postings.
+
+Readers resolve one effective semantic state per document version by checked
+slot, fingerprint, PostgreSQL visibility, and monotonic sequence. A stale
+completion whose fingerprint no longer matches its target cannot affect
+search. An empty semantic output and a quarantined poison row remain
+representable even though neither has posting values.
+
+Compaction preserves one version owner. If a selected range contains both the
+owner and its final transition, it may materialize the final state into the
+replacement owner and discard the redundant event. If the owner is outside
+the selected range, the replacement must retain the latest exact transition.
+This keeps semantic completion proportional to changed documents and avoids
+rewriting an old, potentially large lexical segment merely to change one
+document's semantic state.
 
 ### Sealing
 
@@ -547,6 +569,15 @@ new payload's runs, and the text vocabulary is append-only for newly observed
 terms. Sealing therefore does not need old posting bytes. It must finish before
 the new active L0 reaches its hard limit; otherwise bounded backpressure is
 preferable to unbounded query fanout or foreground compaction.
+
+For an eventual SAE index, sealing freezes committed lexical UPSERTs as
+semantic-pending versions even when their completion has not arrived.
+Completion and quarantine records already present in the same pending
+frontier seal as immutable semantic state transitions. Later transitions may
+seal in semantic-only segments that reference existing global slots through a
+sparse document map; they do not duplicate tuple-version metadata. Thus model
+throughput can affect semantic freshness but cannot prevent structural L0
+sealing or force foreground writers to wait for inference.
 
 Each L0 and immutable RETIRE record carries the retired version's exact
 document length. The worker can therefore update live document count and total

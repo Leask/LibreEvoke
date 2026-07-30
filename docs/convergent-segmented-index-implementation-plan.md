@@ -336,7 +336,14 @@ no-regression matrix without a mandatory whole-corpus fold.
 ### CSG-8: Eventual Semantic Completion
 
 - [ ] Store semantic-pending identities in the same L0 segment lifecycle.
+  - L0 record v3 now has checksummed `SEMANTIC_COMPLETE` and
+    `SEMANTIC_QUARANTINE` forms. Completion values are sorted positive
+    semantic impacts; both forms bind one prior document slot to an exact
+    input fingerprint.
 - [ ] Append exact completion/quarantine/retirement records as segment data.
+  - Immutable payloads still need a semantic state-transition section so a
+    later completion can reference an earlier version owner without
+    duplicating that owner or blocking lexical pending seal.
 - [ ] Reject stale completion after update/delete/HOT change.
 - [ ] Prioritize query inference, then completion, then physical maintenance.
 - [ ] Compact semantic records without re-encoding unchanged documents.
@@ -431,6 +438,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I54 | P1 | `ii42_index_details` and raw generation-cache diagnostics still read legacy metapage debt counters. A linked-L0 index can therefore report zero pending writes and only sealed documents while `generation.delta` correctly reports an active record. | For convergent storage, report linked-frontier records/bytes directly, label documents as sealed-generation scope, and count exact upsert/retire debt from bounded linked-L0 record headers without reading historical posting payloads. | Resolved |
 | CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
 | CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Give every maintenance class a bounded round budget; permit fold only under measured headroom and make it preemptible by query inference, semantic freshness, pending seal, visibility reconciliation, and hard extent pressure. | Open |
+| CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. | Seal lexical versions as semantic-pending. Persist later completion/quarantine as exact slot-and-fingerprint state transitions, overlay them at read time, and materialize them into an owner only when bounded compaction already selects that owner. | Open |
 
 ## Decision Log
 
@@ -463,6 +471,8 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Borrow segment durability from Tantivy, not per-segment search. | Immutable segments and similar-size merges solve ingestion; II-42 retains one global directory, score workspace, and top-k. |
 | 2026-07-30 | Keep semantic completion ahead of all optional fold work. | Lexical visibility must remain immediate and model inference must remain outside foreground writes and query execution. |
 | 2026-07-30 | Separate structural and workload convergence. | Correctness and fanout work must progress under writes; hot-term locality is a reconstructible optimization that may consume only residual capacity. |
+| 2026-07-30 | Do not block lexical sealing on semantic inference. | Semantic freshness may lag, but model throughput must not consume the bounded active/pending frontier or stall foreground writers. |
+| 2026-07-30 | Persist semantic completion as a version-state transition. | A transition can reference an older slot without duplicating or rewriting its immutable document-version owner. |
 | 2026-07-30 | Make L0 rotation a short foreground-safe root switch, but keep sealing in the worker. | Crossing a hard append threshold must not perform corpus work; writes can continue in a new active chain while one immutable pending chain is sealed asynchronously. |
 | 2026-07-30 | Keep immutable payload ownership with the manifest that created it. | Descendant manifests explicitly bind ancestor-owned payload object identities, allowing true copy-on-write publication instead of ownership-driven payload copying. |
 | 2026-07-30 | Derive a sealing directory from prior metadata plus the new payload only. | A complete logical read directory remains atomic and query-efficient, while maintenance never reopens unchanged posting payloads merely to republish derived metadata. |
@@ -522,3 +532,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I53 sustained geometric convergence | `/tmp/ii42-v3-sustained-compaction.json` from the 15-gate PG18 lifecycle smoke | Thirty-two forced rotations exercised ten bounded tier compactions. Visible immutable segments never exceeded four and converged to two; all 33 rows, exact v2 scores, pending drain, and restart identity passed. |
 | 2026-07-30 | CSG-I55 non-uniform extent pressure | `/tmp/ii42-v3-extent-pressure.json` from the 16-gate PG18 lifecycle smoke | Payloads generated from 16 through 100,000 numeric atoms reached six visible segments without a same-tier four-way match. The worker selected two adjacent segments and read 960 bytes, reduced fanout to five, and preserved all seven v2 query rows/scores plus restart identity. |
 | 2026-07-30 | CSG-I54 linked-L0 debt observability | `/tmp/ii42-v3-linked-debt-status.json`, core tests, and isolated `ii42_integration` | Public status, details, and raw cache diagnostics agreed on exact linked-L0 records, bytes, upserts, and retirements. CRUD exposed four upserts plus two retirements; active one-record frontiers survived compaction and restart while all 16 native gates remained green. |
+| 2026-07-30 | CSG-I57 semantic L0 state codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | L0 record v3 round-tripped exact completion impacts and bounded quarantine state, rejected invalid impact/order/fingerprint/retry shapes, checksum corruption, and lexical/semantic decoder confusion. |
