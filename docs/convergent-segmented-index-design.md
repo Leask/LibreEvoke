@@ -294,6 +294,15 @@ bounded candidate. It may not silently invalidate the fold or expose both its
 prefix and covered source postings. Old snapshots retain the old COW root and
 read plan; new snapshots see the replacement fold and tail together.
 
+Selection first searches the already loaded compaction range for a smaller
+legal contiguous subrange. If every useful subrange still straddles a fold,
+the worker retains the first conflicting term and the original candidate's
+complete end boundary. It advances only that term to the boundary under the
+normal eight-segment/64-MiB action budget, then retries compaction in a later
+round. A lexical-impact tail that requires a statistics-epoch fold, or a tail
+larger than the hard action budget, is reported as explicit bounded
+backpressure and is not requeued as an immediately runnable action.
+
 ### Publication invariant
 
 Readers select exactly one immutable manifest. Every referenced segment,

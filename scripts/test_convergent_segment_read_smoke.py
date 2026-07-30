@@ -914,6 +914,136 @@ def exercise_fold_safe_compaction(
     }
 
 
+def exercise_fold_forward_compaction(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.fold_forward_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.fold_forward_docs '
+            'VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute(
+            'CREATE INDEX fold_forward_v2_idx '
+            'ON parity.fold_forward_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX fold_forward_v3_idx '
+            'ON parity.fold_forward_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    fold_probe = publish_term_fold_probe(
+        connection,
+        'parity.fold_forward_v3_idx',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SET ii42.test_convergent_l0_rotation_records = '1'"
+        )
+        cursor.execute(
+            'INSERT INTO parity.fold_forward_docs '
+            'VALUES (2, ARRAY[1, 2]), (3, ARRAY[1, 2])'
+        )
+        cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
+        cursor.execute(
+            'SET ii42.test_force_fold_conflict_compaction = true'
+        )
+
+    maintenance: list[str] = []
+    fold_forward: dict[str, str] | None = None
+    compaction: dict[str, str] | None = None
+    try:
+        for _ in range(12):
+            result = try_maintain(
+                connection,
+                'parity.fold_forward_v3_idx',
+            )
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if fields.get('mode') == 'term_fold_forward':
+                fold_forward = fields
+            if fields.get('mode') == 'segment_compaction':
+                compaction = fields
+                if fields.get('maintained') == 'true':
+                    break
+        else:
+            raise AssertionError(
+                'fold-forward compaction did not converge: '
+                f'{maintenance}'
+            )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_fold_conflict_compaction'
+            )
+
+    if (
+        fold_forward is None
+        or fold_forward.get('maintained') != 'true'
+        or fold_forward.get('reason') != 'fold_watermark'
+        or int(fold_forward['segment_count']) > 8
+        or int(fold_forward['input_bytes']) > 64 * 1024 * 1024
+        or int(fold_forward['consumed_extents']) < 1
+        or fold_forward.get('compaction_segment_count') != '2'
+    ):
+        raise AssertionError(
+            'fold watermark did not trigger bounded fold-forward: '
+            f'{fold_forward}, maintenance={maintenance}'
+        )
+    if (
+        compaction is None
+        or compaction.get('maintained') != 'true'
+        or compaction.get('reason') != 'tier_pressure'
+        or compaction.get('segment_count') != '2'
+    ):
+        raise AssertionError(
+            'compaction did not resume after fold-forward: '
+            f'{compaction}, maintenance={maintenance}'
+        )
+
+    v2_hits = fetch_ids(
+        connection,
+        'parity.fold_forward_v2_idx',
+        [1],
+    )
+    v3_hits = fetch_ids(
+        connection,
+        'parity.fold_forward_v3_idx',
+        [1],
+    )
+    assert_rows_close(v2_hits, v3_hits, label='fold-forward compaction')
+    status = fetch_status(
+        connection,
+        'parity.fold_forward_v3_idx',
+    )
+    if (
+        len(positive_result_ids(v3_hits)) != 3
+        or status['generation']['delta']['pending']['records'] != 0
+        or status['generation']['delta']['active']['records'] != 1
+        or status['generation']['primary']['segment_count'] != 1
+    ):
+        raise AssertionError(
+            'fold-forward compaction left incomplete state: '
+            f'{status}, hits={v3_hits}'
+        )
+    return {
+        'fold_probe': fold_probe,
+        'maintenance': maintenance,
+        'fold_forward': fold_forward,
+        'compaction': compaction,
+        'status': status,
+        'v2_hits': v2_hits,
+        'v3_hits': v3_hits,
+    }
+
+
 def plan_uses_index(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -1210,6 +1340,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         fold_safe_compaction = exercise_fold_safe_compaction(connection)
         gates['fold_straddling_compaction_is_safely_refined'] = True
         evidence['fold_safe_compaction'] = fold_safe_compaction
+        fold_forward_compaction = exercise_fold_forward_compaction(
+            connection,
+        )
+        gates['fold_conflict_converges_through_fold_forward'] = True
+        evidence['fold_forward_compaction'] = fold_forward_compaction
 
         connection.close()
         connection = None
@@ -1260,6 +1395,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='fold-safe compaction restart',
         )
         gates['restart_preserves_fold_safe_compaction'] = True
+        restarted_fold_forward_hits = fetch_ids(
+            connection,
+            'parity.fold_forward_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            fold_forward_compaction['v3_hits'],
+            restarted_fold_forward_hits,
+            label='fold-forward compaction restart',
+        )
+        gates['restart_preserves_fold_forward_compaction'] = True
 
         with connection.cursor() as cursor:
             cursor.execute('ALTER INDEX parity.docs_v3_idx SET (k1 = 2.0)')
