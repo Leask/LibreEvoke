@@ -595,6 +595,7 @@ test_l0_record_and_frame_roundtrip(void)
     static const uint8_t river[] = "river";
     ii42_l0_lexical_atom numeric_atoms[2];
     ii42_l0_lexical_atom text_atoms[2];
+    ii42_l0_lexical_atom decoded_atoms[2];
     ii42_l0_lexical_atom restored_atom;
     ii42_l0_record record;
     ii42_l0_record_view view;
@@ -646,6 +647,14 @@ test_l0_record_and_frame_roundtrip(void)
     ));
     ASSERT_TRUE(restored_atom.term_id == 8);
     ASSERT_TRUE(restored_atom.term_frequency == 1);
+    ASSERT_STATUS_OK(ii42_l0_record_view_decode_atoms(
+        &view,
+        decoded_atoms,
+        2
+    ));
+    ASSERT_TRUE(decoded_atoms[0].term_id == 2);
+    ASSERT_TRUE(decoded_atoms[0].term_frequency == 3);
+    ASSERT_TRUE(decoded_atoms[1].term_id == 8);
 
     memset(&frame, 0, sizeof(frame));
     frame.flags = II42_L0_FRAME_FLAG_START | II42_L0_FRAME_FLAG_END;
@@ -715,6 +724,17 @@ test_l0_record_and_frame_roundtrip(void)
         restored_atom.term_bytes,
         bird,
         sizeof(bird) - 1
+    ) == 0);
+    ASSERT_STATUS_OK(ii42_l0_record_view_decode_atoms(
+        &view,
+        decoded_atoms,
+        2
+    ));
+    ASSERT_TRUE(decoded_atoms[1].term_bytes_len == sizeof(river) - 1);
+    ASSERT_TRUE(memcmp(
+        decoded_atoms[1].term_bytes,
+        river,
+        sizeof(river) - 1
     ) == 0);
     free(bytes);
     bytes = NULL;

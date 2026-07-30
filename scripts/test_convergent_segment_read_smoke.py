@@ -637,8 +637,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'INSERT INTO parity.docs_v2 VALUES '
                 "(7, 'new incremental lexical document')"
             )
+            cursor.execute(
+                'INSERT INTO parity.docs_v2 '
+                "SELECT 8, string_agg('l0_unique_' || term_id::text, ' ') "
+                'FROM generate_series(1, 2000) AS terms(term_id)'
+            )
+            cursor.execute(
+                'INSERT INTO parity.docs_v2 VALUES '
+                "(9, 'small inline tail record')"
+            )
+            cursor.execute(
+                'INSERT INTO parity.ids_v2 VALUES (5, ARRAY[4, 4, 8])'
+            )
             cursor.execute('SELECT count(*) FROM parity.docs_v2')
             v2_count = int(cursor.fetchone()[0])
+            cursor.execute('SELECT count(*) FROM parity.ids_v2')
+            v2_id_count = int(cursor.fetchone()[0])
         v2_incremental_hits = fetch_search(
             connection,
             'parity.docs_v2_idx',
@@ -657,33 +671,97 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v3_idx',
         )
-        linked_l0_error = expect_error(
-            lambda: fetch_search(
-                connection,
-                'parity.docs_v3_idx',
-                'incremental lexical',
-            ),
-            'linked L0 query attachment is not available',
+        v3_incremental_hits = fetch_search(
+            connection,
+            'parity.docs_v3_idx',
+            'incremental lexical',
         )
-        gates['v3_mutation_publishes_linked_l0'] = (
-            v3_count == 9
-            and v3_id_count == 5
-            and docs_l0_status['generation']['delta']['records'] == 3
-            and docs_l0_status['generation']['delta']['pages'] > 3
-            and docs_large_l0_status['generation']['delta']['records'] == 2
-            and docs_l0_status['generation']['delta']['pages']
-            == docs_large_l0_status['generation']['delta']['pages']
-            and ids_l0_status['generation']['delta']['records'] == 1
-            and ids_l0_status['generation']['delta']['pages'] == 1
-            and docs_l0_status['query_ready'] is False
-            and docs_l0_status['blocker'] == 'generation_invalid'
-            and docs_l0_status['generation']['health_reason']
-            == 'linked_l0_not_attached'
-            and restarted_docs_l0_status['generation']['delta']
-            == docs_l0_status['generation']['delta']
+        v3_large_hits = fetch_search(
+            connection,
+            'parity.docs_v3_idx',
+            'l0_unique_1999',
+        )
+        v3_inline_hits = fetch_search(
+            connection,
+            'parity.docs_v3_idx',
+            'small inline tail',
+        )
+        v3_id_hits = fetch_ids(
+            connection,
+            'parity.ids_v3_idx',
+            [4, 8],
+        )
+        assert_rows_close(
+            v2_incremental_hits,
+            v3_incremental_hits,
+            label='v2-v3 incremental text',
+        )
+        assert_rows_close(
+            fetch_search(
+                connection,
+                'parity.docs_v2_idx',
+                'l0_unique_1999',
+            ),
+            v3_large_hits,
+            label='v2-v3 oversized text',
+        )
+        assert_rows_close(
+            fetch_search(
+                connection,
+                'parity.docs_v2_idx',
+                'small inline tail',
+            ),
+            v3_inline_hits,
+            label='v2-v3 inline text',
+        )
+        assert_rows_close(
+            fetch_ids(connection, 'parity.ids_v2_idx', [4, 8]),
+            v3_id_hits,
+            label='v2-v3 incremental ids',
+        )
+        l0_checks = {
+            'document_count': v3_count == 9,
+            'numeric_count': v3_id_count == 5,
+            'text_records': (
+                docs_l0_status['generation']['delta']['records'] == 3
+            ),
+            'cross_page_record': (
+                docs_l0_status['generation']['delta']['pages'] > 3
+            ),
+            'large_record_frontier': (
+                docs_large_l0_status['generation']['delta']['records'] == 2
+            ),
+            'tail_page_reused': (
+                docs_l0_status['generation']['delta']['pages']
+                == docs_large_l0_status['generation']['delta']['pages']
+            ),
+            'numeric_records': (
+                ids_l0_status['generation']['delta']['records'] == 1
+            ),
+            'numeric_pages': (
+                ids_l0_status['generation']['delta']['pages'] == 1
+            ),
+            'query_ready': docs_l0_status['query_ready'] is True,
+            'no_blocker': docs_l0_status['blocker'] == 'none',
+            'healthy': (
+                docs_l0_status['generation']['health_reason'] == 'ok'
+            ),
+            'restart_frontier': (
+                restarted_docs_l0_status['generation']['delta']
+                == docs_l0_status['generation']['delta']
+            ),
+            'text_query': len(v3_incremental_hits) > 0,
+            'large_query': len(v3_large_hits) > 0,
+            'inline_query': len(v3_inline_hits) > 0,
+            'numeric_query': len(v3_id_hits) > 0,
+        }
+        gates['v3_mutation_publishes_linked_l0'] = all(
+            l0_checks.values()
         )
         gates['v2_mutation_path_remains_available'] = (
-            v2_count == 7 and len(v2_incremental_hits) > 0
+            v2_count == 9
+            and v2_id_count == 5
+            and len(v2_incremental_hits) > 0
         )
         if not all(
             (
@@ -693,10 +771,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         ):
             raise AssertionError(
                 'mutation isolation failed: '
-                f'v2={v2_count}, v3={v3_count}, ids={v3_id_count}, '
+                f'v2={v2_count}, v3={v3_count}, '
+                f'v2_ids={v2_id_count}, v3_ids={v3_id_count}, '
+                f'l0_checks={l0_checks}, '
                 f'docs_status={docs_l0_status}, ids_status={ids_l0_status}'
             )
-        evidence['linked_l0_error'] = linked_l0_error
+        evidence['v3_incremental_hits'] = v3_incremental_hits
+        evidence['v3_large_hits'] = v3_large_hits
+        evidence['v3_inline_hits'] = v3_inline_hits
+        evidence['v3_id_hits'] = v3_id_hits
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status

@@ -1138,6 +1138,7 @@ typedef struct ii42_am_cache_generation
     uint32_t *sorted_vocab_ids;
     ii42_am_vocab_item *sorted_vocab;
     bool delta_overlay_materialized;
+    bool snapshot_sensitive;
     bool index_owns_allocations;
     bool mapping_pinned;
     bool shared_preload_attached;
@@ -2659,6 +2660,7 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
     entry->workspace.last_used = 0;
     entry->delta_overlay = NULL;
     entry->generation.delta_overlay_materialized = false;
+    entry->generation.snapshot_sensitive = false;
     entry->generation.index_owns_allocations = false;
     entry->generation.mapping_pinned = false;
     entry->generation.shared_preload_attached = false;
@@ -8902,6 +8904,10 @@ ii42_am_cache_entry_matches(
     if (!ii42_am_generation_identity_matches(
             &entry->generation.meta,
             meta))
+    {
+        return false;
+    }
+    if (entry->generation.snapshot_sensitive)
     {
         return false;
     }
@@ -29244,7 +29250,7 @@ ii42_am_convergent_generation_status_datum(
         delta_start_block = root.active_l0.head_block != 0
             ? root.active_l0.head_block
             : root.pending_l0.head_block;
-        l0_query_supported = delta_records == 0;
+        l0_query_supported = true;
         layout_matches = !ii42_am_sae_enabled(indexRelation);
         generation_valid =
             !health.corrupt &&
@@ -31265,6 +31271,759 @@ ii42_am_background_maintenance_due(
     return false;
 }
 
+typedef struct ii42_am_l0_term_key
+{
+    const uint8 *bytes;
+    uint32 bytes_len;
+    uint32 term_id;
+    bool fixed_id;
+} ii42_am_l0_term_key;
+
+static int
+ii42_am_compare_l0_term_key_bytes(
+    const ii42_am_l0_term_key *left,
+    const ii42_am_l0_term_key *right
+)
+{
+    size_t common = Min(left->bytes_len, right->bytes_len);
+    int comparison = memcmp(left->bytes, right->bytes, common);
+
+    if (comparison != 0)
+    {
+        return comparison;
+    }
+    if (left->bytes_len != right->bytes_len)
+    {
+        return left->bytes_len < right->bytes_len ? -1 : 1;
+    }
+    return 0;
+}
+
+static int
+ii42_am_cmp_l0_term_key(const void *left_ptr, const void *right_ptr)
+{
+    const ii42_am_l0_term_key *left = left_ptr;
+    const ii42_am_l0_term_key *right = right_ptr;
+    int comparison = ii42_am_compare_l0_term_key_bytes(left, right);
+
+    if (comparison != 0)
+    {
+        return comparison;
+    }
+    if (left->fixed_id != right->fixed_id)
+    {
+        return left->fixed_id ? -1 : 1;
+    }
+    if (left->term_id == right->term_id)
+    {
+        return 0;
+    }
+    return left->term_id < right->term_id ? -1 : 1;
+}
+
+static bool
+ii42_am_l0_term_key_equal(
+    const ii42_am_l0_term_key *left,
+    const ii42_am_l0_term_key *right
+)
+{
+    return left->bytes_len == right->bytes_len &&
+        memcmp(left->bytes, right->bytes, left->bytes_len) == 0;
+}
+
+static uint32
+ii42_am_l0_term_dictionary_find(
+    const ii42_am_l0_term_key *dictionary,
+    size_t dictionary_len,
+    const uint8 *bytes,
+    uint32 bytes_len
+)
+{
+    ii42_am_l0_term_key target = {
+        .bytes = bytes,
+        .bytes_len = bytes_len
+    };
+    size_t left = 0;
+    size_t right = dictionary_len;
+
+    while (left < right)
+    {
+        size_t middle = left + (right - left) / 2;
+        int comparison = ii42_am_compare_l0_term_key_bytes(
+            &dictionary[middle],
+            &target
+        );
+
+        if (comparison < 0)
+        {
+            left = middle + 1;
+        }
+        else
+        {
+            right = middle;
+        }
+    }
+    if (left >= dictionary_len ||
+        !ii42_am_l0_term_key_equal(&dictionary[left], &target))
+    {
+        ereport(ERROR, (errmsg("ii42 L0 term dictionary mismatch")));
+    }
+    return dictionary[left].term_id;
+}
+
+static void
+ii42_am_l0_resize_document_metadata(
+    ii42_segment_storage_snapshot *snapshot,
+    uint32 new_document_count
+)
+{
+    ii42_index *index = &snapshot->index_metadata;
+    uint32 old_document_count = index->num_docs;
+    uint32 *new_lengths;
+
+    if (new_document_count <= old_document_count)
+    {
+        return;
+    }
+    new_lengths = realloc(
+        index->doc_lengths,
+        sizeof(*new_lengths) * (size_t) new_document_count
+    );
+    if (new_lengths == NULL)
+    {
+        ii42_am_oom();
+    }
+    memset(
+        new_lengths + old_document_count,
+        0,
+        sizeof(*new_lengths) *
+            (size_t) (new_document_count - old_document_count)
+    );
+    index->doc_lengths = new_lengths;
+
+    if (snapshot->doc_tids == NULL)
+    {
+        snapshot->doc_tids = palloc0(
+            sizeof(*snapshot->doc_tids) *
+            (Size) new_document_count
+        );
+    }
+    else
+    {
+        snapshot->doc_tids = repalloc(
+            snapshot->doc_tids,
+            sizeof(*snapshot->doc_tids) *
+            (Size) new_document_count
+        );
+        memset(
+            snapshot->doc_tids + old_document_count,
+            0,
+            sizeof(*snapshot->doc_tids) *
+                (Size) (new_document_count - old_document_count)
+        );
+    }
+    index->num_docs = new_document_count;
+}
+
+static void
+ii42_am_l0_resize_vocabulary(
+    ii42_segment_storage_snapshot *snapshot,
+    uint32 new_vocab_size
+)
+{
+    ii42_index *index = &snapshot->index_metadata;
+    uint32 old_vocab_size = index->vocab_size;
+    uint32 *new_frequencies;
+
+    if (new_vocab_size <= old_vocab_size)
+    {
+        return;
+    }
+    new_frequencies = realloc(
+        index->doc_frequencies,
+        sizeof(*new_frequencies) * (size_t) new_vocab_size
+    );
+    if (new_frequencies == NULL)
+    {
+        ii42_am_oom();
+    }
+    memset(
+        new_frequencies + old_vocab_size,
+        0,
+        sizeof(*new_frequencies) *
+            (size_t) (new_vocab_size - old_vocab_size)
+    );
+    index->doc_frequencies = new_frequencies;
+    index->vocab_size = new_vocab_size;
+}
+
+static ii42_am_l0_term_key *
+ii42_am_l0_build_text_dictionary(
+    ii42_segment_storage_snapshot *snapshot,
+    const ii42_l0_lexical_atom *atoms,
+    size_t atom_count,
+    size_t *dictionary_len_out
+)
+{
+    ii42_index *index = &snapshot->index_metadata;
+    ii42_am_l0_term_key *keys;
+    size_t key_count;
+    size_t unique_count = 0;
+    size_t dynamic_count = 0;
+    uint32 old_vocab_size = index->vocab_size;
+
+    if (index->vocab == NULL || dictionary_len_out == NULL ||
+        atom_count > SIZE_MAX - old_vocab_size)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 text L0 vocabulary")));
+    }
+    key_count = (size_t) old_vocab_size + atom_count;
+    keys = palloc(sizeof(*keys) * key_count);
+    for (uint32 term_id = 0; term_id < old_vocab_size; term_id++)
+    {
+        keys[term_id].bytes = (const uint8 *) index->vocab[term_id];
+        keys[term_id].bytes_len = (uint32) strlen(index->vocab[term_id]);
+        keys[term_id].term_id = term_id;
+        keys[term_id].fixed_id = true;
+    }
+    for (size_t atom_index = 0; atom_index < atom_count; atom_index++)
+    {
+        keys[old_vocab_size + atom_index].bytes =
+            atoms[atom_index].term_bytes;
+        keys[old_vocab_size + atom_index].bytes_len =
+            atoms[atom_index].term_bytes_len;
+        keys[old_vocab_size + atom_index].fixed_id = false;
+    }
+    qsort(keys, key_count, sizeof(*keys), ii42_am_cmp_l0_term_key);
+
+    for (size_t key_index = 0; key_index < key_count;)
+    {
+        size_t group_end = key_index + 1;
+        bool has_fixed_id = keys[key_index].fixed_id;
+        uint32 term_id = keys[key_index].term_id;
+
+        while (group_end < key_count &&
+               ii42_am_l0_term_key_equal(
+                   &keys[key_index],
+                   &keys[group_end]))
+        {
+            if (keys[group_end].fixed_id)
+            {
+                if (has_fixed_id &&
+                    keys[group_end].term_id != term_id)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("duplicate ii42 sealed vocabulary term"))
+                    );
+                }
+                has_fixed_id = true;
+                term_id = keys[group_end].term_id;
+            }
+            group_end++;
+        }
+        keys[unique_count] = keys[key_index];
+        if (has_fixed_id)
+        {
+            keys[unique_count].term_id = term_id;
+            keys[unique_count].fixed_id = true;
+        }
+        else
+        {
+            if ((uint64) old_vocab_size + dynamic_count >= UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 L0 vocabulary is too large")));
+            }
+            keys[unique_count].term_id =
+                old_vocab_size + (uint32) dynamic_count;
+            keys[unique_count].fixed_id = false;
+            dynamic_count++;
+        }
+        unique_count++;
+        key_index = group_end;
+    }
+
+    if (dynamic_count > 0)
+    {
+        char **new_vocab;
+        uint32 next_dynamic_id = old_vocab_size;
+
+        new_vocab = realloc(
+            index->vocab,
+            sizeof(*new_vocab) *
+                ((size_t) old_vocab_size + dynamic_count)
+        );
+        if (new_vocab == NULL)
+        {
+            ii42_am_oom();
+        }
+        index->vocab = new_vocab;
+        memset(
+            index->vocab + old_vocab_size,
+            0,
+            sizeof(*index->vocab) * dynamic_count
+        );
+        ii42_am_l0_resize_vocabulary(
+            snapshot,
+            old_vocab_size + (uint32) dynamic_count
+        );
+        for (size_t key_index = 0;
+             key_index < unique_count;
+             key_index++)
+        {
+            const ii42_am_l0_term_key *key = &keys[key_index];
+            char *token;
+
+            if (key->fixed_id)
+            {
+                continue;
+            }
+            if (key->term_id != next_dynamic_id)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 dynamic term id")));
+            }
+            token = malloc((size_t) key->bytes_len + 1);
+            if (token == NULL)
+            {
+                ii42_am_oom();
+            }
+            memcpy(token, key->bytes, key->bytes_len);
+            token[key->bytes_len] = '\0';
+            index->vocab[next_dynamic_id++] = token;
+        }
+    }
+    *dictionary_len_out = unique_count;
+    return keys;
+}
+
+static void
+ii42_am_l0_build_combined_read_view(
+    ii42_segment_storage_snapshot *snapshot,
+    const uint64 *posting_offsets
+)
+{
+    ii42_segment_read_view next_view = {0};
+    ii42_segment_read_view *old_view = &snapshot->read_view;
+    const ii42_index *index = &snapshot->index_metadata;
+    uint64 next_extent_count = old_view->extent_count;
+    uint32 extent_cursor = 0;
+
+    for (uint32 term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        if (posting_offsets[term_id + 1] > posting_offsets[term_id])
+        {
+            next_extent_count++;
+        }
+    }
+    if (next_extent_count > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 L0 read view has too many extents")));
+    }
+    next_view.vocab_size = index->vocab_size;
+    next_view.extent_count = (uint32) next_extent_count;
+    if (next_view.vocab_size > 0)
+    {
+        next_view.terms = calloc(
+            next_view.vocab_size,
+            sizeof(*next_view.terms)
+        );
+        if (next_view.terms == NULL)
+        {
+            ii42_am_oom();
+        }
+    }
+    if (next_view.extent_count > 0)
+    {
+        next_view.extents = calloc(
+            next_view.extent_count,
+            sizeof(*next_view.extents)
+        );
+        if (next_view.extents == NULL)
+        {
+            ii42_segment_read_view_free(&next_view);
+            ii42_am_oom();
+        }
+    }
+
+    for (uint32 term_id = 0; term_id < next_view.vocab_size; term_id++)
+    {
+        const ii42_term_extent_list *old_term = NULL;
+        uint64 l0_start = posting_offsets[term_id];
+        uint64 l0_end = posting_offsets[term_id + 1];
+        size_t term_extent_count = l0_end > l0_start ? 1 : 0;
+
+        if (term_id < old_view->vocab_size)
+        {
+            old_term = &old_view->terms[term_id];
+            term_extent_count += old_term->len;
+        }
+        if (term_extent_count == 0)
+        {
+            continue;
+        }
+        next_view.terms[term_id].extents =
+            &next_view.extents[extent_cursor];
+        next_view.terms[term_id].len = term_extent_count;
+        if (old_term != NULL && old_term->len > 0)
+        {
+            memcpy(
+                &next_view.extents[extent_cursor],
+                old_term->extents,
+                sizeof(*next_view.extents) * old_term->len
+            );
+            extent_cursor += (uint32) old_term->len;
+        }
+        if (l0_end > l0_start)
+        {
+            ii42_posting_extent *extent =
+                &next_view.extents[extent_cursor++];
+            ii42_status status;
+
+            extent->indices = &snapshot->l0_indices[l0_start];
+            extent->values = &snapshot->l0_values[l0_start];
+            extent->len = l0_end - l0_start;
+            extent->local_document_count = index->num_docs;
+            extent->kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+            status = ii42_posting_extent_validate_layout(index, extent);
+            if (status != II42_OK)
+            {
+                ii42_segment_read_view_free(&next_view);
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("invalid ii42 L0 posting extent"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+        }
+    }
+    if (extent_cursor != next_view.extent_count)
+    {
+        ii42_segment_read_view_free(&next_view);
+        ereport(ERROR, (errmsg("invalid ii42 L0 extent closure")));
+    }
+    ii42_segment_read_view_free(old_view);
+    *old_view = next_view;
+}
+
+static bool
+ii42_am_attach_l0_overlay(
+    Oid source_type,
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    const ii42_l0_storage_snapshot *l0 = &snapshot->l0_snapshot;
+    ii42_index *index = &snapshot->index_metadata;
+    TransactionId *record_xids;
+    ii42_am_delta_xid_state *xid_states;
+    bool *included;
+    size_t *atom_offsets;
+    ii42_l0_lexical_atom *atoms = NULL;
+    ii42_am_l0_term_key *dictionary = NULL;
+    size_t dictionary_len = 0;
+    uint64 *posting_counts = NULL;
+    uint64 *posting_offsets = NULL;
+    uint64 *write_offsets = NULL;
+    uint64 total_atoms = 0;
+    uint64 total_document_length = snapshot->corpus_stats.
+        total_document_length;
+    uint64 visible_document_count = snapshot->corpus_stats.document_count;
+    uint64 previous_document_slot = 0;
+    uint32 old_document_count = index->num_docs;
+    uint32 new_document_count = old_document_count;
+    uint32 new_vocab_size = index->vocab_size;
+    bool have_previous_document_slot = false;
+    bool snapshot_sensitive = false;
+    bool numeric_source = source_type == INT4ARRAYOID;
+
+    if (l0->record_count == 0)
+    {
+        return false;
+    }
+    record_xids = palloc(
+        sizeof(*record_xids) * (Size) l0->record_count
+    );
+    xid_states = palloc(
+        sizeof(*xid_states) * (Size) l0->record_count
+    );
+    included = palloc0(sizeof(*included) * (Size) l0->record_count);
+    atom_offsets = palloc0(
+        sizeof(*atom_offsets) * ((Size) l0->record_count + 1)
+    );
+
+    for (uint32 record_index = 0;
+         record_index < l0->record_count;
+         record_index++)
+    {
+        record_xids[record_index] =
+            l0->records[record_index].view.record_xid;
+    }
+    ii42_am_delta_record_states(
+        record_xids,
+        xid_states,
+        l0->record_count
+    );
+
+    for (uint32 record_index = 0;
+         record_index < l0->record_count;
+         record_index++)
+    {
+        const ii42_l0_record_view *view =
+            &l0->records[record_index].view;
+        bool current_xid = TransactionIdIsCurrentTransactionId(
+            view->record_xid
+        );
+
+        if (view->kind != II42_L0_RECORD_UPSERT)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 linked L0 retirement is not attached"))
+            );
+        }
+        if ((numeric_source &&
+             view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC) ||
+            (!numeric_source &&
+             view->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
+            view->document_slot < old_document_count ||
+            view->document_slot >= snapshot->root.next_document_slot ||
+            (have_previous_document_slot &&
+             view->document_slot <= previous_document_slot))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 upsert")));
+        }
+        previous_document_slot = view->document_slot;
+        have_previous_document_slot = true;
+        atom_offsets[record_index] = (size_t) total_atoms;
+
+        if (xid_states[record_index] == II42_AM_DELTA_XID_UNRESOLVED)
+        {
+            snapshot_sensitive = true;
+        }
+        included[record_index] =
+            xid_states[record_index] == II42_AM_DELTA_XID_COMMITTED ||
+            current_xid;
+        if (!included[record_index])
+        {
+            continue;
+        }
+        if (total_atoms > SIZE_MAX - view->atom_count ||
+            total_document_length >
+                UINT64_MAX - view->document_length ||
+            view->document_slot >= UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("ii42 linked L0 overlay is too large")));
+        }
+        total_atoms += view->atom_count;
+        total_document_length += view->document_length;
+        visible_document_count++;
+        new_document_count = Max(
+            new_document_count,
+            (uint32) view->document_slot + 1
+        );
+    }
+    atom_offsets[l0->record_count] = (size_t) total_atoms;
+    if (total_atoms > 0)
+    {
+        atoms = palloc(sizeof(*atoms) * (Size) total_atoms);
+    }
+    {
+        size_t atom_cursor = 0;
+
+        for (uint32 record_index = 0;
+             record_index < l0->record_count;
+             record_index++)
+        {
+            const ii42_l0_record_view *view =
+                &l0->records[record_index].view;
+            ii42_status status;
+
+            atom_offsets[record_index] = atom_cursor;
+            if (!included[record_index])
+            {
+                continue;
+            }
+            status = ii42_l0_record_view_decode_atoms(
+                view,
+                atoms + atom_cursor,
+                (size_t) total_atoms - atom_cursor
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to decode ii42 L0 atoms"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            atom_cursor += view->atom_count;
+        }
+        atom_offsets[l0->record_count] = atom_cursor;
+        if (atom_cursor != total_atoms)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 L0 atom closure")));
+        }
+    }
+
+    if (numeric_source)
+    {
+        for (size_t atom_index = 0;
+             atom_index < (size_t) total_atoms;
+             atom_index++)
+        {
+            if (atoms[atom_index].term_id == UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 L0 term id is too large")));
+            }
+            new_vocab_size = Max(
+                new_vocab_size,
+                atoms[atom_index].term_id + 1
+            );
+        }
+        ii42_am_l0_resize_vocabulary(snapshot, new_vocab_size);
+    }
+    else
+    {
+        dictionary = ii42_am_l0_build_text_dictionary(
+            snapshot,
+            atoms,
+            (size_t) total_atoms,
+            &dictionary_len
+        );
+        new_vocab_size = index->vocab_size;
+    }
+    ii42_am_l0_resize_document_metadata(snapshot, new_document_count);
+
+    posting_counts = palloc0(
+        sizeof(*posting_counts) * (Size) new_vocab_size
+    );
+    posting_offsets = palloc0(
+        sizeof(*posting_offsets) * ((Size) new_vocab_size + 1)
+    );
+    write_offsets = palloc0(
+        sizeof(*write_offsets) * (Size) new_vocab_size
+    );
+    for (size_t atom_index = 0;
+         atom_index < (size_t) total_atoms;
+         atom_index++)
+    {
+        uint32 term_id = numeric_source
+            ? atoms[atom_index].term_id
+            : ii42_am_l0_term_dictionary_find(
+                  dictionary,
+                  dictionary_len,
+                  atoms[atom_index].term_bytes,
+                  atoms[atom_index].term_bytes_len
+              );
+
+        atoms[atom_index].term_id = term_id;
+        posting_counts[term_id]++;
+    }
+    for (uint32 term_id = 0; term_id < new_vocab_size; term_id++)
+    {
+        posting_offsets[term_id + 1] =
+            posting_offsets[term_id] + posting_counts[term_id];
+        write_offsets[term_id] = posting_offsets[term_id];
+        if ((uint64) index->doc_frequencies[term_id] +
+                posting_counts[term_id] >
+            UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("ii42 L0 document frequency overflow")));
+        }
+        index->doc_frequencies[term_id] +=
+            (uint32) posting_counts[term_id];
+    }
+    if (posting_offsets[new_vocab_size] != total_atoms)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 posting count")));
+    }
+    if (total_atoms > 0)
+    {
+        snapshot->l0_indices = malloc(
+            sizeof(*snapshot->l0_indices) * (size_t) total_atoms
+        );
+        snapshot->l0_values = calloc(
+            (size_t) total_atoms,
+            sizeof(*snapshot->l0_values)
+        );
+        if (snapshot->l0_indices == NULL ||
+            snapshot->l0_values == NULL)
+        {
+            ii42_am_oom();
+        }
+    }
+    snapshot->l0_posting_count = total_atoms;
+
+    for (uint32 record_index = 0;
+         record_index < l0->record_count;
+         record_index++)
+    {
+        const ii42_l0_record_view *view =
+            &l0->records[record_index].view;
+
+        if (!included[record_index])
+        {
+            continue;
+        }
+        index->doc_lengths[view->document_slot] = view->document_length;
+        ItemPointerSet(
+            &snapshot->doc_tids[view->document_slot],
+            view->heap_block,
+            view->heap_offset
+        );
+        for (size_t atom_index = atom_offsets[record_index];
+             atom_index < atom_offsets[record_index + 1];
+             atom_index++)
+        {
+            uint32 term_id = atoms[atom_index].term_id;
+            uint64 posting_index = write_offsets[term_id]++;
+
+            snapshot->l0_indices[posting_index] =
+                (uint32) view->document_slot;
+            snapshot->l0_values[posting_index].term_frequency =
+                atoms[atom_index].term_frequency;
+        }
+    }
+    for (uint32 term_id = 0; term_id < new_vocab_size; term_id++)
+    {
+        if (write_offsets[term_id] != posting_offsets[term_id + 1])
+        {
+            ereport(ERROR, (errmsg("invalid ii42 L0 posting closure")));
+        }
+    }
+    ii42_am_l0_build_combined_read_view(snapshot, posting_offsets);
+    snapshot->corpus_stats.document_count = visible_document_count;
+    snapshot->corpus_stats.total_document_length = total_document_length;
+    snapshot->corpus_stats.doc_frequencies = index->doc_frequencies;
+    snapshot->corpus_stats.vocab_size = index->vocab_size;
+
+    pfree(write_offsets);
+    pfree(posting_offsets);
+    pfree(posting_counts);
+    if (dictionary != NULL)
+    {
+        pfree(dictionary);
+    }
+    if (atoms != NULL)
+    {
+        pfree(atoms);
+    }
+    pfree(atom_offsets);
+    pfree(included);
+    pfree(xid_states);
+    pfree(record_xids);
+    return snapshot_sensitive;
+}
+
 static ii42_am_cache_entry *
 ii42_am_get_cached_segment_index(
     Relation indexRelation,
@@ -31391,23 +32150,11 @@ ii42_am_get_cached_segment_index(
             indexRelation,
             entry->generation.segment_snapshot
         );
-        if (entry->generation.segment_snapshot->
-                l0_snapshot.record_count != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                    errmsg(
-                        "ii42 linked L0 query attachment is not available"
-                    ),
-                    errdetail(
-                        "The checked L0 records cannot yet be ignored or "
-                        "scored safely."
-                    )
-                )
+        entry->generation.snapshot_sensitive =
+            ii42_am_attach_l0_overlay(
+                meta.source_type,
+                entry->generation.segment_snapshot
             );
-        }
         entry->generation.index =
             entry->generation.segment_snapshot->index_metadata;
         entry->generation.doc_tids =

@@ -405,6 +405,12 @@ ii42_status ii42_l0_record_view_atom(
     ii42_l0_lexical_atom *atom_out
 );
 
+ii42_status ii42_l0_record_view_decode_atoms(
+    const ii42_l0_record_view *view,
+    ii42_l0_lexical_atom *atoms_out,
+    size_t atom_capacity
+);
+
 ii42_status ii42_l0_frame_header_serialize(
     const ii42_l0_frame_header *header,
     uint8_t *bytes_out,

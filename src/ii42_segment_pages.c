@@ -629,6 +629,8 @@ ii42_segment_storage_snapshot_free(
     {
         return;
     }
+    free(snapshot->l0_indices);
+    free(snapshot->l0_values);
     ii42_l0_storage_snapshot_free(&snapshot->l0_snapshot);
     ii42_segment_read_view_free(&snapshot->read_view);
     ii42_index_free(&snapshot->index_metadata);

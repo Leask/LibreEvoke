@@ -46,6 +46,9 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_read_view read_view;
     ii42_corpus_stats corpus_stats;
     ii42_l0_storage_snapshot l0_snapshot;
+    uint32 *l0_indices;
+    ii42_posting_value *l0_values;
+    uint64 l0_posting_count;
 } ii42_segment_storage_snapshot;
 
 /*

@@ -1247,6 +1247,65 @@ ii42_l0_record_view_atom(
     return II42_ERR_FORMAT;
 }
 
+ii42_status
+ii42_l0_record_view_decode_atoms(
+    const ii42_l0_record_view *view,
+    ii42_l0_lexical_atom *atoms_out,
+    size_t atom_capacity
+)
+{
+    size_t offset = 0;
+    uint32_t atom_index;
+
+    if (view == NULL ||
+        (view->atom_count > 0 && atoms_out == NULL) ||
+        atom_capacity < view->atom_count ||
+        (view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC &&
+         view->term_encoding != II42_L0_TERM_ENCODING_UTF8))
+    {
+        return II42_ERR_INVALID;
+    }
+    for (atom_index = 0; atom_index < view->atom_count; atom_index++)
+    {
+        uint32_t term_size_or_id;
+        uint32_t term_frequency;
+
+        if (offset > view->payload_size ||
+            view->payload_size - offset < sizeof(uint32_t) * 2)
+        {
+            return II42_ERR_FORMAT;
+        }
+        term_size_or_id = ii42_read_u32_le(view->payload + offset);
+        term_frequency = ii42_read_u32_le(
+            view->payload + offset + sizeof(uint32_t)
+        );
+        offset += sizeof(uint32_t) * 2;
+        memset(&atoms_out[atom_index], 0, sizeof(atoms_out[atom_index]));
+        atoms_out[atom_index].term_frequency = term_frequency;
+
+        if (view->term_encoding == II42_L0_TERM_ENCODING_NUMERIC)
+        {
+            atoms_out[atom_index].term_id = term_size_or_id;
+        }
+        else
+        {
+            size_t aligned_term_size;
+
+            if (!ii42_l0_aligned_size(
+                    term_size_or_id,
+                    &aligned_term_size) ||
+                aligned_term_size > view->payload_size - offset)
+            {
+                return II42_ERR_FORMAT;
+            }
+            atoms_out[atom_index].term_bytes = view->payload + offset;
+            atoms_out[atom_index].term_bytes_len = term_size_or_id;
+            offset += aligned_term_size;
+        }
+    }
+    return offset == view->payload_size ? II42_OK : II42_ERR_FORMAT;
+}
+
 static ii42_status
 ii42_l0_frame_header_validate(const ii42_l0_frame_header *header)
 {

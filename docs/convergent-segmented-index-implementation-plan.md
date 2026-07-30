@@ -167,12 +167,17 @@ relation.
     linked to the old tail together with the new root in one generic WAL
     record. This keeps foreground work row-bounded and never republishes the
     immutable manifest.
-  - Native traversal, UPDATE/DELETE retirement, rotation, and sealing remain
-    open. The page reader now follows pending then active chains, rejects
-    cycles and frontier drift, validates every page and fragment, reassembles
-    oversized records, and proves sequence/record/byte closure. Until those
-    checked records are attached to scoring, a nonempty L0 remains
-    deliberately fail-closed for queries.
+  - The page reader follows pending then active chains, rejects cycles and
+    frontier drift, validates every page and fragment, reassembles oversized
+    records, and proves sequence/record/byte closure.
+  - Insert-only L0 records now attach to the same global vocabulary, corpus
+    statistics, score workspace, and top-k as sealed segments. New UTF-8 terms
+    receive stable cache-local global IDs, numeric terms retain their IDs, and
+    aborted records are excluded. A snapshot containing unresolved
+    transactions is deliberately not reusable from the backend cache.
+  - UPDATE/DELETE retirement, CTID reuse, active-to-pending rotation, sealing,
+    and default publication remain open. Until retirement is present, the
+    opt-in v3 route is not a complete CRUD implementation.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
@@ -192,7 +197,7 @@ independent of corpus size.
   view.
 - [x] Scan lexical-neutral and semantic/direct-impact extents into one score
   workspace and one exact top-k.
-- [ ] Route the native AM scan through the manifest-backed read view.
+- [x] Route the native AM scan through the manifest-backed read view.
   - The immutable sealed portion can now be loaded as one checked snapshot.
     It includes scorer metadata and the tuple TID map, but is intentionally not
     exposed as a complete mutable query view until active and pending linked-L0
@@ -200,10 +205,11 @@ independent of corpus size.
   - Ordered and field-aware full scoring now dispatch through one wrapper to
     the canonical mixed read view. One posting cursor now drives legacy CSC or
     segmented extents for filtered, boolean, and phrase candidate generation.
-    The isolated PG18 smoke proves text, token, ID, public search, and native
-    ordered rank parity through restart. V3 still uses a complete mixed
+    The isolated PG18 smoke proves sealed and insert-only L0 text/token/ID,
+    public search, and native ordered rank parity through restart, including a
+    2,000-term record spanning physical pages. V3 still uses a complete mixed
     ranking rather than a specialized sparse hot path, so default builders
-    remain disabled until linked-L0 traversal and the performance gate pass.
+    remain disabled until retirement, rotation, and the performance gate pass.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -365,4 +371,5 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | Existing PG18 product regression | `python3 scripts/test_extension_regression_temp_pg.py ...` | `ii42_integration` passed against the staged library and SQL package; default v2 behavior did not change. |
 | 2026-07-30 | CSG-4 L0 mutation codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Numeric, UTF-8, and retirement records round-tripped with exact identity and whole-record checksums; malformed order/corruption failed closed; independent frame headers validated single- and multi-page record boundaries; read-root next-slot persistence passed. |
 | 2026-07-30 | CSG-4 native L0 append | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed after native mutation: three text records occupied seven L0 pages, an oversized 2,000-term record crossed pages, the following small record reused its tail page, one numeric record published independently, restart preserved both frontiers, v2 mutation remained available, and query stayed fail-closed pending L0 traversal. |
-| 2026-07-30 | CSG-4 checked L0 traversal | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and the 9-gate convergent smoke | Query attachment reconstructed all checked pending/active logical records before its deliberate scorer gate; traversal proved page identity/order, cycle freedom, frame boundaries, whole-record checksums, exact sequence coverage, logical byte counts, and restart stability. |
+| 2026-07-30 | CSG-4 checked L0 traversal | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and the 9-gate convergent smoke | Traversal proved page identity/order, cycle freedom, frame boundaries, whole-record checksums, exact sequence coverage, logical byte counts, and restart stability. |
+| 2026-07-30 | CSG-4/5 insert-only L0 query overlay | `/tmp/ii42-v3-l0-overlay-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 9 gates passed. Sealed plus L0 text and numeric queries matched v2 scores exactly after restart; a 2,000-term cross-page record and a following tail-page append were both searchable through one mixed read view and one top-k. |
