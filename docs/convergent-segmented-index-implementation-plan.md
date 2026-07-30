@@ -106,8 +106,11 @@ independent of corpus size.
 
 - [x] Support validated zero-copy segment-local document ids through a base
   offset or immutable local-to-global map.
-- [ ] Resolve each query term once through the global directory.
-- [ ] Scan visible extents into one score workspace and one exact top-k.
+- [x] Resolve each query term once through a validated global-directory read
+  view.
+- [x] Scan lexical-neutral and semantic/direct-impact extents into one score
+  workspace and one exact top-k.
+- [ ] Route the native AM scan through the manifest-backed read view.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -192,6 +195,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Bound and compact descriptors; benchmark metadata in CSG-3/6. | Open |
 | CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Replace identity with manifest and segment-set identity in CSG-5/9. | Open |
 | CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
+| CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
 
 ## Decision Log
 
@@ -217,3 +221,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 format core | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest round-trip and corruption/overlap/epoch validation passed in both core and extension builds. |
 | 2026-07-30 | CSG-3 term directory | `ctest --test-dir build --output-on-failure`, PGXS build, and `git diff --check` | Little-endian directory round-trip passed; truncated/corrupt inputs, invalid segment/range references, and over-eight extent lists were rejected. |
 | 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |
+| 2026-07-30 | CSG-5 mixed read view | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Directory-driven base+new-segment replay matched a full rebuild; mixed 1/2/4/8-extents ratios to impact were `1.0826x`, `1.0917x`, `1.0880x`, and `1.0833x`, with exact checksums. |

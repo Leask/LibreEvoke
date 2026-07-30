@@ -9,7 +9,7 @@
 #define II42_SEGMENT_DESCRIPTOR_SIZE 104U
 #define II42_SEGMENT_CHECKSUM_OFFSET 184U
 #define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
-#define II42_TERM_DIRECTORY_VERSION UINT16_C(1)
+#define II42_TERM_DIRECTORY_VERSION UINT16_C(2)
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
 #define II42_TERM_EXTENT_DESCRIPTOR_SIZE 24U
 #define II42_TERM_DIRECTORY_CHECKSUM_OFFSET 48U
@@ -809,6 +809,7 @@ ii42_term_directory_validate(
         uint64_t start = directory->term_offsets[term_id];
         uint64_t end = directory->term_offsets[term_id + 1];
         uint32_t previous_segment_index = 0;
+        uint64_t previous_posting_offset = 0;
         bool has_previous = false;
 
         if (end < start || end > directory->extent_count ||
@@ -825,6 +826,9 @@ ii42_term_directory_validate(
             const ii42_segment_descriptor *segment;
 
             if (extent->segment_index >= manifest->segment_count ||
+                (extent->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 extent->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
+                 extent->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT) ||
                 extent->posting_count == 0)
             {
                 return II42_ERR_FORMAT;
@@ -833,12 +837,21 @@ ii42_term_directory_validate(
             if (extent->posting_offset > segment->posting_count ||
                 extent->posting_count >
                     segment->posting_count - extent->posting_offset ||
+                (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 (segment->flags & II42_SEGMENT_FLAG_LEXICAL) == 0) ||
+                (extent->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
+                 (segment->flags & II42_SEGMENT_FLAG_SEMANTIC) == 0) ||
+                (extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT &&
+                 (segment->flags & II42_SEGMENT_FLAG_LEXICAL) == 0) ||
                 (has_previous &&
-                 extent->segment_index <= previous_segment_index))
+                 (extent->segment_index < previous_segment_index ||
+                  (extent->segment_index == previous_segment_index &&
+                   extent->posting_offset <= previous_posting_offset))))
             {
                 return II42_ERR_FORMAT;
             }
             previous_segment_index = extent->segment_index;
+            previous_posting_offset = extent->posting_offset;
             has_previous = true;
         }
     }
@@ -956,6 +969,10 @@ ii42_term_directory_serialize(
         ii42_write_u32_le(
             extent_bytes + 0,
             directory->extents[i].segment_index
+        );
+        ii42_write_u32_le(
+            extent_bytes + 4,
+            (uint32_t) directory->extents[i].kind
         );
         ii42_write_u64_le(
             extent_bytes + 8,
@@ -1089,6 +1106,10 @@ ii42_term_directory_deserialize(
 
         directory.extents[i].segment_index =
             ii42_read_u32_le(extent_bytes + 0);
+        directory.extents[i].kind =
+            (ii42_posting_extent_kind) ii42_read_u32_le(
+                extent_bytes + 4
+            );
         directory.extents[i].posting_offset =
             ii42_read_u64_le(extent_bytes + 8);
         directory.extents[i].posting_count =
@@ -1104,5 +1125,225 @@ ii42_term_directory_deserialize(
 
     ii42_term_directory_free(directory_out);
     *directory_out = directory;
+    return II42_OK;
+}
+
+void
+ii42_segment_read_view_init(ii42_segment_read_view *view)
+{
+    if (view != NULL)
+    {
+        memset(view, 0, sizeof(*view));
+    }
+}
+
+void
+ii42_segment_read_view_free(ii42_segment_read_view *view)
+{
+    if (view == NULL)
+    {
+        return;
+    }
+    free(view->terms);
+    free(view->extents);
+    memset(view, 0, sizeof(*view));
+}
+
+static ii42_status
+ii42_segment_payload_validate(
+    const ii42_index *global_index,
+    const ii42_segment_descriptor *descriptor,
+    const ii42_segment_payload_view *payload
+)
+{
+    if (global_index == NULL || descriptor == NULL || payload == NULL ||
+        payload->segment_id != descriptor->segment_id ||
+        payload->posting_count != descriptor->posting_count ||
+        descriptor->document_slot_count > UINT32_MAX ||
+        payload->local_document_count !=
+            (uint32_t) descriptor->document_slot_count ||
+        (payload->posting_count > 0 && payload->indices == NULL) ||
+        (payload->posting_count > 0 &&
+         payload->data == NULL &&
+         payload->term_frequencies == NULL))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (payload->document_id_map == NULL)
+    {
+        if (descriptor->first_document_slot > UINT32_MAX ||
+            payload->document_id_base !=
+                (uint32_t) descriptor->first_document_slot ||
+            (uint64_t) payload->document_id_base +
+                payload->local_document_count >
+                global_index->num_docs)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_read_view_build(
+    const ii42_index *global_index,
+    const ii42_segment_manifest *manifest,
+    const ii42_term_directory *directory,
+    const ii42_segment_payload_view *payloads,
+    size_t payload_count,
+    ii42_segment_read_view *view_out
+)
+{
+    ii42_segment_read_view view;
+    uint64_t *next_posting_offsets = NULL;
+    uint32_t term_id;
+    uint32_t segment_index;
+    ii42_status status;
+
+    if (global_index == NULL || manifest == NULL || directory == NULL ||
+        view_out == NULL ||
+        (payload_count > 0 && payloads == NULL) ||
+        payload_count != manifest->segment_count ||
+        global_index->vocab_size != manifest->vocab_size ||
+        global_index->num_docs != manifest->visible_document_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_term_directory_validate(directory, manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    ii42_segment_read_view_init(&view);
+    view.vocab_size = directory->vocab_size;
+    view.extent_count = directory->extent_count;
+    if (view.vocab_size > 0)
+    {
+        view.terms = calloc(view.vocab_size, sizeof(*view.terms));
+        if (view.terms == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+    if (view.extent_count > 0)
+    {
+        view.extents = calloc(view.extent_count, sizeof(*view.extents));
+        if (view.extents == NULL)
+        {
+            ii42_segment_read_view_free(&view);
+            return II42_ERR_NOMEM;
+        }
+    }
+    if (manifest->segment_count > 0)
+    {
+        next_posting_offsets = calloc(
+            manifest->segment_count,
+            sizeof(*next_posting_offsets)
+        );
+        if (next_posting_offsets == NULL)
+        {
+            ii42_segment_read_view_free(&view);
+            return II42_ERR_NOMEM;
+        }
+    }
+
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        status = ii42_segment_payload_validate(
+            global_index,
+            &manifest->segments[segment_index],
+            &payloads[segment_index]
+        );
+        if (status != II42_OK)
+        {
+            free(next_posting_offsets);
+            ii42_segment_read_view_free(&view);
+            return status;
+        }
+    }
+
+    for (term_id = 0; term_id < directory->vocab_size; term_id++)
+    {
+        uint64_t start = directory->term_offsets[term_id];
+        uint64_t end = directory->term_offsets[term_id + 1];
+        uint64_t extent_index;
+
+        if (end > start)
+        {
+            view.terms[term_id].extents = &view.extents[start];
+            view.terms[term_id].len = (size_t) (end - start);
+        }
+        for (extent_index = start; extent_index < end; extent_index++)
+        {
+            const ii42_term_extent_descriptor *descriptor =
+                &directory->extents[extent_index];
+            const ii42_segment_payload_view *payload =
+                &payloads[descriptor->segment_index];
+            ii42_posting_extent *extent = &view.extents[extent_index];
+
+            if (descriptor->posting_offset !=
+                next_posting_offsets[descriptor->segment_index])
+            {
+                free(next_posting_offsets);
+                ii42_segment_read_view_free(&view);
+                return II42_ERR_FORMAT;
+            }
+            extent->data = payload->data == NULL ? NULL :
+                &payload->data[descriptor->posting_offset];
+            extent->indices =
+                &payload->indices[descriptor->posting_offset];
+            extent->term_frequencies =
+                payload->term_frequencies == NULL ? NULL :
+                &payload->term_frequencies[descriptor->posting_offset];
+            extent->document_id_map = payload->document_id_map;
+            extent->len = descriptor->posting_count;
+            extent->document_id_base = payload->document_id_base;
+            extent->local_document_count =
+                payload->local_document_count;
+            extent->kind = descriptor->kind;
+
+            if ((extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 extent->term_frequencies == NULL) ||
+                (extent->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 extent->data == NULL))
+            {
+                free(next_posting_offsets);
+                ii42_segment_read_view_free(&view);
+                return II42_ERR_FORMAT;
+            }
+            status = ii42_posting_extent_validate_layout(
+                global_index,
+                extent
+            );
+            if (status != II42_OK)
+            {
+                free(next_posting_offsets);
+                ii42_segment_read_view_free(&view);
+                return status;
+            }
+            next_posting_offsets[descriptor->segment_index] +=
+                descriptor->posting_count;
+        }
+    }
+
+    for (segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        if (next_posting_offsets[segment_index] !=
+            payloads[segment_index].posting_count)
+        {
+            free(next_posting_offsets);
+            ii42_segment_read_view_free(&view);
+            return II42_ERR_FORMAT;
+        }
+    }
+
+    free(next_posting_offsets);
+    ii42_segment_read_view_free(view_out);
+    *view_out = view;
     return II42_OK;
 }

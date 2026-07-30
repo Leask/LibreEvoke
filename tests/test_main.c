@@ -383,12 +383,42 @@ test_term_directory_roundtrip_and_validation(void)
     ii42_term_directory restored;
     uint64_t term_offsets[] = {0, 2, 3, 4, 6};
     ii42_term_extent_descriptor extents[] = {
-        {.segment_index = 0, .posting_offset = 0, .posting_count = 2},
-        {.segment_index = 1, .posting_offset = 0, .posting_count = 1},
-        {.segment_index = 0, .posting_offset = 2, .posting_count = 2},
-        {.segment_index = 0, .posting_offset = 4, .posting_count = 2},
-        {.segment_index = 0, .posting_offset = 6, .posting_count = 1},
-        {.segment_index = 1, .posting_offset = 1, .posting_count = 1}
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 1,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 1
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 2,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 4,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 6,
+            .posting_count = 1
+        },
+        {
+            .segment_index = 1,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 1,
+            .posting_count = 1
+        }
     };
     uint64_t excessive_offsets[] = {0, 9, 9, 9, 9};
     ii42_term_extent_descriptor excessive_extents[9] = {0};
@@ -426,6 +456,10 @@ test_term_directory_roundtrip_and_validation(void)
         (size_t) directory.vocab_size + 1
     );
     ASSERT_TRUE(restored.extents[5].segment_index == 1);
+    ASSERT_TRUE(
+        restored.extents[5].kind ==
+        II42_POSTING_EXTENT_LEXICAL_NEUTRAL
+    );
     ASSERT_TRUE(restored.extents[5].posting_offset == 1);
 
     mutated = malloc(size);
@@ -451,6 +485,18 @@ test_term_directory_roundtrip_and_validation(void)
         &manifest
     ) == II42_ERR_FORMAT);
     extents[1].segment_index = 1;
+    extents[1].kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    extents[1].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    extents[1].kind = (ii42_posting_extent_kind) 99;
+    ASSERT_TRUE(ii42_term_directory_validate(
+        &directory,
+        &manifest
+    ) == II42_ERR_FORMAT);
+    extents[1].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
     extents[5].posting_offset = 2;
     ASSERT_TRUE(ii42_term_directory_validate(
         &directory,
@@ -475,6 +521,327 @@ test_term_directory_roundtrip_and_validation(void)
     free(mutated);
     ii42_term_directory_free(&restored);
     ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_segment_read_view_matches_expanded_index(void)
+{
+    uint32_t base_doc0[] = {0, 0, 1};
+    uint32_t base_doc1[] = {1, 2};
+    uint32_t base_doc2[] = {0, 2, 2};
+    uint32_t base_doc3[] = {3};
+    uint32_t added_doc[] = {0, 3, 3};
+    uint32_t query[] = {0, 2, 3};
+    ii42_doc_ids base_docs[] = {
+        make_doc(base_doc0, 3),
+        make_doc(base_doc1, 2),
+        make_doc(base_doc2, 3),
+        make_doc(base_doc3, 1)
+    };
+    ii42_doc_ids delta_docs[] = {
+        make_doc(added_doc, 3)
+    };
+    ii42_doc_ids expanded_docs[] = {
+        make_doc(base_doc0, 3),
+        make_doc(base_doc1, 2),
+        make_doc(base_doc2, 3),
+        make_doc(base_doc3, 1),
+        make_doc(added_doc, 3)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    uint64_t term_offsets[] = {0, 2, 3, 4, 6};
+    ii42_term_extent_descriptor extent_descriptors[] = {
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 1,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 1
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 2,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 4,
+            .posting_count = 2
+        },
+        {
+            .segment_index = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 6,
+            .posting_count = 1
+        },
+        {
+            .segment_index = 1,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 1,
+            .posting_count = 1
+        }
+    };
+    ii42_segment_manifest manifest;
+    ii42_term_directory directory;
+    ii42_segment_payload_view payloads[2];
+    ii42_segment_read_view view;
+    ii42_index base;
+    ii42_index delta;
+    ii42_index expanded;
+    ii42_corpus_stats stats;
+    float *expected_scores = NULL;
+    float *segmented_scores = NULL;
+    ii42_term_extent_list *original_terms;
+    uint32_t doc_id;
+
+    ii42_index_init(&base);
+    ii42_index_init(&delta);
+    ii42_index_init(&expanded);
+    ii42_term_directory_init(&directory);
+    ii42_segment_read_view_init(&view);
+    memset(payloads, 0, sizeof(payloads));
+
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        base_docs,
+        4,
+        &params,
+        false,
+        &base
+    ));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        delta_docs,
+        1,
+        &params,
+        false,
+        &delta
+    ));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        expanded_docs,
+        5,
+        &params,
+        false,
+        &expanded
+    ));
+    initialize_test_segment_manifest(&manifest);
+
+    directory.vocab_size = 4;
+    directory.extent_count = 6;
+    directory.term_offsets = term_offsets;
+    directory.extents = extent_descriptors;
+
+    payloads[0].segment_id = 1;
+    payloads[0].posting_count = base.data_len;
+    payloads[0].data = base.data;
+    payloads[0].indices = base.indices;
+    payloads[0].term_frequencies = base.term_frequencies;
+    payloads[0].local_document_count = base.num_docs;
+    payloads[1].segment_id = 2;
+    payloads[1].posting_count = delta.data_len;
+    payloads[1].data = delta.data;
+    payloads[1].indices = delta.indices;
+    payloads[1].term_frequencies = delta.term_frequencies;
+    payloads[1].document_id_base = base.num_docs;
+    payloads[1].local_document_count = delta.num_docs;
+
+    ASSERT_STATUS_OK(ii42_segment_read_view_build(
+        &expanded,
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        &view
+    ));
+    ASSERT_TRUE(view.vocab_size == expanded.vocab_size);
+    ASSERT_TRUE(view.extent_count == 6);
+    ASSERT_TRUE(view.terms[0].len == 2);
+    ASSERT_TRUE(view.terms[3].len == 2);
+    ASSERT_TRUE(view.terms[0].extents[1].document_id_base == 4);
+
+    memset(&stats, 0, sizeof(stats));
+    stats.document_count = expanded.num_docs;
+    stats.doc_frequencies = expanded.doc_frequencies;
+    stats.vocab_size = expanded.vocab_size;
+    for (doc_id = 0; doc_id < expanded.num_docs; doc_id++)
+    {
+        stats.total_document_length += expanded.doc_lengths[doc_id];
+    }
+    ASSERT_STATUS_OK(ii42_scores_from_ids_exact_stats(
+        &expanded,
+        query,
+        3,
+        NULL,
+        &expected_scores
+    ));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &expanded,
+        &stats,
+        view.terms,
+        view.vocab_size,
+        query,
+        3,
+        NULL,
+        &segmented_scores
+    ));
+    assert_float_array(
+        segmented_scores,
+        expected_scores,
+        expanded.num_docs
+    );
+
+    original_terms = view.terms;
+    extent_descriptors[2].posting_offset = 3;
+    ASSERT_TRUE(ii42_segment_read_view_build(
+        &expanded,
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        &view
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(view.terms == original_terms);
+    extent_descriptors[2].posting_offset = 2;
+    payloads[1].segment_id = 3;
+    ASSERT_TRUE(ii42_segment_read_view_build(
+        &expanded,
+        &manifest,
+        &directory,
+        payloads,
+        2,
+        &view
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(view.terms == original_terms);
+
+    free(expected_scores);
+    free(segmented_scores);
+    ii42_segment_read_view_free(&view);
+    ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&base);
+    ii42_index_free(&delta);
+    ii42_index_free(&expanded);
+}
+
+static void
+test_mixed_extent_scoring_combines_lexical_and_semantic(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0};
+    uint32_t semantic_doc_ids[] = {1, 3};
+    float semantic_impacts[] = {0.25f, -0.10f};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index index;
+    ii42_corpus_stats stats;
+    ii42_posting_extent extents[2];
+    ii42_term_extent_list terms[4];
+    float *expected_scores = NULL;
+    float *mixed_scores = NULL;
+    uint64_t start;
+    uint64_t end;
+    uint32_t doc_id;
+
+    ii42_index_init(&index);
+    memset(&stats, 0, sizeof(stats));
+    memset(extents, 0, sizeof(extents));
+    memset(terms, 0, sizeof(terms));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        false,
+        &index
+    ));
+
+    stats.document_count = index.num_docs;
+    stats.doc_frequencies = index.doc_frequencies;
+    stats.vocab_size = index.vocab_size;
+    for (doc_id = 0; doc_id < index.num_docs; doc_id++)
+    {
+        stats.total_document_length += index.doc_lengths[doc_id];
+    }
+
+    start = index.indptr[0];
+    end = index.indptr[1];
+    extents[0].indices = &index.indices[start];
+    extents[0].term_frequencies = &index.term_frequencies[start];
+    extents[0].len = end - start;
+    extents[0].local_document_count = index.num_docs;
+    extents[0].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    extents[1].data = semantic_impacts;
+    extents[1].indices = semantic_doc_ids;
+    extents[1].len = 2;
+    extents[1].local_document_count = index.num_docs;
+    extents[1].kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+    terms[0].extents = extents;
+    terms[0].len = 2;
+
+    ASSERT_STATUS_OK(ii42_scores_from_ids_neutral(
+        &index,
+        &stats,
+        NULL,
+        0,
+        query,
+        1,
+        NULL,
+        &expected_scores
+    ));
+    expected_scores[1] += semantic_impacts[0];
+    expected_scores[3] += semantic_impacts[1];
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        query,
+        1,
+        NULL,
+        &mixed_scores
+    ));
+    assert_float_array(mixed_scores, expected_scores, index.num_docs);
+
+    free(mixed_scores);
+    mixed_scores = NULL;
+    extents[1].kind = 0;
+    ASSERT_TRUE(ii42_scores_from_ids_mixed(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        query,
+        1,
+        NULL,
+        &mixed_scores
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(mixed_scores == NULL);
+
+    free(expected_scores);
+    ii42_index_free(&index);
 }
 
 static void
@@ -2828,6 +3195,8 @@ main(void)
 {
     test_segment_manifest_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
+    test_segment_read_view_matches_expanded_index();
+    test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();

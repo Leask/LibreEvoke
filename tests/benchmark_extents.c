@@ -18,7 +18,8 @@ typedef struct extent_view
 typedef enum benchmark_score_mode
 {
     BENCHMARK_SCORE_IMPACT = 0,
-    BENCHMARK_SCORE_NEUTRAL = 1
+    BENCHMARK_SCORE_NEUTRAL = 1,
+    BENCHMARK_SCORE_MIXED = 2
 } benchmark_score_mode;
 
 static bool
@@ -144,6 +145,7 @@ extent_view_build(
             extent->term_frequencies = &index->term_frequencies[cursor];
             extent->len = extent_len;
             extent->local_document_count = index->num_docs;
+            extent->kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
             if (ii42_posting_extent_validate_layout(index, extent) !=
                 II42_OK)
             {
@@ -195,7 +197,20 @@ run_benchmark(
         {
             return II42_ERR_INVALID;
         }
-        if (mode == BENCHMARK_SCORE_NEUTRAL)
+        if (mode == BENCHMARK_SCORE_MIXED)
+        {
+            status = ii42_scores_from_ids_mixed(
+                index,
+                stats,
+                view == NULL ? NULL : view->terms,
+                view == NULL ? 0 : index->vocab_size,
+                query_ids,
+                query_len,
+                weight_mask,
+                &scores
+            );
+        }
+        else if (mode == BENCHMARK_SCORE_NEUTRAL)
         {
             status = ii42_scores_from_ids_neutral(
                 index,
@@ -427,6 +442,59 @@ verify_neutral_exact(
     free(fragmented);
     ii42_topk_result_free(&impact_topk);
     ii42_topk_result_free(&neutral_topk);
+    return status;
+}
+
+static ii42_status
+verify_mixed_exact(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const extent_view *view,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask
+)
+{
+    float *neutral = NULL;
+    float *mixed = NULL;
+    ii42_status status;
+
+    status = ii42_scores_from_ids_neutral(
+        index,
+        stats,
+        view->terms,
+        index->vocab_size,
+        query_ids,
+        query_len,
+        weight_mask,
+        &neutral
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_scores_from_ids_mixed(
+        index,
+        stats,
+        view->terms,
+        index->vocab_size,
+        query_ids,
+        query_len,
+        weight_mask,
+        &mixed
+    );
+    if (status == II42_OK &&
+        memcmp(
+            neutral,
+            mixed,
+            index->num_docs * sizeof(*neutral)
+        ) != 0)
+    {
+        status = II42_ERR_FORMAT;
+    }
+
+    free(neutral);
+    free(mixed);
     return status;
 }
 
@@ -730,6 +798,84 @@ main(int argc, char **argv)
                 checksum
             );
         }
+        extent_view_free(&view);
+    }
+
+    for (i = 0; i < sizeof(extent_counts) / sizeof(extent_counts[0]); i++)
+    {
+        extent_view view;
+        size_t extent_count = extent_counts[i];
+        double avg_ms;
+        double qps;
+        double checksum;
+
+        memset(&view, 0, sizeof(view));
+        status = extent_view_build(&index, extent_count, &view);
+        if (status != II42_OK)
+        {
+            fprintf(
+                stderr,
+                "mixed extent view build failed: %s\n",
+                ii42_strerror(status)
+            );
+            goto fail;
+        }
+        status = verify_mixed_exact(
+            &index,
+            &stats,
+            &view,
+            query_ids,
+            query_len,
+            weight_mask
+        );
+        if (status != II42_OK)
+        {
+            fprintf(
+                stderr,
+                "mixed parity failed for %zu extents: %s\n",
+                extent_count,
+                ii42_strerror(status)
+            );
+            extent_view_free(&view);
+            goto fail;
+        }
+        status = run_benchmark(
+            &index,
+            &view,
+            &stats,
+            BENCHMARK_SCORE_MIXED,
+            query_ids,
+            query_len,
+            weight_mask,
+            warmup_iters,
+            timed_iters,
+            &avg_ms,
+            &qps,
+            &checksum
+        );
+        if (status != II42_OK)
+        {
+            fprintf(
+                stderr,
+                "mixed benchmark failed: %s\n",
+                ii42_strerror(status)
+            );
+            extent_view_free(&view);
+            goto fail;
+        }
+        printf(
+            "mode=mixed_fragmented extents=%zu avg_ms=%.6f qps=%.2f "
+            "ratio_to_neutral=%.6f ratio_to_impact=%.6f "
+            "checksum=%.6f exact=true\n",
+            extent_count,
+            avg_ms,
+            qps,
+            neutral_baseline_ms > 0.0 ?
+                avg_ms / neutral_baseline_ms :
+                0.0,
+            baseline_ms > 0.0 ? avg_ms / baseline_ms : 0.0,
+            checksum
+        );
         extent_view_free(&view);
     }
 

@@ -72,6 +72,7 @@ typedef struct ii42_segment_manifest
 typedef struct ii42_term_extent_descriptor
 {
     uint32_t segment_index;
+    ii42_posting_extent_kind kind;
     uint64_t posting_offset;
     uint64_t posting_count;
 } ii42_term_extent_descriptor;
@@ -83,6 +84,26 @@ typedef struct ii42_term_directory
     uint64_t *term_offsets;
     ii42_term_extent_descriptor *extents;
 } ii42_term_directory;
+
+typedef struct ii42_segment_payload_view
+{
+    uint64_t segment_id;
+    uint64_t posting_count;
+    const float *data;
+    const uint32_t *indices;
+    const uint32_t *term_frequencies;
+    const uint32_t *document_id_map;
+    uint32_t document_id_base;
+    uint32_t local_document_count;
+} ii42_segment_payload_view;
+
+typedef struct ii42_segment_read_view
+{
+    ii42_term_extent_list *terms;
+    ii42_posting_extent *extents;
+    uint32_t vocab_size;
+    uint32_t extent_count;
+} ii42_segment_read_view;
 
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
 void ii42_segment_manifest_free(ii42_segment_manifest *manifest);
@@ -142,6 +163,18 @@ ii42_status ii42_term_directory_deserialize(
     size_t size,
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory_out
+);
+
+void ii42_segment_read_view_init(ii42_segment_read_view *view);
+void ii42_segment_read_view_free(ii42_segment_read_view *view);
+
+ii42_status ii42_segment_read_view_build(
+    const ii42_index *global_index,
+    const ii42_segment_manifest *manifest,
+    const ii42_term_directory *directory,
+    const ii42_segment_payload_view *payloads,
+    size_t payload_count,
+    ii42_segment_read_view *view_out
 );
 
 #endif

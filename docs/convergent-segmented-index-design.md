@@ -240,19 +240,36 @@ chain:
 
 ```text
 term_id -> [
-    (segment_id, posting_offset, posting_count, sequence_range),
+    (
+        segment_id,
+        posting_offset,
+        posting_count,
+        sequence_range,
+        scoring_kind
+    ),
     ...
 ]
 ```
 
 The chain is ordered by stable document identity or another scorer-compatible
-order. Query execution:
+order. `scoring_kind` is explicit: lexical-neutral extents apply current
+global BM25 statistics, semantic-impact extents add model weights directly,
+and an epoch-valid lexical-impact fold may use the specialized hot loop. The
+kind is part of the checksummed directory contract; it is not inferred from a
+second index or query API.
+
+Query execution:
 
 1. resolves the term once;
 2. obtains its extent chain;
 3. scans every visible extent directly into the same score workspace;
 4. applies retirements/version validity;
 5. performs one exact top-k.
+
+All kinds accumulate into the same score workspace. In particular, semantic
+completion appends semantic-impact extents to the same term directory; it does
+not create a semantic result list that must later be fused with lexical
+results.
 
 The fully folded case contains one extent per term and uses the existing
 contiguous scorer hot loop.
@@ -559,4 +576,3 @@ The implementation is complete only when:
 7. all correctness, lifecycle, failure, replication, memory, and performance
    gates pass;
 8. the implementation plan has no open item or unresolved issue.
-

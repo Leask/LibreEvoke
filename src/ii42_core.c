@@ -3360,6 +3360,292 @@ ii42_scores_from_ids_neutral(
     return II42_OK;
 }
 
+static ii42_status
+ii42_accumulate_impact_extent(
+    const ii42_index *index,
+    const ii42_posting_extent *extent,
+    float *scores
+)
+{
+    uint64_t i;
+
+    if (extent->len > 0 && extent->data == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (!ii42_posting_extent_layout_is_valid(index, extent))
+    {
+        return II42_ERR_INVALID;
+    }
+
+    if (extent->document_id_map == NULL)
+    {
+        for (i = 0; i < extent->len; i++)
+        {
+            uint32_t document_id =
+                extent->document_id_base + extent->indices[i];
+
+            scores[document_id] += extent->data[i];
+        }
+    }
+    else
+    {
+        for (i = 0; i < extent->len; i++)
+        {
+            uint32_t document_id =
+                extent->document_id_map[extent->indices[i]];
+
+            scores[document_id] += extent->data[i];
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids_mixed(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    float *scores = NULL;
+    uint32_t *filtered_ids = NULL;
+    size_t filtered_len = 0;
+    size_t bytes;
+    size_t i;
+    double avg_doc_len;
+    double nonoccurrence_sum = 0.0;
+    ii42_tfc_cache tfc_cache;
+
+    if (index == NULL || stats == NULL || term_extents == NULL ||
+        scores_out == NULL || (query_len > 0 && query_ids == NULL) ||
+        num_term_extent_lists < (size_t) index->vocab_size)
+    {
+        return II42_ERR_INVALID;
+    }
+    *scores_out = NULL;
+    if (index->num_docs == 0)
+    {
+        return II42_OK;
+    }
+    if (stats->document_count == 0 ||
+        stats->doc_frequencies == NULL ||
+        stats->vocab_size < (size_t) index->vocab_size ||
+        index->doc_lengths == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (!ii42_checked_mul_size(index->num_docs, sizeof(*scores), &bytes))
+    {
+        return II42_ERR_RANGE;
+    }
+    scores = calloc(index->num_docs, sizeof(*scores));
+    if (scores == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    if (query_len > 0)
+    {
+        if (!ii42_checked_mul_size(
+                query_len,
+                sizeof(*filtered_ids),
+                &bytes))
+        {
+            free(scores);
+            return II42_ERR_RANGE;
+        }
+        filtered_ids = malloc(bytes);
+        if (filtered_ids == NULL)
+        {
+            free(scores);
+            return II42_ERR_NOMEM;
+        }
+        for (i = 0; i < query_len; i++)
+        {
+            if (query_ids[i] < index->vocab_size)
+            {
+                filtered_ids[filtered_len++] = query_ids[i];
+            }
+        }
+    }
+    if (filtered_len == 0 && index->has_empty_token)
+    {
+        uint32_t *resized = realloc(
+            filtered_ids,
+            sizeof(*filtered_ids)
+        );
+
+        if (resized == NULL)
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_NOMEM;
+        }
+        filtered_ids = resized;
+        filtered_ids[0] = index->empty_token_id;
+        filtered_len = 1;
+    }
+
+    avg_doc_len =
+        (double) stats->total_document_length /
+        (double) stats->document_count;
+    memset(&tfc_cache, 0, sizeof(tfc_cache));
+
+    for (i = 0; i < filtered_len; i++)
+    {
+        uint32_t token_id = filtered_ids[i];
+        const ii42_term_extent_list *list = &term_extents[token_id];
+        uint32_t df = stats->doc_frequencies[token_id];
+        double idf = 0.0;
+        double nonocc = 0.0;
+        bool lexical_seen = false;
+        bool lexical_stats_ready = false;
+        size_t extent_index;
+
+        if (list->len > 0 && list->extents == NULL)
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_INVALID;
+        }
+        for (extent_index = 0;
+             extent_index < list->len;
+             extent_index++)
+        {
+            const ii42_posting_extent *extent =
+                &list->extents[extent_index];
+            ii42_status status;
+
+            if (extent->kind ==
+                II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+            {
+                if (!lexical_stats_ready)
+                {
+                    if (df == 0)
+                    {
+                        free(filtered_ids);
+                        free(scores);
+                        return II42_ERR_FORMAT;
+                    }
+                    idf = ii42_score_idf(
+                        index->params.idf_method,
+                        (double) df,
+                        (double) stats->document_count
+                    );
+                    if (ii42_method_requires_nonoccurrence(
+                            index->params.method))
+                    {
+                        nonocc = idf * ii42_score_tfc(
+                            index->params.method,
+                            0.0,
+                            0.0,
+                            avg_doc_len,
+                            index->params.k1,
+                            index->params.b,
+                            index->params.delta
+                        );
+                    }
+                    lexical_stats_ready = true;
+                }
+                status = ii42_accumulate_neutral_extent(
+                    index,
+                    extent,
+                    idf,
+                    nonocc,
+                    avg_doc_len,
+                    &tfc_cache,
+                    scores
+                );
+                lexical_seen = true;
+            }
+            else if (extent->kind ==
+                     II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+            {
+                status = ii42_accumulate_impact_extent(
+                    index,
+                    extent,
+                    scores
+                );
+            }
+            else if (extent->kind ==
+                     II42_POSTING_EXTENT_LEXICAL_IMPACT)
+            {
+                if (!lexical_stats_ready)
+                {
+                    if (df == 0)
+                    {
+                        free(filtered_ids);
+                        free(scores);
+                        return II42_ERR_FORMAT;
+                    }
+                    idf = ii42_score_idf(
+                        index->params.idf_method,
+                        (double) df,
+                        (double) stats->document_count
+                    );
+                    if (ii42_method_requires_nonoccurrence(
+                            index->params.method))
+                    {
+                        nonocc = idf * ii42_score_tfc(
+                            index->params.method,
+                            0.0,
+                            0.0,
+                            avg_doc_len,
+                            index->params.k1,
+                            index->params.b,
+                            index->params.delta
+                        );
+                    }
+                    lexical_stats_ready = true;
+                }
+                status = ii42_accumulate_impact_extent(
+                    index,
+                    extent,
+                    scores
+                );
+                lexical_seen = true;
+            }
+            else
+            {
+                free(filtered_ids);
+                free(scores);
+                return II42_ERR_FORMAT;
+            }
+            if (status != II42_OK)
+            {
+                free(filtered_ids);
+                free(scores);
+                return status;
+            }
+        }
+        if (lexical_seen &&
+            ii42_method_requires_nonoccurrence(index->params.method))
+        {
+            nonoccurrence_sum += nonocc;
+        }
+    }
+
+    ii42_apply_weight_mask_inplace(scores, weight_mask, index->num_docs);
+    if (nonoccurrence_sum != 0.0)
+    {
+        ii42_add_constant_inplace(
+            scores,
+            (float) nonoccurrence_sum,
+            index->num_docs
+        );
+    }
+
+    free(filtered_ids);
+    *scores_out = scores;
+    return II42_OK;
+}
+
 ii42_status
 ii42_scores_from_ids_exact_stats(
     const ii42_index *index,

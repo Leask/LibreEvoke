@@ -83,6 +83,13 @@ typedef struct ii42_topk_result
     size_t len;
 } ii42_topk_result;
 
+typedef enum ii42_posting_extent_kind
+{
+    II42_POSTING_EXTENT_LEXICAL_NEUTRAL = 1,
+    II42_POSTING_EXTENT_SEMANTIC_IMPACT = 2,
+    II42_POSTING_EXTENT_LEXICAL_IMPACT = 3
+} ii42_posting_extent_kind;
+
 typedef struct ii42_posting_extent
 {
     const float *data;
@@ -92,6 +99,7 @@ typedef struct ii42_posting_extent
     uint64_t len;
     uint32_t document_id_base;
     uint32_t local_document_count;
+    ii42_posting_extent_kind kind;
 } ii42_posting_extent;
 
 typedef struct ii42_term_extent_list
@@ -239,6 +247,17 @@ ii42_status ii42_scores_from_ids_exact_stats(
 );
 
 ii42_status ii42_scores_from_ids_neutral(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+);
+
+ii42_status ii42_scores_from_ids_mixed(
     const ii42_index *index,
     const ii42_corpus_stats *stats,
     const ii42_term_extent_list *term_extents,
