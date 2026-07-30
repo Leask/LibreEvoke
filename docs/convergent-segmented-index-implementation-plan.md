@@ -86,6 +86,9 @@ CSG-7.
     object checksum, and header checksum. PostgreSQL relation append/read I/O
     now writes complete WAL-protected contiguous chains under the relation
     extension lock; atomic metapage publication remains open.
+  - Manifest v4 now carries complete immutable object references for the term
+    directory and both fold surfaces. A block range without exact object size,
+    checksum, identity, and owner is no longer publishable.
 - [ ] Define stable document-version identity and retirement semantics.
   - The v2 core manifest now separates live `visible_document_count` from the
     monotonic `document_slot_count`; the version-record format and native
@@ -242,6 +245,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Assign one score slot to one immutable heap tuple version. | Reusing a logical slot would mix old and replacement term weights and break old-snapshot semantics. |
 | 2026-07-30 | Store one tagged-by-extent four-byte value per posting. | Explicit run kinds preserve neutral lexical TF and direct semantic impacts without duplicating value arrays or branching per posting. |
 | 2026-07-30 | Keep the active L0 frontier in the metapage read root, outside the immutable manifest. | Foreground O(row) appends must not republish a corpus metadata object; one metapage snapshot still binds a reader to an exact sealed and active view. |
+| 2026-07-30 | Store complete object references for every manifest-owned derived surface. | A block range alone cannot prove object completeness, ownership, or checksum before recovery or attach. |
 
 ## Evidence Log
 

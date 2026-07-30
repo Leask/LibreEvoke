@@ -6,9 +6,10 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 208U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 320U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 104U
-#define II42_SEGMENT_CHECKSUM_OFFSET 200U
+#define II42_SEGMENT_OBJECT_REF_SIZE 48U
+#define II42_SEGMENT_CHECKSUM_OFFSET 312U
 #define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
 #define II42_TERM_DIRECTORY_VERSION UINT16_C(2)
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
@@ -254,24 +255,64 @@ ii42_block_ranges_overlap(
 }
 
 static bool
-ii42_flag_matches_range(
-    uint32_t flags,
-    uint32_t flag,
-    uint32_t start_block,
-    uint32_t block_count
-)
-{
-    bool has_flag = (flags & flag) != 0;
-    bool has_range = start_block != 0 && block_count != 0;
-
-    return has_flag == has_range;
-}
-
-static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
            kind <= II42_SEGMENT_OBJECT_IMPACT_FOLD;
+}
+
+static bool
+ii42_segment_object_ref_is_absent(const ii42_segment_object_ref *ref)
+{
+    return ref != NULL &&
+        ref->object_kind == II42_SEGMENT_OBJECT_INVALID &&
+        ref->start_block == 0 &&
+        ref->page_count == 0 &&
+        ref->object_id == 0 &&
+        ref->owner_manifest_id == 0 &&
+        ref->object_bytes == 0 &&
+        ref->object_checksum == 0;
+}
+
+static bool
+ii42_flag_matches_object_ref(
+    uint32_t flags,
+    uint32_t flag,
+    const ii42_segment_object_ref *ref,
+    ii42_segment_object_kind expected_kind,
+    uint64_t manifest_id
+)
+{
+    bool has_flag = (flags & flag) != 0;
+
+    if (!has_flag)
+    {
+        return ii42_segment_object_ref_is_absent(ref);
+    }
+    return ref != NULL &&
+        ref->object_kind == expected_kind &&
+        ref->object_id == manifest_id &&
+        ref->owner_manifest_id == manifest_id &&
+        ii42_segment_object_ref_validate(ref, UINT32_MAX) == II42_OK;
+}
+
+static bool
+ii42_segment_object_refs_overlap(
+    const ii42_segment_object_ref *left,
+    const ii42_segment_object_ref *right
+)
+{
+    if (ii42_segment_object_ref_is_absent(left) ||
+        ii42_segment_object_ref_is_absent(right))
+    {
+        return false;
+    }
+    return ii42_block_ranges_overlap(
+        left->start_block,
+        left->page_count,
+        right->start_block,
+        right->page_count
+    );
 }
 
 ii42_status
@@ -836,33 +877,24 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     {
         return II42_ERR_FORMAT;
     }
-    if (!ii42_flag_matches_range(
+    if (!ii42_flag_matches_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY,
-            manifest->term_directory_start_block,
-            manifest->term_directory_block_count) ||
-        !ii42_flag_matches_range(
+            &manifest->term_directory,
+            II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+            manifest->manifest_id) ||
+        !ii42_flag_matches_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD,
-            manifest->neutral_fold_start_block,
-            manifest->neutral_fold_block_count) ||
-        !ii42_flag_matches_range(
+            &manifest->neutral_fold,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+            manifest->manifest_id) ||
+        !ii42_flag_matches_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
-            manifest->impact_fold_start_block,
-            manifest->impact_fold_block_count))
-    {
-        return II42_ERR_FORMAT;
-    }
-    if (!ii42_block_range_is_valid(
-            manifest->term_directory_start_block,
-            manifest->term_directory_block_count) ||
-        !ii42_block_range_is_valid(
-            manifest->neutral_fold_start_block,
-            manifest->neutral_fold_block_count) ||
-        !ii42_block_range_is_valid(
-            manifest->impact_fold_start_block,
-            manifest->impact_fold_block_count))
+            &manifest->impact_fold,
+            II42_SEGMENT_OBJECT_IMPACT_FOLD,
+            manifest->manifest_id))
     {
         return II42_ERR_FORMAT;
     }
@@ -880,21 +912,15 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     {
         return II42_ERR_FORMAT;
     }
-    if (ii42_block_ranges_overlap(
-            manifest->term_directory_start_block,
-            manifest->term_directory_block_count,
-            manifest->neutral_fold_start_block,
-            manifest->neutral_fold_block_count) ||
-        ii42_block_ranges_overlap(
-            manifest->term_directory_start_block,
-            manifest->term_directory_block_count,
-            manifest->impact_fold_start_block,
-            manifest->impact_fold_block_count) ||
-        ii42_block_ranges_overlap(
-            manifest->neutral_fold_start_block,
-            manifest->neutral_fold_block_count,
-            manifest->impact_fold_start_block,
-            manifest->impact_fold_block_count))
+    if (ii42_segment_object_refs_overlap(
+            &manifest->term_directory,
+            &manifest->neutral_fold) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->term_directory,
+            &manifest->impact_fold) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->neutral_fold,
+            &manifest->impact_fold))
     {
         return II42_ERR_FORMAT;
     }
@@ -941,18 +967,18 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         if (ii42_block_ranges_overlap(
                 segment->start_block,
                 segment->block_count,
-                manifest->term_directory_start_block,
-                manifest->term_directory_block_count) ||
+                manifest->term_directory.start_block,
+                manifest->term_directory.page_count) ||
             ii42_block_ranges_overlap(
                 segment->start_block,
                 segment->block_count,
-                manifest->neutral_fold_start_block,
-                manifest->neutral_fold_block_count) ||
+                manifest->neutral_fold.start_block,
+                manifest->neutral_fold.page_count) ||
             ii42_block_ranges_overlap(
                 segment->start_block,
                 segment->block_count,
-                manifest->impact_fold_start_block,
-                manifest->impact_fold_block_count))
+                manifest->impact_fold.start_block,
+                manifest->impact_fold.page_count))
         {
             return II42_ERR_FORMAT;
         }
@@ -1025,6 +1051,21 @@ ii42_segment_manifest_serialized_size(
 
     *size_out = total_size;
     return II42_OK;
+}
+
+static void
+ii42_serialize_object_ref(
+    uint8_t *bytes,
+    const ii42_segment_object_ref *ref
+)
+{
+    ii42_write_u32_le(bytes + 0, (uint32_t) ref->object_kind);
+    ii42_write_u32_le(bytes + 8, ref->start_block);
+    ii42_write_u32_le(bytes + 12, ref->page_count);
+    ii42_write_u64_le(bytes + 16, ref->object_id);
+    ii42_write_u64_le(bytes + 24, ref->owner_manifest_id);
+    ii42_write_u64_le(bytes + 32, ref->object_bytes);
+    ii42_write_u64_le(bytes + 40, ref->object_checksum);
 }
 
 static void
@@ -1102,27 +1143,18 @@ ii42_segment_manifest_serialize(
     ii42_write_u64_le(bytes + 88, manifest->impact_statistics_epoch);
     ii42_write_u32_le(bytes + 96, manifest->vocab_size);
     ii42_write_u32_le(bytes + 100, manifest->segment_count);
-    ii42_write_u32_le(
-        bytes + 104,
-        manifest->term_directory_start_block
-    );
-    ii42_write_u32_le(
-        bytes + 108,
-        manifest->term_directory_block_count
-    );
-    ii42_write_u32_le(bytes + 112, manifest->neutral_fold_start_block);
-    ii42_write_u32_le(bytes + 116, manifest->neutral_fold_block_count);
-    ii42_write_u32_le(bytes + 120, manifest->impact_fold_start_block);
-    ii42_write_u32_le(bytes + 124, manifest->impact_fold_block_count);
-    ii42_write_u64_le(bytes + 128, frequency_offset);
-    ii42_write_u64_le(bytes + 136, segment_offset);
-    ii42_write_u64_le(bytes + 144, total_size);
+    ii42_serialize_object_ref(bytes + 104, &manifest->term_directory);
+    ii42_serialize_object_ref(bytes + 152, &manifest->neutral_fold);
+    ii42_serialize_object_ref(bytes + 200, &manifest->impact_fold);
+    ii42_write_u64_le(bytes + 248, frequency_offset);
+    ii42_write_u64_le(bytes + 256, segment_offset);
+    ii42_write_u64_le(bytes + 264, total_size);
+    ii42_write_u64_le(bytes + 272, manifest->document_slot_count);
     memcpy(
-        bytes + 152,
+        bytes + 280,
         manifest->contract_hash,
         sizeof(manifest->contract_hash)
     );
-    ii42_write_u64_le(bytes + 184, manifest->document_slot_count);
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -1147,6 +1179,23 @@ ii42_segment_manifest_serialize(
     *bytes_out = bytes;
     *size_out = total_size;
     return II42_OK;
+}
+
+static void
+ii42_deserialize_object_ref(
+    const uint8_t *bytes,
+    ii42_segment_object_ref *ref
+)
+{
+    memset(ref, 0, sizeof(*ref));
+    ref->object_kind =
+        (ii42_segment_object_kind) ii42_read_u32_le(bytes + 0);
+    ref->start_block = ii42_read_u32_le(bytes + 8);
+    ref->page_count = ii42_read_u32_le(bytes + 12);
+    ref->object_id = ii42_read_u64_le(bytes + 16);
+    ref->owner_manifest_id = ii42_read_u64_le(bytes + 24);
+    ref->object_bytes = ii42_read_u64_le(bytes + 32);
+    ref->object_checksum = ii42_read_u64_le(bytes + 40);
 }
 
 static void
@@ -1197,14 +1246,18 @@ ii42_segment_manifest_deserialize(
         ii42_read_u16_le(bytes + 4) != II42_SEGMENT_MANIFEST_VERSION ||
         ii42_read_u16_le(bytes + 6) !=
             II42_SEGMENT_MANIFEST_HEADER_SIZE ||
-        ii42_read_u16_le(bytes + 8) != II42_SEGMENT_DESCRIPTOR_SIZE)
+        ii42_read_u16_le(bytes + 8) != II42_SEGMENT_DESCRIPTOR_SIZE ||
+        ii42_read_u16_le(bytes + 10) != 0 ||
+        ii42_read_u32_le(bytes + 108) != 0 ||
+        ii42_read_u32_le(bytes + 156) != 0 ||
+        ii42_read_u32_le(bytes + 204) != 0)
     {
         return II42_ERR_FORMAT;
     }
 
-    total_size = ii42_read_u64_le(bytes + 144);
-    segment_offset = ii42_read_u64_le(bytes + 136);
-    frequency_offset = ii42_read_u64_le(bytes + 128);
+    total_size = ii42_read_u64_le(bytes + 264);
+    segment_offset = ii42_read_u64_le(bytes + 256);
+    frequency_offset = ii42_read_u64_le(bytes + 248);
     expected_checksum =
         ii42_read_u64_le(bytes + II42_SEGMENT_CHECKSUM_OFFSET);
     if (total_size != size ||
@@ -1221,7 +1274,7 @@ ii42_segment_manifest_deserialize(
     manifest.max_sequence = ii42_read_u64_le(bytes + 32);
     manifest.statistics_epoch = ii42_read_u64_le(bytes + 40);
     manifest.visible_document_count = ii42_read_u64_le(bytes + 48);
-    manifest.document_slot_count = ii42_read_u64_le(bytes + 184);
+    manifest.document_slot_count = ii42_read_u64_le(bytes + 272);
     manifest.total_document_length = ii42_read_u64_le(bytes + 56);
     manifest.reclaim_before_sequence = ii42_read_u64_le(bytes + 64);
     manifest.neutral_fold_coverage = ii42_read_u64_le(bytes + 72);
@@ -1229,15 +1282,21 @@ ii42_segment_manifest_deserialize(
     manifest.impact_statistics_epoch = ii42_read_u64_le(bytes + 88);
     manifest.vocab_size = ii42_read_u32_le(bytes + 96);
     manifest.segment_count = ii42_read_u32_le(bytes + 100);
-    manifest.term_directory_start_block = ii42_read_u32_le(bytes + 104);
-    manifest.term_directory_block_count = ii42_read_u32_le(bytes + 108);
-    manifest.neutral_fold_start_block = ii42_read_u32_le(bytes + 112);
-    manifest.neutral_fold_block_count = ii42_read_u32_le(bytes + 116);
-    manifest.impact_fold_start_block = ii42_read_u32_le(bytes + 120);
-    manifest.impact_fold_block_count = ii42_read_u32_le(bytes + 124);
+    ii42_deserialize_object_ref(
+        bytes + 104,
+        &manifest.term_directory
+    );
+    ii42_deserialize_object_ref(
+        bytes + 152,
+        &manifest.neutral_fold
+    );
+    ii42_deserialize_object_ref(
+        bytes + 200,
+        &manifest.impact_fold
+    );
     memcpy(
         manifest.contract_hash,
-        bytes + 152,
+        bytes + 280,
         sizeof(manifest.contract_hash)
     );
 

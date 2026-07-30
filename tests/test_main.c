@@ -210,6 +210,26 @@ write_u64_le(uint8_t *dst, uint64_t value)
 }
 
 static void
+initialize_test_object_ref(
+    ii42_segment_object_ref *ref,
+    ii42_segment_object_kind kind,
+    uint32_t start_block,
+    uint32_t page_count,
+    uint64_t manifest_id,
+    uint64_t object_checksum
+)
+{
+    memset(ref, 0, sizeof(*ref));
+    ref->object_kind = kind;
+    ref->start_block = start_block;
+    ref->page_count = page_count;
+    ref->object_id = manifest_id;
+    ref->owner_manifest_id = manifest_id;
+    ref->object_bytes = 128;
+    ref->object_checksum = object_checksum;
+}
+
+static void
 initialize_test_segment_manifest(ii42_segment_manifest *manifest)
 {
     ii42_segment_manifest_init(manifest);
@@ -230,12 +250,30 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     manifest->impact_fold_coverage = 100;
     manifest->impact_statistics_epoch = 7;
     manifest->vocab_size = 4;
-    manifest->term_directory_start_block = 30;
-    manifest->term_directory_block_count = 2;
-    manifest->neutral_fold_start_block = 40;
-    manifest->neutral_fold_block_count = 4;
-    manifest->impact_fold_start_block = 50;
-    manifest->impact_fold_block_count = 4;
+    initialize_test_object_ref(
+        &manifest->term_directory,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        30,
+        2,
+        manifest->manifest_id,
+        101
+    );
+    initialize_test_object_ref(
+        &manifest->neutral_fold,
+        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        40,
+        4,
+        manifest->manifest_id,
+        102
+    );
+    initialize_test_object_ref(
+        &manifest->impact_fold,
+        II42_SEGMENT_OBJECT_IMPACT_FOLD,
+        50,
+        4,
+        manifest->manifest_id,
+        103
+    );
     manifest->segment_count = 2;
     manifest->segments = calloc(
         manifest->segment_count,
@@ -602,7 +640,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 208);
+    ASSERT_TRUE(size > 320);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -622,6 +660,10 @@ test_segment_manifest_roundtrip_and_validation(void)
     ) == 0);
     ASSERT_TRUE(restored.segments[1].segment_id == 2);
     ASSERT_TRUE(restored.segments[1].flags == manifest.segments[1].flags);
+    ASSERT_TRUE(
+        restored.term_directory.object_checksum ==
+        manifest.term_directory.object_checksum
+    );
     assert_uint32_array(
         restored.doc_frequencies,
         manifest.doc_frequencies,
@@ -1180,8 +1222,14 @@ test_lexical_index_builds_canonical_segment(void)
     manifest.document_slot_count = index.num_docs;
     manifest.total_document_length = total_document_length;
     manifest.vocab_size = index.vocab_size;
-    manifest.term_directory_start_block = 2;
-    manifest.term_directory_block_count = 1;
+    initialize_test_object_ref(
+        &manifest.term_directory,
+        II42_SEGMENT_OBJECT_TERM_DIRECTORY,
+        2,
+        1,
+        manifest.manifest_id,
+        101
+    );
     manifest.segment_count = 1;
     manifest.segments = calloc(1, sizeof(*manifest.segments));
     manifest.doc_frequencies = calloc(
