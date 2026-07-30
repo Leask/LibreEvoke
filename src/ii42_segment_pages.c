@@ -406,6 +406,10 @@ ii42_segment_storage_snapshot_free(
     }
     ii42_segment_read_view_free(&snapshot->read_view);
     ii42_index_free(&snapshot->index_metadata);
+    if (snapshot->doc_tids != NULL)
+    {
+        pfree(snapshot->doc_tids);
+    }
     if (snapshot->payloads != NULL)
     {
         for (segment_index = 0;
@@ -429,6 +433,45 @@ ii42_segment_storage_snapshot_free(
     ii42_segment_query_contract_free(&snapshot->query_contract);
     ii42_segment_manifest_free(&snapshot->manifest);
     memset(snapshot, 0, sizeof(*snapshot));
+}
+
+static void
+ii42_segment_pages_build_tid_map(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint32 segment_index;
+
+    if (snapshot->manifest.document_slot_count == 0)
+    {
+        return;
+    }
+    snapshot->doc_tids = palloc0(
+        (Size) snapshot->manifest.document_slot_count *
+        sizeof(*snapshot->doc_tids)
+    );
+    for (segment_index = 0;
+         segment_index < snapshot->manifest.segment_count;
+         segment_index++)
+    {
+        const ii42_segment_payload *payload =
+            &snapshot->payloads[segment_index];
+        uint64 version_index;
+
+        for (version_index = 0;
+             version_index < payload->version_count;
+             version_index++)
+        {
+            const ii42_document_version_record *version =
+                &payload->versions[version_index];
+
+            ItemPointerSet(
+                &snapshot->doc_tids[version->document_slot],
+                version->heap_block,
+                version->heap_offset
+            );
+        }
+    }
 }
 
 static void
@@ -741,6 +784,7 @@ ii42_segment_pages_load_sealed_snapshot(
                 status
             );
         }
+        ii42_segment_pages_build_tid_map(snapshot);
         status = ii42_segment_read_view_build(
             &snapshot->index_metadata,
             &snapshot->manifest,

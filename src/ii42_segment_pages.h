@@ -20,6 +20,7 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_payload *payloads;
     ii42_segment_payload_view *payload_views;
     ii42_index index_metadata;
+    ItemPointerData *doc_tids;
     ii42_segment_read_view read_view;
     ii42_corpus_stats corpus_stats;
 } ii42_segment_storage_snapshot;

@@ -110,6 +110,9 @@ CSG-7.
   - Core records now define one immutable tuple-version slot plus separate
     transaction-owned retirement; persistent payload encoding and native MVCC
     application remain open.
+  - Sealed-snapshot attachment now requires exactly one immutable version
+    owner for every document slot and reconstructs the PostgreSQL TID map from
+    those records. Retirement visibility and reuse horizons remain open.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
@@ -162,8 +165,9 @@ independent of corpus size.
   workspace and one exact top-k.
 - [ ] Route the native AM scan through the manifest-backed read view.
   - The immutable sealed portion can now be loaded as one checked snapshot.
-    It is intentionally not exposed as a complete mutable query view until
-    active and pending linked-L0 frontiers are attached.
+    It includes scorer metadata and the tuple TID map, but is intentionally not
+    exposed as a complete mutable query view until active and pending linked-L0
+    frontiers are attached.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
@@ -294,7 +298,7 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |
 | 2026-07-30 | CSG-5 mixed read view | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Directory-driven base+new-segment replay matched a full rebuild; mixed 1/2/4/8-extents ratios to impact were `1.0826x`, `1.0917x`, `1.0880x`, and `1.0833x`, with exact checksums. |
 | 2026-07-30 | CSG-3 canonical payload | `ctest --test-dir build --output-on-failure`, PGXS build, and corruption tests | Checksummed term runs, compact values, sparse slot maps, tuple-version records, and retirements round-tripped; corrupt/truncated payloads and invalid TF/impact values were rejected without mutating the prior view. |
-| 2026-07-30 | CSG-3 sealed snapshot attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Query/scorer metadata was reconstructed without posting duplication; text lookup and segmented score parity passed, missing version ownership failed closed, and native immutable loader assembly compiled. |
+| 2026-07-30 | CSG-3 sealed snapshot attach | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Query/scorer metadata and heap TIDs were reconstructed without posting duplication; every slot requires one immutable version owner, text lookup and segmented score parity passed, and native immutable loader assembly compiled. |
 | 2026-07-30 | CSG-3 sealed bundle write | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and unpublished-directory unit case | Logical directory serialization no longer has a physical-ref cycle; the native writer emits objects in dependency order and validates one unpublished read root before AM publication. |
 | 2026-07-30 | CSG-3 read-root codec | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, and PG18 PGXS build | Manifest ref, active/pending L0 frontiers, sequence, and high-water round-tripped through a fixed checksummed blob; corruption and truncation failed closed. |
 | 2026-07-30 | CSG-3 metapage root read | PG18 PGXS build and `git diff --check` | V3 reads use only the checked root blob, reject relation high-water overflow, and fail closed when legacy physical fields coexist. V2 remains unchanged. |

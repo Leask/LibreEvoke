@@ -3979,6 +3979,17 @@ ii42_segment_index_metadata_build(
     }
 
     for (payload_index = 0;
+         payload_index < index.num_docs;
+         payload_index++)
+    {
+        if (slot_has_version[payload_index] == 0)
+        {
+            status = II42_ERR_FORMAT;
+            goto fail;
+        }
+    }
+
+    for (payload_index = 0;
          payload_index < payload_count;
          payload_index++)
     {
