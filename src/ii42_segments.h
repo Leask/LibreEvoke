@@ -64,6 +64,17 @@ typedef struct ii42_segment_page_header
     uint32_t used_bytes;
 } ii42_segment_page_header;
 
+typedef struct ii42_segment_object_ref
+{
+    ii42_segment_object_kind object_kind;
+    uint32_t start_block;
+    uint32_t page_count;
+    uint64_t object_id;
+    uint64_t owner_manifest_id;
+    uint64_t object_bytes;
+    uint64_t object_checksum;
+} ii42_segment_object_ref;
+
 typedef struct ii42_active_l0_page_header
 {
     uint64_t segment_id;
@@ -87,6 +98,17 @@ typedef struct ii42_active_l0_frontier
     uint32_t page_count;
     uint32_t record_count;
 } ii42_active_l0_frontier;
+
+typedef struct ii42_segment_read_root
+{
+    uint64_t root_id;
+    uint64_t next_sequence;
+    uint32_t published_block_high_watermark;
+    uint32_t reserved;
+    ii42_segment_object_ref manifest;
+    ii42_active_l0_frontier active_l0;
+    ii42_active_l0_frontier pending_l0;
+} ii42_segment_read_root;
 
 typedef struct ii42_segment_descriptor
 {
@@ -273,6 +295,15 @@ ii42_status ii42_active_l0_page_payload_validate(
 ii42_status ii42_active_l0_frontier_validate(
     const ii42_active_l0_frontier *frontier,
     bool allow_absent
+);
+
+ii42_status ii42_segment_object_ref_validate(
+    const ii42_segment_object_ref *ref,
+    uint32_t published_block_high_watermark
+);
+
+ii42_status ii42_segment_read_root_validate(
+    const ii42_segment_read_root *root
 );
 
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);

@@ -668,6 +668,127 @@ ii42_active_l0_frontier_validate(
     return II42_OK;
 }
 
+ii42_status
+ii42_segment_object_ref_validate(
+    const ii42_segment_object_ref *ref,
+    uint32_t published_block_high_watermark
+)
+{
+    uint64_t end_block;
+
+    if (ref == NULL ||
+        !ii42_segment_object_kind_valid(ref->object_kind) ||
+        ref->start_block == 0 ||
+        ref->start_block == UINT32_MAX ||
+        ref->page_count == 0 ||
+        ref->object_id == 0 ||
+        ref->owner_manifest_id == 0 ||
+        ref->object_bytes == 0 ||
+        ref->object_bytes > SIZE_MAX ||
+        ref->object_checksum == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    end_block = (uint64_t) ref->start_block + ref->page_count;
+    if (published_block_high_watermark <= 1 ||
+        end_block > published_block_high_watermark ||
+        end_block > UINT32_MAX)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (ref->object_kind == II42_SEGMENT_OBJECT_MANIFEST &&
+        ref->object_id != ref->owner_manifest_id)
+    {
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_read_root_validate(const ii42_segment_read_root *root)
+{
+    uint64_t maximum_sequence = 0;
+    bool pending_present;
+    bool active_nonempty;
+    ii42_status status;
+
+    if (root == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (root->root_id == 0 ||
+        root->next_sequence == 0 ||
+        root->reserved != 0 ||
+        root->manifest.object_kind != II42_SEGMENT_OBJECT_MANIFEST ||
+        root->manifest.object_id != root->root_id)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_segment_object_ref_validate(
+        &root->manifest,
+        root->published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_active_l0_frontier_validate(
+        &root->active_l0,
+        false
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_active_l0_frontier_validate(
+        &root->pending_l0,
+        true
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    pending_present = root->pending_l0.segment_id != 0;
+    active_nonempty = root->active_l0.record_count != 0;
+    if ((pending_present && root->pending_l0.record_count == 0) ||
+        (pending_present &&
+         root->pending_l0.segment_id == root->active_l0.segment_id))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (pending_present)
+    {
+        maximum_sequence = root->pending_l0.max_sequence;
+        if (root->pending_l0.head_block >=
+                root->published_block_high_watermark ||
+            root->pending_l0.tail_block >=
+                root->published_block_high_watermark)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    if (active_nonempty)
+    {
+        if (root->active_l0.head_block >=
+                root->published_block_high_watermark ||
+            root->active_l0.tail_block >=
+                root->published_block_high_watermark ||
+            (pending_present &&
+             root->pending_l0.max_sequence >=
+                root->active_l0.min_sequence))
+        {
+            return II42_ERR_FORMAT;
+        }
+        maximum_sequence = root->active_l0.max_sequence;
+    }
+    if (root->next_sequence <= maximum_sequence)
+    {
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
 void
 ii42_segment_manifest_init(ii42_segment_manifest *manifest)
 {

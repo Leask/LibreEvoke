@@ -7,17 +7,6 @@
 
 #include "ii42_segments.h"
 
-typedef struct ii42_segment_page_ref
-{
-    ii42_segment_object_kind object_kind;
-    BlockNumber start_block;
-    uint32 page_count;
-    uint64 object_id;
-    uint64 owner_manifest_id;
-    uint64 object_bytes;
-    uint64 object_checksum;
-} ii42_segment_page_ref;
-
 /*
  * Append one immutable object as a contiguous page chain. The object is not
  * reachable until its returned reference is published by the metapage.
@@ -29,7 +18,7 @@ void ii42_segment_pages_write(
     uint64 owner_manifest_id,
     const uint8 *object_bytes,
     Size object_size,
-    ii42_segment_page_ref *ref_out
+    ii42_segment_object_ref *ref_out
 );
 
 /*
@@ -38,7 +27,7 @@ void ii42_segment_pages_write(
  */
 uint8 *ii42_segment_pages_read(
     Relation index_relation,
-    const ii42_segment_page_ref *ref,
+    const ii42_segment_object_ref *ref,
     Size *object_size_out
 );
 

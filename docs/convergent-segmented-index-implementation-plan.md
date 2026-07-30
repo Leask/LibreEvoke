@@ -92,6 +92,9 @@ CSG-7.
 - [x] Define and validate the global term directory and bounded extent
   descriptors, including a hard eight-extents-per-term limit.
 - [ ] WAL-log segment append/seal and atomic manifest publication.
+  - The validated read-root contract now binds one manifest object reference,
+    active and optional rotated L0 frontiers, next sequence, and published
+    block high-water mark. Metapage WAL integration remains open.
 - [ ] Fail old native formats with `rebuild_required`; do not add experimental
   compatibility translation.
 
@@ -256,3 +259,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-3 page-chain envelope | `ctest --test-dir build --output-on-failure` and PGXS build | Exact page counts and terminal byte counts round-tripped; corrupt identity/checksum and malformed page boundaries failed closed. |
 | 2026-07-30 | CSG-3 native object I/O | PG18 PGXS build | Relation-owned immutable chains use WAL-protected page appends, repeated ownership identity, exact range validation, and whole-object checksum verification; publication is intentionally not yet enabled. |
 | 2026-07-30 | CSG-4 linked-L0 core | `ctest --test-dir build --output-on-failure` and PGXS build | Active page header/payload corruption failed closed; present, empty, absent, and over-limit frontier states were validated without adding a manifest-per-write dependency. |
+| 2026-07-30 | CSG-3 read-root contract | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest ownership/range, active/pending L0 ordering, next sequence, and published high-water mark validation passed; invalid cross-identity and out-of-range roots failed closed. |

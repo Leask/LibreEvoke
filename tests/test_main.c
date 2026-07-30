@@ -521,6 +521,70 @@ test_active_l0_header_and_frontier_validation(void)
 }
 
 static void
+test_segment_read_root_validation(void)
+{
+    static const uint8_t manifest_bytes[] = {
+        0x4dU, 0x61U, 0x6eU, 0x69U, 0x66U, 0x65U, 0x73U, 0x74U
+    };
+    ii42_segment_read_root root;
+
+    memset(&root, 0, sizeof(root));
+    root.root_id = 9;
+    root.next_sequence = 1;
+    root.published_block_high_watermark = 100;
+    root.manifest.object_kind = II42_SEGMENT_OBJECT_MANIFEST;
+    root.manifest.start_block = 10;
+    root.manifest.page_count = 2;
+    root.manifest.object_id = 9;
+    root.manifest.owner_manifest_id = 9;
+    root.manifest.object_bytes = sizeof(manifest_bytes);
+    root.manifest.object_checksum = ii42_segment_blob_checksum(
+        manifest_bytes,
+        sizeof(manifest_bytes)
+    );
+    root.active_l0.segment_id = 11;
+    ASSERT_STATUS_OK(ii42_segment_read_root_validate(&root));
+
+    root.pending_l0.segment_id = 10;
+    root.pending_l0.min_sequence = 1;
+    root.pending_l0.max_sequence = 8;
+    root.pending_l0.payload_bytes = 1024;
+    root.pending_l0.head_block = 20;
+    root.pending_l0.tail_block = 22;
+    root.pending_l0.page_count = 2;
+    root.pending_l0.record_count = 5;
+    root.active_l0.min_sequence = 9;
+    root.active_l0.max_sequence = 12;
+    root.active_l0.payload_bytes = 2048;
+    root.active_l0.head_block = 30;
+    root.active_l0.tail_block = 35;
+    root.active_l0.page_count = 3;
+    root.active_l0.record_count = 8;
+    root.next_sequence = 13;
+    ASSERT_STATUS_OK(ii42_segment_read_root_validate(&root));
+
+    root.next_sequence = 12;
+    ASSERT_TRUE(ii42_segment_read_root_validate(
+        &root
+    ) == II42_ERR_FORMAT);
+    root.next_sequence = 13;
+    root.pending_l0.max_sequence = 9;
+    ASSERT_TRUE(ii42_segment_read_root_validate(
+        &root
+    ) == II42_ERR_FORMAT);
+    root.pending_l0.max_sequence = 8;
+    root.active_l0.tail_block = 100;
+    ASSERT_TRUE(ii42_segment_read_root_validate(
+        &root
+    ) == II42_ERR_FORMAT);
+    root.active_l0.tail_block = 35;
+    root.manifest.owner_manifest_id = 8;
+    ASSERT_TRUE(ii42_segment_read_root_validate(
+        &root
+    ) == II42_ERR_FORMAT);
+}
+
+static void
 test_segment_manifest_roundtrip_and_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -3735,6 +3799,7 @@ main(void)
 {
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();
+    test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();

@@ -61,21 +61,19 @@ ii42_segment_mark_buffer_dirty_with_wal(
 
 static void
 ii42_segment_page_ref_validate(
-    const ii42_segment_page_ref *ref,
+    const ii42_segment_object_ref *ref,
     BlockNumber relation_blocks
 )
 {
     uint32 expected_pages = 0;
     ii42_status status;
 
-    if (ref == NULL ||
-        ref->start_block == 0 ||
-        ref->start_block == InvalidBlockNumber ||
-        ref->object_id == 0 ||
-        ref->owner_manifest_id == 0 ||
-        ref->object_bytes == 0 ||
-        ref->object_bytes > MaxAllocSize ||
-        ref->object_checksum == 0)
+    if (ref == NULL || ref->object_bytes > MaxAllocSize)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 segment page reference")));
+    }
+    status = ii42_segment_object_ref_validate(ref, relation_blocks);
+    if (status != II42_OK)
     {
         ereport(ERROR, (errmsg("invalid ii42 segment page reference")));
     }
@@ -100,10 +98,10 @@ ii42_segment_pages_write(
     uint64 owner_manifest_id,
     const uint8 *object_bytes,
     Size object_size,
-    ii42_segment_page_ref *ref_out
+    ii42_segment_object_ref *ref_out
 )
 {
-    ii42_segment_page_ref ref;
+    ii42_segment_object_ref ref;
     ii42_segment_page_header first_header;
     uint8 first_header_bytes[II42_SEGMENT_PAGE_HEADER_SIZE];
     uint32 page_count = 0;
@@ -276,7 +274,7 @@ ii42_segment_pages_write(
 uint8 *
 ii42_segment_pages_read(
     Relation index_relation,
-    const ii42_segment_page_ref *ref,
+    const ii42_segment_object_ref *ref,
     Size *object_size_out
 )
 {
