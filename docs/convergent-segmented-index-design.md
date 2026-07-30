@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.9
+Design version: 1.10
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -521,6 +521,13 @@ new payload's runs, and the text vocabulary is append-only for newly observed
 terms. Sealing therefore does not need old posting bytes. It must finish before
 the new active L0 reaches its hard limit; otherwise bounded backpressure is
 preferable to unbounded query fanout or foreground compaction.
+
+Each RETIRE record carries the retired version's exact document length. The
+worker can therefore update live document count and total length from the old
+manifest plus pending records alone. Read replay checks that length against the
+current document-version metadata before accepting the retirement. The L0
+record format is deliberately rebuild-only and rejects the earlier
+length-less retirement encoding rather than guessing statistics.
 
 ## Compaction And Fold
 

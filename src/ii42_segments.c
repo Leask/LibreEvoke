@@ -33,7 +33,7 @@
 #define II42_ACTIVE_L0_PAGE_VERSION UINT16_C(1)
 #define II42_ACTIVE_L0_PAGE_CHECKSUM_OFFSET 56U
 #define II42_L0_RECORD_MAGIC UINT32_C(0x524C4932)
-#define II42_L0_RECORD_VERSION UINT16_C(1)
+#define II42_L0_RECORD_VERSION UINT16_C(2)
 #define II42_L0_RECORD_CHECKSUM_OFFSET 72U
 #define II42_L0_FRAME_MAGIC UINT32_C(0x464C4932)
 #define II42_L0_FRAME_VERSION UINT16_C(1)
@@ -788,8 +788,7 @@ ii42_l0_record_input_validate(
     {
         if (record->term_encoding != II42_L0_TERM_ENCODING_NONE ||
             record->heap_block != 0 || record->heap_offset != 0 ||
-            record->document_length != 0 || record->atom_count != 0 ||
-            record->atoms != NULL ||
+            record->atom_count != 0 || record->atoms != NULL ||
             record->semantic_input_fingerprint != NULL)
         {
             return II42_ERR_FORMAT;
@@ -1026,8 +1025,7 @@ ii42_l0_record_view_validate_payload(
 
         if (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
             view->heap_block != 0 || view->heap_offset != 0 ||
-            view->document_length != 0 || view->atom_count != 0 ||
-            view->payload_size != 0)
+            view->atom_count != 0 || view->payload_size != 0)
         {
             return II42_ERR_FORMAT;
         }

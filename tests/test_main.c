@@ -758,6 +758,7 @@ test_l0_record_and_frame_roundtrip(void)
     record.sequence = 13;
     record.document_slot = 7;
     record.record_xid = 3;
+    record.document_length = 4;
     ASSERT_STATUS_OK(ii42_l0_record_serialize(
         &record,
         &bytes,
@@ -767,6 +768,7 @@ test_l0_record_and_frame_roundtrip(void)
     ASSERT_STATUS_OK(ii42_l0_record_view_parse(bytes, size, &view));
     ASSERT_TRUE(view.kind == II42_L0_RECORD_RETIRE);
     ASSERT_TRUE(view.atom_count == 0);
+    ASSERT_TRUE(view.document_length == 4);
     free(bytes);
 }
 

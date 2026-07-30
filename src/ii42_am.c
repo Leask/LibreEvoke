@@ -19761,7 +19761,8 @@ ii42_am_append_convergent_l0_upsert(
 static void
 ii42_am_append_convergent_l0_retirement(
     Relation indexRelation,
-    uint32 document_slot
+    uint32 document_slot,
+    uint32 document_length
 )
 {
     ii42_l0_record record;
@@ -19770,6 +19771,7 @@ ii42_am_append_convergent_l0_retirement(
     record.kind = II42_L0_RECORD_RETIRE;
     record.term_encoding = II42_L0_TERM_ENCODING_NONE;
     record.document_slot = document_slot;
+    record.document_length = document_length;
     record.record_xid = GetCurrentTransactionId();
     ii42_am_append_convergent_l0_record(indexRelation, &record);
 }
@@ -32225,9 +32227,11 @@ ii42_am_attach_l0_overlay(
             if (document_slot >= new_document_count ||
                 !ItemPointerIsValid(
                     &snapshot->doc_tids[document_slot]) ||
+                view->document_length !=
+                    index->doc_lengths[document_slot] ||
                 visible_document_count == 0 ||
                 total_document_length <
-                    index->doc_lengths[document_slot])
+                    view->document_length)
             {
                 ereport(
                     ERROR,
@@ -32235,8 +32239,7 @@ ii42_am_attach_l0_overlay(
                 );
             }
             visible_document_count--;
-            total_document_length -=
-                index->doc_lengths[document_slot];
+            total_document_length -= view->document_length;
             ItemPointerSetInvalid(
                 &snapshot->doc_tids[document_slot]
             );
@@ -38312,7 +38315,8 @@ ii42_am_record_convergent_deletes(
             }
             ii42_am_append_convergent_l0_retirement(
                 indexRelation,
-                document_slot
+                document_slot,
+                snapshot.index_metadata.doc_lengths[document_slot]
             );
             recorded = ii42_am_saturating_add_u32(recorded, 1);
         }
