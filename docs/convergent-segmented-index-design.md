@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.21
+Design version: 1.22
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -448,6 +448,22 @@ bytes. These objects are metadata needed to compile a query, not a second
 posting index. The old serialized matrix is not retained beside canonical
 segments.
 
+The physical scorer/model contract is a fixed 96-byte object. It contains no
+term offsets or term strings and may therefore be referenced unchanged by
+every compatible descendant manifest. Vocabulary text is partitioned into
+immutable catalog blobs, each owning one contiguous stable term-id range. Every
+COW term record carries the complete checked catalog reference for its term.
+An initial build binds all terms to one catalog; a seal with unseen terms
+writes only one catalog for the appended suffix and binds only those new term
+records to it. Numeric term-id indexes carry no catalog references.
+
+Publication order is catalog blob, changed COW leaves and parent paths, then
+manifest. The metapage root changes only after recursive closure validation.
+A crash before that switch can leave unreachable objects but cannot expose a
+term without its catalog. Bounded segment compaction copies term catalog
+references unchanged because physical posting consolidation does not rename
+terms or change the query contract.
+
 ### Canonical segment payload
 
 Each segment stores a checksummed little-endian payload with:
@@ -471,10 +487,20 @@ the leaves and root path touched by that payload's terms. It does not inspect
 older posting bytes or serialize every unchanged term.
 
 The lexical term catalog follows the same rule: stable numeric term ids are
-append-only, and new normalized UTF-8 terms update bounded catalog pages.
-Model/semantic atom ids occupy their fixed namespace. A warm shared lookup may
-cache catalog or directory pages, but the checked relation pages remain the
-authority and the cold path remains exact.
+append-only, and new normalized UTF-8 terms append one bounded immutable range
+rather than rewriting old strings. A cold attach groups identical catalog refs
+from COW term records, reads each range once, validates exact contiguous
+coverage and owner identity, then reconstructs the query dictionary. Model and
+semantic atom ids occupy their fixed namespace and carry zero lexical catalog
+refs. A warm shared lookup may cache catalog or directory pages, but the
+checked relation pages remain the authority and the cold path remains exact.
+
+This removes persistent `O(vocabulary)` write amplification. It does not by
+itself remove the cold worker's `O(vocabulary)` CPU cost when constructing a
+text-to-term-id hash table. That reverse-lookup optimization is separate from
+the durable catalog authority: it may add a reconstructible accelerator or a
+checked COW text-key map, but it must not create another lifecycle or make
+query correctness depend on volatile cache state.
 
 The current flat `term_offsets + extents` object is a transitional
 representation oracle. Retaining it as the publication authority would make

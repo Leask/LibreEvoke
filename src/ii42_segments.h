@@ -61,7 +61,8 @@ typedef enum ii42_segment_object_kind
     II42_SEGMENT_OBJECT_PAYLOAD = 3,
     II42_SEGMENT_OBJECT_NEUTRAL_FOLD = 4,
     II42_SEGMENT_OBJECT_IMPACT_FOLD = 5,
-    II42_SEGMENT_OBJECT_QUERY_CONTRACT = 6
+    II42_SEGMENT_OBJECT_QUERY_CONTRACT = 6,
+    II42_SEGMENT_OBJECT_LEXICAL_CATALOG = 7
 } ii42_segment_object_kind;
 
 typedef enum ii42_l0_record_kind
@@ -273,6 +274,18 @@ typedef struct ii42_segment_query_contract
     uint32_t empty_token_id;
     char **vocab;
 } ii42_segment_query_contract;
+
+/*
+ * One immutable, contiguous term-id range. Descendant manifests append a new
+ * catalog object and bind only newly admitted COW term records to it.
+ */
+typedef struct ii42_lexical_catalog
+{
+    uint64_t owner_manifest_id;
+    uint32_t first_term_id;
+    uint32_t term_count;
+    char **terms;
+} ii42_lexical_catalog;
 
 typedef struct ii42_term_directory
 {
@@ -599,6 +612,34 @@ ii42_status ii42_segment_query_contract_deserialize(
     size_t size,
     const ii42_segment_manifest *manifest,
     ii42_segment_query_contract *contract_out
+);
+
+void ii42_lexical_catalog_init(ii42_lexical_catalog *catalog);
+void ii42_lexical_catalog_free(ii42_lexical_catalog *catalog);
+
+ii42_status ii42_lexical_catalog_build(
+    uint64_t owner_manifest_id,
+    uint32_t first_term_id,
+    uint32_t term_count,
+    const char *const *terms,
+    ii42_lexical_catalog *catalog_out
+);
+
+ii42_status ii42_lexical_catalog_validate(
+    const ii42_lexical_catalog *catalog
+);
+
+ii42_status ii42_lexical_catalog_serialize(
+    const ii42_lexical_catalog *catalog,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_lexical_catalog_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_owner_manifest_id,
+    ii42_lexical_catalog *catalog_out
 );
 
 void ii42_term_directory_init(ii42_term_directory *directory);

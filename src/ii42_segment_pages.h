@@ -47,6 +47,7 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_query_contract query_contract;
     ii42_term_directory term_directory;
     uint32 *materialized_doc_frequencies;
+    ii42_segment_object_ref *lexical_catalog_refs;
     ii42_segment_payload *payloads;
     ii42_segment_payload_view *payload_views;
     ii42_index index_metadata;
@@ -169,6 +170,17 @@ void ii42_segment_pages_load_query_contract(
     ii42_segment_query_contract *contract_out
 );
 
+/*
+ * Attach the immutable lexical catalogs needed by text maintenance. This is a
+ * cold O(vocabulary) accelerator build, not a publication operation.
+ */
+void ii42_segment_pages_load_query_vocabulary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_query_contract *contract
+);
+
 void ii42_segment_pages_load_term_directory(
     Relation index_relation,
     const ii42_segment_manifest *manifest,
@@ -184,7 +196,8 @@ void ii42_segment_pages_load_term_accelerator(
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory_out,
-    uint32 **doc_frequencies_out
+    uint32 **doc_frequencies_out,
+    ii42_segment_object_ref **lexical_catalog_refs_out
 );
 
 /*
@@ -238,9 +251,9 @@ void ii42_segment_pages_write_sealed_bundle(
  * Append one pending L0 frontier as a descendant immutable segment without
  * reading or rewriting ancestor payloads. The new manifest must contain an
  * exact descriptor prefix copied from old_manifest and one unpublished tail
- * descriptor matching build_root->pending_l0. A NULL query_contract reuses
- * the exact ancestor-owned query contract; a non-NULL contract publishes a
- * replacement owned by the descendant manifest.
+ * descriptor matching build_root->pending_l0. The exact ancestor-owned query
+ * contract is always reused. A non-NULL query_contract supplies the expanded
+ * vocabulary whose new suffix is published as one immutable lexical catalog.
  *
  * This function writes unreachable COW objects but does not switch the
  * metapage. Foreground active-L0 writes may interleave physically. The caller

@@ -1447,7 +1447,7 @@ test_segment_query_contract_roundtrip(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 96);
+    ASSERT_TRUE(size == 96);
     ASSERT_STATUS_OK(ii42_segment_query_contract_deserialize(
         bytes,
         size,
@@ -1456,10 +1456,7 @@ test_segment_query_contract_roundtrip(void)
     ));
     ASSERT_TRUE(restored.params.idf_method == params.idf_method);
     ASSERT_TRUE(restored.vocab_size == index.vocab_size);
-    for (uint32_t i = 0; i < index.vocab_size; i++)
-    {
-        ASSERT_TRUE(strcmp(restored.vocab[i], index.vocab[i]) == 0);
-    }
+    ASSERT_TRUE(restored.vocab == NULL);
     {
         ii42_segment_manifest descendant = manifest;
 
@@ -1480,12 +1477,14 @@ test_segment_query_contract_roundtrip(void)
             &restored
         ));
         descendant.vocab_size++;
-        ASSERT_TRUE(ii42_segment_query_contract_deserialize(
+        ASSERT_STATUS_OK(ii42_segment_query_contract_deserialize(
             bytes,
             size,
             &descendant,
             &restored
-        ) == II42_ERR_FORMAT);
+        ));
+        ASSERT_TRUE(restored.vocab_size == descendant.vocab_size);
+        ASSERT_TRUE(restored.vocab == NULL);
     }
 
     mutated = malloc(size);
@@ -1504,6 +1503,31 @@ test_segment_query_contract_roundtrip(void)
         &manifest,
         &restored
     ) == II42_ERR_FORMAT);
+    ASSERT_STATUS_OK(ii42_segment_query_contract_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &restored
+    ));
+    restored.vocab = calloc(
+        restored.vocab_size,
+        sizeof(*restored.vocab)
+    );
+    ASSERT_TRUE(restored.vocab != NULL);
+    for (uint32_t term_id = 0;
+         term_id < restored.vocab_size;
+         term_id++)
+    {
+        size_t length = strlen(contract.vocab[term_id]);
+
+        restored.vocab[term_id] = malloc(length + 1);
+        ASSERT_TRUE(restored.vocab[term_id] != NULL);
+        memcpy(
+            restored.vocab[term_id],
+            contract.vocab[term_id],
+            length + 1
+        );
+    }
 
     manifest.statistics_epoch = 1;
     manifest.doc_frequencies = calloc(
@@ -1546,6 +1570,108 @@ test_segment_query_contract_roundtrip(void)
     ii42_segment_query_contract_free(&contract);
     ii42_segment_manifest_free(&manifest);
     ii42_index_free(&index);
+}
+
+static void
+test_lexical_catalog_roundtrip_and_validation(void)
+{
+    const char *terms[] = {
+        "cat",
+        "",
+        "\316\262eta"
+    };
+    ii42_lexical_catalog catalog;
+    ii42_lexical_catalog restored;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    size_t size = 0;
+
+    ii42_lexical_catalog_init(&catalog);
+    ii42_lexical_catalog_init(&restored);
+    ASSERT_STATUS_OK(ii42_lexical_catalog_build(
+        11,
+        20,
+        3,
+        terms,
+        &catalog
+    ));
+    ASSERT_STATUS_OK(ii42_lexical_catalog_serialize(
+        &catalog,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(bytes != NULL);
+    ASSERT_TRUE(size > 64);
+    ASSERT_STATUS_OK(ii42_lexical_catalog_deserialize(
+        bytes,
+        size,
+        11,
+        &restored
+    ));
+    ASSERT_TRUE(restored.owner_manifest_id == 11);
+    ASSERT_TRUE(restored.first_term_id == 20);
+    ASSERT_TRUE(restored.term_count == 3);
+    for (uint32_t term_index = 0; term_index < 3; term_index++)
+    {
+        ASSERT_TRUE(
+            strcmp(restored.terms[term_index], terms[term_index]) == 0
+        );
+    }
+    ASSERT_TRUE(ii42_lexical_catalog_deserialize(
+        bytes,
+        size,
+        12,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_lexical_catalog_deserialize(
+        bytes,
+        size - 1,
+        11,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_lexical_catalog_deserialize(
+        mutated,
+        size,
+        11,
+        &restored
+    ) == II42_ERR_FORMAT);
+    memcpy(mutated, bytes, size);
+    write_u64_le(mutated + 64, 1);
+    memset(mutated + 56, 0, sizeof(uint64_t));
+    write_u64_le(
+        mutated + 56,
+        ii42_segment_blob_checksum(mutated, size)
+    );
+    ASSERT_TRUE(ii42_lexical_catalog_deserialize(
+        mutated,
+        size,
+        11,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_lexical_catalog_build(
+        0,
+        20,
+        3,
+        terms,
+        &restored
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_lexical_catalog_build(
+        11,
+        UINT32_MAX,
+        1,
+        terms,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(mutated);
+    free(bytes);
+    ii42_lexical_catalog_free(&restored);
+    ii42_lexical_catalog_free(&catalog);
 }
 
 static void
@@ -3934,6 +4060,7 @@ test_empty_term_cow_external_closure(void)
     ASSERT_STATUS_OK(ii42_term_cow_tree_build(
         &empty_directory,
         &manifest,
+        NULL,
         &tree
     ));
     ASSERT_TRUE(tree.object_count == 1);
@@ -3978,7 +4105,8 @@ test_empty_term_cow_external_closure(void)
         load_term_cow_fake_object,
         &store,
         &materialized_directory,
-        &doc_frequencies
+        &doc_frequencies,
+        NULL
     ));
     ASSERT_TRUE(store.load_count == 1);
     ASSERT_TRUE(materialized_directory.vocab_size == 0);
@@ -4004,7 +4132,10 @@ test_term_cow_external_append_patch(void)
     ii42_term_directory materialized_directory;
     ii42_term_cow_tree ancestor;
     ii42_term_cow_tree patch;
+    ii42_term_cow_tree catalog_ancestor;
+    ii42_term_cow_tree rejected_patch;
     ii42_term_cow_update_stats stats;
+    ii42_segment_object_ref catalog_ref;
     ii42_segment_term_run new_runs[] = {
         {
             .term_id = 17,
@@ -4065,6 +4196,8 @@ test_term_cow_external_append_patch(void)
     ii42_term_directory_init(&materialized_directory);
     ii42_term_cow_tree_init(&ancestor);
     ii42_term_cow_tree_init(&patch);
+    ii42_term_cow_tree_init(&catalog_ancestor);
+    ii42_term_cow_tree_init(&rejected_patch);
     memset(&ancestor_store, 0, sizeof(ancestor_store));
     memset(&composite_store, 0, sizeof(composite_store));
 
@@ -4109,6 +4242,7 @@ test_term_cow_external_append_patch(void)
     ASSERT_STATUS_OK(ii42_term_cow_tree_build(
         &old_directory,
         &old_manifest,
+        NULL,
         &ancestor
     ));
     bind_term_cow_test_tree(
@@ -4148,6 +4282,7 @@ test_term_cow_external_append_patch(void)
         &old_manifest,
         &next_manifest,
         &new_payload,
+        NULL,
         load_term_cow_fake_object,
         &ancestor_store,
         &patch,
@@ -4228,7 +4363,8 @@ test_term_cow_external_append_patch(void)
         load_term_cow_composite_object,
         &composite_store,
         &materialized_directory,
-        &materialized_frequencies
+        &materialized_frequencies,
+        NULL
     ));
     ASSERT_TRUE(
         expected_directory.extent_count ==
@@ -4251,7 +4387,43 @@ test_term_cow_external_append_patch(void)
         next_manifest.vocab_size
     );
 
+    initialize_test_object_ref(
+        &catalog_ref,
+        II42_SEGMENT_OBJECT_LEXICAL_CATALOG,
+        450,
+        1,
+        old_manifest.manifest_id,
+        901
+    );
+    ASSERT_STATUS_OK(ii42_term_cow_tree_build(
+        &old_directory,
+        &old_manifest,
+        &catalog_ref,
+        &catalog_ancestor
+    ));
+    bind_term_cow_test_tree(
+        &catalog_ancestor,
+        old_manifest.manifest_id,
+        &next_block
+    );
+    ancestor_store.tree = &catalog_ancestor;
+    next_manifest.vocab_size++;
+    ASSERT_TRUE(ii42_term_cow_build_external_append_patch(
+        &catalog_ancestor.root,
+        &old_manifest,
+        &next_manifest,
+        &new_payload,
+        NULL,
+        load_term_cow_fake_object,
+        &ancestor_store,
+        &rejected_patch,
+        &stats
+    ) == II42_ERR_FORMAT);
+    next_manifest.vocab_size--;
+
     free(materialized_frequencies);
+    ii42_term_cow_tree_free(&rejected_patch);
+    ii42_term_cow_tree_free(&catalog_ancestor);
     ii42_term_cow_tree_free(&patch);
     ii42_term_cow_tree_free(&ancestor);
     ii42_term_directory_free(&materialized_directory);
@@ -4462,6 +4634,7 @@ test_term_cow_external_replace_patch(void)
     ASSERT_STATUS_OK(ii42_term_cow_tree_build(
         &old_directory,
         &old_manifest,
+        NULL,
         &ancestor
     ));
     bind_term_cow_test_tree(
@@ -4576,7 +4749,8 @@ test_term_cow_external_replace_patch(void)
         load_term_cow_composite_object,
         &composite_store,
         &materialized_directory,
-        &materialized_frequencies
+        &materialized_frequencies,
+        NULL
     ));
     ASSERT_TRUE(
         expected_directory.extent_count ==
@@ -4722,6 +4896,7 @@ test_term_cow_tree_incremental_append(void)
     ASSERT_STATUS_OK(ii42_term_cow_tree_build(
         &old_directory,
         &old_manifest,
+        NULL,
         &tree
     ));
     ASSERT_STATUS_OK(ii42_term_cow_tree_validate(&tree));
@@ -4978,7 +5153,8 @@ test_term_cow_tree_incremental_append(void)
             load_term_cow_fake_object,
             &store,
             &external_directory,
-            &external_frequencies
+            &external_frequencies,
+            NULL
         ));
         ASSERT_TRUE(store.load_count == reachable_object_count);
         ASSERT_TRUE(
@@ -7714,6 +7890,7 @@ main(void)
     test_cow_segment_manifest_roundtrip_and_validation();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
+    test_lexical_catalog_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
     test_aborted_slot_hole_metadata();

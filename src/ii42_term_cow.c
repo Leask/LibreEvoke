@@ -5,11 +5,11 @@
 #include <string.h>
 
 #define II42_TERM_COW_MAGIC UINT32_C(0x574F4332)
-#define II42_TERM_COW_VERSION UINT16_C(3)
+#define II42_TERM_COW_VERSION UINT16_C(4)
 #define II42_TERM_COW_HEADER_SIZE 64U
 #define II42_TERM_COW_CHECKSUM_OFFSET 56U
 #define II42_TERM_COW_CHILD_SIZE 56U
-#define II42_TERM_COW_RECORD_SIZE 80U
+#define II42_TERM_COW_RECORD_SIZE 128U
 #define II42_TERM_COW_EXTENT_SIZE 32U
 
 typedef struct ii42_term_cow_build_ref
@@ -165,6 +165,27 @@ ii42_term_cow_fold_ref_valid(const ii42_term_cow_fold_ref *ref)
 }
 
 static bool
+ii42_term_cow_catalog_ref_absent(
+    const ii42_segment_object_ref *ref
+)
+{
+    static const ii42_segment_object_ref zero_ref = {0};
+
+    return ref != NULL &&
+        memcmp(ref, &zero_ref, sizeof(*ref)) == 0;
+}
+
+static bool
+ii42_term_cow_catalog_ref_valid(
+    const ii42_segment_object_ref *ref
+)
+{
+    return ref != NULL &&
+        ref->object_kind == II42_SEGMENT_OBJECT_LEXICAL_CATALOG &&
+        ii42_segment_object_ref_validate(ref, UINT32_MAX) == II42_OK;
+}
+
+static bool
 ii42_term_cow_extent_kind_valid(ii42_posting_extent_kind kind)
 {
     return kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
@@ -204,6 +225,13 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
           record->impact_statistics_epoch != 0)) ||
         (has_impact &&
          (!has_neutral || record->impact_statistics_epoch == 0)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (!ii42_term_cow_catalog_ref_absent(
+            &record->lexical_catalog) &&
+        !ii42_term_cow_catalog_ref_valid(
+            &record->lexical_catalog))
     {
         return II42_ERR_FORMAT;
     }
@@ -513,6 +541,34 @@ ii42_term_cow_object_encode(
             ii42_term_cow_write_u64(
                 record_bytes + 64,
                 record->impact_fold.checksum
+            );
+            ii42_term_cow_write_u32(
+                record_bytes + 72,
+                (uint32_t) record->lexical_catalog.object_kind
+            );
+            ii42_term_cow_write_u32(
+                record_bytes + 80,
+                record->lexical_catalog.start_block
+            );
+            ii42_term_cow_write_u32(
+                record_bytes + 84,
+                record->lexical_catalog.page_count
+            );
+            ii42_term_cow_write_u64(
+                record_bytes + 88,
+                record->lexical_catalog.object_id
+            );
+            ii42_term_cow_write_u64(
+                record_bytes + 96,
+                record->lexical_catalog.owner_manifest_id
+            );
+            ii42_term_cow_write_u64(
+                record_bytes + 104,
+                record->lexical_catalog.object_bytes
+            );
+            ii42_term_cow_write_u64(
+                record_bytes + 112,
+                record->lexical_catalog.object_checksum
             );
 
             for (uint32_t extent_index = 0;
@@ -1021,6 +1077,7 @@ ii42_status
 ii42_term_cow_tree_build(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *lexical_catalog,
     ii42_term_cow_tree *tree_out
 )
 {
@@ -1041,6 +1098,12 @@ ii42_term_cow_tree_build(
     if (status != II42_OK)
     {
         return status;
+    }
+    if (lexical_catalog != NULL &&
+        (!ii42_term_cow_catalog_ref_valid(lexical_catalog) ||
+         lexical_catalog->owner_manifest_id > manifest->manifest_id))
+    {
+        return II42_ERR_FORMAT;
     }
     ii42_term_cow_tree_init(&tree);
     tree.vocab_size = manifest->vocab_size;
@@ -1064,6 +1127,17 @@ ii42_term_cow_tree_build(
         if (status != II42_OK)
         {
             goto fail;
+        }
+        if (lexical_catalog != NULL)
+        {
+            for (uint32_t record_index = 0;
+                 record_index < object.value.leaf.record_count;
+                 record_index++)
+            {
+                object.value.leaf.records[record_index].lexical_catalog =
+                    *lexical_catalog;
+            }
+            nonempty = object.value.leaf.record_count > 0;
         }
         if (!nonempty)
         {
@@ -2012,6 +2086,7 @@ typedef struct ii42_term_cow_materialize_context
     const ii42_segment_manifest *manifest;
     ii42_term_directory *directory;
     uint32_t *doc_frequencies;
+    ii42_segment_object_ref *lexical_catalog_refs;
     uint32_t next_term_id;
     size_t extent_capacity;
 } ii42_term_cow_materialize_context;
@@ -2089,6 +2164,12 @@ ii42_term_cow_materialize_leaf(
             directory->extent_count;
         materialize->doc_frequencies[materialize->next_term_id] =
             record->raw_document_frequency;
+        if (materialize->lexical_catalog_refs != NULL)
+        {
+            materialize->lexical_catalog_refs[
+                materialize->next_term_id] =
+                record->lexical_catalog;
+        }
         if (required_extents > materialize->extent_capacity)
         {
             size_t next_capacity =
@@ -2160,12 +2241,14 @@ ii42_term_cow_materialize_external(
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_directory *directory_out,
-    uint32_t **doc_frequencies_out
+    uint32_t **doc_frequencies_out,
+    ii42_segment_object_ref **lexical_catalog_refs_out
 )
 {
     ii42_term_cow_materialize_context materialize;
     ii42_term_directory directory;
     uint32_t *doc_frequencies;
+    ii42_segment_object_ref *lexical_catalog_refs = NULL;
     ii42_status status;
 
     if (root == NULL || manifest == NULL || loader == NULL ||
@@ -2174,6 +2257,10 @@ ii42_term_cow_materialize_external(
         return II42_ERR_INVALID;
     }
     *doc_frequencies_out = NULL;
+    if (lexical_catalog_refs_out != NULL)
+    {
+        *lexical_catalog_refs_out = NULL;
+    }
     ii42_term_directory_init(&directory);
     directory.vocab_size = manifest->vocab_size;
     directory.term_offsets = calloc(
@@ -2183,9 +2270,21 @@ ii42_term_cow_materialize_external(
     doc_frequencies = directory.vocab_size == 0
         ? NULL
         : calloc(directory.vocab_size, sizeof(*doc_frequencies));
-    if (directory.term_offsets == NULL ||
-        (directory.vocab_size > 0 && doc_frequencies == NULL))
+    if (lexical_catalog_refs_out != NULL &&
+        directory.vocab_size > 0)
     {
+        lexical_catalog_refs = calloc(
+            directory.vocab_size,
+            sizeof(*lexical_catalog_refs)
+        );
+    }
+    if (directory.term_offsets == NULL ||
+        (directory.vocab_size > 0 && doc_frequencies == NULL) ||
+        (lexical_catalog_refs_out != NULL &&
+         directory.vocab_size > 0 &&
+         lexical_catalog_refs == NULL))
+    {
+        free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
         return II42_ERR_NOMEM;
@@ -2195,6 +2294,7 @@ ii42_term_cow_materialize_external(
     materialize.manifest = manifest;
     materialize.directory = &directory;
     materialize.doc_frequencies = doc_frequencies;
+    materialize.lexical_catalog_refs = lexical_catalog_refs;
     status = ii42_term_cow_walk_external(
         root,
         manifest->vocab_size,
@@ -2205,6 +2305,7 @@ ii42_term_cow_materialize_external(
     );
     if (status != II42_OK)
     {
+        free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
         return status;
@@ -2217,6 +2318,7 @@ ii42_term_cow_materialize_external(
     status = ii42_term_directory_validate(&directory, manifest);
     if (status != II42_OK)
     {
+        free(lexical_catalog_refs);
         free(doc_frequencies);
         ii42_term_directory_free(&directory);
         return status;
@@ -2225,6 +2327,10 @@ ii42_term_cow_materialize_external(
     ii42_term_directory_free(directory_out);
     *directory_out = directory;
     *doc_frequencies_out = doc_frequencies;
+    if (lexical_catalog_refs_out != NULL)
+    {
+        *lexical_catalog_refs_out = lexical_catalog_refs;
+    }
     return II42_OK;
 }
 
@@ -2991,6 +3097,7 @@ ii42_term_cow_build_external_append_patch(
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
     const ii42_segment_payload_view *new_payload,
+    const ii42_segment_object_ref *lexical_catalog,
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_tree *patch_out,
@@ -3004,6 +3111,7 @@ ii42_term_cow_build_external_append_patch(
     size_t leaf_count = 0;
     uint32_t new_segment_index;
     uint32_t run_index = 0;
+    bool old_has_lexical_catalog = false;
     ii42_status status;
 
     if (old_root == NULL || old_manifest == NULL ||
@@ -3021,6 +3129,40 @@ ii42_term_cow_build_external_append_patch(
     if (status != II42_OK)
     {
         return status;
+    }
+    if (lexical_catalog != NULL &&
+        (next_manifest->vocab_size == old_manifest->vocab_size ||
+         !ii42_term_cow_catalog_ref_valid(lexical_catalog) ||
+         lexical_catalog->owner_manifest_id !=
+             next_manifest->manifest_id))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (next_manifest->vocab_size > old_manifest->vocab_size &&
+        old_manifest->vocab_size > 0)
+    {
+        ii42_term_cow_record first_record;
+
+        status = ii42_term_cow_lookup_external(
+            old_root,
+            old_manifest->vocab_size,
+            0,
+            loader,
+            loader_context,
+            &first_record
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        old_has_lexical_catalog =
+            !ii42_term_cow_catalog_ref_absent(
+                &first_record.lexical_catalog
+            );
+        if (old_has_lexical_catalog != (lexical_catalog != NULL))
+        {
+            return II42_ERR_FORMAT;
+        }
     }
     for (new_segment_index = 0;
          new_segment_index < old_manifest->segment_count;
@@ -3096,6 +3238,29 @@ ii42_term_cow_build_external_append_patch(
         if (status != II42_OK)
         {
             goto fail;
+        }
+    }
+    if (lexical_catalog != NULL)
+    {
+        for (size_t leaf_index = 0;
+             leaf_index < builder.leaf_count;
+             leaf_index++)
+        {
+            ii42_term_cow_leaf *leaf =
+                &builder.leaves[leaf_index].leaf;
+
+            for (uint32_t record_index = 0;
+                 record_index < leaf->record_count;
+                 record_index++)
+            {
+                ii42_term_cow_record *record =
+                    &leaf->records[record_index];
+
+                if (record->term_id >= old_manifest->vocab_size)
+                {
+                    record->lexical_catalog = *lexical_catalog;
+                }
+            }
         }
     }
     while (run_index < new_payload->run_count)
@@ -4267,7 +4432,27 @@ ii42_term_cow_object_deserialize(
                 ii42_term_cow_read_u64(record_bytes + 56);
             record->impact_fold.checksum =
                 ii42_term_cow_read_u64(record_bytes + 64);
-            if (ii42_term_cow_read_u64(record_bytes + 72) != 0)
+            record->lexical_catalog.object_kind =
+                (ii42_segment_object_kind) ii42_term_cow_read_u32(
+                    record_bytes + 72
+                );
+            if (ii42_term_cow_read_u32(record_bytes + 76) != 0)
+            {
+                return II42_ERR_FORMAT;
+            }
+            record->lexical_catalog.start_block =
+                ii42_term_cow_read_u32(record_bytes + 80);
+            record->lexical_catalog.page_count =
+                ii42_term_cow_read_u32(record_bytes + 84);
+            record->lexical_catalog.object_id =
+                ii42_term_cow_read_u64(record_bytes + 88);
+            record->lexical_catalog.owner_manifest_id =
+                ii42_term_cow_read_u64(record_bytes + 96);
+            record->lexical_catalog.object_bytes =
+                ii42_term_cow_read_u64(record_bytes + 104);
+            record->lexical_catalog.object_checksum =
+                ii42_term_cow_read_u64(record_bytes + 112);
+            if (ii42_term_cow_read_u64(record_bytes + 120) != 0)
             {
                 return II42_ERR_FORMAT;
             }

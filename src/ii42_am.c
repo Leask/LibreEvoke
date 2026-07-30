@@ -32479,7 +32479,7 @@ typedef struct ii42_am_pending_seal_cleanup
     uint32 *document_lengths;
     ii42_document_version_record *versions;
     ii42_document_retirement_record *retirements;
-    bool query_contract_changed;
+    bool lexical_catalog_changed;
 } ii42_am_pending_seal_cleanup;
 
 static void
@@ -33172,9 +33172,11 @@ ii42_am_pending_seal_build(
                 old_manifest->segment_count
         );
     }
-    cleanup->query_contract_changed =
+    next_manifest->query_contract = old_manifest->query_contract;
+    cleanup->lexical_catalog_changed =
+        !numeric_source &&
         next_manifest->vocab_size != old_manifest->vocab_size;
-    if (cleanup->query_contract_changed)
+    if (cleanup->lexical_catalog_changed)
     {
         status = ii42_segment_query_contract_build(
             &cleanup->metadata_index,
@@ -33189,12 +33191,6 @@ ii42_am_pending_seal_build(
             );
         }
     }
-    else
-    {
-        next_manifest->query_contract =
-            old_manifest->query_contract;
-    }
-
     descriptor =
         &next_manifest->segments[old_manifest->segment_count];
     descriptor->segment_id = build_root->pending_l0.segment_id;
@@ -33424,6 +33420,16 @@ ii42_am_try_seal_pending_l0(
                 &cleanup->old_manifest,
                 &cleanup->old_contract
             );
+            if ((cleanup->old_contract.flags &
+                 II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0)
+            {
+                ii42_segment_pages_load_query_vocabulary(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    &cleanup->old_contract
+                );
+            }
             ii42_segment_pages_load_pending_l0_snapshot(
                 index_relation,
                 &build_root,
@@ -33480,7 +33486,7 @@ ii42_am_try_seal_pending_l0(
                             &build_root,
                             &cleanup->old_manifest,
                             &cleanup->next_manifest,
-                            cleanup->query_contract_changed
+                            cleanup->lexical_catalog_changed
                                 ? &cleanup->next_contract
                                 : NULL,
                             &cleanup->payload,
@@ -53566,6 +53572,7 @@ typedef struct ii42_am_term_cow_test_cleanup
     ii42_segment_manifest manifest;
     ii42_term_directory directory;
     uint32 *doc_frequencies;
+    ii42_segment_object_ref *lexical_catalog_refs;
 } ii42_am_term_cow_test_cleanup;
 
 static uint64
@@ -53607,8 +53614,13 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     ii42_segment_read_root read_root;
     ii42_segment_object_ref cow_root;
     ii42_term_cow_record record;
+    ii42_segment_object_ref latest_catalog = {0};
+    uint64 catalog_bytes = 0;
+    uint32 catalog_count = 0;
+    uint32 latest_catalog_term_count = 0;
     uint32 term_id;
     uint32 expected_extent_count;
+    uint32 catalog_term_id;
     StringInfoData json;
     Datum result = (Datum) 0;
 
@@ -53652,8 +53664,49 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             &read_root,
             &cleanup->manifest,
             &cleanup->directory,
-            &cleanup->doc_frequencies
+            &cleanup->doc_frequencies,
+            &cleanup->lexical_catalog_refs
         );
+        for (catalog_term_id = 0;
+             catalog_term_id < cleanup->manifest.vocab_size;
+             catalog_term_id++)
+        {
+            const ii42_segment_object_ref *catalog =
+                &cleanup->lexical_catalog_refs[catalog_term_id];
+
+            if (catalog_term_id == 0 ||
+                !ii42_am_segment_object_ref_equal(
+                    &latest_catalog,
+                    catalog))
+            {
+                if (catalog->object_kind !=
+                        II42_SEGMENT_OBJECT_LEXICAL_CATALOG ||
+                    catalog->start_block == 0 ||
+                    catalog->page_count == 0)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 lexical catalog probe"))
+                    );
+                }
+                latest_catalog = *catalog;
+                catalog_count++;
+                latest_catalog_term_count = 1;
+                if (catalog_bytes >
+                    UINT64_MAX - catalog->object_bytes)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 lexical catalog size overflow"))
+                    );
+                }
+                catalog_bytes += catalog->object_bytes;
+            }
+            else
+            {
+                latest_catalog_term_count++;
+            }
+        }
         for (term_id = 0;
              term_id < cleanup->directory.vocab_size;
              term_id++)
@@ -53686,7 +53739,10 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
         if (record.term_id != term_id ||
             record.raw_document_frequency !=
                 cleanup->doc_frequencies[term_id] ||
-            record.extent_count != expected_extent_count)
+            record.extent_count != expected_extent_count ||
+            !ii42_am_segment_object_ref_equal(
+                &record.lexical_catalog,
+                &cleanup->lexical_catalog_refs[term_id]))
         {
             ereport(
                 ERROR,
@@ -53702,6 +53758,24 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             "\"owner_manifest_id\":\"" UINT64_FORMAT "\","
             "\"object_bytes\":\"" UINT64_FORMAT "\","
             "\"blob_checksum\":\"" UINT64_FORMAT "\","
+            "\"query_contract_start_block\":%u,"
+            "\"query_contract_page_count\":%u,"
+            "\"query_contract_object_id\":\"" UINT64_FORMAT "\","
+            "\"query_contract_owner_manifest_id\":\"" UINT64_FORMAT "\","
+            "\"query_contract_object_bytes\":\"" UINT64_FORMAT "\","
+            "\"query_contract_blob_checksum\":\"" UINT64_FORMAT "\","
+            "\"lexical_catalog_count\":%u,"
+            "\"lexical_catalog_total_bytes\":\"" UINT64_FORMAT "\","
+            "\"latest_lexical_catalog_term_count\":%u,"
+            "\"latest_lexical_catalog_start_block\":%u,"
+            "\"latest_lexical_catalog_page_count\":%u,"
+            "\"latest_lexical_catalog_object_id\":\"" UINT64_FORMAT "\","
+            "\"latest_lexical_catalog_owner_manifest_id\":\""
+            UINT64_FORMAT "\","
+            "\"latest_lexical_catalog_object_bytes\":\""
+            UINT64_FORMAT "\","
+            "\"latest_lexical_catalog_blob_checksum\":\""
+            UINT64_FORMAT "\","
             "\"vocab_size\":%u,\"term_id\":%u,"
             "\"raw_document_frequency\":%u,\"extent_count\":%u,"
             "\"object_count\":%u}",
@@ -53711,6 +53785,21 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             cow_root.owner_manifest_id,
             cow_root.object_bytes,
             cow_root.object_checksum,
+            cleanup->manifest.query_contract.start_block,
+            cleanup->manifest.query_contract.page_count,
+            cleanup->manifest.query_contract.object_id,
+            cleanup->manifest.query_contract.owner_manifest_id,
+            cleanup->manifest.query_contract.object_bytes,
+            cleanup->manifest.query_contract.object_checksum,
+            catalog_count,
+            catalog_bytes,
+            latest_catalog_term_count,
+            latest_catalog.start_block,
+            latest_catalog.page_count,
+            latest_catalog.object_id,
+            latest_catalog.owner_manifest_id,
+            latest_catalog.object_bytes,
+            latest_catalog.object_checksum,
             cleanup->manifest.vocab_size,
             term_id,
             record.raw_document_frequency,
@@ -53725,6 +53814,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
+        free(cleanup->lexical_catalog_refs);
         free(cleanup->doc_frequencies);
         ii42_term_directory_free(&cleanup->directory);
         ii42_segment_manifest_free(&cleanup->manifest);

@@ -11,9 +11,13 @@
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
 #define II42_SEGMENT_CHECKSUM_OFFSET 360U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
-#define II42_QUERY_CONTRACT_VERSION UINT16_C(1)
+#define II42_QUERY_CONTRACT_VERSION UINT16_C(2)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
 #define II42_QUERY_CONTRACT_CHECKSUM_OFFSET 88U
+#define II42_LEXICAL_CATALOG_MAGIC UINT32_C(0x434C4932)
+#define II42_LEXICAL_CATALOG_VERSION UINT16_C(1)
+#define II42_LEXICAL_CATALOG_HEADER_SIZE 64U
+#define II42_LEXICAL_CATALOG_CHECKSUM_OFFSET 56U
 #define II42_TERM_DIRECTORY_MAGIC UINT32_C(0x44544932)
 #define II42_TERM_DIRECTORY_VERSION UINT16_C(2)
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
@@ -282,7 +286,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_QUERY_CONTRACT;
+           kind <= II42_SEGMENT_OBJECT_LEXICAL_CATALOG;
 }
 
 static bool
@@ -2865,15 +2869,15 @@ ii42_segment_query_contract_validate(
     if ((contract->flags & ~II42_QUERY_CONTRACT_KNOWN_FLAGS) != 0 ||
         contract->vocab_size != manifest->vocab_size ||
         !ii42_params_are_valid(&contract->params) ||
-        has_vocabulary != (contract->vocab != NULL) ||
         (has_vocabulary && contract->vocab_size == 0) ||
+        (!has_vocabulary && contract->vocab != NULL) ||
         (has_empty_token &&
          contract->empty_token_id >= contract->vocab_size) ||
         (!has_empty_token && contract->empty_token_id != 0))
     {
         return II42_ERR_FORMAT;
     }
-    if (has_vocabulary)
+    if (contract->vocab != NULL)
     {
         for (i = 0; i < contract->vocab_size; i++)
         {
@@ -2988,13 +2992,6 @@ ii42_segment_query_contract_serialize(
 )
 {
     uint8_t *bytes;
-    size_t offsets_bytes = 0;
-    size_t vocabulary_bytes = 0;
-    size_t offsets_offset = 0;
-    size_t vocabulary_offset = 0;
-    size_t total_size = II42_QUERY_CONTRACT_HEADER_SIZE;
-    size_t vocabulary_cursor = 0;
-    uint32_t i;
     ii42_status status;
 
     if (bytes_out == NULL || size_out == NULL)
@@ -3008,43 +3005,7 @@ ii42_segment_query_contract_serialize(
     {
         return status;
     }
-    if ((contract->flags &
-         II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0)
-    {
-        if (!ii42_checked_mul_size(
-                (size_t) contract->vocab_size + 1,
-                sizeof(uint64_t),
-                &offsets_bytes))
-        {
-            return II42_ERR_RANGE;
-        }
-        for (i = 0; i < contract->vocab_size; i++)
-        {
-            size_t length = strlen(contract->vocab[i]);
-
-            if (!ii42_checked_add_size(
-                    vocabulary_bytes,
-                    length,
-                    &vocabulary_bytes))
-            {
-                return II42_ERR_RANGE;
-            }
-        }
-        offsets_offset = total_size;
-        if (!ii42_checked_add_size(
-                total_size,
-                offsets_bytes,
-                &vocabulary_offset) ||
-            !ii42_checked_add_size(
-                vocabulary_offset,
-                vocabulary_bytes,
-                &total_size))
-        {
-            return II42_ERR_RANGE;
-        }
-    }
-
-    bytes = calloc(total_size, 1);
+    bytes = calloc(II42_QUERY_CONTRACT_HEADER_SIZE, 1);
     if (bytes == NULL)
     {
         return II42_ERR_NOMEM;
@@ -3053,7 +3014,12 @@ ii42_segment_query_contract_serialize(
     ii42_write_u16_le(bytes + 4, II42_QUERY_CONTRACT_VERSION);
     ii42_write_u16_le(bytes + 6, II42_QUERY_CONTRACT_HEADER_SIZE);
     ii42_write_u32_le(bytes + 8, contract->flags);
-    ii42_write_u32_le(bytes + 12, contract->vocab_size);
+    /*
+     * Vocabulary cardinality and bytes belong to the descendant manifest's
+     * immutable lexical catalogs. Keeping this field zero makes the scorer
+     * contract exactly reusable as the vocabulary grows.
+     */
+    ii42_write_u32_le(bytes + 12, 0);
     ii42_write_u32_le(bytes + 16, (uint32_t) contract->params.method);
     ii42_write_u32_le(
         bytes + 20,
@@ -3066,47 +3032,22 @@ ii42_segment_query_contract_serialize(
         ii42_float_bits(contract->params.delta)
     );
     ii42_write_u32_le(bytes + 36, contract->empty_token_id);
-    ii42_write_u64_le(bytes + 40, offsets_offset);
-    ii42_write_u64_le(bytes + 48, vocabulary_offset);
-    ii42_write_u64_le(bytes + 56, vocabulary_bytes);
-    ii42_write_u64_le(bytes + 64, total_size);
+    ii42_write_u64_le(bytes + 40, 0);
+    ii42_write_u64_le(bytes + 48, 0);
+    ii42_write_u64_le(bytes + 56, 0);
+    ii42_write_u64_le(bytes + 64, II42_QUERY_CONTRACT_HEADER_SIZE);
     ii42_write_u64_le(bytes + 72, manifest->manifest_id);
-
-    if (offsets_offset != 0)
-    {
-        for (i = 0; i < contract->vocab_size; i++)
-        {
-            size_t length = strlen(contract->vocab[i]);
-
-            ii42_write_u64_le(
-                bytes + offsets_offset +
-                    (size_t) i * sizeof(uint64_t),
-                vocabulary_cursor
-            );
-            memcpy(
-                bytes + vocabulary_offset + vocabulary_cursor,
-                contract->vocab[i],
-                length
-            );
-            vocabulary_cursor += length;
-        }
-        ii42_write_u64_le(
-            bytes + offsets_offset +
-                (size_t) contract->vocab_size * sizeof(uint64_t),
-            vocabulary_cursor
-        );
-    }
     ii42_write_u64_le(
         bytes + II42_QUERY_CONTRACT_CHECKSUM_OFFSET,
         ii42_checksum_with_zero_range(
             bytes,
-            total_size,
+            II42_QUERY_CONTRACT_HEADER_SIZE,
             II42_QUERY_CONTRACT_CHECKSUM_OFFSET,
             sizeof(uint64_t)
         )
     );
     *bytes_out = bytes;
-    *size_out = total_size;
+    *size_out = II42_QUERY_CONTRACT_HEADER_SIZE;
     return II42_OK;
 }
 
@@ -3120,17 +3061,15 @@ ii42_segment_query_contract_deserialize(
 {
     ii42_segment_query_contract contract;
     uint64_t expected_owner_manifest_id;
-    uint64_t offsets_offset;
-    uint64_t vocabulary_offset;
-    uint64_t vocabulary_bytes;
-    uint64_t total_size;
-    uint32_t i;
     ii42_status status;
 
-    if (bytes == NULL || manifest == NULL || contract_out == NULL ||
-        size < II42_QUERY_CONTRACT_HEADER_SIZE)
+    if (bytes == NULL || manifest == NULL || contract_out == NULL)
     {
         return II42_ERR_INVALID;
+    }
+    if (size != II42_QUERY_CONTRACT_HEADER_SIZE)
+    {
+        return II42_ERR_FORMAT;
     }
     expected_owner_manifest_id =
         manifest->query_contract.owner_manifest_id != 0
@@ -3139,6 +3078,12 @@ ii42_segment_query_contract_deserialize(
     if (ii42_read_u32_le(bytes + 0) != II42_QUERY_CONTRACT_MAGIC ||
         ii42_read_u16_le(bytes + 4) != II42_QUERY_CONTRACT_VERSION ||
         ii42_read_u16_le(bytes + 6) !=
+            II42_QUERY_CONTRACT_HEADER_SIZE ||
+        ii42_read_u32_le(bytes + 12) != 0 ||
+        ii42_read_u64_le(bytes + 40) != 0 ||
+        ii42_read_u64_le(bytes + 48) != 0 ||
+        ii42_read_u64_le(bytes + 56) != 0 ||
+        ii42_read_u64_le(bytes + 64) !=
             II42_QUERY_CONTRACT_HEADER_SIZE ||
         ii42_read_u64_le(bytes + 72) != expected_owner_manifest_id ||
         ii42_read_u64_le(bytes + 80) != 0 ||
@@ -3154,7 +3099,7 @@ ii42_segment_query_contract_deserialize(
 
     ii42_segment_query_contract_init(&contract);
     contract.flags = ii42_read_u32_le(bytes + 8);
-    contract.vocab_size = ii42_read_u32_le(bytes + 12);
+    contract.vocab_size = manifest->vocab_size;
     contract.params.method =
         (ii42_method) ii42_read_u32_le(bytes + 16);
     contract.params.idf_method =
@@ -3169,95 +3114,6 @@ ii42_segment_query_contract_deserialize(
         ii42_read_u32_le(bytes + 32)
     );
     contract.empty_token_id = ii42_read_u32_le(bytes + 36);
-    offsets_offset = ii42_read_u64_le(bytes + 40);
-    vocabulary_offset = ii42_read_u64_le(bytes + 48);
-    vocabulary_bytes = ii42_read_u64_le(bytes + 56);
-    total_size = ii42_read_u64_le(bytes + 64);
-    if (contract.vocab_size != manifest->vocab_size ||
-        total_size != size)
-    {
-        return II42_ERR_FORMAT;
-    }
-
-    if ((contract.flags &
-         II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0)
-    {
-        if (offsets_offset != 0 || vocabulary_offset != 0 ||
-            vocabulary_bytes != 0)
-        {
-            return II42_ERR_FORMAT;
-        }
-    }
-    else
-    {
-        uint64_t expected_vocabulary_offset;
-        uint64_t previous_offset = 0;
-
-        if ((uint64_t) contract.vocab_size + 1 >
-                (UINT64_MAX - II42_QUERY_CONTRACT_HEADER_SIZE) /
-                    sizeof(uint64_t))
-        {
-            return II42_ERR_FORMAT;
-        }
-        expected_vocabulary_offset =
-            II42_QUERY_CONTRACT_HEADER_SIZE +
-            ((uint64_t) contract.vocab_size + 1) * sizeof(uint64_t);
-        if (offsets_offset != II42_QUERY_CONTRACT_HEADER_SIZE ||
-            vocabulary_offset != expected_vocabulary_offset ||
-            vocabulary_offset > size ||
-            vocabulary_bytes != size - (size_t) vocabulary_offset)
-        {
-            return II42_ERR_FORMAT;
-        }
-        contract.vocab = calloc(
-            contract.vocab_size,
-            sizeof(*contract.vocab)
-        );
-        if (contract.vocab == NULL)
-        {
-            return II42_ERR_NOMEM;
-        }
-        for (i = 0; i <= contract.vocab_size; i++)
-        {
-            uint64_t offset = ii42_read_u64_le(
-                bytes + (size_t) offsets_offset +
-                    (size_t) i * sizeof(uint64_t)
-            );
-
-            if (offset < previous_offset || offset > vocabulary_bytes)
-            {
-                ii42_segment_query_contract_free(&contract);
-                return II42_ERR_FORMAT;
-            }
-            if (i > 0)
-            {
-                size_t length = (size_t) (offset - previous_offset);
-                const uint8_t *source =
-                    bytes + (size_t) vocabulary_offset +
-                    (size_t) previous_offset;
-
-                if (memchr(source, '\0', length) != NULL)
-                {
-                    ii42_segment_query_contract_free(&contract);
-                    return II42_ERR_FORMAT;
-                }
-                contract.vocab[i - 1] = malloc(length + 1);
-                if (contract.vocab[i - 1] == NULL)
-                {
-                    ii42_segment_query_contract_free(&contract);
-                    return II42_ERR_NOMEM;
-                }
-                memcpy(contract.vocab[i - 1], source, length);
-                contract.vocab[i - 1][length] = '\0';
-            }
-            previous_offset = offset;
-        }
-        if (previous_offset != vocabulary_bytes)
-        {
-            ii42_segment_query_contract_free(&contract);
-            return II42_ERR_FORMAT;
-        }
-    }
     status = ii42_segment_query_contract_validate(
         &contract,
         manifest
@@ -3269,6 +3125,380 @@ ii42_segment_query_contract_deserialize(
     }
     ii42_segment_query_contract_free(contract_out);
     *contract_out = contract;
+    return II42_OK;
+}
+
+void
+ii42_lexical_catalog_init(ii42_lexical_catalog *catalog)
+{
+    if (catalog != NULL)
+    {
+        memset(catalog, 0, sizeof(*catalog));
+    }
+}
+
+void
+ii42_lexical_catalog_free(ii42_lexical_catalog *catalog)
+{
+    uint32_t term_index;
+
+    if (catalog == NULL)
+    {
+        return;
+    }
+    if (catalog->terms != NULL)
+    {
+        for (term_index = 0;
+             term_index < catalog->term_count;
+             term_index++)
+        {
+            free(catalog->terms[term_index]);
+        }
+    }
+    free(catalog->terms);
+    memset(catalog, 0, sizeof(*catalog));
+}
+
+ii42_status
+ii42_lexical_catalog_validate(const ii42_lexical_catalog *catalog)
+{
+    uint64_t end_term_id;
+    uint32_t term_index;
+
+    if (catalog == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    end_term_id =
+        (uint64_t) catalog->first_term_id + catalog->term_count;
+    if (catalog->owner_manifest_id == 0 ||
+        catalog->term_count == 0 ||
+        end_term_id > UINT32_MAX ||
+        catalog->terms == NULL)
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (term_index = 0;
+         term_index < catalog->term_count;
+         term_index++)
+    {
+        if (catalog->terms[term_index] == NULL)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_lexical_catalog_build(
+    uint64_t owner_manifest_id,
+    uint32_t first_term_id,
+    uint32_t term_count,
+    const char *const *terms,
+    ii42_lexical_catalog *catalog_out
+)
+{
+    ii42_lexical_catalog catalog;
+    uint32_t term_index;
+    ii42_status status;
+
+    if (catalog_out == NULL ||
+        (term_count > 0 && terms == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_lexical_catalog_init(&catalog);
+    catalog.owner_manifest_id = owner_manifest_id;
+    catalog.first_term_id = first_term_id;
+    catalog.term_count = term_count;
+    if (term_count > 0)
+    {
+        catalog.terms = calloc(term_count, sizeof(*catalog.terms));
+        if (catalog.terms == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+    for (term_index = 0; term_index < term_count; term_index++)
+    {
+        size_t length;
+
+        if (terms[term_index] == NULL)
+        {
+            ii42_lexical_catalog_free(&catalog);
+            return II42_ERR_FORMAT;
+        }
+        length = strlen(terms[term_index]);
+        catalog.terms[term_index] = malloc(length + 1);
+        if (catalog.terms[term_index] == NULL)
+        {
+            ii42_lexical_catalog_free(&catalog);
+            return II42_ERR_NOMEM;
+        }
+        memcpy(
+            catalog.terms[term_index],
+            terms[term_index],
+            length + 1
+        );
+    }
+    status = ii42_lexical_catalog_validate(&catalog);
+    if (status != II42_OK)
+    {
+        ii42_lexical_catalog_free(&catalog);
+        return status;
+    }
+    ii42_lexical_catalog_free(catalog_out);
+    *catalog_out = catalog;
+    return II42_OK;
+}
+
+ii42_status
+ii42_lexical_catalog_serialize(
+    const ii42_lexical_catalog *catalog,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    uint8_t *bytes;
+    size_t offsets_bytes;
+    size_t vocabulary_offset;
+    size_t vocabulary_bytes = 0;
+    size_t total_size;
+    size_t cursor = 0;
+    uint32_t term_index;
+    ii42_status status;
+
+    if (bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_lexical_catalog_validate(catalog);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (!ii42_checked_mul_size(
+            (size_t) catalog->term_count + 1,
+            sizeof(uint64_t),
+            &offsets_bytes) ||
+        !ii42_checked_add_size(
+            II42_LEXICAL_CATALOG_HEADER_SIZE,
+            offsets_bytes,
+            &vocabulary_offset))
+    {
+        return II42_ERR_RANGE;
+    }
+    for (term_index = 0;
+         term_index < catalog->term_count;
+         term_index++)
+    {
+        if (!ii42_checked_add_size(
+                vocabulary_bytes,
+                strlen(catalog->terms[term_index]),
+                &vocabulary_bytes))
+        {
+            return II42_ERR_RANGE;
+        }
+    }
+    if (!ii42_checked_add_size(
+            vocabulary_offset,
+            vocabulary_bytes,
+            &total_size))
+    {
+        return II42_ERR_RANGE;
+    }
+    bytes = calloc(total_size, 1);
+    if (bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    ii42_write_u32_le(bytes + 0, II42_LEXICAL_CATALOG_MAGIC);
+    ii42_write_u16_le(bytes + 4, II42_LEXICAL_CATALOG_VERSION);
+    ii42_write_u16_le(bytes + 6, II42_LEXICAL_CATALOG_HEADER_SIZE);
+    ii42_write_u32_le(bytes + 8, catalog->first_term_id);
+    ii42_write_u32_le(bytes + 12, catalog->term_count);
+    ii42_write_u64_le(bytes + 16, catalog->owner_manifest_id);
+    ii42_write_u64_le(
+        bytes + 24,
+        II42_LEXICAL_CATALOG_HEADER_SIZE
+    );
+    ii42_write_u64_le(bytes + 32, vocabulary_offset);
+    ii42_write_u64_le(bytes + 40, vocabulary_bytes);
+    ii42_write_u64_le(bytes + 48, total_size);
+    for (term_index = 0;
+         term_index < catalog->term_count;
+         term_index++)
+    {
+        size_t length = strlen(catalog->terms[term_index]);
+
+        ii42_write_u64_le(
+            bytes + II42_LEXICAL_CATALOG_HEADER_SIZE +
+                (size_t) term_index * sizeof(uint64_t),
+            cursor
+        );
+        memcpy(
+            bytes + vocabulary_offset + cursor,
+            catalog->terms[term_index],
+            length
+        );
+        cursor += length;
+    }
+    ii42_write_u64_le(
+        bytes + II42_LEXICAL_CATALOG_HEADER_SIZE +
+            (size_t) catalog->term_count * sizeof(uint64_t),
+        cursor
+    );
+    ii42_write_u64_le(
+        bytes + II42_LEXICAL_CATALOG_CHECKSUM_OFFSET,
+        ii42_checksum_with_zero_range(
+            bytes,
+            total_size,
+            II42_LEXICAL_CATALOG_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        )
+    );
+    *bytes_out = bytes;
+    *size_out = total_size;
+    return II42_OK;
+}
+
+ii42_status
+ii42_lexical_catalog_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_owner_manifest_id,
+    ii42_lexical_catalog *catalog_out
+)
+{
+    ii42_lexical_catalog catalog;
+    uint64_t offsets_offset;
+    uint64_t vocabulary_offset;
+    uint64_t vocabulary_bytes;
+    uint64_t total_size;
+    uint64_t expected_vocabulary_offset;
+    uint64_t previous_offset = 0;
+    uint32_t term_index;
+    ii42_status status;
+
+    if (bytes == NULL || catalog_out == NULL ||
+        expected_owner_manifest_id == 0 ||
+        size < II42_LEXICAL_CATALOG_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) !=
+            II42_LEXICAL_CATALOG_MAGIC ||
+        ii42_read_u16_le(bytes + 4) !=
+            II42_LEXICAL_CATALOG_VERSION ||
+        ii42_read_u16_le(bytes + 6) !=
+            II42_LEXICAL_CATALOG_HEADER_SIZE ||
+        ii42_read_u64_le(bytes + 16) !=
+            expected_owner_manifest_id ||
+        ii42_read_u64_le(
+            bytes + II42_LEXICAL_CATALOG_CHECKSUM_OFFSET) !=
+            ii42_checksum_with_zero_range(
+                bytes,
+                size,
+                II42_LEXICAL_CATALOG_CHECKSUM_OFFSET,
+                sizeof(uint64_t)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    ii42_lexical_catalog_init(&catalog);
+    catalog.first_term_id = ii42_read_u32_le(bytes + 8);
+    catalog.term_count = ii42_read_u32_le(bytes + 12);
+    catalog.owner_manifest_id = ii42_read_u64_le(bytes + 16);
+    offsets_offset = ii42_read_u64_le(bytes + 24);
+    vocabulary_offset = ii42_read_u64_le(bytes + 32);
+    vocabulary_bytes = ii42_read_u64_le(bytes + 40);
+    total_size = ii42_read_u64_le(bytes + 48);
+    if (catalog.term_count == 0 ||
+        (uint64_t) catalog.first_term_id + catalog.term_count >
+            UINT32_MAX ||
+        (uint64_t) catalog.term_count + 1 >
+            (UINT64_MAX - II42_LEXICAL_CATALOG_HEADER_SIZE) /
+                sizeof(uint64_t))
+    {
+        return II42_ERR_FORMAT;
+    }
+    expected_vocabulary_offset =
+        II42_LEXICAL_CATALOG_HEADER_SIZE +
+        ((uint64_t) catalog.term_count + 1) * sizeof(uint64_t);
+    if (offsets_offset != II42_LEXICAL_CATALOG_HEADER_SIZE ||
+        vocabulary_offset != expected_vocabulary_offset ||
+        vocabulary_offset > size ||
+        vocabulary_bytes != size - (size_t) vocabulary_offset ||
+        total_size != size)
+    {
+        return II42_ERR_FORMAT;
+    }
+    catalog.terms = calloc(
+        catalog.term_count,
+        sizeof(*catalog.terms)
+    );
+    if (catalog.terms == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    for (term_index = 0;
+         term_index <= catalog.term_count;
+         term_index++)
+    {
+        uint64_t offset = ii42_read_u64_le(
+            bytes + (size_t) offsets_offset +
+                (size_t) term_index * sizeof(uint64_t)
+        );
+
+        if ((term_index == 0 && offset != 0) ||
+            offset < previous_offset ||
+            offset > vocabulary_bytes)
+        {
+            ii42_lexical_catalog_free(&catalog);
+            return II42_ERR_FORMAT;
+        }
+        if (term_index > 0)
+        {
+            size_t length = (size_t) (offset - previous_offset);
+            const uint8_t *source =
+                bytes + (size_t) vocabulary_offset +
+                (size_t) previous_offset;
+
+            if (memchr(source, '\0', length) != NULL)
+            {
+                ii42_lexical_catalog_free(&catalog);
+                return II42_ERR_FORMAT;
+            }
+            catalog.terms[term_index - 1] = malloc(length + 1);
+            if (catalog.terms[term_index - 1] == NULL)
+            {
+                ii42_lexical_catalog_free(&catalog);
+                return II42_ERR_NOMEM;
+            }
+            memcpy(
+                catalog.terms[term_index - 1],
+                source,
+                length
+            );
+            catalog.terms[term_index - 1][length] = '\0';
+        }
+        previous_offset = offset;
+    }
+    if (previous_offset != vocabulary_bytes)
+    {
+        ii42_lexical_catalog_free(&catalog);
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_lexical_catalog_validate(&catalog);
+    if (status != II42_OK)
+    {
+        ii42_lexical_catalog_free(&catalog);
+        return status;
+    }
+    ii42_lexical_catalog_free(catalog_out);
+    *catalog_out = catalog;
     return II42_OK;
 }
 
@@ -6511,6 +6741,10 @@ ii42_segment_index_copy_vocabulary(
          II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0)
     {
         return II42_OK;
+    }
+    if (contract->vocab == NULL)
+    {
+        return II42_ERR_FORMAT;
     }
     index->vocab = calloc(index->vocab_size, sizeof(*index->vocab));
     if (index->vocab == NULL)

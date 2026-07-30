@@ -392,6 +392,35 @@ def read_term_cow_probe(
     return row[0]
 
 
+def term_cow_query_contract_identity(
+    probe: dict[str, Any],
+) -> tuple[int, int, str, str, str, str]:
+    return (
+        int(probe['query_contract_start_block']),
+        int(probe['query_contract_page_count']),
+        str(probe['query_contract_object_id']),
+        str(probe['query_contract_owner_manifest_id']),
+        str(probe['query_contract_object_bytes']),
+        str(probe['query_contract_blob_checksum']),
+    )
+
+
+def term_cow_catalog_summary(
+    probe: dict[str, Any],
+) -> tuple[int, str, int, int, int, str, str, str, str]:
+    return (
+        int(probe['lexical_catalog_count']),
+        str(probe['lexical_catalog_total_bytes']),
+        int(probe['latest_lexical_catalog_term_count']),
+        int(probe['latest_lexical_catalog_start_block']),
+        int(probe['latest_lexical_catalog_page_count']),
+        str(probe['latest_lexical_catalog_object_id']),
+        str(probe['latest_lexical_catalog_owner_manifest_id']),
+        str(probe['latest_lexical_catalog_object_bytes']),
+        str(probe['latest_lexical_catalog_blob_checksum']),
+    )
+
+
 def fetch_generation_cache_state(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -1576,6 +1605,31 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'pending L0 did not seal before compaction test: '
                 f'{compaction_maintenance_results}'
             )
+        post_seal_cow_probe = write_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        gates['new_terms_append_catalog_without_contract_rewrite'] = (
+            term_cow_query_contract_identity(post_seal_cow_probe)
+            == term_cow_query_contract_identity(cow_probe)
+            and post_seal_cow_probe['vocab_size']
+            > cow_probe['vocab_size']
+            and post_seal_cow_probe['lexical_catalog_count']
+            > cow_probe['lexical_catalog_count']
+            and post_seal_cow_probe[
+                'latest_lexical_catalog_term_count'
+            ]
+            == (
+                post_seal_cow_probe['vocab_size']
+                - cow_probe['vocab_size']
+            )
+        )
+        if not gates['new_terms_append_catalog_without_contract_rewrite']:
+            raise AssertionError(
+                'new-term seal rewrote stable metadata or catalog ranges: '
+                f'before={cow_probe}, after={post_seal_cow_probe}'
+            )
+        evidence['post_seal_cow_probe'] = post_seal_cow_probe
 
         compact_marker = 0
         while (
@@ -1676,6 +1730,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'published_block_high_watermark'
             ]
         )
+        pre_compaction_cow_probe = write_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
         compaction_result = try_maintain(
             connection,
             'parity.docs_v3_idx',
@@ -1692,6 +1750,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
             for query in compaction_queries
         }
+        post_compaction_cow_probe = write_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
         compaction_checks = {
             'bounded_tier_selected': (
                 'maintained=true' in compaction_result
@@ -1722,6 +1784,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 ]
                 > pre_compaction_high_watermark
             ),
+            'stable_contract_and_catalogs_preserved': (
+                term_cow_query_contract_identity(
+                    post_compaction_cow_probe
+                )
+                == term_cow_query_contract_identity(
+                    pre_compaction_cow_probe
+                )
+                and term_cow_catalog_summary(
+                    post_compaction_cow_probe
+                )
+                == term_cow_catalog_summary(
+                    pre_compaction_cow_probe
+                )
+            ),
         }
         if not all(compaction_checks.values()):
             raise AssertionError(
@@ -1729,6 +1805,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{compaction_checks}, result={compaction_result}, '
                 f'before={compaction_status}, after={compacted_status}'
             )
+        gates['v3_compaction_preserves_lexical_catalogs'] = True
+        evidence['pre_compaction_cow_probe'] = pre_compaction_cow_probe
+        evidence['post_compaction_cow_probe'] = post_compaction_cow_probe
 
         connection.close()
         connection = None

@@ -60,6 +60,7 @@ typedef struct ii42_term_cow_record
     uint64_t impact_statistics_epoch;
     ii42_term_cow_fold_ref neutral_fold;
     ii42_term_cow_fold_ref impact_fold;
+    ii42_segment_object_ref lexical_catalog;
     ii42_stable_term_extent extents[
         II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM
     ];
@@ -130,6 +131,7 @@ void ii42_term_cow_tree_free(ii42_term_cow_tree *tree);
 ii42_status ii42_term_cow_tree_build(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *lexical_catalog,
     ii42_term_cow_tree *tree_out
 );
 
@@ -207,7 +209,8 @@ ii42_status ii42_term_cow_materialize_external(
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_directory *directory_out,
-    uint32_t **doc_frequencies_out
+    uint32_t **doc_frequencies_out,
+    ii42_segment_object_ref **lexical_catalog_refs_out
 );
 
 /*
@@ -220,6 +223,7 @@ ii42_status ii42_term_cow_build_external_append_patch(
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
     const ii42_segment_payload_view *new_payload,
+    const ii42_segment_object_ref *lexical_catalog,
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_tree *patch_out,

@@ -166,7 +166,7 @@ relation.
 
 - [ ] Measure current flat directory and query-contract bytes, seal CPU, and
   WAL growth against fixed changed-term batches as vocabulary grows.
-- [ ] Replace the flat authoritative term directory with a checksummed paged
+- [x] Replace the flat authoritative term directory with a checksummed paged
   copy-on-write map keyed by stable term id.
   - A pure core implementation now stores fixed 16-term leaves behind a
     five-level sparse radix root. Canonical little-endian objects carry
@@ -194,10 +194,20 @@ relation.
   - Raw DF is present in each core leaf. Native manifest v8 seal and
     compaction publish no manifest-wide DF array, while the differential
     accelerator reproduces the exact current frequencies.
-- [ ] Split the scorer/model contract from an append-only lexical term catalog;
+- [x] Split the scorer/model contract from an append-only lexical term catalog;
   adding terms must update bounded catalog pages rather than rewrite all term
   strings.
-- [ ] Update only leaves and root paths touched by a seal, compaction, or fold,
+  - The scorer/model contract is now a fixed 96-byte object with no vocabulary
+    payload. Immutable catalog blobs own contiguous term-id ranges, and each
+    COW term record carries its complete checked catalog ref.
+  - Initial publication writes one all-term catalog. A pending seal writes only
+    the unseen suffix catalog before its changed COW paths and manifest.
+    Numeric ID indexes keep zero catalog refs.
+  - Native PG18 evidence grew from 28 to 2,039 terms while retaining the exact
+    initial query-contract page, object id, owner, size, and checksum. The
+    2,011-term suffix occupied one 43,156-byte catalog rather than copying the
+    original strings. Selective compaction retained all four catalog ranges.
+- [x] Update only leaves and root paths touched by a seal, compaction, or fold,
   and compare every result with the current flat-directory oracle.
   - The first append differential test matches
     `ii42_term_directory_append_payload()` byte-for-byte and proves prior-root
@@ -261,10 +271,11 @@ one-directory/one-scorer contract remain unchanged.
     exact object identity, range, byte count, and checksum. This removes the
     ownership dependency that otherwise forced every seal to copy all old
     payloads.
-  - An unchanged query contract may now retain its exact ancestor-owned object
-    reference across copy-on-write publication. The decoder binds the embedded
-    owner identity to that reference and still rejects vocabulary drift, so a
-    seal with no new terms does not rewrite the complete vocabulary.
+  - The fixed scorer/model contract retains its exact ancestor-owned object
+    reference across every compatible copy-on-write publication. Vocabulary
+    compatibility is proven separately by complete contiguous catalog coverage
+    in the COW term records, so even a seal with new terms does not rewrite the
+    contract or prior strings.
   - Pending seal publication now has one checked root transition. It consumes
     the exact monotonic manifest identity, requires a nondecreasing physical
     high-water mark, clears only pending, and preserves the concurrent active
@@ -533,7 +544,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Give every maintenance class a bounded round budget; permit fold only under measured headroom and make it preemptible by query inference, semantic freshness, pending seal, visibility reconciliation, and hard extent pressure. | Open |
 | CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. | Seal lexical versions as semantic-pending. Persist later completion/quarantine as exact slot-and-fingerprint state transitions, overlay them at read time, and materialize them into an owner only when bounded compaction already selects that owner. | Open |
 | CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Resolved |
-| CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from a paged append-only lexical term catalog and prove exact lookup/new-term races through CSG-3B. | Open |
+| CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from append-only immutable lexical ranges referenced by COW term records. Prove stable contract identity, exact new-term lookup, restart, and compaction preservation through the native lifecycle smoke. | Resolved |
 | CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. | Open |
 | CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Inherit neutral folds across descendant manifests; make later UPSERT/RETIRE/completion events an exact tail and invalidate only contract-incompatible folds or stale epoch-specialized impacts. | Open |
 | CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Resolved |
@@ -545,6 +556,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I68 | P1 | Bounded extents alone do not recover dynamic-pruning efficiency when each fragment has a loose term-wide upper bound. | Persist safe block/extent upper-bound ingredients during seal, use exact bounds for direct/specialized impacts, and include observed pruning slack in fold admission. | Open |
 | CSG-I69 | P1 | Treating quiescent convergence as all-query static equivalence would silently require a whole-corpus fold. | Guarantee mathematical equivalence for every key, static-performance equivalence for the observed hot working set, and an explicit bounded first-hit penalty plus asynchronous fold admission for unseen cold keys. | Resolved |
 | CSG-I70 | P0 | A pressured term can span large, unlike segments whose smallest legal whole-segment range exceeds the per-action byte/segment budget. Selecting only another whole-segment merge cannot guarantee the hard extent bound. | Prefer bounded whole-segment compaction, then fall back to a mandatory term-local structural fold that updates only the pressured COW leaf and exact coverage watermark. Keep the source segments for unrelated terms until normal reachability reclamation. | Open |
+| CSG-I71 | P1 | Catalog publication is now bounded, but a cold text pending-seal worker still materializes every catalog range to rebuild the text-to-term-id dictionary before admitting unseen terms. This is `O(vocabulary)` CPU and transient memory, although it performs no corpus scan or persistent full-vocabulary rewrite. | Measure cold-seal cost. Reuse the checked resident dictionary when available and, only if qualification requires it, add a reconstructible accelerator or COW text-key lookup under the same manifest authority. Never introduce a second catalog lifecycle. | Open |
 
 ## Decision Log
 
@@ -598,6 +610,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Persist pruning metadata when a segment is already being sealed. | FIII-style local colocation and linked-block MaxScore evidence show that bounded fragments need safe block bounds as well as a fanout cap. |
 | 2026-07-30 | Allow resource-separated maintenance overlap under one scheduler. | Semantic model work and immutable I/O work may use distinct headroom, but one policy authority and serialized root publication preserve a single lifecycle. |
 | 2026-07-30 | Use one term-local fold mechanism for two admission classes. | Hard fanout needs a non-heat-dependent structural escape hatch when whole-segment input is too large; query heat uses the same exact representation only as an optional peak-performance optimization. |
+| 2026-07-30 | Split stable query contract from immutable lexical catalog ranges. | New-term publication must be proportional to new token bytes and touched COW paths. Term records bind exact catalog refs, while one fixed scorer/model contract remains reusable across descendants. |
 
 ## Evidence Log
 
@@ -655,3 +668,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I57 immutable semantic transitions | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and `git diff --check` | Manifest v7 and payload v3 round-tripped fixed-width completion state. A semantic-only payload referenced an older owner slot, and selective merge produced one slot, one owner, and one latest transition while rejecting fingerprint drift. |
 | 2026-07-30 | CSG-3B COW term-map core | Clean CMake build, core tests, and ASan/UBSan core tests | Fixed 16-term leaves and sparse radix paths preserved prior roots, updated only three touched leaves plus 15 nodes, matched the flat append/DF oracle exactly, and rejected checksum corruption. Physical relation publication remains open. |
 | 2026-07-30 | CSG-I58/I62/I66 bounded COW maintenance | `/tmp/ii42-cow-v8-bounded-maintenance-smoke.json`, core and ASan/UBSan tests, PG18 PGXS build, `py_compile`, and `git diff --check` | Manifest v8 pending seal and selective replacement path-copied only touched externally stored COW leaves/root paths, kept raw DF in leaves, and avoided a flat-directory or manifest-wide DF rebuild. All 18 native parity, CRUD, MVCC, rotation, compaction, pressure, restart, and sustained-convergence gates passed. |
+| 2026-07-30 | CSG-I59 append-only lexical catalog | `/tmp/ii42-cow-v9-lexical-catalog-smoke.json`, core plus ASan/UBSan tests, PG18 PGXS build, staged `ii42_integration`, `py_compile`, and `git diff --check` | All 20 native gates passed. A fixed 96-byte query contract retained the same physical ref and checksum while vocabulary grew from 28 to 2,039 terms. One new 2,011-term catalog was appended, unseen-term queries survived restart, and selective compaction preserved all catalog identities exactly. The codec rejects noncanonical ranges, while COW append rejects a missing descendant catalog only for an existing lexical-catalog lineage and keeps numeric vocabulary growth valid. |
