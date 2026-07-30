@@ -2238,6 +2238,153 @@ test_empty_mixed_extent_scoring(void)
 }
 
 static void
+test_retired_mixed_scoring_matches_live_rebuild(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2, 4};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 1, 2, 3, 4};
+    uint32_t retired_ids[] = {1};
+    uint32_t all_retired_ids[] = {0, 1, 2, 3};
+    uint32_t duplicate_retired_ids[] = {1, 1};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 3),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_doc_ids live_docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_index index;
+    ii42_index live;
+    ii42_corpus_stats stats;
+    ii42_posting_extent extents[5];
+    ii42_term_extent_list terms[5];
+    float *scores = NULL;
+    float *expected = NULL;
+    uint32_t term_id;
+
+    ii42_index_init(&index);
+    ii42_index_init(&live);
+    memset(&stats, 0, sizeof(stats));
+    memset(extents, 0, sizeof(extents));
+    memset(terms, 0, sizeof(terms));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        false,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        live_docs,
+        3,
+        &params,
+        false,
+        &live
+    ));
+    ASSERT_TRUE(index.vocab_size == 5);
+
+    stats.document_count = 3;
+    stats.total_document_length =
+        index.doc_lengths[0] +
+        index.doc_lengths[2] +
+        index.doc_lengths[3];
+    stats.doc_frequencies = index.doc_frequencies;
+    stats.vocab_size = index.vocab_size;
+    for (term_id = 0; term_id < index.vocab_size; term_id++)
+    {
+        uint64_t start = index.indptr[term_id];
+
+        extents[term_id].indices = &index.indices[start];
+        extents[term_id].term_frequencies =
+            &index.term_frequencies[start];
+        extents[term_id].len =
+            index.indptr[term_id + 1] - start;
+        extents[term_id].local_document_count = index.num_docs;
+        extents[term_id].kind =
+            II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+        terms[term_id].extents = &extents[term_id];
+        terms[term_id].len = 1;
+    }
+
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        retired_ids,
+        1,
+        query,
+        5,
+        NULL,
+        &scores
+    ));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_exact_stats(
+        &live,
+        query,
+        5,
+        NULL,
+        &expected
+    ));
+    assert_float_close(scores[0], expected[0]);
+    ASSERT_TRUE(scores[1] == 0.0f);
+    assert_float_close(scores[2], expected[1]);
+    assert_float_close(scores[3], expected[2]);
+
+    free(scores);
+    scores = NULL;
+    ASSERT_TRUE(ii42_scores_from_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        duplicate_retired_ids,
+        2,
+        query,
+        5,
+        NULL,
+        &scores
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(scores == NULL);
+
+    stats.document_count = 0;
+    stats.total_document_length = 0;
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        all_retired_ids,
+        4,
+        query,
+        5,
+        NULL,
+        &scores
+    ));
+    for (term_id = 0; term_id < index.num_docs; term_id++)
+    {
+        ASSERT_TRUE(scores[term_id] == 0.0f);
+    }
+
+    free(scores);
+    free(expected);
+    ii42_index_free(&live);
+    ii42_index_free(&index);
+}
+
+static void
 test_lucene_index_layout(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -4600,6 +4747,7 @@ main(void)
     test_segment_read_view_matches_expanded_index();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();
+    test_retired_mixed_scoring_matches_live_rebuild();
     test_lucene_index_layout();
     test_compact_id_builder_matches_standard();
     test_compact_token_builder_matches_standard();

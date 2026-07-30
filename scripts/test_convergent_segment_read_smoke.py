@@ -305,6 +305,21 @@ def fetch_ordered(
         return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
 
 
+def fetch_ids_ordered(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    query: list[int],
+) -> list[tuple[int, float]]:
+    statement = (
+        f'SELECT id, tokens <=> %s::int4[] AS distance '
+        f'FROM {table_name} '
+        f'ORDER BY tokens <=> %s::int4[] ASC LIMIT 100'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(statement, (query, query))
+        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
 def fetch_status(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -776,10 +791,150 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'l0_checks={l0_checks}, '
                 f'docs_status={docs_l0_status}, ids_status={ids_l0_status}'
             )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE parity.docs_v2 SET body = "
+                "'replacement lexical generation' WHERE id = 7"
+            )
+            cursor.execute(
+                "UPDATE parity.docs_v3 SET body = "
+                "'replacement lexical generation' WHERE id = 7"
+            )
+            cursor.execute('DELETE FROM parity.docs_v2 WHERE id = 8')
+            cursor.execute('DELETE FROM parity.docs_v3 WHERE id = 8')
+            cursor.execute(
+                'UPDATE parity.ids_v2 SET tokens = ARRAY[7, 7, 8] '
+                'WHERE id = 5'
+            )
+            cursor.execute(
+                'UPDATE parity.ids_v3 SET tokens = ARRAY[7, 7, 8] '
+                'WHERE id = 5'
+            )
+            cursor.execute('DELETE FROM parity.ids_v2 WHERE id = 2')
+            cursor.execute('DELETE FROM parity.ids_v3 WHERE id = 2')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v2')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v3')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v2')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v3')
+
+        crud_text_queries = (
+            'replacement lexical',
+            'incremental lexical',
+            'l0_unique_1999',
+            'blue bird river',
+        )
+        crud_id_queries = ([7, 8], [1, 2], [0, 2])
+        crud_text_hits: dict[str, list[tuple[int, float]]] = {}
+        crud_id_hits: dict[str, list[tuple[int, float]]] = {}
+        for query in crud_text_queries:
+            v2_hits = fetch_ordered(
+                connection,
+                'parity.docs_v2',
+                'parity.docs_v2_idx',
+                query,
+            )
+            v3_hits = fetch_ordered(
+                connection,
+                'parity.docs_v3',
+                'parity.docs_v3_idx',
+                query,
+            )
+            assert_rows_close(
+                v2_hits,
+                v3_hits,
+                label=f'v2-v3 CRUD text:{query}',
+            )
+            crud_text_hits[query] = v3_hits
+        for query in crud_id_queries:
+            v2_hits = fetch_ids_ordered(
+                connection,
+                'parity.ids_v2',
+                query,
+            )
+            v3_hits = fetch_ids_ordered(
+                connection,
+                'parity.ids_v3',
+                query,
+            )
+            assert_rows_close(
+                v2_hits,
+                v3_hits,
+                label=f'v2-v3 CRUD ids:{query}',
+            )
+            crud_id_hits[str(query)] = v3_hits
+
+        docs_crud_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        ids_crud_status = fetch_status(
+            connection,
+            'parity.ids_v3_idx',
+        )
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        for query in crud_text_queries:
+            assert_rows_close(
+                crud_text_hits[query],
+                fetch_ordered(
+                    connection,
+                    'parity.docs_v3',
+                    'parity.docs_v3_idx',
+                    query,
+                ),
+                label=f'v3 CRUD restart text:{query}',
+            )
+        for query in crud_id_queries:
+            assert_rows_close(
+                crud_id_hits[str(query)],
+                fetch_ids_ordered(
+                    connection,
+                    'parity.ids_v3',
+                    query,
+                ),
+                label=f'v3 CRUD restart ids:{query}',
+            )
+        restarted_docs_crud_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        gates['v3_crud_retirement_matches_v2'] = (
+            docs_crud_status['query_ready'] is True
+            and ids_crud_status['query_ready'] is True
+            and docs_crud_status['generation']['delta']['records'] == 6
+            and ids_crud_status['generation']['delta']['records'] == 4
+            and docs_crud_status['generation']['primary'][
+                'manifest_start_block'
+            ]
+            == docs_l0_status['generation']['primary'][
+                'manifest_start_block'
+            ]
+            and restarted_docs_crud_status['generation']['delta']
+            == docs_crud_status['generation']['delta']
+        )
+        if not gates['v3_crud_retirement_matches_v2']:
+            raise AssertionError(
+                'v3 retirement closure failed: '
+                f'docs={docs_crud_status}, ids={ids_crud_status}, '
+                f'restarted={restarted_docs_crud_status}'
+            )
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
         evidence['v3_id_hits'] = v3_id_hits
+        evidence['crud_text_hits'] = crud_text_hits
+        evidence['crud_id_hits'] = crud_id_hits
+        evidence['docs_crud_status'] = docs_crud_status
+        evidence['ids_crud_status'] = ids_crud_status
+        evidence['restarted_docs_crud_status'] = (
+            restarted_docs_crud_status
+        )
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status

@@ -180,6 +180,15 @@ relation.
     opt-in v3 route is not a complete CRUD implementation.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
+  - INSERT and the replacement side of UPDATE append one lexical UPSERT
+    immediately. Heap visibility hides DELETE and superseded tuple versions
+    immediately; VACUUM records each globally dead tuple version as a compact
+    transaction-owned RETIRE record without rewriting the sealed manifest or
+    postings.
+  - The first VACUUM implementation still cold-loads sealed payloads to
+    reconstruct its TID-to-slot map. CSG-I32 must move this discovery onto a
+    compact document-version directory before the path can satisfy the final
+    maintenance I/O contract.
 - [ ] Preserve savepoint, abort, 2PC, HOT-chain, CTID-reuse, and VACUUM
   semantics.
 - [ ] Seal L0 by bounded byte/record/age thresholds without reading old
@@ -210,7 +219,12 @@ independent of corpus size.
     2,000-term record spanning physical pages. V3 still uses a complete mixed
     ranking rather than a specialized sparse hot path, so default builders
     remain disabled until retirement, rotation, and the performance gate pass.
-- [ ] Apply document-version retirement without a corpus-sized query bitmap.
+- [x] Apply document-version retirement without a corpus-sized query bitmap.
+  - A bounded sorted retirement set is intersected with only the queried
+    lexical posting extents to derive exact live DF. Live `N` and total
+    document length are replayed from the same transaction-visible records;
+    retired TIDs fail visibility and retired scores are cleared. Fold removes
+    the temporary intersection cost.
 - [ ] Add exact manifest/segment/cache identity checks.
 - [ ] Remove the normal runtime dependency on compiled full-delta cache views.
 
@@ -314,6 +328,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I28 | P0 | Requiring active-L0 page count to be no greater than logical record count rejects every valid record that spans multiple physical pages. | Bound pages and records independently; traversal must prove fragment and logical-record cardinality against the published frontier. | Resolved |
 | CSG-I29 | P0 | Linking fragments as they are written can expose a partial logical record after an error or crash. | Publish a complete-fit tail append with the root in one WAL record; otherwise write a complete unreachable chain first and atomically publish only its old-tail link plus the advanced root. | Resolved |
 | CSG-I30 | P0 | A corrupt frontier could advertise an unbounded logical record count before page traversal and force a large cache allocation. | Bound each frontier to 131,072 logical records, bound total attach allocation, and prove exact contiguous sequence cardinality before accepting the root. | Resolved |
+| CSG-I31 | P0 | A slot-only RETIRE record can hide an old TID, but leaving its contribution in BM25 `N`, average length, and per-term DF changes every live score. | Keep live `N` and length in L0 replay; intersect the bounded sorted retirement set with each queried lexical extent to subtract dead DF, then clear retired scores. | Resolved |
+| CSG-I32 | P1 | The first v3 VACUUM retirement path cold-loads complete sealed payload objects to reconstruct the TID-to-slot map, so delete discovery reads posting bytes even though it does not rewrite them. | Publish a compact manifest-owned document-version directory and let VACUUM scan only that directory plus L0 version records. | Open |
 
 ## Decision Log
 
@@ -339,6 +355,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Separate logical L0 mutation records from physical page fragments. | One changed row may exceed one page; corpus-independent foreground work requires a complete logical checksum and independently validated fragments rather than a hard row-size limit. |
 | 2026-07-30 | Publish only complete logical L0 records. | Small records update tail and root atomically; large records become reachable only after every checked fragment exists, so readers never observe a partial record. |
 | 2026-07-30 | Require contiguous logical sequence coverage inside each L0 frontier. | Exact `min..max` cardinality lets attachment prove that no logical mutation disappeared even when one record spans several pages. |
+| 2026-07-30 | Keep retirement correction on the bounded dynamic path. | Query-term posting intersection gives exact live BM25 statistics without a corpus bitmap or posting rewrite; fold later removes the temporary read cost. |
 
 ## Evidence Log
 
@@ -373,3 +390,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-4 native L0 append | `python3 scripts/test_convergent_segment_read_smoke.py ...` | All 9 gates passed after native mutation: three text records occupied seven L0 pages, an oversized 2,000-term record crossed pages, the following small record reused its tail page, one numeric record published independently, restart preserved both frontiers, v2 mutation remained available, and query stayed fail-closed pending L0 traversal. |
 | 2026-07-30 | CSG-4 checked L0 traversal | `cmake --build build -j8`, `ctest --test-dir build --output-on-failure`, PG18 PGXS build, and the 9-gate convergent smoke | Traversal proved page identity/order, cycle freedom, frame boundaries, whole-record checksums, exact sequence coverage, logical byte counts, and restart stability. |
 | 2026-07-30 | CSG-4/5 insert-only L0 query overlay | `/tmp/ii42-v3-l0-overlay-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 9 gates passed. Sealed plus L0 text and numeric queries matched v2 scores exactly after restart; a 2,000-term cross-page record and a following tail-page append were both searchable through one mixed read view and one top-k. |
+| 2026-07-30 | CSG-4/5 v3 retirement overlay | `/tmp/ii42-v3-crud-retirement-smoke.json` from `scripts/test_convergent_segment_read_smoke.py` | All 10 gates passed. Text and numeric UPDATE/DELETE plus `VACUUM (INDEX_CLEANUP ON)` matched v2 native `ORDER BY` rows and scores, retained the sealed manifest identity, and remained exact after restart. Core retirement scoring also matched a live-only full rebuild. |

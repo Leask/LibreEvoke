@@ -49,6 +49,8 @@ typedef struct ii42_segment_storage_snapshot
     uint32 *l0_indices;
     ii42_posting_value *l0_values;
     uint64 l0_posting_count;
+    uint32 *retired_document_ids;
+    uint32 retired_document_count;
 } ii42_segment_storage_snapshot;
 
 /*

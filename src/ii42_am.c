@@ -18830,19 +18830,28 @@ ii42_am_l0_advance_root(
 )
 {
     ii42_active_l0_frontier *frontier;
+    bool is_upsert;
     bool was_empty;
     ii42_status status;
 
     if (root == NULL || record == NULL ||
-        record->kind != II42_L0_RECORD_UPSERT ||
+        (record->kind != II42_L0_RECORD_UPSERT &&
+         record->kind != II42_L0_RECORD_RETIRE) ||
         record->sequence != root->next_sequence ||
-        record->document_slot != root->next_document_slot ||
         root->next_sequence == UINT64_MAX ||
-        root->next_document_slot >= UINT32_MAX ||
         record_size == 0 ||
         published_block_high_watermark <= 1)
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 root advance")));
+    }
+    is_upsert = record->kind == II42_L0_RECORD_UPSERT;
+    if ((is_upsert &&
+         (record->document_slot != root->next_document_slot ||
+          root->next_document_slot >= UINT32_MAX)) ||
+        (!is_upsert &&
+         record->document_slot >= root->next_document_slot))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 document slot")));
     }
 
     frontier = &root->active_l0;
@@ -18886,7 +18895,10 @@ ii42_am_l0_advance_root(
     frontier->record_count++;
     frontier->payload_bytes += (uint64) record_size;
     root->next_sequence++;
-    root->next_document_slot++;
+    if (is_upsert)
+    {
+        root->next_document_slot++;
+    }
     root->published_block_high_watermark =
         published_block_high_watermark;
     status = ii42_segment_read_root_validate(root);
@@ -19210,7 +19222,8 @@ ii42_am_append_convergent_l0_record(
     ii42_status status;
 
     if (indexRelation == NULL || record == NULL ||
-        record->kind != II42_L0_RECORD_UPSERT)
+        (record->kind != II42_L0_RECORD_UPSERT &&
+         record->kind != II42_L0_RECORD_RETIRE))
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 record")));
     }
@@ -19234,7 +19247,8 @@ ii42_am_append_convergent_l0_record(
         }
         if (root.pending_l0.record_count != 0 ||
             root.next_sequence == UINT64_MAX ||
-            root.next_document_slot >= UINT32_MAX ||
+            (record->kind == II42_L0_RECORD_UPSERT &&
+             root.next_document_slot >= UINT32_MAX) ||
             root.active_l0.record_count >=
                 II42_ACTIVE_L0_MAX_RECORDS)
         {
@@ -19248,7 +19262,17 @@ ii42_am_append_convergent_l0_record(
         }
 
         record->sequence = root.next_sequence;
-        record->document_slot = root.next_document_slot;
+        if (record->kind == II42_L0_RECORD_UPSERT)
+        {
+            record->document_slot = root.next_document_slot;
+        }
+        else if (record->document_slot >= root.next_document_slot)
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 active L0 retirement slot"))
+            );
+        }
         status = ii42_l0_record_serialize(
             record,
             &record_bytes,
@@ -19588,6 +19612,22 @@ ii42_am_append_convergent_l0_upsert(
         );
     }
     PG_END_TRY();
+}
+
+static void
+ii42_am_append_convergent_l0_retirement(
+    Relation indexRelation,
+    uint32 document_slot
+)
+{
+    ii42_l0_record record;
+
+    memset(&record, 0, sizeof(record));
+    record.kind = II42_L0_RECORD_RETIRE;
+    record.term_encoding = II42_L0_TERM_ENCODING_NONE;
+    record.document_slot = document_slot;
+    record.record_xid = GetCurrentTransactionId();
+    ii42_am_append_convergent_l0_record(indexRelation, &record);
 }
 
 static void
@@ -31728,15 +31768,17 @@ ii42_am_attach_l0_overlay(
     uint64 *posting_counts = NULL;
     uint64 *posting_offsets = NULL;
     uint64 *write_offsets = NULL;
+    uint32 *retired_document_ids = NULL;
     uint64 total_atoms = 0;
     uint64 total_document_length = snapshot->corpus_stats.
         total_document_length;
     uint64 visible_document_count = snapshot->corpus_stats.document_count;
-    uint64 previous_document_slot = 0;
+    uint64 previous_upsert_slot = 0;
     uint32 old_document_count = index->num_docs;
     uint32 new_document_count = old_document_count;
     uint32 new_vocab_size = index->vocab_size;
-    bool have_previous_document_slot = false;
+    uint32 retired_document_count = 0;
+    bool have_previous_upsert_slot = false;
     bool snapshot_sensitive = false;
     bool numeric_source = source_type == INT4ARRAYOID;
 
@@ -31753,6 +31795,9 @@ ii42_am_attach_l0_overlay(
     included = palloc0(sizeof(*included) * (Size) l0->record_count);
     atom_offsets = palloc0(
         sizeof(*atom_offsets) * ((Size) l0->record_count + 1)
+    );
+    retired_document_ids = palloc(
+        sizeof(*retired_document_ids) * (Size) l0->record_count
     );
 
     for (uint32 record_index = 0;
@@ -31778,26 +31823,34 @@ ii42_am_attach_l0_overlay(
             view->record_xid
         );
 
-        if (view->kind != II42_L0_RECORD_UPSERT)
+        if (view->kind != II42_L0_RECORD_UPSERT &&
+            view->kind != II42_L0_RECORD_RETIRE)
         {
-            ereport(
-                ERROR,
-                (errmsg("ii42 linked L0 retirement is not attached"))
-            );
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 record kind")));
         }
-        if ((numeric_source &&
-             view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC) ||
-            (!numeric_source &&
-             view->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
-            view->document_slot < old_document_count ||
-            view->document_slot >= snapshot->root.next_document_slot ||
-            (have_previous_document_slot &&
-             view->document_slot <= previous_document_slot))
+        if (view->kind == II42_L0_RECORD_UPSERT &&
+            ((numeric_source &&
+              view->term_encoding != II42_L0_TERM_ENCODING_NUMERIC) ||
+             (!numeric_source &&
+              view->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
+             view->document_slot < old_document_count ||
+             view->document_slot >= snapshot->root.next_document_slot ||
+             (have_previous_upsert_slot &&
+              view->document_slot <= previous_upsert_slot)))
         {
             ereport(ERROR, (errmsg("invalid ii42 linked L0 upsert")));
         }
-        previous_document_slot = view->document_slot;
-        have_previous_document_slot = true;
+        if (view->kind == II42_L0_RECORD_RETIRE &&
+            (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+             view->document_slot >= snapshot->root.next_document_slot))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 linked L0 retirement")));
+        }
+        if (view->kind == II42_L0_RECORD_UPSERT)
+        {
+            previous_upsert_slot = view->document_slot;
+            have_previous_upsert_slot = true;
+        }
         atom_offsets[record_index] = (size_t) total_atoms;
 
         if (xid_states[record_index] == II42_AM_DELTA_XID_UNRESOLVED)
@@ -31807,7 +31860,8 @@ ii42_am_attach_l0_overlay(
         included[record_index] =
             xid_states[record_index] == II42_AM_DELTA_XID_COMMITTED ||
             current_xid;
-        if (!included[record_index])
+        if (!included[record_index] ||
+            view->kind != II42_L0_RECORD_UPSERT)
         {
             continue;
         }
@@ -31843,7 +31897,8 @@ ii42_am_attach_l0_overlay(
             ii42_status status;
 
             atom_offsets[record_index] = atom_cursor;
-            if (!included[record_index])
+            if (!included[record_index] ||
+                view->kind != II42_L0_RECORD_UPSERT)
             {
                 continue;
             }
@@ -31974,6 +32029,33 @@ ii42_am_attach_l0_overlay(
         {
             continue;
         }
+        if (view->kind == II42_L0_RECORD_RETIRE)
+        {
+            uint32 document_slot = (uint32) view->document_slot;
+
+            if (document_slot >= new_document_count ||
+                !ItemPointerIsValid(
+                    &snapshot->doc_tids[document_slot]) ||
+                visible_document_count == 0 ||
+                total_document_length <
+                    index->doc_lengths[document_slot])
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 linked L0 retirement target"))
+                );
+            }
+            visible_document_count--;
+            total_document_length -=
+                index->doc_lengths[document_slot];
+            ItemPointerSetInvalid(
+                &snapshot->doc_tids[document_slot]
+            );
+            retired_document_ids[retired_document_count++] =
+                document_slot;
+            continue;
+        }
+
         index->doc_lengths[view->document_slot] = view->document_length;
         ItemPointerSet(
             &snapshot->doc_tids[view->document_slot],
@@ -32005,6 +32087,33 @@ ii42_am_attach_l0_overlay(
     snapshot->corpus_stats.total_document_length = total_document_length;
     snapshot->corpus_stats.doc_frequencies = index->doc_frequencies;
     snapshot->corpus_stats.vocab_size = index->vocab_size;
+    if (retired_document_count > 1)
+    {
+        qsort(
+            retired_document_ids,
+            retired_document_count,
+            sizeof(*retired_document_ids),
+            ii42_am_cmp_uint32_asc
+        );
+    }
+    if (retired_document_count > 0)
+    {
+        snapshot->retired_document_ids = malloc(
+            sizeof(*snapshot->retired_document_ids) *
+            retired_document_count
+        );
+        if (snapshot->retired_document_ids == NULL)
+        {
+            ii42_am_oom();
+        }
+        memcpy(
+            snapshot->retired_document_ids,
+            retired_document_ids,
+            sizeof(*snapshot->retired_document_ids) *
+                retired_document_count
+        );
+        snapshot->retired_document_count = retired_document_count;
+    }
 
     pfree(write_offsets);
     pfree(posting_offsets);
@@ -32021,6 +32130,7 @@ ii42_am_attach_l0_overlay(
     pfree(included);
     pfree(xid_states);
     pfree(record_xids);
+    pfree(retired_document_ids);
     return snapshot_sensitive;
 }
 
@@ -37918,6 +38028,77 @@ ii42_am_record_exact_deletes(
     return result;
 }
 
+static uint32
+ii42_am_record_convergent_deletes(
+    Relation indexRelation,
+    IndexBulkDeleteCallback callback,
+    void *callback_state
+)
+{
+    ii42_segment_storage_snapshot snapshot;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    uint32 recorded = 0;
+    ii42_status status;
+
+    if (callback == NULL)
+    {
+        return 0;
+    }
+    ii42_segment_storage_snapshot_init(&snapshot);
+    PG_TRY();
+    {
+        ii42_am_pin_maintenance_xact(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 convergent VACUUM root"))
+            );
+        }
+        ii42_segment_pages_load_sealed_snapshot(
+            indexRelation,
+            &root,
+            &snapshot
+        );
+        ii42_am_require_segment_runtime_contract(
+            indexRelation,
+            &snapshot
+        );
+        (void) ii42_am_attach_l0_overlay(
+            meta.source_type,
+            &snapshot
+        );
+
+        for (uint32 document_slot = 0;
+             document_slot < snapshot.index_metadata.num_docs;
+             document_slot++)
+        {
+            ItemPointerData *tid = &snapshot.doc_tids[document_slot];
+
+            if (!ItemPointerIsValid(tid) ||
+                !callback(tid, callback_state))
+            {
+                continue;
+            }
+            ii42_am_append_convergent_l0_retirement(
+                indexRelation,
+                document_slot
+            );
+            recorded = ii42_am_saturating_add_u32(recorded, 1);
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_storage_snapshot_free(&snapshot);
+    }
+    PG_END_TRY();
+    return recorded;
+}
+
 static IndexBulkDeleteResult *
 ii42_ambulkdelete(
     IndexVacuumInfo *info,
@@ -37940,9 +38121,13 @@ ii42_ambulkdelete(
             uint32 pending_delete_tuples = 0;
             bool delete_debt_recorded = false;
             bool generation_contract_matches = true;
+            bool convergent_storage;
 
             ii42_am_read_meta(info->index, &meta);
-            if (!ii42_am_sae_enabled(info->index))
+            convergent_storage =
+                ii42_am_meta_uses_convergent_segment_storage(&meta);
+            if (!ii42_am_sae_enabled(info->index) &&
+                !convergent_storage)
             {
                 generation_contract_matches =
                     ii42_am_bm25_generation_contract_matches(
@@ -37959,13 +38144,25 @@ ii42_ambulkdelete(
                 generation_contract_matches &&
                 callback != NULL)
             {
-                pending_delete_tuples = ii42_am_record_exact_deletes(
-                    info->index,
-                    info->heaprel,
-                    callback,
-                    callback_state,
-                    true
-                );
+                if (convergent_storage)
+                {
+                    pending_delete_tuples =
+                        ii42_am_record_convergent_deletes(
+                            info->index,
+                            callback,
+                            callback_state
+                        );
+                }
+                else
+                {
+                    pending_delete_tuples = ii42_am_record_exact_deletes(
+                        info->index,
+                        info->heaprel,
+                        callback,
+                        callback_state,
+                        true
+                    );
+                }
                 delete_debt_recorded = true;
             }
             else if (info->num_heap_tuples >= 0.0 &&
@@ -38019,10 +38216,24 @@ ii42_amvacuumcleanup(
 )
 {
     ii42_am_vacuum_stats *vacuum_stats;
+    ii42_am_meta_page meta;
 
     ii42_init_reloptions();
     vacuum_stats = ii42_am_get_vacuum_stats(stats);
     stats = &vacuum_stats->base;
+    ii42_am_read_meta(info->index, &meta);
+
+    /*
+     * V3 VACUUM publishes exact RETIRE records in ambulkdelete. It must not
+     * fall through to the v2 XID normalization or replacement-generation
+     * rebuild paths.
+     */
+    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        ii42_am_get_stats(info->index, stats);
+        stats->estimated_count = info->estimated_count;
+        return stats;
+    }
 
     if (!info->analyze_only &&
         ii42_am_maintenance_tracking_enabled(info->index))
@@ -38806,11 +39017,13 @@ ii42_am_scores_from_ids(
         const ii42_segment_storage_snapshot *snapshot =
             entry->generation.segment_snapshot;
 
-        return ii42_scores_from_ids_mixed(
+        return ii42_scores_from_ids_mixed_retired(
             &snapshot->index_metadata,
             &snapshot->corpus_stats,
             snapshot->read_view.terms,
             snapshot->read_view.vocab_size,
+            snapshot->retired_document_ids,
+            snapshot->retired_document_count,
             query_ids,
             query_len,
             weight_mask,

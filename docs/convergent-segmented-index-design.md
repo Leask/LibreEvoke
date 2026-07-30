@@ -299,6 +299,15 @@ Query execution:
 4. applies retirements/version validity;
 5. performs one exact top-k.
 
+Unfolded retirements are represented by a bounded, sorted document-slot set,
+not a corpus-sized bitmap. For each queried lexical term, the scorer performs
+a linear intersection between that set and the already scanned posting
+extents to derive the live document frequency. Live document count and total
+document length come from the same transaction-visible L0 replay. Retired
+slots are excluded by their invalidated tuple-version identity. A fold
+eventually consumes these retirements, so this extra intersection exists only
+on the bounded dynamic path and disappears from the converged hot path.
+
 All kinds accumulate into the same score workspace. In particular, semantic
 completion appends semantic-impact extents to the same term directory; it does
 not create a semantic result list that must later be fused with lexical

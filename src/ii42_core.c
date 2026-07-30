@@ -3525,12 +3525,84 @@ ii42_accumulate_impact_extent(
     return II42_OK;
 }
 
+static uint32_t
+ii42_extent_retired_posting_count(
+    const ii42_posting_extent *extent,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count
+)
+{
+    uint64_t posting_index = 0;
+    size_t retired_index = 0;
+    uint32_t count = 0;
+
+    while (posting_index < extent->len &&
+           retired_index < retired_document_count)
+    {
+        uint32_t document_id;
+        uint32_t retired_id = retired_document_ids[retired_index];
+
+        if (extent->document_id_map == NULL)
+        {
+            document_id =
+                extent->document_id_base + extent->indices[posting_index];
+        }
+        else
+        {
+            document_id =
+                extent->document_id_map[extent->indices[posting_index]];
+        }
+        if (document_id < retired_id)
+        {
+            posting_index++;
+        }
+        else if (document_id > retired_id)
+        {
+            retired_index++;
+        }
+        else
+        {
+            count++;
+            posting_index++;
+            retired_index++;
+        }
+    }
+    return count;
+}
+
+static ii42_status
+ii42_retired_document_ids_validate(
+    const ii42_index *index,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count
+)
+{
+    size_t i;
+
+    if (retired_document_count > 0 && retired_document_ids == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    for (i = 0; i < retired_document_count; i++)
+    {
+        if (retired_document_ids[i] >= index->num_docs ||
+            (i > 0 &&
+             retired_document_ids[i - 1] >= retired_document_ids[i]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    return II42_OK;
+}
+
 ii42_status
-ii42_scores_from_ids_mixed(
+ii42_scores_from_ids_mixed_retired(
     const ii42_index *index,
     const ii42_corpus_stats *stats,
     const ii42_term_extent_list *term_extents,
     size_t num_term_extent_lists,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
     const uint32_t *query_ids,
     size_t query_len,
     const float *weight_mask,
@@ -3545,6 +3617,7 @@ ii42_scores_from_ids_mixed(
     double avg_doc_len;
     double nonoccurrence_sum = 0.0;
     ii42_tfc_cache tfc_cache;
+    ii42_status retired_status;
 
     if (index == NULL || stats == NULL ||
         (index->vocab_size > 0 && term_extents == NULL) ||
@@ -3558,12 +3631,20 @@ ii42_scores_from_ids_mixed(
     {
         return II42_OK;
     }
-    if (stats->document_count == 0 ||
-        stats->doc_frequencies == NULL ||
+    if (stats->doc_frequencies == NULL ||
         stats->vocab_size < (size_t) index->vocab_size ||
         index->doc_lengths == NULL)
     {
         return II42_ERR_INVALID;
+    }
+    retired_status = ii42_retired_document_ids_validate(
+        index,
+        retired_document_ids,
+        retired_document_count
+    );
+    if (retired_status != II42_OK)
+    {
+        return retired_status;
     }
     if (!ii42_checked_mul_size(index->num_docs, sizeof(*scores), &bytes))
     {
@@ -3573,6 +3654,16 @@ ii42_scores_from_ids_mixed(
     if (scores == NULL)
     {
         return II42_ERR_NOMEM;
+    }
+    if (stats->document_count == 0)
+    {
+        if (retired_document_count == 0)
+        {
+            free(scores);
+            return II42_ERR_INVALID;
+        }
+        *scores_out = scores;
+        return II42_OK;
     }
 
     if (query_len > 0)
@@ -3627,6 +3718,7 @@ ii42_scores_from_ids_mixed(
         uint32_t token_id = filtered_ids[i];
         const ii42_term_extent_list *list = &term_extents[token_id];
         uint32_t df = stats->doc_frequencies[token_id];
+        uint32_t retired_df = 0;
         double idf = 0.0;
         double nonocc = 0.0;
         bool lexical_seen = false;
@@ -3645,6 +3737,41 @@ ii42_scores_from_ids_mixed(
         {
             const ii42_posting_extent *extent =
                 &list->extents[extent_index];
+
+            if (extent->kind ==
+                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
+                extent->kind ==
+                    II42_POSTING_EXTENT_LEXICAL_IMPACT)
+            {
+                uint32_t extent_retired =
+                    ii42_extent_retired_posting_count(
+                        extent,
+                        retired_document_ids,
+                        retired_document_count
+                    );
+
+                if (UINT32_MAX - retired_df < extent_retired)
+                {
+                    free(filtered_ids);
+                    free(scores);
+                    return II42_ERR_RANGE;
+                }
+                retired_df += extent_retired;
+            }
+        }
+        if (retired_df > df)
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_FORMAT;
+        }
+        df -= retired_df;
+        for (extent_index = 0;
+             extent_index < list->len;
+             extent_index++)
+        {
+            const ii42_posting_extent *extent =
+                &list->extents[extent_index];
             ii42_status status;
 
             if (extent->kind ==
@@ -3654,9 +3781,8 @@ ii42_scores_from_ids_mixed(
                 {
                     if (df == 0)
                     {
-                        free(filtered_ids);
-                        free(scores);
-                        return II42_ERR_FORMAT;
+                        lexical_stats_ready = true;
+                        continue;
                     }
                     idf = ii42_score_idf(
                         index->params.idf_method,
@@ -3765,10 +3891,40 @@ ii42_scores_from_ids_mixed(
             index->num_docs
         );
     }
+    for (i = 0; i < retired_document_count; i++)
+    {
+        scores[retired_document_ids[i]] = 0.0f;
+    }
 
     free(filtered_ids);
     *scores_out = scores;
     return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids_mixed(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    return ii42_scores_from_ids_mixed_retired(
+        index,
+        stats,
+        term_extents,
+        num_term_extent_lists,
+        NULL,
+        0,
+        query_ids,
+        query_len,
+        weight_mask,
+        scores_out
+    );
 }
 
 ii42_status
