@@ -2082,6 +2082,201 @@ ii42_segment_payload_free(ii42_segment_payload *payload)
     memset(payload, 0, sizeof(*payload));
 }
 
+static ii42_status
+ii42_segment_lexical_source_validate(
+    const ii42_index *index,
+    uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    uint32_t *run_count_out
+)
+{
+    uint64_t document_limit;
+    uint32_t run_count = 0;
+    uint32_t term_id;
+    uint32_t document_id;
+
+    if (index == NULL || run_count_out == NULL ||
+        version_count != index->num_docs ||
+        (version_count > 0 && versions == NULL) ||
+        (index->vocab_size > 0 &&
+         (index->indptr == NULL || index->doc_frequencies == NULL)) ||
+        (index->num_docs > 0 && index->doc_lengths == NULL) ||
+        (index->data_len > 0 &&
+         (index->indices == NULL || index->term_frequencies == NULL)) ||
+        index->data_len > SIZE_MAX / sizeof(uint32_t) ||
+        index->data_len > SIZE_MAX / sizeof(ii42_posting_value))
+    {
+        return II42_ERR_INVALID;
+    }
+    document_limit = (uint64_t) document_id_base + index->num_docs;
+    if (document_limit > (uint64_t) UINT32_MAX + 1)
+    {
+        return II42_ERR_RANGE;
+    }
+    if (index->vocab_size > 0 &&
+        (index->indptr[0] != 0 ||
+         index->indptr[index->vocab_size] != index->data_len))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (document_id = 0; document_id < index->num_docs; document_id++)
+    {
+        if (versions[document_id].document_slot !=
+                (uint64_t) document_id_base + document_id ||
+            versions[document_id].document_length !=
+                index->doc_lengths[document_id])
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        uint64_t start = index->indptr[term_id];
+        uint64_t end = index->indptr[term_id + 1];
+        uint64_t posting_index;
+
+        if (start > end || end > index->data_len ||
+            end - start != index->doc_frequencies[term_id])
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (end > start)
+        {
+            run_count++;
+        }
+        for (posting_index = start; posting_index < end; posting_index++)
+        {
+            if (index->indices[posting_index] >= index->num_docs ||
+                index->term_frequencies[posting_index] == 0 ||
+                (posting_index > start &&
+                 index->indices[posting_index - 1] >=
+                    index->indices[posting_index]))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    *run_count_out = run_count;
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_payload_build_lexical(
+    const ii42_index *index,
+    uint64_t segment_id,
+    uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    ii42_segment_payload *payload_out
+)
+{
+    ii42_segment_payload payload;
+    uint32_t run_count = 0;
+    uint32_t run_index = 0;
+    uint32_t term_id;
+    uint64_t posting_index;
+    ii42_status status;
+
+    if (segment_id == 0 || payload_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_lexical_source_validate(
+        index,
+        document_id_base,
+        versions,
+        version_count,
+        &run_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    ii42_segment_payload_init(&payload);
+    payload.segment_id = segment_id;
+    payload.vocab_size = index->vocab_size;
+    payload.document_id_base = document_id_base;
+    payload.local_document_count = index->num_docs;
+    payload.run_count = run_count;
+    payload.posting_count = index->data_len;
+    payload.version_count = index->num_docs;
+    if (run_count > 0)
+    {
+        payload.runs = calloc(run_count, sizeof(*payload.runs));
+    }
+    if (payload.posting_count > 0)
+    {
+        payload.indices = malloc(
+            (size_t) payload.posting_count * sizeof(*payload.indices)
+        );
+        payload.values = calloc(
+            (size_t) payload.posting_count,
+            sizeof(*payload.values)
+        );
+    }
+    if (payload.version_count > 0)
+    {
+        payload.versions = malloc(
+            (size_t) payload.version_count * sizeof(*payload.versions)
+        );
+    }
+    if ((run_count > 0 && payload.runs == NULL) ||
+        (payload.posting_count > 0 &&
+         (payload.indices == NULL || payload.values == NULL)) ||
+        (payload.version_count > 0 && payload.versions == NULL))
+    {
+        ii42_segment_payload_free(&payload);
+        return II42_ERR_NOMEM;
+    }
+
+    for (term_id = 0; term_id < index->vocab_size; term_id++)
+    {
+        uint64_t start = index->indptr[term_id];
+        uint64_t count = index->indptr[term_id + 1] - start;
+
+        if (count == 0)
+        {
+            continue;
+        }
+        payload.runs[run_index].term_id = term_id;
+        payload.runs[run_index].kind =
+            II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+        payload.runs[run_index].posting_offset = start;
+        payload.runs[run_index].posting_count = count;
+        run_index++;
+    }
+    if (payload.posting_count > 0)
+    {
+        memcpy(
+            payload.indices,
+            index->indices,
+            (size_t) payload.posting_count * sizeof(*payload.indices)
+        );
+        for (posting_index = 0;
+             posting_index < payload.posting_count;
+             posting_index++)
+        {
+            payload.values[posting_index].term_frequency =
+                index->term_frequencies[posting_index];
+        }
+    }
+    if (payload.version_count > 0)
+    {
+        memcpy(
+            payload.versions,
+            versions,
+            (size_t) payload.version_count * sizeof(*payload.versions)
+        );
+    }
+
+    ii42_segment_payload_free(payload_out);
+    *payload_out = payload;
+    return II42_OK;
+}
+
 void
 ii42_segment_payload_as_view(
     const ii42_segment_payload *payload,

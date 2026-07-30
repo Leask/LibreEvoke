@@ -395,6 +395,20 @@ ii42_status ii42_term_directory_build_from_payloads(
 void ii42_segment_payload_init(ii42_segment_payload *payload);
 void ii42_segment_payload_free(ii42_segment_payload *payload);
 
+/*
+ * Convert one contiguous lexical index into a statistics-neutral canonical
+ * segment. versions must describe the same contiguous document-slot range and
+ * document lengths as index. payload_out must be initialized.
+ */
+ii42_status ii42_segment_payload_build_lexical(
+    const ii42_index *index,
+    uint64_t segment_id,
+    uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    ii42_segment_payload *payload_out
+);
+
 ii42_status ii42_segment_payload_validate(
     const ii42_segment_payload *payload,
     const ii42_segment_manifest *manifest,

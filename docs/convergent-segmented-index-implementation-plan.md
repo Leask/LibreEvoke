@@ -76,6 +76,10 @@ CSG-7.
   duplicate segment ids, stale impact epochs, and invalid active-L0 state.
 - [x] Define the core storage version, manifest, segment descriptor, sequence
   watermark, checksums, canonical payload, and bounded term runs.
+  - The existing contiguous lexical CSC can now be converted losslessly into
+    a statistics-neutral canonical segment, including immutable document
+    versions. Core serialization, directory attachment, and mixed-scorer
+    parity pass. Native fresh-build publication remains open.
 - [ ] Bind manifest, directory, and segment payloads to native page ownership.
   - The immutable page-chain envelope now validates object kind, object and
     owner-manifest identity, exact page ordinal/count/used bytes, total bytes,

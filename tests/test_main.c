@@ -1087,6 +1087,213 @@ test_segment_payload_roundtrip_and_validation(void)
 }
 
 static void
+test_lexical_index_builds_canonical_segment(void)
+{
+    uint32_t doc0[] = {0, 0, 1};
+    uint32_t doc1[] = {1, 2};
+    uint32_t doc2[] = {0, 2, 2};
+    uint32_t doc3[] = {3};
+    uint32_t query[] = {0, 2, 3};
+    ii42_doc_ids docs[] = {
+        make_doc(doc0, 3),
+        make_doc(doc1, 2),
+        make_doc(doc2, 3),
+        make_doc(doc3, 1)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_document_version_record versions[4];
+    ii42_segment_manifest manifest;
+    ii42_segment_payload payload;
+    ii42_segment_payload restored;
+    ii42_segment_payload_view payload_view;
+    ii42_term_directory directory;
+    ii42_segment_read_view read_view;
+    ii42_index index;
+    ii42_corpus_stats stats;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint64_t checksum = 0;
+    uint64_t total_document_length = 0;
+    float *expected_scores = NULL;
+    float *segmented_scores = NULL;
+    uint32_t document_id;
+
+    ii42_index_init(&index);
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_payload_init(&payload);
+    ii42_segment_payload_init(&restored);
+    ii42_term_directory_init(&directory);
+    ii42_segment_read_view_init(&read_view);
+    memset(versions, 0, sizeof(versions));
+
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        docs,
+        4,
+        &params,
+        false,
+        &index
+    ));
+    for (document_id = 0; document_id < index.num_docs; document_id++)
+    {
+        versions[document_id].document_slot = document_id;
+        versions[document_id].born_sequence = document_id + 1;
+        versions[document_id].heap_block = 20 + document_id;
+        versions[document_id].heap_offset = 1;
+        versions[document_id].document_length =
+            index.doc_lengths[document_id];
+        versions[document_id].flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+        total_document_length += index.doc_lengths[document_id];
+    }
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        1,
+        0,
+        versions,
+        4,
+        &payload
+    ));
+    ASSERT_TRUE(payload.run_count == 4);
+    ASSERT_TRUE(payload.posting_count == index.data_len);
+    ASSERT_TRUE(payload.version_count == index.num_docs);
+    ASSERT_TRUE(payload.runs[2].term_id == 2);
+    ASSERT_TRUE(
+        payload.runs[2].kind ==
+        II42_POSTING_EXTENT_LEXICAL_NEUTRAL
+    );
+    ASSERT_TRUE(
+        payload.values[0].term_frequency ==
+        index.term_frequencies[0]
+    );
+
+    manifest.flags = II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.manifest_id = 1;
+    manifest.max_sequence = 4;
+    manifest.statistics_epoch = 1;
+    manifest.visible_document_count = index.num_docs;
+    manifest.document_slot_count = index.num_docs;
+    manifest.total_document_length = total_document_length;
+    manifest.vocab_size = index.vocab_size;
+    manifest.term_directory_start_block = 2;
+    manifest.term_directory_block_count = 1;
+    manifest.segment_count = 1;
+    manifest.segments = calloc(1, sizeof(*manifest.segments));
+    manifest.doc_frequencies = calloc(
+        index.vocab_size,
+        sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.segments != NULL);
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    memcpy(
+        manifest.doc_frequencies,
+        index.doc_frequencies,
+        index.vocab_size * sizeof(*manifest.doc_frequencies)
+    );
+    manifest.segments[0].segment_id = 1;
+    manifest.segments[0].min_sequence = 1;
+    manifest.segments[0].max_sequence = 4;
+    manifest.segments[0].posting_count = index.data_len;
+    manifest.segments[0].document_count = index.num_docs;
+    manifest.segments[0].total_document_length =
+        total_document_length;
+    manifest.segments[0].document_slot_count = index.num_docs;
+    manifest.segments[0].start_block = 1;
+    manifest.segments[0].block_count = 1;
+    manifest.segments[0].flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL;
+
+    ASSERT_STATUS_OK(ii42_segment_payload_serialize(
+        &payload,
+        &manifest,
+        &manifest.segments[0],
+        &bytes,
+        &size,
+        &checksum
+    ));
+    manifest.segments[0].payload_bytes = size;
+    manifest.segments[0].payload_checksum = checksum;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &manifest.segments[0],
+        &restored
+    ));
+    ii42_segment_payload_as_view(&restored, &payload_view);
+    ASSERT_STATUS_OK(ii42_term_directory_build_from_payloads(
+        &manifest,
+        &payload_view,
+        1,
+        &directory
+    ));
+    ASSERT_STATUS_OK(ii42_segment_read_view_build(
+        &index,
+        &manifest,
+        &directory,
+        &payload_view,
+        1,
+        &read_view
+    ));
+
+    memset(&stats, 0, sizeof(stats));
+    stats.document_count = manifest.visible_document_count;
+    stats.total_document_length = manifest.total_document_length;
+    stats.doc_frequencies = manifest.doc_frequencies;
+    stats.vocab_size = manifest.vocab_size;
+    ASSERT_STATUS_OK(ii42_scores_from_ids_exact_stats(
+        &index,
+        query,
+        3,
+        NULL,
+        &expected_scores
+    ));
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &index,
+        &stats,
+        read_view.terms,
+        read_view.vocab_size,
+        query,
+        3,
+        NULL,
+        &segmented_scores
+    ));
+    assert_float_array(
+        segmented_scores,
+        expected_scores,
+        index.num_docs
+    );
+
+    versions[2].document_length++;
+    ASSERT_TRUE(ii42_segment_payload_build_lexical(
+        &index,
+        2,
+        0,
+        versions,
+        4,
+        &payload
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(payload.segment_id == 1);
+
+    free(bytes);
+    free(expected_scores);
+    free(segmented_scores);
+    ii42_segment_read_view_free(&read_view);
+    ii42_term_directory_free(&directory);
+    ii42_segment_payload_free(&restored);
+    ii42_segment_payload_free(&payload);
+    ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&index);
+}
+
+static void
 test_segment_read_view_matches_expanded_index(void)
 {
     uint32_t base_doc0[] = {0, 0, 1};
@@ -3804,6 +4011,7 @@ main(void)
     test_term_directory_roundtrip_and_validation();
     test_document_version_records_validation();
     test_segment_payload_roundtrip_and_validation();
+    test_lexical_index_builds_canonical_segment();
     test_segment_read_view_matches_expanded_index();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_lucene_index_layout();
