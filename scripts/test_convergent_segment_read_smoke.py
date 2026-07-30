@@ -1176,10 +1176,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v3_idx',
         )
+        restarted_delta = restarted_rotation_status['generation']['delta']
+        pending_remains = restarted_delta == rotation_delta
+        pending_was_sealed = (
+            restarted_delta['pending']['segment_id'] == 0
+            and restarted_delta['pending']['records'] == 0
+            and restarted_delta['pending']['bytes'] == 0
+            and restarted_delta['pending']['pages'] == 0
+            and restarted_delta['active'] == rotation_delta['active']
+            and (
+                restarted_rotation_status['generation']['primary'][
+                    'segment_count'
+                ]
+                == rotation_status['generation']['primary']['segment_count']
+                + 1
+            )
+            and (
+                restarted_rotation_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+                >= rotation_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+            )
+        )
         restarted_rotation_checks = {
-            'frontiers': (
-                restarted_rotation_status['generation']['delta']
-                == rotation_delta
+            'frontiers_or_sealed_manifest': (
+                pending_remains or pending_was_sealed
             ),
             'pending_query': (
                 len(
@@ -1232,6 +1255,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['restarted_rotation_status'] = (
             restarted_rotation_status
         )
+        evidence['pending_was_sealed_after_restart'] = pending_was_sealed
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status

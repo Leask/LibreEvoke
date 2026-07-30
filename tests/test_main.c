@@ -1976,6 +1976,28 @@ test_segment_payload_roundtrip_and_validation(void)
     ASSERT_TRUE(restored.retirements[0].document_slot == 0);
     ASSERT_TRUE(restored.retirements[0].document_length == 3);
 
+    manifest.doc_frequencies = realloc(
+        manifest.doc_frequencies,
+        5 * sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    manifest.doc_frequencies[4] = 0;
+    manifest.vocab_size = 5;
+    ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &manifest.segments[1],
+        &restored
+    ));
+    runs[1].term_id = 4;
+    ASSERT_TRUE(ii42_segment_payload_validate(
+        &payload,
+        &manifest,
+        &manifest.segments[1]
+    ) == II42_ERR_FORMAT);
+    runs[1].term_id = 3;
+
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);

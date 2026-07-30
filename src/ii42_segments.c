@@ -4311,7 +4311,7 @@ ii42_segment_payload_validate(
 
     if (payload == NULL || manifest == NULL || segment == NULL ||
         (payload->flags & ~II42_SEGMENT_PAYLOAD_KNOWN_FLAGS) != 0 ||
-        payload->vocab_size != manifest->vocab_size ||
+        payload->vocab_size > manifest->vocab_size ||
         payload->version_count != segment->document_count ||
         payload->retirement_count != segment->retirement_count ||
         (payload->run_count > 0 && payload->runs == NULL) ||
@@ -4330,6 +4330,13 @@ ii42_segment_payload_validate(
                      payload->document_id_base != 0)))
     {
         return II42_ERR_FORMAT;
+    }
+    for (i = 0; i < payload->run_count; i++)
+    {
+        if (payload->runs[i].term_id >= payload->vocab_size)
+        {
+            return II42_ERR_FORMAT;
+        }
     }
 
     ii42_segment_payload_as_view(payload, &view);

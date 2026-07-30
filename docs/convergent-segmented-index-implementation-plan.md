@@ -192,8 +192,8 @@ relation.
     PostgreSQL transaction visibility. A snapshot containing unresolved
     transactions is deliberately not reusable from the backend cache.
   - UPDATE/DELETE retirement is query-exact after VACUUM, including
-    idempotent repeat VACUUM. HOT-chain/CTID reuse under old snapshots,
-    sealing, and default publication remain open.
+    idempotent repeat VACUUM. HOT-chain/CTID reuse under old snapshots and
+    default publication remain open.
   - Active-to-pending rotation is now an O(1), WAL-protected metapage switch.
     The old active chain becomes immutable pending, a monotonic id names the
     fresh active chain, and foreground writes continue while queries attach
@@ -218,6 +218,12 @@ relation.
     unchanged ancestor query contract, and writes one descendant manifest.
     It intentionally clears optional folds so correctness never depends on a
     stale acceleration surface.
+  - The worker now classifies every pending record only behind PostgreSQL's
+    safe non-removable XID horizon, preserves aborted slot reservations as
+    strict frozen holes, and compiles committed UPSERT/RETIRE records into one
+    immutable segment without reopening ancestor posting payloads. A short
+    final compare-and-publish lock requires the exact ancestor and pending
+    identities while preserving concurrent active writes.
 - [ ] Append INSERT/UPDATE/DELETE effects in work proportional to the changed
   row.
   - INSERT and the replacement side of UPDATE append one lexical UPSERT
@@ -393,6 +399,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I46 | P0 | A slot-only pending RETIRE did not carry the old document length, so a seal could not update global live-length statistics without reopening an ancestor payload or trusting a stale aggregate. | Store the exact retired version length in L0 record v2, validate it during mixed replay, and feed it from VACUUM's checked document-version snapshot. | Resolved |
 | CSG-I47 | P0 | Manifest validation bounded raw posting DF by live document count even though query replay subtracts retirements later, so a legal retirement of a high-DF document could make an immutable manifest fail validation. | Bound raw DF by monotonic document slots, subtract checked retired posting membership at read time, and reject any corrected live DF above visible `N`. | Resolved |
 | CSG-I48 | P0 | Immutable retirement payloads dropped the exact retired document length carried by L0, so later selective compaction could not reconstruct live-length changes from the selected segments alone. | Persist length in the fixed-width retirement record, validate all reserved bytes, and bump the rebuild-only segment payload format to v2. | Resolved |
+| CSG-I49 | P0 | Rotation creates an immutable pending L0, but no worker path yet classifies its XIDs at PostgreSQL's safe horizon, compiles one descendant segment, and atomically clears only that exact pending frontier. A second rotation therefore reaches bounded foreground backpressure. | Build unreachable COW objects from a pending-only snapshot, defer the complete seal on unsafe transaction state, then compare the latest root under the short append lock and publish only if its ancestor and pending identities still match. Preserve concurrent active L0 byte-for-byte. | Resolved |
 
 ## Decision Log
 
@@ -472,3 +479,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-I46 retirement statistics | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-retirement-length-smoke.json` | L0 record v2 persisted exact retired-version length, mixed replay checked it against document metadata, and all 13 isolated CRUD, MVCC, restart, parity, and rotation gates passed. |
 | 2026-07-30 | CSG-I47 raw/live DF contract | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-raw-df-retirement-smoke.json` | Manifest validation accepted raw posting DF above live `N` only within the monotonic slot bound; mixed scoring rejected any retirement-corrected live DF above visible `N`; all isolated lifecycle gates passed. |
 | 2026-07-30 | CSG-I48 self-contained retirements | Core tests, PG18 PGXS build, `git diff --check`, and isolated v3 lifecycle smoke | Segment payload v2 round-tripped exact retired length in a fixed 32-byte record, rejected nonzero reserved state, and retained rebuild-only storage semantics. |
+| 2026-07-30 | CSG-I49 pending seal publication | Core tests, PG18 PGXS build, `git diff --check`, and `/tmp/ii42-v3-pending-seal-postfix.json` | The worker safely classified pending XIDs, compiled only that frontier, reused ancestor payloads, extended the vocabulary without invalidating immutable payloads, and atomically published a second sealed segment while preserving the two-record active L0. All 13 CRUD, MVCC, 2PC, rotation, restart, and query gates passed. |

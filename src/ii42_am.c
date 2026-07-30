@@ -19501,6 +19501,13 @@ ii42_am_append_convergent_l0_record(
                 &chain
             );
         }
+        if (root.pending_l0.segment_id != 0)
+        {
+            ii42_am_work_hint_mark(
+                RelationGetRelid(indexRelation),
+                II42_AM_WORK_HINT_MAINTENANCE
+            );
+        }
         ii42_unified_local_delta_cache_invalidate(
             RelationGetRelid(indexRelation)
         );
@@ -31701,7 +31708,8 @@ ii42_am_l0_build_text_dictionary(
     size_t dynamic_count = 0;
     uint32 old_vocab_size = index->vocab_size;
 
-    if (index->vocab == NULL || dictionary_len_out == NULL ||
+    if ((old_vocab_size > 0 && index->vocab == NULL) ||
+        dictionary_len_out == NULL ||
         atom_count > SIZE_MAX - old_vocab_size)
     {
         ereport(ERROR, (errmsg("invalid ii42 text L0 vocabulary")));
@@ -32359,6 +32367,1116 @@ ii42_am_attach_l0_overlay(
     pfree(record_xids);
     pfree(retired_document_ids);
     return snapshot_sensitive;
+}
+
+typedef enum ii42_am_pending_seal_outcome
+{
+    II42_AM_PENDING_SEAL_NONE = 0,
+    II42_AM_PENDING_SEAL_DEFERRED,
+    II42_AM_PENDING_SEAL_COMPACTION_REQUIRED,
+    II42_AM_PENDING_SEAL_PUBLISHED
+} ii42_am_pending_seal_outcome;
+
+typedef struct ii42_am_pending_seal_cleanup
+{
+    ii42_l0_storage_snapshot pending;
+    ii42_segment_manifest old_manifest;
+    ii42_segment_manifest next_manifest;
+    ii42_segment_query_contract old_contract;
+    ii42_segment_query_contract next_contract;
+    ii42_term_directory old_directory;
+    ii42_segment_payload payload;
+    ii42_index metadata_index;
+    ii42_index local_index;
+    ii42_am_delta_xid_state *xid_states;
+    ii42_l0_lexical_atom *atoms;
+    uint32 *atom_document_ids;
+    ii42_term_entry *entries;
+    uint32 *document_lengths;
+    ii42_document_version_record *versions;
+    ii42_document_retirement_record *retirements;
+    bool query_contract_changed;
+} ii42_am_pending_seal_cleanup;
+
+static void
+ii42_am_pending_seal_cleanup_init(
+    ii42_am_pending_seal_cleanup *cleanup
+)
+{
+    memset(cleanup, 0, sizeof(*cleanup));
+    ii42_l0_storage_snapshot_init(&cleanup->pending);
+    ii42_segment_manifest_init(&cleanup->old_manifest);
+    ii42_segment_manifest_init(&cleanup->next_manifest);
+    ii42_segment_query_contract_init(&cleanup->old_contract);
+    ii42_segment_query_contract_init(&cleanup->next_contract);
+    ii42_term_directory_init(&cleanup->old_directory);
+    ii42_segment_payload_init(&cleanup->payload);
+    ii42_index_init(&cleanup->metadata_index);
+    ii42_index_init(&cleanup->local_index);
+}
+
+static void
+ii42_am_pending_seal_cleanup_free(
+    ii42_am_pending_seal_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->retirements != NULL)
+    {
+        pfree(cleanup->retirements);
+    }
+    if (cleanup->versions != NULL)
+    {
+        pfree(cleanup->versions);
+    }
+    if (cleanup->document_lengths != NULL)
+    {
+        pfree(cleanup->document_lengths);
+    }
+    if (cleanup->entries != NULL)
+    {
+        pfree(cleanup->entries);
+    }
+    if (cleanup->atom_document_ids != NULL)
+    {
+        pfree(cleanup->atom_document_ids);
+    }
+    if (cleanup->atoms != NULL)
+    {
+        pfree(cleanup->atoms);
+    }
+    if (cleanup->xid_states != NULL)
+    {
+        pfree(cleanup->xid_states);
+    }
+    ii42_index_free(&cleanup->local_index);
+    ii42_index_free(&cleanup->metadata_index);
+    ii42_segment_payload_free(&cleanup->payload);
+    ii42_term_directory_free(&cleanup->old_directory);
+    ii42_segment_query_contract_free(&cleanup->next_contract);
+    ii42_segment_query_contract_free(&cleanup->old_contract);
+    ii42_segment_manifest_free(&cleanup->next_manifest);
+    ii42_segment_manifest_free(&cleanup->old_manifest);
+    ii42_l0_storage_snapshot_free(&cleanup->pending);
+    memset(cleanup, 0, sizeof(*cleanup));
+}
+
+static bool
+ii42_am_l0_frontier_equal(
+    const ii42_active_l0_frontier *left,
+    const ii42_active_l0_frontier *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->segment_id == right->segment_id &&
+        left->min_sequence == right->min_sequence &&
+        left->max_sequence == right->max_sequence &&
+        left->payload_bytes == right->payload_bytes &&
+        left->head_block == right->head_block &&
+        left->tail_block == right->tail_block &&
+        left->page_count == right->page_count &&
+        left->record_count == right->record_count;
+}
+
+static bool
+ii42_am_segment_object_ref_equal(
+    const ii42_segment_object_ref *left,
+    const ii42_segment_object_ref *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->object_kind == right->object_kind &&
+        left->start_block == right->start_block &&
+        left->page_count == right->page_count &&
+        left->object_id == right->object_id &&
+        left->owner_manifest_id == right->owner_manifest_id &&
+        left->object_bytes == right->object_bytes &&
+        left->object_checksum == right->object_checksum;
+}
+
+static int
+ii42_am_cmp_document_retirement(const void *left, const void *right)
+{
+    const ii42_document_retirement_record *left_record = left;
+    const ii42_document_retirement_record *right_record = right;
+
+    if (left_record->document_slot < right_record->document_slot)
+    {
+        return -1;
+    }
+    return left_record->document_slot >
+        right_record->document_slot;
+}
+
+static bool
+ii42_am_pending_l0_xids_are_safe(
+    Relation index_relation,
+    const ii42_l0_storage_snapshot *pending,
+    ii42_am_delta_xid_state *states_out
+)
+{
+    Relation heap_relation = NULL;
+    TransactionId safe_horizon;
+    volatile bool truncation_lock_held = false;
+    bool safe = true;
+
+    if (index_relation == NULL || pending == NULL ||
+        (pending->record_count > 0 && states_out == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending XID audit")));
+    }
+    heap_relation = table_open(
+        IndexGetRelation(RelationGetRelid(index_relation), false),
+        AccessShareLock
+    );
+    safe_horizon =
+        GetOldestNonRemovableTransactionId(heap_relation);
+
+    PG_TRY();
+    {
+        LWLockAcquire(XactTruncationLock, LW_SHARED);
+        truncation_lock_held = true;
+        for (uint32 record_index = 0;
+             record_index < pending->record_count;
+             record_index++)
+        {
+            TransactionId xid =
+                pending->records[record_index].view.record_xid;
+
+            if (!TransactionIdIsNormal(xid) ||
+                TransactionIdIsCurrentTransactionId(xid) ||
+                !TransactionIdPrecedes(xid, safe_horizon) ||
+                TransactionIdPrecedes(
+                    xid,
+                    TransamVariables->oldestClogXid))
+            {
+                safe = false;
+                break;
+            }
+            if (TransactionIdDidCommit(xid))
+            {
+                states_out[record_index] =
+                    II42_AM_DELTA_XID_COMMITTED;
+            }
+            else if (TransactionIdDidAbort(xid))
+            {
+                states_out[record_index] =
+                    II42_AM_DELTA_XID_ABORTED;
+            }
+            else
+            {
+                safe = false;
+                break;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        if (truncation_lock_held)
+        {
+            LWLockRelease(XactTruncationLock);
+        }
+        table_close(heap_relation, AccessShareLock);
+    }
+    PG_END_TRY();
+    return safe;
+}
+
+static void
+ii42_am_pending_seal_codec_error(
+    const char *operation,
+    ii42_status status
+)
+{
+    ereport(
+        ERROR,
+        (
+            errmsg("failed to %s for ii42 pending L0", operation),
+            errdetail(
+                "Validation failed: %s.",
+                ii42_strerror(status)
+            )
+        )
+    );
+}
+
+static void
+ii42_am_pending_seal_clone_contract_index(
+    const ii42_segment_query_contract *contract,
+    ii42_index *index_out
+)
+{
+    bool has_empty_token;
+    ii42_status status;
+
+    if (contract == NULL || index_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending query contract")));
+    }
+    has_empty_token =
+        (contract->flags & II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN) != 0;
+    status = ii42_build_index_from_term_entries(
+        NULL,
+        0,
+        NULL,
+        0,
+        contract->vocab_size,
+        &contract->params,
+        has_empty_token,
+        has_empty_token,
+        contract->empty_token_id,
+        (const char *const *) contract->vocab,
+        index_out
+    );
+    if (status != II42_OK)
+    {
+        ii42_am_pending_seal_codec_error(
+            "clone the query contract",
+            status
+        );
+    }
+}
+
+static void
+ii42_am_pending_seal_build(
+    Oid source_type,
+    const ii42_segment_read_root *build_root,
+    ii42_am_pending_seal_cleanup *cleanup
+)
+{
+    const ii42_l0_storage_snapshot *pending = &cleanup->pending;
+    const ii42_segment_manifest *old_manifest =
+        &cleanup->old_manifest;
+    ii42_segment_manifest *next_manifest = &cleanup->next_manifest;
+    ii42_segment_descriptor *descriptor;
+    ii42_am_l0_term_key *dictionary = NULL;
+    size_t dictionary_len = 0;
+    uint64 total_atom_count = 0;
+    uint64 committed_document_count = 0;
+    uint64 committed_document_length = 0;
+    uint64 retired_document_length = 0;
+    uint64 upsert_count = 0;
+    uint64 retirement_count = 0;
+    uint64 next_document_slot;
+    size_t atom_cursor = 0;
+    size_t retirement_cursor = 0;
+    bool numeric_source = source_type == INT4ARRAYOID;
+    ii42_status status;
+
+    if (build_root == NULL || cleanup == NULL ||
+        pending->record_count == 0 ||
+        build_root->pending_l0.segment_id == 0 ||
+        old_manifest->document_slot_count > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending seal build")));
+    }
+    if (!numeric_source &&
+        !ii42_am_source_type_is_textlike(source_type))
+    {
+        ereport(ERROR, (errmsg("unsupported ii42 pending L0 source")));
+    }
+    if ((old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic pending sealing is not yet available"))
+        );
+    }
+
+    ii42_am_pending_seal_clone_contract_index(
+        &cleanup->old_contract,
+        &cleanup->metadata_index
+    );
+    for (uint32 record_index = 0;
+         record_index < pending->record_count;
+         record_index++)
+    {
+        const ii42_l0_record_view *view =
+            &pending->records[record_index].view;
+        bool committed = cleanup->xid_states[record_index] ==
+            II42_AM_DELTA_XID_COMMITTED;
+
+        if (view->kind == II42_L0_RECORD_UPSERT)
+        {
+            if ((numeric_source &&
+                 view->term_encoding !=
+                    II42_L0_TERM_ENCODING_NUMERIC) ||
+                (!numeric_source &&
+                 view->term_encoding != II42_L0_TERM_ENCODING_UTF8) ||
+                view->document_slot !=
+                    old_manifest->document_slot_count + upsert_count)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 pending upsert")));
+            }
+            upsert_count++;
+            if (!committed)
+            {
+                continue;
+            }
+            if (total_atom_count >
+                    UINT64_MAX - view->atom_count ||
+                committed_document_length >
+                    UINT64_MAX - view->document_length)
+            {
+                ereport(ERROR, (errmsg("ii42 pending seal is too large")));
+            }
+            total_atom_count += view->atom_count;
+            committed_document_count++;
+            committed_document_length += view->document_length;
+        }
+        else if (view->kind == II42_L0_RECORD_RETIRE)
+        {
+            if (view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+                view->atom_count != 0)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 pending retirement")));
+            }
+            if (!committed)
+            {
+                continue;
+            }
+            if (retired_document_length >
+                UINT64_MAX - view->document_length)
+            {
+                ereport(ERROR, (errmsg("ii42 pending seal is too large")));
+            }
+            retirement_count++;
+            retired_document_length += view->document_length;
+        }
+        else
+        {
+            ereport(ERROR, (errmsg("invalid ii42 pending record kind")));
+        }
+    }
+
+    if (upsert_count > UINT32_MAX ||
+        retirement_count > UINT32_MAX ||
+        old_manifest->document_slot_count >
+            UINT64_MAX - upsert_count)
+    {
+        ereport(ERROR, (errmsg("ii42 pending document range is too large")));
+    }
+    next_document_slot =
+        old_manifest->document_slot_count + upsert_count;
+    if (next_document_slot > UINT32_MAX ||
+        old_manifest->visible_document_count >
+            UINT64_MAX - committed_document_count ||
+        old_manifest->visible_document_count +
+            committed_document_count < retirement_count ||
+        old_manifest->total_document_length >
+            UINT64_MAX - committed_document_length ||
+        old_manifest->total_document_length +
+            committed_document_length < retired_document_length)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending live statistics")));
+    }
+    for (uint32 record_index = 0;
+         record_index < pending->record_count;
+         record_index++)
+    {
+        const ii42_l0_record_view *view =
+            &pending->records[record_index].view;
+
+        if (view->kind == II42_L0_RECORD_RETIRE &&
+            cleanup->xid_states[record_index] ==
+                II42_AM_DELTA_XID_COMMITTED &&
+            view->document_slot >= next_document_slot)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 retirement slot")));
+        }
+    }
+    if (total_atom_count >
+            (uint64) MaxAllocSize / sizeof(*cleanup->atoms) ||
+        total_atom_count >
+            (uint64) MaxAllocSize /
+                sizeof(*cleanup->atom_document_ids) ||
+        total_atom_count >
+            (uint64) MaxAllocSize / sizeof(*cleanup->entries))
+    {
+        ereport(ERROR, (errmsg("ii42 pending atom set is too large")));
+    }
+
+    if (upsert_count > 0)
+    {
+        cleanup->versions = palloc0(
+            sizeof(*cleanup->versions) * (Size) upsert_count
+        );
+        cleanup->document_lengths = palloc0(
+            sizeof(*cleanup->document_lengths) * (Size) upsert_count
+        );
+    }
+    if (retirement_count > 0)
+    {
+        cleanup->retirements = palloc0(
+            sizeof(*cleanup->retirements) * (Size) retirement_count
+        );
+    }
+    if (total_atom_count > 0)
+    {
+        cleanup->atoms = palloc(
+            sizeof(*cleanup->atoms) * (Size) total_atom_count
+        );
+        cleanup->atom_document_ids = palloc(
+            sizeof(*cleanup->atom_document_ids) *
+                (Size) total_atom_count
+        );
+        cleanup->entries = palloc(
+            sizeof(*cleanup->entries) * (Size) total_atom_count
+        );
+    }
+
+    for (uint32 record_index = 0;
+         record_index < pending->record_count;
+         record_index++)
+    {
+        const ii42_l0_record_view *view =
+            &pending->records[record_index].view;
+        bool committed = cleanup->xid_states[record_index] ==
+            II42_AM_DELTA_XID_COMMITTED;
+
+        if (view->kind == II42_L0_RECORD_UPSERT)
+        {
+            uint32 local_document_id = (uint32) (
+                view->document_slot -
+                old_manifest->document_slot_count
+            );
+            ii42_document_version_record *version =
+                &cleanup->versions[local_document_id];
+
+            version->document_slot = view->document_slot;
+            version->born_sequence = view->sequence;
+            version->flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+            if (!committed)
+            {
+                version->flags |=
+                    II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE;
+                continue;
+            }
+            version->heap_block = view->heap_block;
+            version->heap_offset = view->heap_offset;
+            version->document_length = view->document_length;
+            memcpy(
+                version->semantic_input_fingerprint,
+                view->semantic_input_fingerprint,
+                sizeof(version->semantic_input_fingerprint)
+            );
+            cleanup->document_lengths[local_document_id] =
+                view->document_length;
+            status = ii42_l0_record_view_decode_atoms(
+                view,
+                cleanup->atoms + atom_cursor,
+                (size_t) total_atom_count - atom_cursor
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_pending_seal_codec_error(
+                    "decode lexical atoms",
+                    status
+                );
+            }
+            for (uint32 atom_index = 0;
+                 atom_index < view->atom_count;
+                 atom_index++)
+            {
+                cleanup->atom_document_ids[
+                    atom_cursor + atom_index
+                ] = local_document_id;
+            }
+            atom_cursor += view->atom_count;
+        }
+        else if (committed)
+        {
+            ii42_document_retirement_record *retirement =
+                &cleanup->retirements[retirement_cursor++];
+
+            retirement->document_slot = view->document_slot;
+            retirement->retirement_sequence = view->sequence;
+            retirement->document_length = view->document_length;
+            retirement->flags =
+                II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+        }
+    }
+    if (atom_cursor != total_atom_count ||
+        retirement_cursor != retirement_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending seal closure")));
+    }
+    if (retirement_count > 1)
+    {
+        qsort(
+            cleanup->retirements,
+            (size_t) retirement_count,
+            sizeof(*cleanup->retirements),
+            ii42_am_cmp_document_retirement
+        );
+        for (size_t retirement_index = 1;
+             retirement_index < (size_t) retirement_count;
+             retirement_index++)
+        {
+            if (cleanup->retirements[retirement_index - 1].
+                    document_slot ==
+                cleanup->retirements[retirement_index].document_slot)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("duplicate ii42 pending retirement"))
+                );
+            }
+        }
+    }
+
+    if (numeric_source)
+    {
+        uint32 new_vocab_size = cleanup->metadata_index.vocab_size;
+
+        for (size_t atom_index = 0;
+             atom_index < (size_t) total_atom_count;
+             atom_index++)
+        {
+            if (cleanup->atoms[atom_index].term_id == UINT32_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 pending term is too large")));
+            }
+            new_vocab_size = Max(
+                new_vocab_size,
+                cleanup->atoms[atom_index].term_id + 1
+            );
+        }
+        ii42_am_l0_resize_vocabulary(
+            &cleanup->metadata_index,
+            new_vocab_size
+        );
+    }
+    else if (total_atom_count > 0)
+    {
+        dictionary = ii42_am_l0_build_text_dictionary(
+            &cleanup->metadata_index,
+            cleanup->atoms,
+            (size_t) total_atom_count,
+            &dictionary_len
+        );
+    }
+    for (size_t atom_index = 0;
+         atom_index < (size_t) total_atom_count;
+         atom_index++)
+    {
+        uint32 term_id = numeric_source
+            ? cleanup->atoms[atom_index].term_id
+            : ii42_am_l0_term_dictionary_find(
+                  dictionary,
+                  dictionary_len,
+                  cleanup->atoms[atom_index].term_bytes,
+                  cleanup->atoms[atom_index].term_bytes_len
+              );
+
+        cleanup->entries[atom_index].token_id = term_id;
+        cleanup->entries[atom_index].doc_id =
+            cleanup->atom_document_ids[atom_index];
+        cleanup->entries[atom_index].tf =
+            cleanup->atoms[atom_index].term_frequency;
+    }
+    if (dictionary != NULL)
+    {
+        pfree(dictionary);
+        dictionary = NULL;
+    }
+
+    status = ii42_build_index_from_term_entries(
+        cleanup->entries,
+        total_atom_count,
+        cleanup->document_lengths,
+        (uint32) upsert_count,
+        cleanup->metadata_index.vocab_size,
+        &cleanup->metadata_index.params,
+        cleanup->metadata_index.has_empty_token,
+        cleanup->metadata_index.has_empty_token,
+        cleanup->metadata_index.empty_token_id,
+        (const char *const *) cleanup->metadata_index.vocab,
+        &cleanup->local_index
+    );
+    if (status != II42_OK)
+    {
+        ii42_am_pending_seal_codec_error(
+            "build the lexical segment",
+            status
+        );
+    }
+    status = ii42_segment_payload_build_lexical(
+        &cleanup->local_index,
+        build_root->pending_l0.segment_id,
+        (uint32) old_manifest->document_slot_count,
+        cleanup->versions,
+        (size_t) upsert_count,
+        &cleanup->payload
+    );
+    if (status != II42_OK)
+    {
+        ii42_am_pending_seal_codec_error(
+            "build the segment payload",
+            status
+        );
+    }
+    if (retirement_count > 0)
+    {
+        cleanup->payload.retirements = malloc(
+            sizeof(*cleanup->payload.retirements) *
+                (size_t) retirement_count
+        );
+        if (cleanup->payload.retirements == NULL)
+        {
+            ereport(ERROR, (errmsg("out of memory")));
+        }
+        memcpy(
+            cleanup->payload.retirements,
+            cleanup->retirements,
+            sizeof(*cleanup->payload.retirements) *
+                (size_t) retirement_count
+        );
+        cleanup->payload.retirement_count =
+            (uint32) retirement_count;
+    }
+
+    next_manifest->flags =
+        old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE;
+    next_manifest->manifest_id = build_root->next_segment_id;
+    next_manifest->parent_manifest_id = old_manifest->manifest_id;
+    next_manifest->max_sequence =
+        build_root->pending_l0.max_sequence;
+    if (old_manifest->statistics_epoch == UINT64_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 statistics epoch is exhausted")));
+    }
+    next_manifest->statistics_epoch =
+        old_manifest->statistics_epoch + 1;
+    next_manifest->visible_document_count =
+        old_manifest->visible_document_count +
+        committed_document_count - retirement_count;
+    next_manifest->document_slot_count = next_document_slot;
+    next_manifest->total_document_length =
+        old_manifest->total_document_length +
+        committed_document_length - retired_document_length;
+    next_manifest->reclaim_before_sequence =
+        old_manifest->reclaim_before_sequence;
+    next_manifest->vocab_size =
+        cleanup->metadata_index.vocab_size;
+    memcpy(
+        next_manifest->contract_hash,
+        old_manifest->contract_hash,
+        sizeof(next_manifest->contract_hash)
+    );
+    next_manifest->segment_count = old_manifest->segment_count + 1;
+    next_manifest->segments = calloc(
+        next_manifest->segment_count,
+        sizeof(*next_manifest->segments)
+    );
+    next_manifest->doc_frequencies = calloc(
+        next_manifest->vocab_size,
+        sizeof(*next_manifest->doc_frequencies)
+    );
+    if (next_manifest->segments == NULL ||
+        (next_manifest->vocab_size > 0 &&
+         next_manifest->doc_frequencies == NULL))
+    {
+        ereport(ERROR, (errmsg("out of memory")));
+    }
+    if (old_manifest->segment_count > 0)
+    {
+        memcpy(
+            next_manifest->segments,
+            old_manifest->segments,
+            sizeof(*next_manifest->segments) *
+                old_manifest->segment_count
+        );
+    }
+    for (uint32 term_id = 0;
+         term_id < next_manifest->vocab_size;
+         term_id++)
+    {
+        uint32 old_frequency = term_id < old_manifest->vocab_size
+            ? old_manifest->doc_frequencies[term_id]
+            : 0;
+        uint32 added_frequency =
+            cleanup->local_index.doc_frequencies[term_id];
+
+        if (old_frequency > UINT32_MAX - added_frequency)
+        {
+            ereport(ERROR, (errmsg("ii42 raw document frequency overflow")));
+        }
+        next_manifest->doc_frequencies[term_id] =
+            old_frequency + added_frequency;
+    }
+
+    cleanup->query_contract_changed =
+        next_manifest->vocab_size != old_manifest->vocab_size;
+    if (cleanup->query_contract_changed)
+    {
+        status = ii42_segment_query_contract_build(
+            &cleanup->metadata_index,
+            next_manifest,
+            &cleanup->next_contract
+        );
+        if (status != II42_OK)
+        {
+            ii42_am_pending_seal_codec_error(
+                "build the next query contract",
+                status
+            );
+        }
+    }
+    else
+    {
+        next_manifest->query_contract =
+            old_manifest->query_contract;
+    }
+
+    descriptor =
+        &next_manifest->segments[old_manifest->segment_count];
+    descriptor->segment_id = build_root->pending_l0.segment_id;
+    descriptor->min_sequence = build_root->pending_l0.min_sequence;
+    descriptor->max_sequence = build_root->pending_l0.max_sequence;
+    descriptor->posting_count = cleanup->local_index.data_len;
+    descriptor->retirement_count = retirement_count;
+    descriptor->document_count = upsert_count;
+    descriptor->total_document_length =
+        committed_document_length;
+    descriptor->first_document_slot =
+        old_manifest->document_slot_count;
+    descriptor->document_slot_count = upsert_count;
+    descriptor->flags = II42_SEGMENT_FLAG_SEALED;
+    if (upsert_count > 0)
+    {
+        descriptor->flags |= II42_SEGMENT_FLAG_LEXICAL;
+    }
+    if (retirement_count > 0)
+    {
+        descriptor->flags |= II42_SEGMENT_FLAG_RETIREMENTS;
+    }
+    if ((descriptor->flags &
+         (II42_SEGMENT_FLAG_LEXICAL |
+          II42_SEGMENT_FLAG_RETIREMENTS)) == 0)
+    {
+        ereport(ERROR, (errmsg("empty ii42 pending segment")));
+    }
+}
+
+static bool
+ii42_am_pending_seal_has_directory_capacity(
+    const ii42_term_directory *old_directory,
+    const ii42_segment_payload *payload
+)
+{
+    for (uint32 run_index = 0;
+         run_index < payload->run_count;
+         run_index++)
+    {
+        uint32 term_id = payload->runs[run_index].term_id;
+        uint64 old_extent_count = 0;
+
+        if (term_id < old_directory->vocab_size)
+        {
+            old_extent_count =
+                old_directory->term_offsets[term_id + 1] -
+                old_directory->term_offsets[term_id];
+        }
+        if (old_extent_count >=
+            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
+ii42_am_publish_pending_seal(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_cow_append_result *cow_result
+)
+{
+    ii42_am_meta_page latest_meta;
+    ii42_segment_read_root latest_root;
+    ii42_segment_read_root next_root;
+    Buffer meta_buffer;
+    BlockNumber nblocks;
+    volatile bool append_locked = false;
+    bool published = false;
+    ii42_status status;
+
+    if (index_relation == NULL || build_root == NULL ||
+        next_manifest == NULL || cow_result == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending seal publication")));
+    }
+
+    ii42_am_lock_append(index_relation);
+    append_locked = true;
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &latest_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &latest_meta,
+            &latest_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(
+                &latest_meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 latest segment root")));
+        }
+        if (latest_root.root_id != build_root->root_id ||
+            latest_root.next_segment_id !=
+                build_root->next_segment_id ||
+            !ii42_am_segment_object_ref_equal(
+                &latest_root.manifest,
+                &build_root->manifest) ||
+            !ii42_am_l0_frontier_equal(
+                &latest_root.pending_l0,
+                &build_root->pending_l0))
+        {
+            published = false;
+        }
+        else
+        {
+            nblocks = RelationGetNumberOfBlocks(index_relation);
+            if (nblocks > UINT32_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 relation block range is exhausted"))
+                );
+            }
+            status = ii42_segment_manifest_validate_published(
+                next_manifest,
+                &cow_result->manifest,
+                (uint32) nblocks
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_pending_seal_codec_error(
+                    "validate the published manifest",
+                    status
+                );
+            }
+            next_root = latest_root;
+            status = ii42_segment_read_root_seal_pending(
+                &next_root,
+                &cow_result->manifest,
+                (uint32) nblocks
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_pending_seal_codec_error(
+                    "advance the segment root",
+                    status
+                );
+            }
+
+            meta_buffer = ReadBufferExtended(
+                index_relation,
+                MAIN_FORKNUM,
+                0,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+            ii42_am_l0_require_meta_root(
+                (const ii42_am_meta_page *) PageGetContents(
+                    BufferGetPage(meta_buffer)
+                ),
+                &latest_meta
+            );
+            {
+                GenericXLogState *xlog_state =
+                    GenericXLogStart(index_relation);
+                Page next_meta_page = GenericXLogRegisterBuffer(
+                    xlog_state,
+                    meta_buffer,
+                    0
+                );
+                ii42_am_meta_page *next_meta =
+                    (ii42_am_meta_page *) PageGetContents(
+                        next_meta_page
+                    );
+
+                next_meta->num_docs =
+                    (uint32) next_manifest->visible_document_count;
+                ii42_am_l0_store_root(next_meta_page, &next_root);
+                (void) GenericXLogFinish(xlog_state);
+            }
+            UnlockReleaseBuffer(meta_buffer);
+            published = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        if (append_locked)
+        {
+            ii42_am_unlock_append(index_relation);
+        }
+    }
+    PG_END_TRY();
+
+    if (published)
+    {
+        ii42_unified_local_delta_cache_invalidate(
+            RelationGetRelid(index_relation)
+        );
+    }
+    return published;
+}
+
+static ii42_am_pending_seal_outcome
+ii42_am_try_seal_pending_l0(
+    Relation index_relation,
+    const char **reason_out
+)
+{
+    ii42_am_pending_seal_cleanup *cleanup;
+    ii42_am_meta_page build_meta;
+    ii42_segment_read_root build_root;
+    ii42_segment_cow_append_result cow_result;
+    ii42_am_pending_seal_outcome outcome =
+        II42_AM_PENDING_SEAL_NONE;
+    ii42_status status;
+
+    if (index_relation == NULL || reason_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 pending seal request")));
+    }
+    *reason_out = "no_pending";
+    memset(&cow_result, 0, sizeof(cow_result));
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_am_pending_seal_cleanup_init(cleanup);
+
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &build_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &build_meta,
+            &build_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(&build_meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 segment seal root")));
+        }
+        if (build_root.pending_l0.segment_id == 0)
+        {
+            outcome = II42_AM_PENDING_SEAL_NONE;
+        }
+        else
+        {
+            ii42_segment_pages_load_sealed_manifest(
+                index_relation,
+                &build_root,
+                &cleanup->old_manifest
+            );
+            ii42_segment_pages_load_query_contract(
+                index_relation,
+                &cleanup->old_manifest,
+                &cleanup->old_contract
+            );
+            ii42_segment_pages_load_term_directory(
+                index_relation,
+                &cleanup->old_manifest,
+                &cleanup->old_directory
+            );
+            ii42_segment_pages_load_pending_l0_snapshot(
+                index_relation,
+                &build_root,
+                &cleanup->pending
+            );
+            if ((cleanup->old_manifest.flags &
+                 II42_SEGMENT_MANIFEST_FLAG_SAE) != 0)
+            {
+                outcome = II42_AM_PENDING_SEAL_DEFERRED;
+                *reason_out = "semantic_completion_required";
+            }
+            else if (cleanup->old_manifest.segment_count >=
+                II42_SEGMENT_MANIFEST_MAX_SEGMENTS)
+            {
+                outcome =
+                    II42_AM_PENDING_SEAL_COMPACTION_REQUIRED;
+                *reason_out = "segment_limit";
+            }
+            else
+            {
+                cleanup->xid_states = palloc0(
+                    sizeof(*cleanup->xid_states) *
+                        cleanup->pending.record_count
+                );
+                if (!ii42_am_pending_l0_xids_are_safe(
+                        index_relation,
+                        &cleanup->pending,
+                        cleanup->xid_states))
+                {
+                    outcome = II42_AM_PENDING_SEAL_DEFERRED;
+                    *reason_out = "xid_horizon";
+                }
+                else
+                {
+                    ii42_am_pending_seal_build(
+                        build_meta.source_type,
+                        &build_root,
+                        cleanup
+                    );
+                    if (!ii42_am_pending_seal_has_directory_capacity(
+                            &cleanup->old_directory,
+                            &cleanup->payload))
+                    {
+                        outcome =
+                            II42_AM_PENDING_SEAL_COMPACTION_REQUIRED;
+                        *reason_out = "term_extent_limit";
+                    }
+                    else
+                    {
+                        ii42_segment_pages_write_cow_append(
+                            index_relation,
+                            &build_root,
+                            &cleanup->old_manifest,
+                            &cleanup->old_directory,
+                            &cleanup->next_manifest,
+                            cleanup->query_contract_changed
+                                ? &cleanup->next_contract
+                                : NULL,
+                            &cleanup->payload,
+                            &cow_result
+                        );
+                        if (ii42_am_publish_pending_seal(
+                                index_relation,
+                                &build_root,
+                                &cleanup->next_manifest,
+                                &cow_result))
+                        {
+                            outcome =
+                                II42_AM_PENDING_SEAL_PUBLISHED;
+                            *reason_out = "pending_l0_sealed";
+                        }
+                        else
+                        {
+                            outcome =
+                                II42_AM_PENDING_SEAL_DEFERRED;
+                            *reason_out = "root_changed";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_am_pending_seal_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    return outcome;
 }
 
 static ii42_am_cache_entry *
@@ -52632,9 +53750,48 @@ ii42_am_try_maintain_index_oid(
 
     PG_TRY();
     {
+        ii42_am_meta_page initial_meta;
+
         indexRelation = index_open(index_oid, NoLock);
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
+        ii42_am_read_meta(indexRelation, &initial_meta);
+        if (ii42_am_meta_uses_convergent_segment_storage(&initial_meta))
+        {
+            const char *seal_reason = NULL;
+            ii42_am_pending_seal_outcome seal_outcome =
+                ii42_am_try_seal_pending_l0(
+                    indexRelation,
+                    &seal_reason
+                );
+
+            if (seal_outcome != II42_AM_PENDING_SEAL_NONE)
+            {
+                bool maintained =
+                    seal_outcome == II42_AM_PENDING_SEAL_PUBLISHED;
+
+                if (!maintained)
+                {
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
+                }
+                result = cstring_to_text(psprintf(
+                    "ii42_maintenance_result(maintained=%s, "
+                    "reason=%s, mode=segment_seal, "
+                    "compaction_required=%s)",
+                    maintained ? "true" : "false",
+                    seal_reason,
+                    seal_outcome ==
+                        II42_AM_PENDING_SEAL_COMPACTION_REQUIRED
+                        ? "true"
+                        : "false"
+                ));
+                use_online = true;
+                goto maintenance_selected;
+            }
+        }
         use_online = ii42_am_background_policy_active(indexRelation);
         if (use_online)
         {
@@ -52979,6 +54136,8 @@ online_done:
         {
             result = NULL;
         }
+maintenance_selected:
+        ;
     }
     PG_CATCH();
     {
@@ -53172,6 +54331,40 @@ ii42_am_get_background_due_candidate(
             ii42_am_payload_health_state health;
 
             ii42_am_read_meta(indexRelation, &meta);
+            if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+            {
+                ii42_segment_read_root root;
+
+                if (ii42_am_segment_read_root_from_meta(
+                        &meta,
+                        &root) != II42_OK)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 maintenance segment root"))
+                    );
+                }
+                due = root.pending_l0.segment_id != 0;
+                if (due)
+                {
+                    candidate_out->index_oid = index_oid;
+                    candidate_out->debt_records =
+                        root.pending_l0.record_count;
+                    candidate_out->debt_bytes =
+                        root.pending_l0.payload_bytes;
+                    candidate_out->auto_preload_priority =
+                        ii42_am_auto_preload_priority(indexRelation);
+                    candidate_out->stale =
+                        (meta.flags & II42_AM_FLAG_STALE) != 0;
+                    /*
+                     * A pending frontier blocks the next rotation. It must
+                     * outrank ordinary fold/preload work even when its byte
+                     * count is small.
+                     */
+                    candidate_out->urgent = true;
+                }
+                goto maintenance_candidate_done;
+            }
             ii42_am_payload_health(indexRelation, &meta, &health);
             pending_total = (uint64) meta.pending_write_tuples +
                 (uint64) meta.pending_delete_tuples;
@@ -53338,6 +54531,8 @@ ii42_am_get_background_due_candidate(
                 candidate_out->urgent = health.corrupt ||
                     health.rebuild_required;
             }
+maintenance_candidate_done:
+            ;
         }
     }
     PG_CATCH();
