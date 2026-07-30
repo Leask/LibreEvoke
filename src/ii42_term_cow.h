@@ -236,7 +236,9 @@ ii42_status ii42_term_cow_build_external_append_patch(
 
 /*
  * Replace one contiguous descriptor range by copying only leaves containing
- * input or replacement runs and their shared radix paths. The input payloads
+ * input or replacement runs and their shared radix paths. Fold-covered runs
+ * remain hidden, post-coverage runs are replaced normally, and a term whose
+ * selected runs cross its fold watermark fails closed. The input payloads
  * prove the complete touched-term set, so restart-time compaction never scans
  * the vocabulary or materializes the flat directory.
  */
