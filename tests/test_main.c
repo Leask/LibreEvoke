@@ -1312,6 +1312,9 @@ test_fragmented_extent_scoring_matches_contiguous(void)
     float *fragmented_scores = NULL;
     ii42_topk_result contiguous_topk;
     ii42_topk_result fragmented_topk;
+    uint32_t mapped_ids[] = {3, 1};
+    uint32_t mapped_postings[] = {0, 1};
+    ii42_posting_extent mapped_extent;
     size_t i;
 
     ii42_index_init(&index);
@@ -1335,6 +1338,11 @@ test_fragmented_extent_scoring_matches_contiguous(void)
         extents[i].indices = &index.indices[i];
         extents[i].term_frequencies = &index.term_frequencies[i];
         extents[i].len = 1;
+        extents[i].local_document_count = index.num_docs;
+        ASSERT_STATUS_OK(ii42_posting_extent_validate_layout(
+            &index,
+            &extents[i]
+        ));
     }
     terms[0].extents = &extents[0];
     terms[0].len = 2;
@@ -1417,6 +1425,21 @@ test_fragmented_extent_scoring_matches_contiguous(void)
     ) == II42_ERR_INVALID);
     ASSERT_TRUE(fragmented_scores == NULL);
 
+    memset(&mapped_extent, 0, sizeof(mapped_extent));
+    mapped_extent.indices = mapped_postings;
+    mapped_extent.document_id_map = mapped_ids;
+    mapped_extent.len = 2;
+    mapped_extent.local_document_count = 2;
+    ASSERT_STATUS_OK(ii42_posting_extent_validate_layout(
+        &index,
+        &mapped_extent
+    ));
+    mapped_ids[1] = index.num_docs;
+    ASSERT_TRUE(ii42_posting_extent_validate_layout(
+        &index,
+        &mapped_extent
+    ) == II42_ERR_RANGE);
+
     free(contiguous_scores);
     ii42_topk_result_free(&contiguous_topk);
     ii42_topk_result_free(&fragmented_topk);
@@ -1461,7 +1484,6 @@ test_neutral_segment_scoring_survives_statistics_change(void)
     ii42_posting_extent extents[8];
     ii42_term_extent_list terms[4];
     ii42_corpus_stats stats;
-    uint32_t delta_global_doc_ids[2];
     float *expected_scores = NULL;
     float *segmented_scores = NULL;
     size_t extent_cursor = 0;
@@ -1500,8 +1522,6 @@ test_neutral_segment_scoring_survives_statistics_change(void)
     ASSERT_TRUE(expanded.vocab_size == 4);
     ASSERT_TRUE(delta.data_len == 2);
 
-    delta_global_doc_ids[0] = 4;
-    delta_global_doc_ids[1] = 4;
     for (term_id = 0; term_id < expanded.vocab_size; term_id++)
     {
         uint64_t base_start = base.indptr[term_id];
@@ -1517,16 +1537,19 @@ test_neutral_segment_scoring_survives_statistics_change(void)
             extent->indices = &base.indices[base_start];
             extent->term_frequencies = &base.term_frequencies[base_start];
             extent->len = base_end - base_start;
+            extent->local_document_count = base.num_docs;
             terms[term_id].len++;
         }
         if (delta_end > delta_start)
         {
             ii42_posting_extent *extent = &extents[extent_cursor++];
 
-            extent->indices = &delta_global_doc_ids[delta_start];
+            extent->indices = &delta.indices[delta_start];
             extent->term_frequencies =
                 &delta.term_frequencies[delta_start];
             extent->len = delta_end - delta_start;
+            extent->document_id_base = base.num_docs;
+            extent->local_document_count = delta.num_docs;
             terms[term_id].len++;
         }
     }

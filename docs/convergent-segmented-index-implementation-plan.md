@@ -103,6 +103,8 @@ independent of corpus size.
 
 ### CSG-5: Unified Virtual-Contiguous Query
 
+- [x] Support validated zero-copy segment-local document ids through a base
+  offset or immutable local-to-global map.
 - [ ] Resolve each query term once through the global directory.
 - [ ] Scan visible extents into one score workspace and one exact top-k.
 - [ ] Apply document-version retirement without a corpus-sized query bitmap.
@@ -212,3 +214,4 @@ Add one row for every closed phase or issue.
 | 2026-07-30 | CSG-2 statistics change | `ctest --test-dir build --output-on-failure` | Old base postings plus a new extent exactly reproduced the expanded corpus; all five methods matched. |
 | 2026-07-30 | CSG-2 neutral cost | `./build/ii42_extent_bench 250000 300 50` | Neutral contiguous `1.0966x`; neutral 8-extents `1.1051x`; impact specialization remains `1.00x`. |
 | 2026-07-30 | CSG-3 format core | `ctest --test-dir build --output-on-failure` and PGXS build | Manifest round-trip and corruption/overlap/epoch validation passed in both core and extension builds. |
+| 2026-07-30 | CSG-5 zero-copy ids | `ctest --test-dir build --output-on-failure` and `./build/ii42_extent_bench 250000 300 50` | Attach-time range validation passed; impact 8-extents `1.0060x`, neutral 8-extents `1.1200x`. |

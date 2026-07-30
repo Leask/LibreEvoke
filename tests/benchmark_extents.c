@@ -143,6 +143,13 @@ extent_view_build(
             extent->indices = &index->indices[cursor];
             extent->term_frequencies = &index->term_frequencies[cursor];
             extent->len = extent_len;
+            extent->local_document_count = index->num_docs;
+            if (ii42_posting_extent_validate_layout(index, extent) !=
+                II42_OK)
+            {
+                extent_view_free(view_out);
+                return II42_ERR_FORMAT;
+            }
             cursor += extent_len;
         }
         if (cursor != end)

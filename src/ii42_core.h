@@ -88,7 +88,10 @@ typedef struct ii42_posting_extent
     const float *data;
     const uint32_t *indices;
     const uint32_t *term_frequencies;
+    const uint32_t *document_id_map;
     uint64_t len;
+    uint32_t document_id_base;
+    uint32_t local_document_count;
 } ii42_posting_extent;
 
 typedef struct ii42_term_extent_list
@@ -104,6 +107,16 @@ typedef struct ii42_corpus_stats
     const uint32_t *doc_frequencies;
     size_t vocab_size;
 } ii42_corpus_stats;
+
+/*
+ * Validate an extent once when it is attached to a trusted read view. Scoring
+ * assumes this validation has succeeded and does not repeat per-posting range
+ * checks in the hot loop.
+ */
+ii42_status ii42_posting_extent_validate_layout(
+    const ii42_index *index,
+    const ii42_posting_extent *extent
+);
 
 const char *ii42_strerror(ii42_status status);
 bool ii42_parse_method(

@@ -2738,6 +2738,62 @@ ii42_query_token_ids(
     return II42_OK;
 }
 
+static bool
+ii42_posting_extent_layout_is_valid(
+    const ii42_index *index,
+    const ii42_posting_extent *extent
+)
+{
+    if (index == NULL || extent == NULL ||
+        (extent->len > 0 && extent->indices == NULL) ||
+        extent->local_document_count == 0)
+    {
+        return false;
+    }
+    if (extent->document_id_map == NULL &&
+        ((uint64_t) extent->document_id_base +
+         extent->local_document_count >
+         index->num_docs))
+    {
+        return false;
+    }
+    return true;
+}
+
+ii42_status
+ii42_posting_extent_validate_layout(
+    const ii42_index *index,
+    const ii42_posting_extent *extent
+)
+{
+    uint32_t i;
+    uint64_t posting_index;
+
+    if (!ii42_posting_extent_layout_is_valid(index, extent))
+    {
+        return II42_ERR_INVALID;
+    }
+    for (posting_index = 0; posting_index < extent->len; posting_index++)
+    {
+        if (extent->indices[posting_index] >=
+            extent->local_document_count)
+        {
+            return II42_ERR_RANGE;
+        }
+    }
+    if (extent->document_id_map != NULL)
+    {
+        for (i = 0; i < extent->local_document_count; i++)
+        {
+            if (extent->document_id_map[i] >= index->num_docs)
+            {
+                return II42_ERR_RANGE;
+            }
+        }
+    }
+    return II42_OK;
+}
+
 static ii42_status
 ii42_scores_from_ids_impl(
     const ii42_index *index,
@@ -2859,16 +2915,38 @@ ii42_scores_from_ids_impl(
                 uint64_t j;
 
                 if (extent->len > 0 &&
-                    (extent->data == NULL || extent->indices == NULL))
+                    extent->data == NULL)
+                {
+                    free(filtered_ids);
+                    free(scores);
+                    return II42_ERR_INVALID;
+                }
+                if (!ii42_posting_extent_layout_is_valid(index, extent))
                 {
                     free(filtered_ids);
                     free(scores);
                     return II42_ERR_INVALID;
                 }
 
-                for (j = 0; j < extent->len; j++)
+                if (extent->document_id_map == NULL)
                 {
-                    scores[extent->indices[j]] += extent->data[j];
+                    for (j = 0; j < extent->len; j++)
+                    {
+                        uint32_t document_id =
+                            extent->document_id_base + extent->indices[j];
+
+                        scores[document_id] += extent->data[j];
+                    }
+                }
+                else
+                {
+                    for (j = 0; j < extent->len; j++)
+                    {
+                        uint32_t document_id =
+                            extent->document_id_map[extent->indices[j]];
+
+                        scores[document_id] += extent->data[j];
+                    }
                 }
             }
         }
@@ -3004,16 +3082,19 @@ ii42_accumulate_neutral_extent(
         return II42_ERR_INVALID;
     }
 
+    if (!ii42_posting_extent_layout_is_valid(index, extent))
+    {
+        return II42_ERR_INVALID;
+    }
+
     for (i = 0; i < extent->len; i++)
     {
-        uint32_t doc_id = extent->indices[i];
+        uint32_t local_doc_id = extent->indices[i];
+        uint32_t doc_id = extent->document_id_map == NULL ?
+            extent->document_id_base + local_doc_id :
+            extent->document_id_map[local_doc_id];
         double tfc;
         double score;
-
-        if (doc_id >= index->num_docs)
-        {
-            return II42_ERR_RANGE;
-        }
 
         tfc = ii42_score_tfc_cached(
             index,
@@ -3181,7 +3262,10 @@ ii42_scores_from_ids_neutral(
                 .data = NULL,
                 .indices = &index->indices[start],
                 .term_frequencies = &index->term_frequencies[start],
-                .len = end - start
+                .document_id_map = NULL,
+                .len = end - start,
+                .document_id_base = 0,
+                .local_document_count = index->num_docs
             };
 
             status = ii42_accumulate_neutral_extent(
