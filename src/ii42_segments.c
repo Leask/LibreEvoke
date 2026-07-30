@@ -6202,6 +6202,439 @@ ii42_segment_payload_build_lexical(
     return II42_OK;
 }
 
+static int ii42_compare_semantic_state(
+    const void *left,
+    const void *right
+);
+
+static bool ii42_segment_merge_find_document(
+    const uint32_t *document_ids,
+    uint32_t document_count,
+    uint32_t document_id,
+    uint32_t *local_document_id_out
+);
+
+static int
+ii42_compare_semantic_posting(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_segment_semantic_posting *left_posting = left;
+    const ii42_segment_semantic_posting *right_posting = right;
+
+    if (left_posting->term_id != right_posting->term_id)
+    {
+        return (left_posting->term_id > right_posting->term_id) -
+            (left_posting->term_id < right_posting->term_id);
+    }
+    return (left_posting->document_slot >
+            right_posting->document_slot) -
+        (left_posting->document_slot <
+         right_posting->document_slot);
+}
+
+ii42_status
+ii42_segment_payload_attach_semantic(
+    ii42_segment_payload *payload,
+    const ii42_segment_semantic_posting *postings,
+    size_t posting_count,
+    const ii42_semantic_state_record *states,
+    size_t state_count
+)
+{
+    ii42_segment_semantic_posting *sorted_postings = NULL;
+    ii42_semantic_state_record *sorted_states = NULL;
+    ii42_segment_term_run *next_runs = NULL;
+    uint32_t *next_indices = NULL;
+    ii42_posting_value *next_values = NULL;
+    uint32_t *document_ids = NULL;
+    size_t source_document_count;
+    size_t semantic_run_count = 0;
+    size_t next_run_count;
+    size_t semantic_cursor = 0;
+    uint64_t next_posting_count;
+    uint64_t posting_cursor = 0;
+    uint32_t old_run_cursor = 0;
+    uint32_t next_run_cursor = 0;
+    uint32_t document_count = 0;
+    ii42_status status = II42_OK;
+
+    if (payload == NULL ||
+        (posting_count > 0 && postings == NULL) ||
+        (state_count > 0 && states == NULL) ||
+        payload->semantic_state_count != 0 ||
+        payload->semantic_states != NULL ||
+        (payload->run_count > 0 && payload->runs == NULL) ||
+        (payload->posting_count > 0 &&
+         (payload->indices == NULL || payload->values == NULL)) ||
+        posting_count > UINT32_MAX ||
+        state_count > UINT32_MAX ||
+        payload->local_document_count >
+            SIZE_MAX - state_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (state_count == 0)
+    {
+        return posting_count == 0 ? II42_OK : II42_ERR_FORMAT;
+    }
+    if (posting_count >
+            SIZE_MAX / sizeof(*sorted_postings) ||
+        state_count > SIZE_MAX / sizeof(*sorted_states))
+    {
+        return II42_ERR_RANGE;
+    }
+    sorted_states = malloc(state_count * sizeof(*sorted_states));
+    if (sorted_states == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    memcpy(sorted_states, states, state_count * sizeof(*sorted_states));
+    qsort(
+        sorted_states,
+        state_count,
+        sizeof(*sorted_states),
+        ii42_compare_semantic_state
+    );
+    for (size_t state_index = 0;
+         state_index < state_count;
+         state_index++)
+    {
+        if (sorted_states[state_index].document_slot > UINT32_MAX ||
+            (state_index > 0 &&
+             sorted_states[state_index - 1].document_slot >=
+                sorted_states[state_index].document_slot))
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+
+    if (posting_count > 0)
+    {
+        sorted_postings = malloc(
+            posting_count * sizeof(*sorted_postings)
+        );
+        if (sorted_postings == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto cleanup;
+        }
+        memcpy(
+            sorted_postings,
+            postings,
+            posting_count * sizeof(*sorted_postings)
+        );
+        qsort(
+            sorted_postings,
+            posting_count,
+            sizeof(*sorted_postings),
+            ii42_compare_semantic_posting
+        );
+    }
+    for (size_t posting_index = 0;
+         posting_index < posting_count;
+         posting_index++)
+    {
+        const ii42_segment_semantic_posting *posting =
+            &sorted_postings[posting_index];
+
+        if (posting->term_id >= payload->vocab_size ||
+            !isfinite(posting->impact) ||
+            posting->impact < 0.0f ||
+            (posting_index > 0 &&
+             sorted_postings[posting_index - 1].term_id ==
+                posting->term_id &&
+             sorted_postings[posting_index - 1].document_slot >=
+                posting->document_slot))
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        if (posting_index == 0 ||
+            sorted_postings[posting_index - 1].term_id !=
+                posting->term_id)
+        {
+            semantic_run_count++;
+        }
+    }
+    if (semantic_run_count > UINT32_MAX - payload->run_count ||
+        payload->posting_count > UINT64_MAX - posting_count)
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    next_posting_count = payload->posting_count + posting_count;
+    next_run_count =
+        (size_t) payload->run_count + semantic_run_count;
+    if (next_posting_count >
+            SIZE_MAX / sizeof(*next_indices) ||
+        next_posting_count >
+            SIZE_MAX / sizeof(*next_values))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+
+    source_document_count =
+        (size_t) payload->local_document_count + state_count;
+    document_ids = malloc(
+        source_document_count * sizeof(*document_ids)
+    );
+    if (document_ids == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (uint32_t local_document_id = 0;
+         local_document_id < payload->local_document_count;
+         local_document_id++)
+    {
+        uint64_t document_slot = payload->document_id_map != NULL
+            ? payload->document_id_map[local_document_id]
+            : (uint64_t) payload->document_id_base +
+                local_document_id;
+
+        if (document_slot > UINT32_MAX)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        document_ids[document_count++] = (uint32_t) document_slot;
+    }
+    for (size_t state_index = 0;
+         state_index < state_count;
+         state_index++)
+    {
+        document_ids[document_count++] =
+            (uint32_t) sorted_states[state_index].document_slot;
+    }
+    qsort(
+        document_ids,
+        document_count,
+        sizeof(*document_ids),
+        ii42_compare_u32_ascending
+    );
+    {
+        uint32_t unique_count = 0;
+
+        for (uint32_t source_index = 0;
+             source_index < document_count;
+             source_index++)
+        {
+            if (unique_count == 0 ||
+                document_ids[unique_count - 1] !=
+                    document_ids[source_index])
+            {
+                document_ids[unique_count++] =
+                    document_ids[source_index];
+            }
+        }
+        document_count = unique_count;
+    }
+    for (size_t posting_index = 0;
+         posting_index < posting_count;
+         posting_index++)
+    {
+        uint32_t state_low = 0;
+        uint32_t state_high = (uint32_t) state_count;
+
+        while (state_low < state_high)
+        {
+            uint32_t middle =
+                state_low + (state_high - state_low) / 2;
+            uint64_t candidate =
+                sorted_states[middle].document_slot;
+
+            if (candidate <
+                sorted_postings[posting_index].document_slot)
+            {
+                state_low = middle + 1;
+            }
+            else
+            {
+                state_high = middle;
+            }
+        }
+        if (state_low >= state_count ||
+            sorted_states[state_low].document_slot !=
+                sorted_postings[posting_index].document_slot ||
+            (sorted_states[state_low].flags &
+             II42_SEMANTIC_STATE_FLAG_COMPLETE) == 0)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+
+    if (next_run_count > 0)
+    {
+        next_runs = calloc(next_run_count, sizeof(*next_runs));
+    }
+    if (next_posting_count > 0)
+    {
+        next_indices = malloc(
+            (size_t) next_posting_count * sizeof(*next_indices)
+        );
+        next_values = malloc(
+            (size_t) next_posting_count * sizeof(*next_values)
+        );
+    }
+    if ((next_run_count > 0 && next_runs == NULL) ||
+        (next_posting_count > 0 &&
+         (next_indices == NULL || next_values == NULL)))
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+
+    while (old_run_cursor < payload->run_count ||
+           semantic_cursor < posting_count)
+    {
+        uint32_t old_term_id = old_run_cursor < payload->run_count
+            ? payload->runs[old_run_cursor].term_id
+            : UINT32_MAX;
+        uint32_t semantic_term_id = semantic_cursor < posting_count
+            ? sorted_postings[semantic_cursor].term_id
+            : UINT32_MAX;
+
+        if (old_term_id <= semantic_term_id)
+        {
+            const ii42_segment_term_run *source_run =
+                &payload->runs[old_run_cursor++];
+            ii42_segment_term_run *next_run =
+                &next_runs[next_run_cursor++];
+            uint64_t source_end;
+
+            if (source_run->kind !=
+                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
+                source_run->posting_offset >
+                    payload->posting_count ||
+                source_run->posting_count >
+                    payload->posting_count -
+                        source_run->posting_offset)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            *next_run = *source_run;
+            next_run->posting_offset = posting_cursor;
+            source_end = source_run->posting_offset +
+                source_run->posting_count;
+            for (uint64_t source_index =
+                     source_run->posting_offset;
+                 source_index < source_end;
+                 source_index++)
+            {
+                uint32_t source_local_id =
+                    payload->indices[source_index];
+                uint64_t global_document_id;
+                uint32_t next_local_id;
+
+                if (source_local_id >=
+                    payload->local_document_count)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                global_document_id =
+                    payload->document_id_map != NULL
+                    ? payload->document_id_map[source_local_id]
+                    : (uint64_t) payload->document_id_base +
+                        source_local_id;
+                if (global_document_id > UINT32_MAX ||
+                    !ii42_segment_merge_find_document(
+                        document_ids,
+                        document_count,
+                        (uint32_t) global_document_id,
+                        &next_local_id))
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                next_indices[posting_cursor] = next_local_id;
+                next_values[posting_cursor] =
+                    payload->values[source_index];
+                posting_cursor++;
+            }
+        }
+        else
+        {
+            ii42_segment_term_run *next_run =
+                &next_runs[next_run_cursor++];
+            size_t run_start = semantic_cursor;
+
+            while (semantic_cursor < posting_count &&
+                   sorted_postings[semantic_cursor].term_id ==
+                       semantic_term_id)
+            {
+                uint32_t local_document_id;
+
+                if (!ii42_segment_merge_find_document(
+                        document_ids,
+                        document_count,
+                        sorted_postings[semantic_cursor].
+                            document_slot,
+                        &local_document_id))
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                next_indices[posting_cursor] = local_document_id;
+                next_values[posting_cursor].impact =
+                    sorted_postings[semantic_cursor].impact;
+                posting_cursor++;
+                semantic_cursor++;
+            }
+            next_run->term_id = semantic_term_id;
+            next_run->kind =
+                II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+            next_run->posting_offset =
+                posting_cursor - (semantic_cursor - run_start);
+            next_run->posting_count =
+                semantic_cursor - run_start;
+        }
+    }
+    if (posting_cursor != next_posting_count ||
+        next_run_cursor != next_run_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+
+    free(payload->semantic_states);
+    free(payload->document_id_map);
+    free(payload->values);
+    free(payload->indices);
+    free(payload->runs);
+    payload->semantic_states = sorted_states;
+    payload->semantic_state_count = (uint32_t) state_count;
+    payload->document_id_map = document_ids;
+    payload->document_id_base = 0;
+    payload->local_document_count = document_count;
+    payload->values = next_values;
+    payload->indices = next_indices;
+    payload->posting_count = next_posting_count;
+    payload->runs = next_runs;
+    payload->run_count = (uint32_t) next_run_count;
+    payload->flags |= II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP;
+    sorted_states = NULL;
+    document_ids = NULL;
+    next_values = NULL;
+    next_indices = NULL;
+    next_runs = NULL;
+
+cleanup:
+    free(next_runs);
+    free(next_values);
+    free(next_indices);
+    free(document_ids);
+    free(sorted_states);
+    free(sorted_postings);
+    return status;
+}
+
 void
 ii42_segment_payload_as_view(
     const ii42_segment_payload *payload,

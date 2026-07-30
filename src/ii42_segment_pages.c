@@ -4621,6 +4621,7 @@ ii42_segment_pages_write_cow_append(
     ii42_segment_payload_view payload_view;
     ii42_segment_descriptor *new_descriptor;
     ii42_segment_object_ref lexical_catalog = {0};
+    bool has_document_updates;
     ii42_status status;
 
     if (index_relation == NULL || result_out == NULL)
@@ -4646,6 +4647,10 @@ ii42_segment_pages_write_cow_append(
     new_descriptor =
         &next_manifest->segments[old_manifest->segment_count];
     ii42_segment_payload_as_view(new_payload, &payload_view);
+    has_document_updates =
+        new_payload->version_count > 0 ||
+        new_payload->retirement_count > 0 ||
+        new_payload->semantic_state_count > 0;
 
     PG_TRY();
     {
@@ -4692,7 +4697,8 @@ ii42_segment_pages_write_cow_append(
                 status
             );
         }
-        if (old_manifest->document_slot_count > 0)
+        if (has_document_updates &&
+            old_manifest->document_slot_count > 0)
         {
             status = ii42_segment_pages_open_document_cow(
                 index_relation,
@@ -4702,7 +4708,7 @@ ii42_segment_pages_write_cow_append(
                 &document_loader
             );
         }
-        if (status == II42_OK)
+        if (status == II42_OK && has_document_updates)
         {
             status = ii42_segment_pages_build_document_updates(
                 new_payload,
@@ -4721,7 +4727,7 @@ ii42_segment_pages_write_cow_append(
                 &document_update_count
             );
         }
-        if (status == II42_OK &&
+        if (status == II42_OK && has_document_updates &&
             old_manifest->document_slot_count == 0)
         {
             status = ii42_document_cow_tree_build(
@@ -4731,7 +4737,7 @@ ii42_segment_pages_write_cow_append(
                 &cleanup->document_cow_tree
             );
         }
-        else if (status == II42_OK)
+        else if (status == II42_OK && has_document_updates)
         {
             status = ii42_document_cow_build_external_patch(
                 &document_loader.root_object.ref,
@@ -4786,12 +4792,20 @@ ii42_segment_pages_write_cow_append(
                 );
             }
         }
-        ii42_segment_pages_write_document_cow_objects(
-            index_relation,
-            &cleanup->document_cow_tree,
-            next_manifest->manifest_id,
-            &next_manifest->document_directory
-        );
+        if (has_document_updates)
+        {
+            ii42_segment_pages_write_document_cow_objects(
+                index_relation,
+                &cleanup->document_cow_tree,
+                next_manifest->manifest_id,
+                &next_manifest->document_directory
+            );
+        }
+        else
+        {
+            next_manifest->document_directory =
+                old_manifest->document_directory;
+        }
         next_manifest->flags &=
             ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
         next_manifest->flags |=

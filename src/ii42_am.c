@@ -32840,6 +32840,8 @@ typedef struct ii42_am_pending_seal_cleanup
     ii42_l0_lexical_atom *atoms;
     uint32 *atom_document_ids;
     ii42_term_entry *entries;
+    ii42_segment_semantic_posting *semantic_postings;
+    ii42_semantic_state_record *semantic_states;
     uint32 *document_lengths;
     ii42_document_version_record *versions;
     ii42_document_retirement_record *retirements;
@@ -32886,6 +32888,14 @@ ii42_am_pending_seal_cleanup_free(
     if (cleanup->entries != NULL)
     {
         pfree(cleanup->entries);
+    }
+    if (cleanup->semantic_states != NULL)
+    {
+        pfree(cleanup->semantic_states);
+    }
+    if (cleanup->semantic_postings != NULL)
+    {
+        pfree(cleanup->semantic_postings);
     }
     if (cleanup->atom_document_ids != NULL)
     {
@@ -33123,13 +33133,19 @@ ii42_am_pending_seal_build(
     ii42_am_l0_term_key *dictionary = NULL;
     size_t dictionary_len = 0;
     uint64 total_atom_count = 0;
+    uint64 total_semantic_atom_count = 0;
     uint64 committed_document_count = 0;
     uint64 committed_document_length = 0;
     uint64 retired_document_length = 0;
     uint64 upsert_count = 0;
     uint64 retirement_count = 0;
+    uint64 semantic_transition_count = 0;
+    uint64 semantic_state_count = 0;
+    uint64 quarantine_count = 0;
     uint64 next_document_slot;
     size_t atom_cursor = 0;
+    size_t semantic_atom_cursor = 0;
+    size_t semantic_state_cursor = 0;
     size_t retirement_cursor = 0;
     bool numeric_source = source_type == INT4ARRAYOID;
     bool semantic_manifest;
@@ -33224,6 +33240,58 @@ ii42_am_pending_seal_build(
             retirement_count++;
             retired_document_length += view->document_length;
         }
+        else if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+        {
+            semantic_transition_count++;
+            if (!semantic_manifest ||
+                view->term_encoding !=
+                    II42_L0_TERM_ENCODING_NUMERIC ||
+                view->document_slot >=
+                    old_manifest->document_slot_count ||
+                ii42_am_document_fingerprint_is_zero(
+                    view->semantic_input_fingerprint))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 pending semantic completion"))
+                );
+            }
+            if (!committed)
+            {
+                continue;
+            }
+            if (total_semantic_atom_count >
+                UINT64_MAX - view->atom_count)
+            {
+                ereport(ERROR, (errmsg("ii42 pending seal is too large")));
+            }
+            total_semantic_atom_count += view->atom_count;
+            semantic_state_count++;
+        }
+        else if (view->kind ==
+                 II42_L0_RECORD_SEMANTIC_QUARANTINE)
+        {
+            semantic_transition_count++;
+            if (!semantic_manifest ||
+                view->term_encoding != II42_L0_TERM_ENCODING_NONE ||
+                view->atom_count != 0 ||
+                view->document_slot >=
+                    old_manifest->document_slot_count ||
+                ii42_am_document_fingerprint_is_zero(
+                    view->semantic_input_fingerprint))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 pending semantic quarantine"))
+                );
+            }
+            if (!committed)
+            {
+                continue;
+            }
+            semantic_state_count++;
+            quarantine_count++;
+        }
         else
         {
             ereport(ERROR, (errmsg("invalid ii42 pending record kind")));
@@ -33232,6 +33300,7 @@ ii42_am_pending_seal_build(
 
     if (upsert_count > UINT32_MAX ||
         retirement_count > UINT32_MAX ||
+        semantic_state_count > UINT32_MAX ||
         old_manifest->document_slot_count >
             UINT64_MAX - upsert_count)
     {
@@ -33276,6 +33345,18 @@ ii42_am_pending_seal_build(
     {
         ereport(ERROR, (errmsg("ii42 pending atom set is too large")));
     }
+    if (total_semantic_atom_count >
+            (uint64) MaxAllocSize /
+                sizeof(*cleanup->semantic_postings) ||
+        semantic_state_count >
+            (uint64) MaxAllocSize /
+                sizeof(*cleanup->semantic_states))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 pending semantic set is too large"))
+        );
+    }
 
     if (upsert_count > 0)
     {
@@ -33303,6 +33384,20 @@ ii42_am_pending_seal_build(
         );
         cleanup->entries = palloc(
             sizeof(*cleanup->entries) * (Size) total_atom_count
+        );
+    }
+    if (total_semantic_atom_count > 0)
+    {
+        cleanup->semantic_postings = palloc(
+            sizeof(*cleanup->semantic_postings) *
+                (Size) total_semantic_atom_count
+        );
+    }
+    if (semantic_state_count > 0)
+    {
+        cleanup->semantic_states = palloc0(
+            sizeof(*cleanup->semantic_states) *
+                (Size) semantic_state_count
         );
     }
 
@@ -33370,7 +33465,11 @@ ii42_am_pending_seal_build(
             }
             atom_cursor += view->atom_count;
         }
-        else if (committed)
+        else if (!committed)
+        {
+            continue;
+        }
+        else if (view->kind == II42_L0_RECORD_RETIRE)
         {
             ii42_document_retirement_record *retirement =
                 &cleanup->retirements[retirement_cursor++];
@@ -33381,9 +33480,81 @@ ii42_am_pending_seal_build(
             retirement->flags =
                 II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
         }
+        else if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+        {
+            ii42_semantic_state_record *semantic_state =
+                &cleanup->semantic_states[semantic_state_cursor++];
+
+            semantic_state->document_slot = view->document_slot;
+            semantic_state->transition_sequence = view->sequence;
+            semantic_state->flags =
+                II42_SEMANTIC_STATE_FLAG_COMPLETE |
+                II42_SEMANTIC_STATE_FLAG_FROZEN_XID;
+            memcpy(
+                semantic_state->semantic_input_fingerprint,
+                view->semantic_input_fingerprint,
+                sizeof(semantic_state->semantic_input_fingerprint)
+            );
+            for (uint32 atom_index = 0;
+                 atom_index < view->atom_count;
+                 atom_index++)
+            {
+                ii42_l0_semantic_atom atom;
+                ii42_segment_semantic_posting *posting =
+                    &cleanup->semantic_postings[
+                        semantic_atom_cursor++
+                    ];
+
+                status = ii42_l0_record_view_semantic_atom(
+                    view,
+                    atom_index,
+                    &atom
+                );
+                if (status != II42_OK)
+                {
+                    ii42_am_segment_maintenance_codec_error(
+                        "decode semantic atoms",
+                        status
+                    );
+                }
+                posting->term_id = atom.term_id;
+                posting->document_slot =
+                    (uint32) view->document_slot;
+                posting->impact = atom.impact;
+            }
+        }
+        else if (view->kind ==
+                 II42_L0_RECORD_SEMANTIC_QUARANTINE)
+        {
+            ii42_semantic_state_record *semantic_state =
+                &cleanup->semantic_states[semantic_state_cursor++];
+
+            semantic_state->document_slot = view->document_slot;
+            semantic_state->transition_sequence = view->sequence;
+            semantic_state->error_code =
+                view->semantic_error_code;
+            semantic_state->retry_after =
+                view->semantic_retry_after;
+            semantic_state->flags =
+                II42_SEMANTIC_STATE_FLAG_QUARANTINED |
+                II42_SEMANTIC_STATE_FLAG_FROZEN_XID;
+            semantic_state->failure_count =
+                view->semantic_failure_count;
+            memcpy(
+                semantic_state->semantic_input_fingerprint,
+                view->semantic_input_fingerprint,
+                sizeof(semantic_state->semantic_input_fingerprint)
+            );
+        }
+        else
+        {
+            ereport(ERROR, (errmsg("invalid ii42 pending record kind")));
+        }
     }
     if (atom_cursor != total_atom_count ||
-        retirement_cursor != retirement_count)
+        retirement_cursor != retirement_count ||
+        semantic_atom_cursor != total_semantic_atom_count ||
+        semantic_state_cursor != semantic_state_count)
     {
         ereport(ERROR, (errmsg("invalid ii42 pending seal closure")));
     }
@@ -33502,6 +33673,20 @@ ii42_am_pending_seal_build(
             status
         );
     }
+    status = ii42_segment_payload_attach_semantic(
+        &cleanup->payload,
+        cleanup->semantic_postings,
+        (size_t) total_semantic_atom_count,
+        cleanup->semantic_states,
+        (size_t) semantic_state_count
+    );
+    if (status != II42_OK)
+    {
+        ii42_am_segment_maintenance_codec_error(
+            "attach semantic transitions",
+            status
+        );
+    }
     if (retirement_count > 0)
     {
         cleanup->payload.retirements = malloc(
@@ -33592,14 +33777,18 @@ ii42_am_pending_seal_build(
     descriptor->segment_id = build_root->pending_l0.segment_id;
     descriptor->min_sequence = build_root->pending_l0.min_sequence;
     descriptor->max_sequence = build_root->pending_l0.max_sequence;
-    descriptor->posting_count = cleanup->local_index.data_len;
+    descriptor->posting_count = cleanup->payload.posting_count;
     descriptor->retirement_count = retirement_count;
     descriptor->document_count = upsert_count;
+    descriptor->semantic_state_count = semantic_state_count;
     descriptor->total_document_length =
         committed_document_length;
     descriptor->first_document_slot =
-        old_manifest->document_slot_count;
-    descriptor->document_slot_count = upsert_count;
+        cleanup->payload.document_id_map == NULL
+        ? old_manifest->document_slot_count
+        : 0;
+    descriptor->document_slot_count =
+        cleanup->payload.local_document_count;
     descriptor->flags = II42_SEGMENT_FLAG_SEALED;
     if (upsert_count > 0)
     {
@@ -33609,12 +33798,21 @@ ii42_am_pending_seal_build(
     {
         descriptor->flags |= II42_SEGMENT_FLAG_RETIREMENTS;
     }
+    if (semantic_transition_count > 0)
+    {
+        descriptor->flags |= II42_SEGMENT_FLAG_SEMANTIC;
+    }
+    if (quarantine_count > 0)
+    {
+        descriptor->flags |= II42_SEGMENT_FLAG_QUARANTINE;
+    }
     if (semantic_manifest && committed_document_count > 0)
     {
         descriptor->flags |= II42_SEGMENT_FLAG_PENDING;
     }
     if ((descriptor->flags &
          (II42_SEGMENT_FLAG_LEXICAL |
+          II42_SEGMENT_FLAG_SEMANTIC |
           II42_SEGMENT_FLAG_RETIREMENTS)) == 0)
     {
         ereport(ERROR, (errmsg("empty ii42 pending segment")));

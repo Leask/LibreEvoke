@@ -2866,6 +2866,213 @@ test_semantic_state_segment_and_merge(void)
 }
 
 static void
+test_attach_semantic_postings_to_lexical_payload(void)
+{
+    uint32_t terms[] = {0, 2};
+    ii42_doc_ids document = make_doc(terms, 2);
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_document_version_record version = {
+        .document_slot = 4,
+        .born_sequence = 4,
+        .heap_block = 44,
+        .document_length = 2,
+        .heap_offset = 1,
+        .flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+            II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING
+    };
+    ii42_segment_semantic_posting postings[] = {
+        {.term_id = 2, .document_slot = 1, .impact = 0.4f},
+        {.term_id = 1, .document_slot = 1, .impact = 0.8f}
+    };
+    ii42_semantic_state_record states[2] = {
+        {
+            .document_slot = 3,
+            .transition_sequence = 3,
+            .error_code = 9,
+            .retry_after = 100,
+            .flags =
+                II42_SEMANTIC_STATE_FLAG_QUARANTINED |
+                II42_SEMANTIC_STATE_FLAG_FROZEN_XID,
+            .failure_count = 1
+        },
+        {
+            .document_slot = 1,
+            .transition_sequence = 2,
+            .flags =
+                II42_SEMANTIC_STATE_FLAG_COMPLETE |
+                II42_SEMANTIC_STATE_FLAG_FROZEN_XID
+        }
+    };
+    ii42_semantic_state_record quarantine = {
+        .document_slot = 7,
+        .transition_sequence = 5,
+        .error_code = 11,
+        .retry_after = 200,
+        .flags =
+            II42_SEMANTIC_STATE_FLAG_QUARANTINED |
+            II42_SEMANTIC_STATE_FLAG_FROZEN_XID,
+        .failure_count = 2
+    };
+    ii42_index index;
+    ii42_segment_manifest manifest;
+    ii42_segment_descriptor descriptor = {0};
+    ii42_segment_payload payload;
+    ii42_segment_payload quarantine_payload;
+
+    memset(
+        version.semantic_input_fingerprint,
+        0x41,
+        sizeof(version.semantic_input_fingerprint)
+    );
+    memset(
+        states[0].semantic_input_fingerprint,
+        0x43,
+        sizeof(states[0].semantic_input_fingerprint)
+    );
+    memset(
+        states[1].semantic_input_fingerprint,
+        0x42,
+        sizeof(states[1].semantic_input_fingerprint)
+    );
+    memset(
+        quarantine.semantic_input_fingerprint,
+        0x44,
+        sizeof(quarantine.semantic_input_fingerprint)
+    );
+    ii42_index_init(&index);
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_payload_init(&payload);
+    ii42_segment_payload_init(&quarantine_payload);
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        &document,
+        1,
+        &params,
+        false,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        10,
+        4,
+        &version,
+        1,
+        &payload
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &payload,
+        postings,
+        2,
+        states,
+        2
+    ));
+
+    ASSERT_TRUE(
+        (payload.flags & II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP) != 0
+    );
+    ASSERT_TRUE(payload.document_id_base == 0);
+    ASSERT_TRUE(payload.local_document_count == 3);
+    ASSERT_TRUE(payload.document_id_map[0] == 1);
+    ASSERT_TRUE(payload.document_id_map[1] == 3);
+    ASSERT_TRUE(payload.document_id_map[2] == 4);
+    ASSERT_TRUE(payload.version_count == 1);
+    ASSERT_TRUE(payload.semantic_state_count == 2);
+    ASSERT_TRUE(payload.semantic_states[0].document_slot == 1);
+    ASSERT_TRUE(payload.semantic_states[1].document_slot == 3);
+    ASSERT_TRUE(payload.run_count == 4);
+    ASSERT_TRUE(payload.posting_count == 4);
+    ASSERT_TRUE(payload.runs[0].term_id == 0);
+    ASSERT_TRUE(
+        payload.runs[0].kind ==
+        II42_POSTING_EXTENT_LEXICAL_NEUTRAL
+    );
+    ASSERT_TRUE(payload.indices[payload.runs[0].posting_offset] == 2);
+    ASSERT_TRUE(
+        payload.values[payload.runs[0].posting_offset].
+            term_frequency == 1
+    );
+    ASSERT_TRUE(payload.runs[1].term_id == 1);
+    ASSERT_TRUE(
+        payload.runs[1].kind ==
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT
+    );
+    ASSERT_TRUE(payload.indices[payload.runs[1].posting_offset] == 0);
+    ASSERT_TRUE(payload.runs[2].term_id == 2);
+    ASSERT_TRUE(
+        payload.runs[2].kind ==
+        II42_POSTING_EXTENT_LEXICAL_NEUTRAL
+    );
+    ASSERT_TRUE(payload.indices[payload.runs[2].posting_offset] == 2);
+    ASSERT_TRUE(payload.runs[3].term_id == 2);
+    ASSERT_TRUE(
+        payload.runs[3].kind ==
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT
+    );
+    ASSERT_TRUE(payload.indices[payload.runs[3].posting_offset] == 0);
+    manifest.flags = II42_SEGMENT_MANIFEST_FLAG_SAE;
+    manifest.manifest_id = 2;
+    manifest.max_sequence = 4;
+    manifest.statistics_epoch = 1;
+    manifest.visible_document_count = 1;
+    manifest.document_slot_count = 5;
+    manifest.total_document_length = 2;
+    manifest.vocab_size = index.vocab_size;
+    descriptor.segment_id = 10;
+    descriptor.min_sequence = 2;
+    descriptor.max_sequence = 4;
+    descriptor.posting_count = payload.posting_count;
+    descriptor.document_count = 1;
+    descriptor.total_document_length = 2;
+    descriptor.document_slot_count = payload.local_document_count;
+    descriptor.semantic_state_count = 2;
+    descriptor.flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_LEXICAL |
+        II42_SEGMENT_FLAG_SEMANTIC |
+        II42_SEGMENT_FLAG_PENDING |
+        II42_SEGMENT_FLAG_QUARANTINE;
+    ASSERT_STATUS_OK(ii42_segment_payload_validate(
+        &payload,
+        &manifest,
+        &descriptor
+    ));
+
+    quarantine_payload.segment_id = 11;
+    quarantine_payload.vocab_size = index.vocab_size;
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &quarantine_payload,
+        NULL,
+        0,
+        &quarantine,
+        1
+    ));
+    ASSERT_TRUE(quarantine_payload.local_document_count == 1);
+    ASSERT_TRUE(quarantine_payload.document_id_map[0] == 7);
+    ASSERT_TRUE(quarantine_payload.run_count == 0);
+    ASSERT_TRUE(quarantine_payload.posting_count == 0);
+    ASSERT_TRUE(quarantine_payload.semantic_state_count == 1);
+
+    ASSERT_TRUE(ii42_segment_payload_attach_semantic(
+        &quarantine_payload,
+        postings,
+        1,
+        NULL,
+        0
+    ) == II42_ERR_INVALID);
+
+    ii42_segment_payload_free(&quarantine_payload);
+    ii42_segment_payload_free(&payload);
+    ii42_segment_manifest_free(&manifest);
+    ii42_index_free(&index);
+}
+
+static void
 test_lexical_index_builds_canonical_segment(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -9409,6 +9616,7 @@ main(void)
     test_frozen_retirement_ids_build();
     test_segment_payload_roundtrip_and_validation();
     test_semantic_state_segment_and_merge();
+    test_attach_semantic_postings_to_lexical_payload();
     test_lexical_index_builds_canonical_segment();
     test_segment_payload_merge_and_directory_replacement();
     test_segment_read_view_matches_expanded_index();

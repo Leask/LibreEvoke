@@ -162,6 +162,13 @@ typedef struct ii42_l0_semantic_atom
     float impact;
 } ii42_l0_semantic_atom;
 
+typedef struct ii42_segment_semantic_posting
+{
+    uint32_t term_id;
+    uint32_t document_slot;
+    float impact;
+} ii42_segment_semantic_posting;
+
 typedef struct ii42_l0_record
 {
     ii42_l0_record_kind kind;
@@ -882,6 +889,19 @@ ii42_status ii42_segment_payload_build_lexical(
     const ii42_document_version_record *versions,
     size_t version_count,
     ii42_segment_payload *payload_out
+);
+
+/*
+ * Add semantic postings and state transitions to one lexical payload. Global
+ * document slots are compiled into one sorted document map, and lexical and
+ * semantic runs remain one canonical (term, kind) stream.
+ */
+ii42_status ii42_segment_payload_attach_semantic(
+    ii42_segment_payload *payload,
+    const ii42_segment_semantic_posting *postings,
+    size_t posting_count,
+    const ii42_semantic_state_record *states,
+    size_t state_count
 );
 
 /*
