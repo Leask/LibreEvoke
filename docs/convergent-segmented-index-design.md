@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.22
+Design version: 1.23
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -87,11 +87,11 @@ their experiments. This supports a bounded extent chain per term and
 background coalescing rather than one permanent per-run query. Their
 term-local flush and geometrically growing colocation buffers also show that
 locality should be improved where a posting list grows, instead of repeatedly
-reorganizing the whole index. Their experiments found that modest colocation
-groups, around `2^6` or `2^7` posting blocks in that implementation, reached
-the fully contiguous performance interval. Those values are evidence for the
-principle, not II-42 constants; II-42 keeps its own measured four-extent soft
-and eight-extent hard limits.
+reorganizing the whole index. Their experiments found that a modest
+colocation group of `32` posting blocks reached the fully contiguous
+performance interval. That value is evidence for the principle, not an II-42
+constant; II-42 keeps its own measured four-extent soft and eight-extent hard
+limits.
 
 Moffat and Mackenzie's
 [Efficient Immediate-Access Dynamic Indexing](https://arxiv.org/abs/2211.06030)
@@ -271,6 +271,28 @@ tail. A descendant manifest inherits the fold until a newer fold for the same
 term is atomically published. Only a contract change invalidates a neutral
 fold; a lexical statistics-epoch change invalidates only its optional
 impact-specialized derivative.
+
+### Fold boundary invariant
+
+A term-local coverage sequence is also a physical extent boundary. For a
+published neutral fold `F(t, c)`:
+
+```text
+every consumed extent.max_sequence <= c
+every retained tail extent.min_sequence > c
+```
+
+No retained extent may straddle `c`. This avoids adding a sequence number to
+every posting solely to split a compacted run at query time. A fold builder
+therefore chooses `c` only from complete immutable extent boundaries.
+
+Whole-segment compaction must preserve this property for every folded term it
+touches. A candidate that would create one run spanning both sides of `c`
+must atomically split its replacement at the existing boundary, advance that
+term's fold through the selected immutable range, or defer and choose another
+bounded candidate. It may not silently invalidate the fold or expose both its
+prefix and covered source postings. Old snapshots retain the old COW root and
+read plan; new snapshots see the replacement fold and tail together.
 
 ### Publication invariant
 
@@ -517,6 +539,12 @@ that locator, then serialize its parent. Foreground L0 appends may interleave
 between these immutable objects because parent refs name exact page ranges;
 directory correctness does not depend on a predicted contiguous allocation.
 The root is published only after recursive closure validation succeeds.
+
+Term-fold references obey the same rule as COW child and lexical-catalog
+references. Each COW term record stores the complete immutable page-chain
+reference for its fold bundle, not only a logical object id. Cold attach and
+recursive reachability therefore remain exact without a second fold catalog
+or object-id locator.
 
 The physical storage gate writes every leaf and parent into real
 WAL-protected PostgreSQL relation pages, then resolves one term by reading one
@@ -913,6 +941,13 @@ If writes arrive, the old or newly completed neutral prefix remains valid and
 new records form a bounded tail. If the same term remains hot, later
 maintenance advances its coverage rather than rebuilding unrelated terms. A
 failed or cancelled build leaves the prior prefix authoritative.
+
+Source extents remain immutable and may still serve unrelated terms. The new
+COW term record selects the fold first and the post-coverage tail second;
+covered extents are omitted from that term's read plan but are not reclaimed
+merely because a fold exists. Recursive manifest reachability keeps the fold
+bundle alive, while ordinary segment compaction and snapshot horizons remain
+the only authority for reclaiming source pages.
 
 Retirements or semantic completions after coverage are ordinary tail events.
 They do not make the prefix mathematically stale. A later fold may consume

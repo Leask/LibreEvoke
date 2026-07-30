@@ -304,6 +304,37 @@ typedef struct ii42_segment_term_run
 } ii42_segment_term_run;
 
 /*
+ * One persistent, term-local fold run. Coverage is a complete immutable
+ * extent boundary; all postings in the run represent the reduced prefix
+ * through that sequence.
+ */
+typedef struct ii42_term_fold_run
+{
+    uint32_t term_id;
+    ii42_posting_extent_kind kind;
+    uint64_t coverage_sequence;
+    uint64_t posting_offset;
+    uint64_t posting_count;
+} ii42_term_fold_run;
+
+/*
+ * Several independently covered term prefixes may share one immutable object
+ * to amortize page and WAL overhead. Neutral bundles preserve lexical TF and
+ * semantic impacts. Impact bundles contain only epoch-bound lexical impacts.
+ */
+typedef struct ii42_term_fold_bundle
+{
+    ii42_segment_object_kind object_kind;
+    uint64_t owner_manifest_id;
+    uint64_t statistics_epoch;
+    uint32_t run_count;
+    uint64_t posting_count;
+    ii42_term_fold_run *runs;
+    uint32_t *document_slots;
+    ii42_posting_value *values;
+} ii42_term_fold_bundle;
+
+/*
  * A document slot identifies one immutable heap tuple version. UPDATE allocates
  * a new slot and retires the old slot; ordinary maintenance never renumbers
  * an existing slot.
@@ -753,6 +784,30 @@ ii42_status ii42_term_directory_replace_payloads(
     uint32_t replaced_segment_count,
     const ii42_segment_payload_view *replacement_payload,
     ii42_term_directory *directory_out
+);
+
+void ii42_term_fold_bundle_init(ii42_term_fold_bundle *bundle);
+void ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle);
+
+ii42_status ii42_term_fold_bundle_validate(
+    const ii42_term_fold_bundle *bundle
+);
+
+ii42_status ii42_term_fold_bundle_serialize(
+    const ii42_term_fold_bundle *bundle,
+    uint8_t **bytes_out,
+    size_t *size_out,
+    uint64_t *checksum_out
+);
+
+/*
+ * bundle_out must be initialized with ii42_term_fold_bundle_init().
+ * A failed decode leaves the existing output unchanged.
+ */
+ii42_status ii42_term_fold_bundle_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_term_fold_bundle *bundle_out
 );
 
 void ii42_segment_payload_init(ii42_segment_payload *payload);

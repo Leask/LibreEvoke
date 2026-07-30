@@ -393,6 +393,19 @@ cancel, and retry are idempotent.
 - [ ] Implement bounded, decayed heavy-hitter heat accounting.
 - [ ] Build persistent term-scoped folded prefixes with exact per-term coverage
   watermarks and group selected terms into bounded immutable fold bundles.
+  - The v1 fold-bundle codec now preserves lexical TF and signed semantic
+    impacts separately, records one complete-boundary coverage per term, and
+    rejects mixed coverage, invalid run ordering, and corrupt bytes. Native
+    relation publication and read attachment remain open.
+- [ ] Permit coverage only at complete immutable extent boundaries. Reject,
+  split, or fold-forward any compaction replacement that would straddle an
+  inherited term-local coverage watermark.
+- [ ] Store complete page-chain fold references in COW term records and include
+  every referenced bundle in recursive publication closure and reclamation
+  reachability; do not add a second object-id locator.
+  - COW leaf codec v5 now stores complete immutable object references for both
+    fold surfaces. Recursive closure, relation publication, and reclamation
+    traversal remain open, so this item is not yet complete.
 - [ ] Admit the same term-local fold as mandatory structural work when hard
   extent pressure cannot be resolved by one bounded whole-segment compaction.
   This path must not depend on heat and must not rewrite unrelated terms.
@@ -557,6 +570,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I69 | P1 | Treating quiescent convergence as all-query static equivalence would silently require a whole-corpus fold. | Guarantee mathematical equivalence for every key, static-performance equivalence for the observed hot working set, and an explicit bounded first-hit penalty plus asynchronous fold admission for unseen cold keys. | Resolved |
 | CSG-I70 | P0 | A pressured term can span large, unlike segments whose smallest legal whole-segment range exceeds the per-action byte/segment budget. Selecting only another whole-segment merge cannot guarantee the hard extent bound. | Prefer bounded whole-segment compaction, then fall back to a mandatory term-local structural fold that updates only the pressured COW leaf and exact coverage watermark. Keep the source segments for unrelated terms until normal reachability reclamation. | Open |
 | CSG-I71 | P1 | Catalog publication is now bounded, but a cold text pending-seal worker still materializes every catalog range to rebuild the text-to-term-id dictionary before admitting unseen terms. This is `O(vocabulary)` CPU and transient memory, although it performs no corpus scan or persistent full-vocabulary rewrite. | Measure cold-seal cost. Reuse the checked resident dictionary when available and, only if qualification requires it, add a reconstructible accelerator or COW text-key lookup under the same manifest authority. Never introduce a second catalog lifecycle. | Open |
+| CSG-I72 | P0 | A term fold whose watermark cuts through a later compacted extent cannot exclude covered postings without per-posting sequence metadata, causing duplicate or missing scores. | Publish coverage only at whole-extent boundaries. Compaction must split at inherited boundaries, atomically advance the affected fold, or defer. Add fold-plus-tail parity gates before and after compaction. | Open |
 
 ## Decision Log
 
@@ -571,6 +585,7 @@ Acceptance: all completion rules at the top of this document pass.
 | 2026-07-30 | Never infer missing document semantics during query execution. | Lexical-first visibility is the bounded fallback; document completion belongs to the worker, while only query encoding remains on the online model path. |
 | 2026-07-30 | Fold posting keys, not query results. | Term/atom prefixes are reusable across queries, preserve additive scoring, and can be selected from bounded workload heat without creating another result-cache lifecycle. |
 | 2026-07-30 | Inherit neutral term folds across ordinary writes. | Append-only events after a term-local coverage watermark form an exact tail; only contract changes or stale impact epochs require invalidation. |
+| 2026-07-30 | Align term-fold coverage to immutable extent boundaries. | Exact fold-plus-tail reads need no per-posting sequence field only when no retained or replacement run straddles coverage; compaction must preserve that invariant. |
 | 2026-07-30 | Store complete physical child refs inside COW directory nodes. | Logical ids alone need another global locator; bottom-up actual locators preserve bounded publication even when foreground L0 pages interleave. |
 | 2026-07-30 | Use four-way geometric carry for ordinary equal-size L0 segments. | Repeated one-record rotations converged within four visible segments without touching the largest segment for every write; extent pressure remains a separate exceptional path. |
 | 2026-07-30 | Compact hot-term extent pressure before the hard directory limit. | At six extents the worker merges the smallest bounded contiguous pair; unlike payload sizes do not need to wait for a tier match or force a complete-index rewrite. |

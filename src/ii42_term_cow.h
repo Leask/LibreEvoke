@@ -35,12 +35,6 @@ typedef struct ii42_term_cow_ref
     uint64_t blob_checksum;
 } ii42_term_cow_ref;
 
-typedef struct ii42_term_cow_fold_ref
-{
-    uint64_t object_id;
-    uint64_t checksum;
-} ii42_term_cow_fold_ref;
-
 typedef struct ii42_stable_term_extent
 {
     uint64_t segment_id;
@@ -58,8 +52,8 @@ typedef struct ii42_term_cow_record
     uint64_t neutral_fold_coverage;
     uint64_t impact_fold_coverage;
     uint64_t impact_statistics_epoch;
-    ii42_term_cow_fold_ref neutral_fold;
-    ii42_term_cow_fold_ref impact_fold;
+    ii42_segment_object_ref neutral_fold;
+    ii42_segment_object_ref impact_fold;
     ii42_segment_object_ref lexical_catalog;
     ii42_stable_term_extent extents[
         II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM

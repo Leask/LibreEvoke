@@ -5,12 +5,13 @@
 #include <string.h>
 
 #define II42_TERM_COW_MAGIC UINT32_C(0x574F4332)
-#define II42_TERM_COW_VERSION UINT16_C(4)
+#define II42_TERM_COW_VERSION UINT16_C(5)
 #define II42_TERM_COW_HEADER_SIZE 64U
 #define II42_TERM_COW_CHECKSUM_OFFSET 56U
 #define II42_TERM_COW_CHILD_SIZE 56U
-#define II42_TERM_COW_RECORD_SIZE 128U
+#define II42_TERM_COW_RECORD_SIZE 192U
 #define II42_TERM_COW_EXTENT_SIZE 32U
+#define II42_TERM_COW_OBJECT_REF_SIZE 48U
 
 typedef struct ii42_term_cow_build_ref
 {
@@ -153,19 +154,7 @@ ii42_term_cow_refs_equal(
 }
 
 static bool
-ii42_term_cow_fold_ref_absent(const ii42_term_cow_fold_ref *ref)
-{
-    return ref != NULL && ref->object_id == 0 && ref->checksum == 0;
-}
-
-static bool
-ii42_term_cow_fold_ref_valid(const ii42_term_cow_fold_ref *ref)
-{
-    return ref != NULL && ref->object_id != 0 && ref->checksum != 0;
-}
-
-static bool
-ii42_term_cow_catalog_ref_absent(
+ii42_term_cow_object_ref_absent(
     const ii42_segment_object_ref *ref
 )
 {
@@ -176,12 +165,13 @@ ii42_term_cow_catalog_ref_absent(
 }
 
 static bool
-ii42_term_cow_catalog_ref_valid(
-    const ii42_segment_object_ref *ref
+ii42_term_cow_object_ref_valid(
+    const ii42_segment_object_ref *ref,
+    ii42_segment_object_kind expected_kind
 )
 {
     return ref != NULL &&
-        ref->object_kind == II42_SEGMENT_OBJECT_LEXICAL_CATALOG &&
+        ref->object_kind == expected_kind &&
         ii42_segment_object_ref_validate(ref, UINT32_MAX) == II42_OK;
 }
 
@@ -213,14 +203,20 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
     has_impact =
         (record->flags & II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD) != 0;
     if (has_neutral !=
-            ii42_term_cow_fold_ref_valid(&record->neutral_fold) ||
+            ii42_term_cow_object_ref_valid(
+                &record->neutral_fold,
+                II42_SEGMENT_OBJECT_NEUTRAL_FOLD
+            ) ||
         (!has_neutral &&
-         (!ii42_term_cow_fold_ref_absent(&record->neutral_fold) ||
+         (!ii42_term_cow_object_ref_absent(&record->neutral_fold) ||
           record->neutral_fold_coverage != 0)) ||
         has_impact !=
-            ii42_term_cow_fold_ref_valid(&record->impact_fold) ||
+            ii42_term_cow_object_ref_valid(
+                &record->impact_fold,
+                II42_SEGMENT_OBJECT_IMPACT_FOLD
+            ) ||
         (!has_impact &&
-         (!ii42_term_cow_fold_ref_absent(&record->impact_fold) ||
+         (!ii42_term_cow_object_ref_absent(&record->impact_fold) ||
           record->impact_fold_coverage != 0 ||
           record->impact_statistics_epoch != 0)) ||
         (has_impact &&
@@ -228,10 +224,12 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
     {
         return II42_ERR_FORMAT;
     }
-    if (!ii42_term_cow_catalog_ref_absent(
+    if (!ii42_term_cow_object_ref_absent(
             &record->lexical_catalog) &&
-        !ii42_term_cow_catalog_ref_valid(
-            &record->lexical_catalog))
+        !ii42_term_cow_object_ref_valid(
+            &record->lexical_catalog,
+            II42_SEGMENT_OBJECT_LEXICAL_CATALOG
+        ))
     {
         return II42_ERR_FORMAT;
     }
@@ -402,6 +400,44 @@ ii42_term_cow_object_size(const ii42_term_cow_object *object)
 }
 
 static void
+ii42_term_cow_encode_object_ref(
+    uint8_t *bytes,
+    const ii42_segment_object_ref *ref
+)
+{
+    ii42_term_cow_write_u32(bytes + 0, (uint32_t) ref->object_kind);
+    ii42_term_cow_write_u32(bytes + 4, 0);
+    ii42_term_cow_write_u32(bytes + 8, ref->start_block);
+    ii42_term_cow_write_u32(bytes + 12, ref->page_count);
+    ii42_term_cow_write_u64(bytes + 16, ref->object_id);
+    ii42_term_cow_write_u64(bytes + 24, ref->owner_manifest_id);
+    ii42_term_cow_write_u64(bytes + 32, ref->object_bytes);
+    ii42_term_cow_write_u64(bytes + 40, ref->object_checksum);
+}
+
+static ii42_status
+ii42_term_cow_decode_object_ref(
+    const uint8_t *bytes,
+    ii42_segment_object_ref *ref
+)
+{
+    if (ii42_term_cow_read_u32(bytes + 4) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    memset(ref, 0, sizeof(*ref));
+    ref->object_kind =
+        (ii42_segment_object_kind) ii42_term_cow_read_u32(bytes + 0);
+    ref->start_block = ii42_term_cow_read_u32(bytes + 8);
+    ref->page_count = ii42_term_cow_read_u32(bytes + 12);
+    ref->object_id = ii42_term_cow_read_u64(bytes + 16);
+    ref->owner_manifest_id = ii42_term_cow_read_u64(bytes + 24);
+    ref->object_bytes = ii42_term_cow_read_u64(bytes + 32);
+    ref->object_checksum = ii42_term_cow_read_u64(bytes + 40);
+    return II42_OK;
+}
+
+static void
 ii42_term_cow_encode_child(
     uint8_t *bytes,
     const ii42_term_cow_child *child
@@ -526,49 +562,18 @@ ii42_term_cow_object_encode(
                 record_bytes + 32,
                 record->impact_statistics_epoch
             );
-            ii42_term_cow_write_u64(
+            ii42_term_cow_encode_object_ref(
                 record_bytes + 40,
-                record->neutral_fold.object_id
+                &record->neutral_fold
             );
-            ii42_term_cow_write_u64(
-                record_bytes + 48,
-                record->neutral_fold.checksum
+            ii42_term_cow_encode_object_ref(
+                record_bytes + 40 + II42_TERM_COW_OBJECT_REF_SIZE,
+                &record->impact_fold
             );
-            ii42_term_cow_write_u64(
-                record_bytes + 56,
-                record->impact_fold.object_id
-            );
-            ii42_term_cow_write_u64(
-                record_bytes + 64,
-                record->impact_fold.checksum
-            );
-            ii42_term_cow_write_u32(
-                record_bytes + 72,
-                (uint32_t) record->lexical_catalog.object_kind
-            );
-            ii42_term_cow_write_u32(
-                record_bytes + 80,
-                record->lexical_catalog.start_block
-            );
-            ii42_term_cow_write_u32(
-                record_bytes + 84,
-                record->lexical_catalog.page_count
-            );
-            ii42_term_cow_write_u64(
-                record_bytes + 88,
-                record->lexical_catalog.object_id
-            );
-            ii42_term_cow_write_u64(
-                record_bytes + 96,
-                record->lexical_catalog.owner_manifest_id
-            );
-            ii42_term_cow_write_u64(
-                record_bytes + 104,
-                record->lexical_catalog.object_bytes
-            );
-            ii42_term_cow_write_u64(
-                record_bytes + 112,
-                record->lexical_catalog.object_checksum
+            ii42_term_cow_encode_object_ref(
+                record_bytes + 40 +
+                    2 * II42_TERM_COW_OBJECT_REF_SIZE,
+                &record->lexical_catalog
             );
 
             for (uint32_t extent_index = 0;
@@ -1100,7 +1105,10 @@ ii42_term_cow_tree_build(
         return status;
     }
     if (lexical_catalog != NULL &&
-        (!ii42_term_cow_catalog_ref_valid(lexical_catalog) ||
+        (!ii42_term_cow_object_ref_valid(
+             lexical_catalog,
+             II42_SEGMENT_OBJECT_LEXICAL_CATALOG
+         ) ||
          lexical_catalog->owner_manifest_id > manifest->manifest_id))
     {
         return II42_ERR_FORMAT;
@@ -3132,7 +3140,10 @@ ii42_term_cow_build_external_append_patch(
     }
     if (lexical_catalog != NULL &&
         (next_manifest->vocab_size == old_manifest->vocab_size ||
-         !ii42_term_cow_catalog_ref_valid(lexical_catalog) ||
+         !ii42_term_cow_object_ref_valid(
+             lexical_catalog,
+             II42_SEGMENT_OBJECT_LEXICAL_CATALOG
+         ) ||
          lexical_catalog->owner_manifest_id !=
              next_manifest->manifest_id))
     {
@@ -3156,7 +3167,7 @@ ii42_term_cow_build_external_append_patch(
             return status;
         }
         old_has_lexical_catalog =
-            !ii42_term_cow_catalog_ref_absent(
+            !ii42_term_cow_object_ref_absent(
                 &first_record.lexical_catalog
             );
         if (old_has_lexical_catalog != (lexical_catalog != NULL))
@@ -4424,35 +4435,21 @@ ii42_term_cow_object_deserialize(
                 ii42_term_cow_read_u64(record_bytes + 24);
             record->impact_statistics_epoch =
                 ii42_term_cow_read_u64(record_bytes + 32);
-            record->neutral_fold.object_id =
-                ii42_term_cow_read_u64(record_bytes + 40);
-            record->neutral_fold.checksum =
-                ii42_term_cow_read_u64(record_bytes + 48);
-            record->impact_fold.object_id =
-                ii42_term_cow_read_u64(record_bytes + 56);
-            record->impact_fold.checksum =
-                ii42_term_cow_read_u64(record_bytes + 64);
-            record->lexical_catalog.object_kind =
-                (ii42_segment_object_kind) ii42_term_cow_read_u32(
-                    record_bytes + 72
-                );
-            if (ii42_term_cow_read_u32(record_bytes + 76) != 0)
-            {
-                return II42_ERR_FORMAT;
-            }
-            record->lexical_catalog.start_block =
-                ii42_term_cow_read_u32(record_bytes + 80);
-            record->lexical_catalog.page_count =
-                ii42_term_cow_read_u32(record_bytes + 84);
-            record->lexical_catalog.object_id =
-                ii42_term_cow_read_u64(record_bytes + 88);
-            record->lexical_catalog.owner_manifest_id =
-                ii42_term_cow_read_u64(record_bytes + 96);
-            record->lexical_catalog.object_bytes =
-                ii42_term_cow_read_u64(record_bytes + 104);
-            record->lexical_catalog.object_checksum =
-                ii42_term_cow_read_u64(record_bytes + 112);
-            if (ii42_term_cow_read_u64(record_bytes + 120) != 0)
+            if (ii42_term_cow_decode_object_ref(
+                    record_bytes + 40,
+                    &record->neutral_fold
+                ) != II42_OK ||
+                ii42_term_cow_decode_object_ref(
+                    record_bytes + 40 +
+                        II42_TERM_COW_OBJECT_REF_SIZE,
+                    &record->impact_fold
+                ) != II42_OK ||
+                ii42_term_cow_decode_object_ref(
+                    record_bytes + 40 +
+                        2 * II42_TERM_COW_OBJECT_REF_SIZE,
+                    &record->lexical_catalog
+                ) != II42_OK ||
+                ii42_term_cow_read_u64(record_bytes + 184) != 0)
             {
                 return II42_ERR_FORMAT;
             }

@@ -1840,6 +1840,114 @@ test_term_directory_roundtrip_and_validation(void)
 }
 
 static void
+test_term_fold_bundle_roundtrip_and_validation(void)
+{
+    ii42_term_fold_run runs[] = {
+        {
+            .term_id = 2,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .coverage_sequence = 41,
+            .posting_offset = 0,
+            .posting_count = 2
+        },
+        {
+            .term_id = 2,
+            .kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT,
+            .coverage_sequence = 41,
+            .posting_offset = 2,
+            .posting_count = 1
+        },
+        {
+            .term_id = 9,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .coverage_sequence = 44,
+            .posting_offset = 3,
+            .posting_count = 2
+        }
+    };
+    uint32_t document_slots[] = {1, 7, 3, 4, 8};
+    ii42_posting_value values[5] = {0};
+    ii42_term_fold_bundle bundle;
+    ii42_term_fold_bundle decoded;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint64_t checksum = 0;
+
+    values[0].term_frequency = 2;
+    values[1].term_frequency = 1;
+    values[2].impact = -0.5f;
+    values[3].term_frequency = 3;
+    values[4].term_frequency = 1;
+    ii42_term_fold_bundle_init(&bundle);
+    ii42_term_fold_bundle_init(&decoded);
+    bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
+    bundle.owner_manifest_id = 50;
+    bundle.run_count = 3;
+    bundle.posting_count = 5;
+    bundle.runs = runs;
+    bundle.document_slots = document_slots;
+    bundle.values = values;
+
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_validate(&bundle));
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_serialize(
+        &bundle,
+        &bytes,
+        &size,
+        &checksum
+    ));
+    ASSERT_TRUE(bytes != NULL);
+    ASSERT_TRUE(size > 128);
+    ASSERT_TRUE(checksum != 0);
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_deserialize(
+        bytes,
+        size,
+        &decoded
+    ));
+    ASSERT_TRUE(
+        decoded.object_kind == II42_SEGMENT_OBJECT_NEUTRAL_FOLD
+    );
+    ASSERT_TRUE(decoded.owner_manifest_id == 50);
+    ASSERT_TRUE(decoded.statistics_epoch == 0);
+    ASSERT_TRUE(decoded.run_count == 3);
+    ASSERT_TRUE(decoded.posting_count == 5);
+    ASSERT_TRUE(decoded.runs[1].term_id == 2);
+    ASSERT_TRUE(
+        decoded.runs[1].kind ==
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT
+    );
+    ASSERT_TRUE(decoded.runs[2].coverage_sequence == 44);
+    ASSERT_TRUE(decoded.document_slots[4] == 8);
+    ASSERT_TRUE(decoded.values[0].term_frequency == 2);
+    assert_float_close(decoded.values[2].impact, -0.5f);
+
+    runs[1].coverage_sequence = 42;
+    ASSERT_TRUE(
+        ii42_term_fold_bundle_validate(&bundle) == II42_ERR_FORMAT
+    );
+    runs[1].coverage_sequence = 41;
+    bundle.object_kind = II42_SEGMENT_OBJECT_IMPACT_FOLD;
+    bundle.statistics_epoch = 7;
+    ASSERT_TRUE(
+        ii42_term_fold_bundle_validate(&bundle) == II42_ERR_FORMAT
+    );
+    bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
+    bundle.statistics_epoch = 0;
+
+    bytes[size - 1] ^= UINT8_C(0x01);
+    ASSERT_TRUE(
+        ii42_term_fold_bundle_deserialize(
+            bytes,
+            size,
+            &decoded
+        ) == II42_ERR_FORMAT
+    );
+    ASSERT_TRUE(decoded.owner_manifest_id == 50);
+
+    free(bytes);
+    ii42_term_fold_bundle_free(&decoded);
+}
+
+static void
 test_document_version_records_validation(void)
 {
     ii42_segment_manifest manifest;
@@ -7892,6 +8000,7 @@ main(void)
     test_segment_query_contract_roundtrip();
     test_lexical_catalog_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
+    test_term_fold_bundle_roundtrip_and_validation();
     test_document_version_records_validation();
     test_aborted_slot_hole_metadata();
     test_frozen_retirement_ids_build();

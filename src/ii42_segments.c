@@ -23,6 +23,11 @@
 #define II42_TERM_DIRECTORY_HEADER_SIZE 64U
 #define II42_TERM_EXTENT_DESCRIPTOR_SIZE 24U
 #define II42_TERM_DIRECTORY_CHECKSUM_OFFSET 48U
+#define II42_TERM_FOLD_MAGIC UINT32_C(0x46464932)
+#define II42_TERM_FOLD_VERSION UINT16_C(1)
+#define II42_TERM_FOLD_HEADER_SIZE 128U
+#define II42_TERM_FOLD_RUN_SIZE 32U
+#define II42_TERM_FOLD_CHECKSUM_OFFSET 80U
 #define II42_SEGMENT_PAYLOAD_MAGIC UINT32_C(0x50534932)
 #define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(3)
 #define II42_SEGMENT_PAYLOAD_HEADER_SIZE 144U
@@ -4915,6 +4920,456 @@ ii42_term_directory_replace_payloads(
     }
     ii42_term_directory_free(directory_out);
     *directory_out = directory;
+    return II42_OK;
+}
+
+typedef struct ii42_term_fold_layout
+{
+    size_t runs_offset;
+    size_t document_slots_offset;
+    size_t values_offset;
+    size_t total_size;
+} ii42_term_fold_layout;
+
+static ii42_status
+ii42_term_fold_layout_build(
+    uint32_t run_count,
+    uint64_t posting_count,
+    ii42_term_fold_layout *layout_out
+)
+{
+    ii42_term_fold_layout layout;
+    size_t run_bytes;
+    size_t posting_bytes;
+
+    if (layout_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (posting_count > SIZE_MAX ||
+        !ii42_checked_mul_size(
+            run_count,
+            II42_TERM_FOLD_RUN_SIZE,
+            &run_bytes
+        ) ||
+        !ii42_checked_mul_size(
+            (size_t) posting_count,
+            sizeof(uint32_t),
+            &posting_bytes
+        ))
+    {
+        return II42_ERR_RANGE;
+    }
+    memset(&layout, 0, sizeof(layout));
+    layout.runs_offset = II42_TERM_FOLD_HEADER_SIZE;
+    if (!ii42_checked_add_size(
+            layout.runs_offset,
+            run_bytes,
+            &layout.document_slots_offset
+        ) ||
+        !ii42_checked_add_size(
+            layout.document_slots_offset,
+            posting_bytes,
+            &layout.values_offset
+        ) ||
+        !ii42_checked_add_size(
+            layout.values_offset,
+            posting_bytes,
+            &layout.total_size
+        ))
+    {
+        return II42_ERR_RANGE;
+    }
+    *layout_out = layout;
+    return II42_OK;
+}
+
+void
+ii42_term_fold_bundle_init(ii42_term_fold_bundle *bundle)
+{
+    if (bundle != NULL)
+    {
+        memset(bundle, 0, sizeof(*bundle));
+    }
+}
+
+void
+ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle)
+{
+    if (bundle == NULL)
+    {
+        return;
+    }
+    free(bundle->runs);
+    free(bundle->document_slots);
+    free(bundle->values);
+    memset(bundle, 0, sizeof(*bundle));
+}
+
+ii42_status
+ii42_term_fold_bundle_validate(const ii42_term_fold_bundle *bundle)
+{
+    uint64_t posting_cursor = 0;
+
+    if (bundle == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if ((bundle->object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+         bundle->object_kind != II42_SEGMENT_OBJECT_IMPACT_FOLD) ||
+        bundle->owner_manifest_id == 0 ||
+        bundle->run_count == 0 ||
+        bundle->posting_count == 0 ||
+        bundle->runs == NULL ||
+        bundle->document_slots == NULL ||
+        bundle->values == NULL ||
+        (bundle->object_kind == II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+         bundle->statistics_epoch != 0) ||
+        (bundle->object_kind == II42_SEGMENT_OBJECT_IMPACT_FOLD &&
+         bundle->statistics_epoch == 0))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (uint32_t run_index = 0;
+         run_index < bundle->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run = &bundle->runs[run_index];
+        uint64_t posting_end;
+
+        if (run->coverage_sequence == 0 ||
+            run->posting_count == 0 ||
+            run->posting_offset != posting_cursor ||
+            run->posting_offset > bundle->posting_count ||
+            run->posting_count >
+                bundle->posting_count - run->posting_offset ||
+            (bundle->object_kind ==
+                 II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+             run->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+             run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT) ||
+            (bundle->object_kind ==
+                 II42_SEGMENT_OBJECT_IMPACT_FOLD &&
+             run->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (run_index > 0)
+        {
+            const ii42_term_fold_run *previous =
+                &bundle->runs[run_index - 1];
+
+            if (previous->term_id > run->term_id ||
+                (previous->term_id == run->term_id &&
+                 previous->kind >= run->kind) ||
+                (previous->term_id == run->term_id &&
+                 previous->coverage_sequence !=
+                    run->coverage_sequence))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+
+        posting_end = run->posting_offset + run->posting_count;
+        for (uint64_t posting_index = run->posting_offset;
+             posting_index < posting_end;
+             posting_index++)
+        {
+            if ((posting_index > run->posting_offset &&
+                 bundle->document_slots[posting_index - 1] >=
+                    bundle->document_slots[posting_index]) ||
+                (run->kind ==
+                     II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 bundle->values[posting_index].term_frequency == 0) ||
+                (run->kind !=
+                     II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                 !isfinite(bundle->values[posting_index].impact)))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        posting_cursor = posting_end;
+    }
+    return posting_cursor == bundle->posting_count
+        ? II42_OK
+        : II42_ERR_FORMAT;
+}
+
+ii42_status
+ii42_term_fold_bundle_serialize(
+    const ii42_term_fold_bundle *bundle,
+    uint8_t **bytes_out,
+    size_t *size_out,
+    uint64_t *checksum_out
+)
+{
+    ii42_term_fold_layout layout;
+    uint8_t *bytes;
+    ii42_status status;
+
+    if (bytes_out == NULL || size_out == NULL || checksum_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    *checksum_out = 0;
+    status = ii42_term_fold_bundle_validate(bundle);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_term_fold_layout_build(
+        bundle->run_count,
+        bundle->posting_count,
+        &layout
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    bytes = calloc(layout.total_size, 1);
+    if (bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    ii42_write_u32_le(bytes + 0, II42_TERM_FOLD_MAGIC);
+    ii42_write_u16_le(bytes + 4, II42_TERM_FOLD_VERSION);
+    ii42_write_u16_le(bytes + 6, II42_TERM_FOLD_HEADER_SIZE);
+    ii42_write_u16_le(bytes + 8, II42_TERM_FOLD_RUN_SIZE);
+    ii42_write_u32_le(bytes + 12, (uint32_t) bundle->object_kind);
+    ii42_write_u32_le(bytes + 16, bundle->run_count);
+    ii42_write_u64_le(bytes + 24, bundle->owner_manifest_id);
+    ii42_write_u64_le(bytes + 32, bundle->statistics_epoch);
+    ii42_write_u64_le(bytes + 40, bundle->posting_count);
+    ii42_write_u64_le(bytes + 48, layout.runs_offset);
+    ii42_write_u64_le(bytes + 56, layout.document_slots_offset);
+    ii42_write_u64_le(bytes + 64, layout.values_offset);
+    ii42_write_u64_le(bytes + 72, layout.total_size);
+
+    for (uint32_t run_index = 0;
+         run_index < bundle->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run = &bundle->runs[run_index];
+        uint8_t *run_bytes =
+            bytes + layout.runs_offset +
+            (size_t) run_index * II42_TERM_FOLD_RUN_SIZE;
+
+        ii42_write_u32_le(run_bytes + 0, run->term_id);
+        ii42_write_u32_le(run_bytes + 4, (uint32_t) run->kind);
+        ii42_write_u64_le(run_bytes + 8, run->coverage_sequence);
+        ii42_write_u64_le(run_bytes + 16, run->posting_offset);
+        ii42_write_u64_le(run_bytes + 24, run->posting_count);
+        for (uint64_t posting_index = run->posting_offset;
+             posting_index <
+                run->posting_offset + run->posting_count;
+             posting_index++)
+        {
+            uint32_t value_bits;
+
+            if (run->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+            {
+                value_bits =
+                    bundle->values[posting_index].term_frequency;
+            }
+            else
+            {
+                memcpy(
+                    &value_bits,
+                    &bundle->values[posting_index].impact,
+                    sizeof(value_bits)
+                );
+            }
+            ii42_write_u32_le(
+                bytes + layout.document_slots_offset +
+                    (size_t) posting_index * sizeof(uint32_t),
+                bundle->document_slots[posting_index]
+            );
+            ii42_write_u32_le(
+                bytes + layout.values_offset +
+                    (size_t) posting_index * sizeof(uint32_t),
+                value_bits
+            );
+        }
+    }
+
+    ii42_write_u64_le(
+        bytes + II42_TERM_FOLD_CHECKSUM_OFFSET,
+        ii42_checksum_with_zero_range(
+            bytes,
+            layout.total_size,
+            II42_TERM_FOLD_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        )
+    );
+    *bytes_out = bytes;
+    *size_out = layout.total_size;
+    *checksum_out = ii42_segment_blob_checksum(bytes, layout.total_size);
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_fold_bundle_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_term_fold_bundle *bundle_out
+)
+{
+    ii42_term_fold_bundle bundle;
+    ii42_term_fold_layout layout;
+    uint64_t checksum;
+    ii42_status status;
+
+    if (bytes == NULL || bundle_out == NULL ||
+        size < II42_TERM_FOLD_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_read_u32_le(bytes + 0) != II42_TERM_FOLD_MAGIC ||
+        ii42_read_u16_le(bytes + 4) != II42_TERM_FOLD_VERSION ||
+        ii42_read_u16_le(bytes + 6) != II42_TERM_FOLD_HEADER_SIZE ||
+        ii42_read_u16_le(bytes + 8) != II42_TERM_FOLD_RUN_SIZE ||
+        ii42_read_u16_le(bytes + 10) != 0 ||
+        ii42_read_u32_le(bytes + 20) != 0 ||
+        ii42_read_u64_le(bytes + 88) != 0 ||
+        ii42_read_u64_le(bytes + 96) != 0 ||
+        ii42_read_u64_le(bytes + 104) != 0 ||
+        ii42_read_u64_le(bytes + 112) != 0 ||
+        ii42_read_u64_le(bytes + 120) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    checksum = ii42_read_u64_le(bytes + II42_TERM_FOLD_CHECKSUM_OFFSET);
+    if (checksum == 0 ||
+        checksum != ii42_checksum_with_zero_range(
+            bytes,
+            size,
+            II42_TERM_FOLD_CHECKSUM_OFFSET,
+            sizeof(uint64_t)
+        ))
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    ii42_term_fold_bundle_init(&bundle);
+    bundle.object_kind =
+        (ii42_segment_object_kind) ii42_read_u32_le(bytes + 12);
+    bundle.run_count = ii42_read_u32_le(bytes + 16);
+    bundle.owner_manifest_id = ii42_read_u64_le(bytes + 24);
+    bundle.statistics_epoch = ii42_read_u64_le(bytes + 32);
+    bundle.posting_count = ii42_read_u64_le(bytes + 40);
+    if ((bundle.object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+         bundle.object_kind != II42_SEGMENT_OBJECT_IMPACT_FOLD) ||
+        bundle.owner_manifest_id == 0 ||
+        bundle.run_count == 0 ||
+        bundle.posting_count == 0 ||
+        (bundle.object_kind == II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+         bundle.statistics_epoch != 0) ||
+        (bundle.object_kind == II42_SEGMENT_OBJECT_IMPACT_FOLD &&
+         bundle.statistics_epoch == 0))
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_term_fold_layout_build(
+        bundle.run_count,
+        bundle.posting_count,
+        &layout
+    );
+    if (status != II42_OK ||
+        ii42_read_u64_le(bytes + 48) != layout.runs_offset ||
+        ii42_read_u64_le(bytes + 56) !=
+            layout.document_slots_offset ||
+        ii42_read_u64_le(bytes + 64) != layout.values_offset ||
+        ii42_read_u64_le(bytes + 72) != layout.total_size ||
+        layout.total_size != size)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    bundle.runs = calloc(bundle.run_count, sizeof(*bundle.runs));
+    if (bundle.posting_count > SIZE_MAX / sizeof(*bundle.document_slots))
+    {
+        ii42_term_fold_bundle_free(&bundle);
+        return II42_ERR_RANGE;
+    }
+    bundle.document_slots = calloc(
+        (size_t) bundle.posting_count,
+        sizeof(*bundle.document_slots)
+    );
+    bundle.values = calloc(
+        (size_t) bundle.posting_count,
+        sizeof(*bundle.values)
+    );
+    if (bundle.runs == NULL ||
+        bundle.document_slots == NULL ||
+        bundle.values == NULL)
+    {
+        ii42_term_fold_bundle_free(&bundle);
+        return II42_ERR_NOMEM;
+    }
+
+    for (uint32_t run_index = 0;
+         run_index < bundle.run_count;
+         run_index++)
+    {
+        ii42_term_fold_run *run = &bundle.runs[run_index];
+        const uint8_t *run_bytes =
+            bytes + layout.runs_offset +
+            (size_t) run_index * II42_TERM_FOLD_RUN_SIZE;
+
+        run->term_id = ii42_read_u32_le(run_bytes + 0);
+        run->kind =
+            (ii42_posting_extent_kind) ii42_read_u32_le(run_bytes + 4);
+        run->coverage_sequence = ii42_read_u64_le(run_bytes + 8);
+        run->posting_offset = ii42_read_u64_le(run_bytes + 16);
+        run->posting_count = ii42_read_u64_le(run_bytes + 24);
+        if (run->posting_offset > bundle.posting_count ||
+            run->posting_count >
+                bundle.posting_count - run->posting_offset)
+        {
+            ii42_term_fold_bundle_free(&bundle);
+            return II42_ERR_FORMAT;
+        }
+        for (uint64_t posting_index = run->posting_offset;
+             posting_index <
+                run->posting_offset + run->posting_count;
+             posting_index++)
+        {
+            uint32_t value_bits;
+
+            bundle.document_slots[posting_index] =
+                ii42_read_u32_le(
+                    bytes + layout.document_slots_offset +
+                        (size_t) posting_index * sizeof(uint32_t)
+                );
+            value_bits = ii42_read_u32_le(
+                bytes + layout.values_offset +
+                    (size_t) posting_index * sizeof(uint32_t)
+            );
+            if (run->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+            {
+                bundle.values[posting_index].term_frequency =
+                    value_bits;
+            }
+            else
+            {
+                memcpy(
+                    &bundle.values[posting_index].impact,
+                    &value_bits,
+                    sizeof(value_bits)
+                );
+            }
+        }
+    }
+    status = ii42_term_fold_bundle_validate(&bundle);
+    if (status != II42_OK)
+    {
+        ii42_term_fold_bundle_free(&bundle);
+        return status;
+    }
+    ii42_term_fold_bundle_free(bundle_out);
+    *bundle_out = bundle;
     return II42_OK;
 }
 
