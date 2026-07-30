@@ -534,6 +534,109 @@ test_term_directory_roundtrip_and_validation(void)
 }
 
 static void
+test_document_version_records_validation(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_document_version_record versions[] = {
+        {
+            .document_slot = 0,
+            .born_sequence = 1,
+            .record_xid = 0,
+            .heap_block = 10,
+            .document_length = 3,
+            .heap_offset = 1,
+            .flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE |
+                II42_DOCUMENT_VERSION_FLAG_FROZEN_XID
+        },
+        {
+            .document_slot = 1,
+            .born_sequence = 2,
+            .record_xid = 21,
+            .heap_block = 10,
+            .document_length = 2,
+            .heap_offset = 2,
+            .flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING
+        },
+        {
+            .document_slot = 2,
+            .born_sequence = 3,
+            .record_xid = 21,
+            .heap_block = 11,
+            .document_length = 3,
+            .heap_offset = 1,
+            .flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING
+        },
+        {
+            .document_slot = 3,
+            .born_sequence = 4,
+            .record_xid = 22,
+            .heap_block = 12,
+            .document_length = 1,
+            .heap_offset = 1,
+            .flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED
+        }
+    };
+    ii42_document_retirement_record retirement = {
+        .document_slot = 0,
+        .retirement_sequence = 100,
+        .record_xid = 30
+    };
+
+    initialize_test_segment_manifest(&manifest);
+    manifest.segments[0].retirement_count = 1;
+    ASSERT_STATUS_OK(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ));
+
+    versions[1].document_slot = 0;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[1].document_slot = 1;
+    versions[1].flags |= II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[1].flags = II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING;
+    versions[1].record_xid = 0;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+    versions[1].record_xid = 21;
+    retirement.document_slot = manifest.document_slot_count;
+    ASSERT_TRUE(ii42_document_version_records_validate(
+        &manifest,
+        &manifest.segments[0],
+        versions,
+        4,
+        &retirement,
+        1
+    ) == II42_ERR_FORMAT);
+
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
 test_segment_read_view_matches_expanded_index(void)
 {
     uint32_t base_doc0[] = {0, 0, 1};
@@ -3206,6 +3309,7 @@ main(void)
 {
     test_segment_manifest_roundtrip_and_validation();
     test_term_directory_roundtrip_and_validation();
+    test_document_version_records_validation();
     test_segment_read_view_matches_expanded_index();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_lucene_index_layout();

@@ -10,6 +10,7 @@
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
+#define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 
 #define II42_SEGMENT_MANIFEST_FLAG_SAE UINT32_C(0x0001)
 #define II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY UINT32_C(0x0002)
@@ -23,6 +24,13 @@
 #define II42_SEGMENT_FLAG_PENDING UINT32_C(0x0010)
 #define II42_SEGMENT_FLAG_RETIREMENTS UINT32_C(0x0020)
 #define II42_SEGMENT_FLAG_QUARANTINE UINT32_C(0x0040)
+
+#define II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING UINT16_C(0x0001)
+#define II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE UINT16_C(0x0002)
+#define II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED UINT16_C(0x0004)
+#define II42_DOCUMENT_VERSION_FLAG_FROZEN_XID UINT16_C(0x0008)
+
+#define II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID UINT16_C(0x0001)
 
 typedef struct ii42_segment_descriptor
 {
@@ -85,6 +93,34 @@ typedef struct ii42_term_directory
     uint64_t *term_offsets;
     ii42_term_extent_descriptor *extents;
 } ii42_term_directory;
+
+/*
+ * A document slot identifies one immutable heap tuple version. UPDATE allocates
+ * a new slot and retires the old slot; ordinary maintenance never renumbers
+ * an existing slot.
+ */
+typedef struct ii42_document_version_record
+{
+    uint64_t document_slot;
+    uint64_t born_sequence;
+    uint32_t record_xid;
+    uint32_t heap_block;
+    uint32_t document_length;
+    uint16_t heap_offset;
+    uint16_t flags;
+    uint8_t semantic_input_fingerprint[
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    ];
+} ii42_document_version_record;
+
+typedef struct ii42_document_retirement_record
+{
+    uint64_t document_slot;
+    uint64_t retirement_sequence;
+    uint32_t record_xid;
+    uint16_t flags;
+    uint16_t reserved;
+} ii42_document_retirement_record;
 
 typedef struct ii42_segment_payload_view
 {
@@ -164,6 +200,15 @@ ii42_status ii42_term_directory_deserialize(
     size_t size,
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory_out
+);
+
+ii42_status ii42_document_version_records_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    const ii42_document_retirement_record *retirements,
+    size_t retirement_count
 );
 
 void ii42_segment_read_view_init(ii42_segment_read_view *view);

@@ -287,8 +287,19 @@ requires a stable logical document-version slot:
 - CTID reuse cannot revive an old posting;
 - reclamation occurs only after VACUUM and the safe snapshot horizon.
 
-The exact identity representation is an implementation decision, but it must
-avoid a corpus-sized per-query bitmap and preserve old-snapshot visibility.
+The canonical identity is one monotonic slot per immutable heap tuple version.
+An update never reuses the old slot: it appends a replacement slot and a
+transaction-owned retirement for the old slot. A delete appends only the
+retirement. Records carry the physical TID, mutation sequence, transaction
+identity, document length, semantic state, and indexed-input fingerprint.
+Compaction may move those records but may not renumber their slots.
+
+The manifest therefore records both `visible_document_count`, used by global
+BM25 statistics, and `document_slot_count`, used by the score workspace. The
+latter is monotonic until a deliberate full rebuild. Recent retirements remain
+snapshot-aware; only retirements older than the safe horizon may be folded
+away. Attach-time/shared read state may cache retirement metadata, but a query
+must not allocate or scan a corpus-sized validity bitmap.
 
 ## Global BM25 Statistics
 

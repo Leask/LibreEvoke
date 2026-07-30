@@ -29,6 +29,15 @@
      II42_SEGMENT_FLAG_RETIREMENTS |                                  \
      II42_SEGMENT_FLAG_QUARANTINE)
 
+#define II42_DOCUMENT_VERSION_KNOWN_FLAGS                             \
+    (II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING |                    \
+     II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE |                   \
+     II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED |                \
+     II42_DOCUMENT_VERSION_FLAG_FROZEN_XID)
+
+#define II42_DOCUMENT_RETIREMENT_KNOWN_FLAGS                          \
+    II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID
+
 static void
 ii42_write_u16_le(uint8_t *dst, uint16_t value)
 {
@@ -1130,6 +1139,86 @@ ii42_term_directory_deserialize(
 
     ii42_term_directory_free(directory_out);
     *directory_out = directory;
+    return II42_OK;
+}
+
+static bool
+ii42_one_or_zero_bits(uint16_t value)
+{
+    return value == 0 || (value & (uint16_t) (value - 1)) == 0;
+}
+
+ii42_status
+ii42_document_version_records_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    const ii42_document_retirement_record *retirements,
+    size_t retirement_count
+)
+{
+    size_t i;
+
+    if (manifest == NULL || segment == NULL ||
+        (version_count > 0 && versions == NULL) ||
+        (retirement_count > 0 && retirements == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    if (version_count != segment->document_count ||
+        retirement_count != segment->retirement_count ||
+        version_count > manifest->document_slot_count ||
+        retirement_count > manifest->document_slot_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (i = 0; i < version_count; i++)
+    {
+        const ii42_document_version_record *record = &versions[i];
+        uint16_t semantic_flags =
+            record->flags &
+            (II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING |
+             II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE |
+             II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED);
+
+        if (record->document_slot >= manifest->document_slot_count ||
+            record->born_sequence < segment->min_sequence ||
+            record->born_sequence > segment->max_sequence ||
+            record->heap_offset == 0 ||
+            (record->flags & ~II42_DOCUMENT_VERSION_KNOWN_FLAGS) != 0 ||
+            !ii42_one_or_zero_bits(semantic_flags) ||
+            (((record->flags &
+               II42_DOCUMENT_VERSION_FLAG_FROZEN_XID) != 0) !=
+             (record->record_xid == 0)) ||
+            (i > 0 &&
+             versions[i - 1].document_slot >= record->document_slot))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
+    for (i = 0; i < retirement_count; i++)
+    {
+        const ii42_document_retirement_record *record = &retirements[i];
+
+        if (record->document_slot >= manifest->document_slot_count ||
+            record->retirement_sequence < segment->min_sequence ||
+            record->retirement_sequence > segment->max_sequence ||
+            record->reserved != 0 ||
+            (record->flags & ~II42_DOCUMENT_RETIREMENT_KNOWN_FLAGS) != 0 ||
+            (((record->flags &
+               II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID) != 0) !=
+             (record->record_xid == 0)) ||
+            (i > 0 &&
+             retirements[i - 1].document_slot >=
+                record->document_slot))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
     return II42_OK;
 }
 
