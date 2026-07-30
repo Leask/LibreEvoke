@@ -751,7 +751,7 @@ external release execution gates, not unresolved product defects.
 | Contract | Required current evidence |
 | --- | --- |
 | Source and documentation closure | Full `pytest`, Python compile, shell syntax, product convergence inventory, and `git diff --check` |
-| Eventual SAE residual closure | EVT-1 through EVT-7 adversarial correctness, bounded drain, poison isolation, atomic admission, sustained-ingress phase progress, cross-index fairness, and temporary-relation contract; EVT-8 or an explicit first-beta multi-index transaction limit |
+| Eventual SAE residual closure | EVT-1 through EVT-8 adversarial correctness, bounded drain, poison isolation, atomic admission, sustained-ingress phase progress, cross-index fairness, temporary-relation handling, and transaction-wide retained-memory bounds |
 | Fresh package and schema | PostgreSQL 17/18 build plus regression; fresh and pinned install in a non-`public` schema |
 | Supported historical migration | Package-bound `psql_bm25s` source-table migration with concurrent build, CRUD parity, rollback, and cutover |
 | Current index conversion | Same relation converts BM25 to model-backed and back only after an atomic `REINDEX` |
@@ -773,8 +773,7 @@ Release readiness is complete only when:
 
 - no tracked research artifact remains at repository root;
 - documentation contains no retired product API or split-lifecycle guidance;
-- EVT-1 through EVT-7 are closed with current package-bound evidence, and EVT-8
-  is either closed or represented by an explicit first-beta support limit;
+- EVT-1 through EVT-8 are closed with current package-bound evidence;
 - `SAE-CAP-1` through `SAE-CAP-5` have accepted evidence, or the public support
   statement explicitly excludes high-concurrency, multi-model, and sustained
   high-churn SAE workloads;
