@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.40
+Design version: 1.41
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.40: the first workload-convergence and
+Implementation status for version 1.41: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -763,14 +763,23 @@ its radix ancestry. The per-index hash seed and codec identity are immutable
 lineage metadata, persisted with the lookup root and reused by every descendant
 manifest. Catalog order and bytes remain the reconstruction oracle.
 
-The pure core oracle now passes exact existing/new term classification,
-collision-safe byte equality, unchanged-root readability, contiguous stable-id
-validation, changed-path allocation accounting, codec round trip, and checksum
-corruption rejection under ASan/UBSan. The next slice may therefore add the
-lookup root to the manifest/page format, but native publication is not yet
-claimed. This sequencing separates
-representation correctness from PostgreSQL publication and prevents another
-cache-only workaround from becoming accidental authority.
+The core oracle passes exact existing/new term classification, collision-safe
+byte equality, unchanged-root readability, contiguous stable-id validation,
+changed-path allocation accounting, codec round trip, and checksum corruption
+rejection under ASan/UBSan. Its physical contract now also stores complete
+child page locators and separate canonical-object and page-envelope checksums.
+Objects are prepared and bound bottom-up; externally loaded ancestors may be
+path-copied without materializing the old tree. A fake immutable page store
+proved cold-restart lookup, full recursive closure, a bounded external suffix
+patch, simultaneous old/new-root readability, and fail-closed payload/ref
+corruption after the original in-memory trees were freed.
+
+The next slice adds the seed/root to the manifest and writes these objects
+through the native relation-page allocator, reachability inventory, and root
+publication transaction. Native publication and cold-seal cutover are not yet
+claimed. This sequencing separates representation and restart correctness
+from PostgreSQL publication and prevents another cache-only workaround from
+becoming accidental authority.
 
 The current flat `term_offsets + extents` object is a transitional
 representation oracle. Retaining it as the publication authority would make

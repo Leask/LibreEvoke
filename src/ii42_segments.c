@@ -293,7 +293,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY;
+           kind <= II42_SEGMENT_OBJECT_LEXICON_LOOKUP;
 }
 
 static bool

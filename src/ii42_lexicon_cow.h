@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ii42_core.h"
+#include "ii42_segments.h"
 
 #define II42_LEXICON_COW_RADIX_BITS UINT32_C(6)
 #define II42_LEXICON_COW_RADIX_FANOUT UINT32_C(64)
@@ -22,11 +22,14 @@ typedef enum ii42_lexicon_cow_object_kind
 typedef struct ii42_lexicon_cow_ref
 {
     ii42_lexicon_cow_object_kind kind;
+    uint32_t start_block;
+    uint32_t page_count;
     uint32_t reserved;
     uint64_t object_id;
     uint64_t owner_manifest_id;
     uint64_t object_bytes;
     uint64_t checksum;
+    uint64_t blob_checksum;
 } ii42_lexicon_cow_ref;
 
 typedef struct ii42_lexicon_cow_key
@@ -104,6 +107,17 @@ typedef struct ii42_lexicon_cow_update_stats
     uint64_t written_bytes;
 } ii42_lexicon_cow_update_stats;
 
+typedef ii42_status (*ii42_lexicon_cow_object_loader)(
+    void *context,
+    const ii42_lexicon_cow_ref *ref,
+    ii42_lexicon_cow_object *object_out
+);
+
+typedef ii42_status (*ii42_lexicon_cow_object_visitor)(
+    void *context,
+    const ii42_lexicon_cow_object *object
+);
+
 void ii42_lexicon_cow_tree_init(ii42_lexicon_cow_tree *tree);
 void ii42_lexicon_cow_tree_free(ii42_lexicon_cow_tree *tree);
 void ii42_lexicon_cow_object_free(ii42_lexicon_cow_object *object);
@@ -154,6 +168,48 @@ ii42_status ii42_lexicon_cow_tree_append(
     ii42_lexicon_cow_update_stats *stats_out
 );
 
+ii42_status ii42_lexicon_cow_lookup_external(
+    const ii42_lexicon_cow_ref *root,
+    uint64_t hash_seed,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    ii42_lexicon_cow_object_loader loader,
+    void *loader_context,
+    uint32_t *term_id_out,
+    bool *found_out
+);
+
+ii42_status ii42_lexicon_cow_validate_external(
+    const ii42_lexicon_cow_ref *root,
+    uint64_t hash_seed,
+    uint32_t expected_term_count,
+    ii42_lexicon_cow_object_loader loader,
+    void *loader_context
+);
+
+ii42_status ii42_lexicon_cow_visit_external(
+    const ii42_lexicon_cow_ref *root,
+    uint64_t hash_seed,
+    uint32_t expected_term_count,
+    ii42_lexicon_cow_object_loader loader,
+    void *loader_context,
+    ii42_lexicon_cow_object_visitor visitor,
+    void *visitor_context
+);
+
+ii42_status ii42_lexicon_cow_build_external_append_patch(
+    const ii42_lexicon_cow_ref *old_root,
+    uint64_t hash_seed,
+    uint32_t old_term_count,
+    const ii42_lexicon_cow_key *keys,
+    uint32_t key_count,
+    uint64_t owner_manifest_id,
+    ii42_lexicon_cow_object_loader loader,
+    void *loader_context,
+    ii42_lexicon_cow_tree *patch_out,
+    ii42_lexicon_cow_update_stats *stats_out
+);
+
 ii42_status ii42_lexicon_cow_tree_validate_at(
     const ii42_lexicon_cow_tree *tree,
     const ii42_lexicon_cow_ref *root,
@@ -171,6 +227,29 @@ ii42_status ii42_lexicon_cow_object_deserialize(
     const uint8_t *bytes,
     size_t size,
     ii42_lexicon_cow_object *object_out
+);
+
+ii42_status ii42_lexicon_cow_tree_prepare_object_for_storage(
+    ii42_lexicon_cow_tree *tree,
+    uint64_t object_id,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_lexicon_cow_tree_bind_object_storage(
+    ii42_lexicon_cow_tree *tree,
+    uint64_t object_id,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_lexicon_cow_object_bind_storage(
+    ii42_lexicon_cow_object *object,
+    const ii42_segment_object_ref *storage_ref
+);
+
+ii42_status ii42_lexicon_cow_ref_as_segment_object_ref(
+    const ii42_lexicon_cow_ref *ref,
+    ii42_segment_object_ref *storage_ref_out
 );
 
 #endif
