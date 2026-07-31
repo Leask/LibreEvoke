@@ -484,9 +484,14 @@ cancel, and retry are idempotent.
     leave at most five source extents. One action is bounded to eight segments
     and 64 MiB, changes only the selected term leaf/root paths, and leaves
     source segments reachable for unrelated terms.
-- [ ] Prove the active -> sealed -> neutral-folded -> impact-specialized read
+- [x] Prove the active -> sealed -> neutral-folded -> impact-specialized read
   state machine preserves exact rows, scores, ties, and TIDs at every atomic
   root transition.
+  - One native sequence published a hot epoch-bound impact image, invalidated
+    it immediately with a linked-L0 INSERT, retained exact neutral-plus-L0
+    v2/v3 rows and scores, sealed two descendants, folded and promoted the
+    changed prefix, then rebuilt the impact image at the new statistics epoch.
+    Cache clear and immediate-stop crash recovery retained exact selection.
 - [x] Inherit eligible neutral folds across descendant manifest publication;
   ordinary writes must become post-coverage tail events, not global
   invalidations.
@@ -543,7 +548,12 @@ cancel, and retry are idempotent.
     before root publication, warming the exact pages in PostgreSQL shared
     buffers. The 38-gate lifecycle smoke covers every intermediate shape and
     restart.
-- [ ] Implement optional per-hot-term statistics-epoch impact specialization.
+- [x] Implement optional per-hot-term statistics-epoch impact specialization.
+  - Query telemetry distinguishes an exact neutral fold that is eligible for
+    specialization from raw extent fragmentation. The shared scheduler admits
+    the hot key without inventing a second index or correctness authority.
+    One COW leaf/root update publishes a checked impact bundle only after
+    lexical tails and both linked-L0 frontiers are empty.
 - [x] Select the best exact surface without gaps or duplicate scoring.
   - Cold attach builds one global read plan from disjoint major, minor, and
     post-minor raw-tail intervals. Core and native tests match the unfolded
@@ -653,7 +663,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I4 | P0 | Workload fold or explicit full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Coverage is restricted to complete immutable extent boundaries and published in the same descendant COW manifest as its fold reference. Major/minor/tail and restart gates prove exact exclusion. | Resolved |
 | CSG-I5 | P1 | Fragment chains may exceed the latency bound under sustained writes. | Eight-extent hard pressure triggers bounded compaction or mandatory term-local fold; 32 rotations and non-uniform high-DF pressure converge within the declared segment/byte limits. | Resolved |
 | CSG-I6 | P1 | Old snapshots may require retired segments after a new manifest is published. | Both trailing truncation and interior reuse conditionally acquire relation `AccessExclusiveLock`, drain old-root readers, and revalidate the current root and relation size. A busy fence makes maintenance yield or append rather than wait. Native old-reader, reuse, and crash-restart gates pass. | Resolved |
-| CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch or remain selected after an unsealed lexical L0 changes live BM25 statistics. | Bind publication and selection to the exact root, statistics epoch, complete effective major/minor coverage, and an empty lexical L0. If L0 record kinds are not cheaply proven, conservatively require both active and pending L0 to be empty. Any mismatch selects the exact neutral fallback without blocking writes. | In progress |
+| CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch or remain selected after an unsealed lexical L0 changes live BM25 statistics. | Publication now revalidates the exact manifest and both linked-L0 frontiers. Selection requires complete effective major/minor coverage, matching statistics epoch, and empty active/pending L0. Any mismatch immediately uses the exact neutral fallback; native INSERT, seal, fold, promotion, cache-clear, and crash-restart gates pass. | Resolved |
 | CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Segment count and per-term extents are hard-bounded; COW term leaves update only changed paths, while geometric compaction and folds prevent mutation-count growth. | Resolved |
 | CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Runtime and shared-cache identity now bind the checked read root, manifest, linked-L0 frontiers, storage version, and contract rather than legacy base/delta ranges. | Resolved |
 | CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
@@ -880,3 +890,4 @@ Add one row for every closed phase or issue.
 | 2026-07-31 | CSG-I86 geometric worker closure | `/tmp/ii42-dual-fold-write-amplification-smoke.json`, core tests, PG18 PGXS build, `py_compile`, and `git diff --check` | All 38 native gates passed. A one-posting tail left the 240-byte minor unchanged; 328 new posting bytes then carried it to 568 bytes. The 568-byte minor qualified against a 592-byte major, and zero-extent promotion produced one 936-byte major. Every intermediate state matched v2 rows/scores, survived restart, and retained the existing 32-rotation geometric segment-convergence proof. Publication read back the checked fold before its root switch. |
 | 2026-07-31 | CSG-I86 converged performance gate | `scripts/benchmark_convergent_query_states.py` and `docs/performance/data/diagnostics/convergent-query-states-2026-07-31/run-v2-dual-fold.json` | The v2 40,000-document paired matrix made converged performance blocking. Static and folded top-100 ids/scores were identical. Folded/static mean, p50, p95, p99, and QPS ratios were `0.987x`, `0.980x`, `0.958x`, `1.019x`, and `1.013x`; all declared equivalence gates passed. |
 | 2026-07-31 | Dual-fold SAE lifecycle regression | `/tmp/ii42-dual-fold-convergent-sae-smoke.json` from `scripts/test_convergent_sae_lifecycle_smoke.py` | All eight real-model gates passed on the same staged binary. Lexical-first INSERT/UPDATE, asynchronous semantic completion, DELETE MVCC, VACUUM retirement convergence, and cold-restart score identity remained intact. |
+| 2026-07-31 | CSG-I7 epoch-bound impact specialization | `/tmp/ii42-impact-native-smoke-v5.json`, core tests, PG18 PGXS build, `py_compile`, and `git diff --check` | All 43 native gates passed. Root 36 selected an exact impact image at coverage 89/epoch 15; one active L0 immediately disabled it while preserving v2/v3 parity. Two sealed changes advanced the manifest to epoch 17, where the stale image remained unselected until bounded neutral fold, promotion, and impact COW actions reached coverage 91. Cache clear and immediate-stop recovery restored the same selected root 43 image. |
