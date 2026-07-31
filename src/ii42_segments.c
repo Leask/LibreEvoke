@@ -7228,6 +7228,189 @@ ii42_segment_payload_build_lexical(
     return II42_OK;
 }
 
+static int
+ii42_compare_sparse_lexical_entry(const void *left, const void *right)
+{
+    const ii42_term_entry *left_entry = left;
+    const ii42_term_entry *right_entry = right;
+
+    if (left_entry->token_id != right_entry->token_id)
+    {
+        return (left_entry->token_id > right_entry->token_id) -
+            (left_entry->token_id < right_entry->token_id);
+    }
+    return (left_entry->doc_id > right_entry->doc_id) -
+        (left_entry->doc_id < right_entry->doc_id);
+}
+
+ii42_status
+ii42_segment_payload_build_lexical_entries(
+    const ii42_term_entry *entries,
+    size_t entry_count,
+    uint32_t vocab_size,
+    uint64_t segment_id,
+    uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    ii42_segment_payload *payload_out
+)
+{
+    ii42_segment_payload payload;
+    ii42_term_entry *sorted_entries = NULL;
+    uint32_t run_count = 0;
+    uint32_t run_index = 0;
+    size_t bytes;
+
+    if (segment_id == 0 || payload_out == NULL ||
+        entry_count > UINT32_MAX || version_count > UINT32_MAX ||
+        (entry_count > 0 && (entries == NULL || vocab_size == 0)) ||
+        (version_count > 0 && versions == NULL) ||
+        (uint64_t) document_id_base + version_count >
+            (uint64_t) UINT32_MAX + 1)
+    {
+        return II42_ERR_INVALID;
+    }
+    for (size_t version_index = 0;
+         version_index < version_count;
+         version_index++)
+    {
+        if (versions[version_index].document_slot !=
+            (uint64_t) document_id_base + version_index)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
+    ii42_segment_payload_init(&payload);
+    payload.segment_id = segment_id;
+    payload.vocab_size = vocab_size;
+    payload.document_id_base = document_id_base;
+    payload.local_document_count = (uint32_t) version_count;
+    payload.posting_count = entry_count;
+    payload.version_count = (uint32_t) version_count;
+
+    if (entry_count > 0)
+    {
+        if (!ii42_checked_mul_size(
+                entry_count,
+                sizeof(*sorted_entries),
+                &bytes))
+        {
+            return II42_ERR_RANGE;
+        }
+        sorted_entries = malloc(bytes);
+        if (sorted_entries == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(sorted_entries, entries, bytes);
+        qsort(
+            sorted_entries,
+            entry_count,
+            sizeof(*sorted_entries),
+            ii42_compare_sparse_lexical_entry
+        );
+
+        for (size_t entry_index = 0;
+             entry_index < entry_count;
+             entry_index++)
+        {
+            const ii42_term_entry *entry = &sorted_entries[entry_index];
+
+            if (entry->token_id >= vocab_size ||
+                entry->doc_id >= version_count ||
+                entry->tf == 0 ||
+                entry->tf > versions[entry->doc_id].document_length)
+            {
+                free(sorted_entries);
+                return II42_ERR_RANGE;
+            }
+            if (entry_index > 0 &&
+                sorted_entries[entry_index - 1].token_id ==
+                    entry->token_id &&
+                sorted_entries[entry_index - 1].doc_id == entry->doc_id)
+            {
+                free(sorted_entries);
+                return II42_ERR_FORMAT;
+            }
+            if (entry_index == 0 ||
+                sorted_entries[entry_index - 1].token_id !=
+                    entry->token_id)
+            {
+                run_count++;
+            }
+        }
+    }
+
+    payload.run_count = run_count;
+    if (run_count > 0)
+    {
+        payload.runs = calloc(run_count, sizeof(*payload.runs));
+    }
+    if (entry_count > 0)
+    {
+        payload.indices = malloc(
+            entry_count * sizeof(*payload.indices)
+        );
+        payload.values = calloc(
+            entry_count,
+            sizeof(*payload.values)
+        );
+    }
+    if (version_count > 0)
+    {
+        payload.versions = malloc(
+            version_count * sizeof(*payload.versions)
+        );
+    }
+    if ((run_count > 0 && payload.runs == NULL) ||
+        (entry_count > 0 &&
+         (payload.indices == NULL || payload.values == NULL)) ||
+        (version_count > 0 && payload.versions == NULL))
+    {
+        free(sorted_entries);
+        ii42_segment_payload_free(&payload);
+        return II42_ERR_NOMEM;
+    }
+
+    for (size_t entry_index = 0;
+         entry_index < entry_count;
+         entry_index++)
+    {
+        const ii42_term_entry *entry = &sorted_entries[entry_index];
+        ii42_segment_term_run *run;
+
+        if (entry_index == 0 ||
+            sorted_entries[entry_index - 1].token_id != entry->token_id)
+        {
+            run = &payload.runs[run_index++];
+            run->term_id = entry->token_id;
+            run->kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+            run->posting_offset = entry_index;
+        }
+        else
+        {
+            run = &payload.runs[run_index - 1];
+        }
+        run->posting_count++;
+        payload.indices[entry_index] = entry->doc_id;
+        payload.values[entry_index].term_frequency = entry->tf;
+    }
+    if (version_count > 0)
+    {
+        memcpy(
+            payload.versions,
+            versions,
+            version_count * sizeof(*payload.versions)
+        );
+    }
+
+    free(sorted_entries);
+    ii42_segment_payload_free(payload_out);
+    *payload_out = payload;
+    return II42_OK;
+}
+
 static int ii42_compare_semantic_state(
     const void *left,
     const void *right

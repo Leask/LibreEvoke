@@ -3338,6 +3338,71 @@ test_attach_semantic_postings_to_lexical_payload(void)
 }
 
 static void
+test_sparse_lexical_entries_build_canonical_segment(void)
+{
+    ii42_term_entry entries[] = {
+        {.token_id = 999999, .doc_id = 1, .tf = 2},
+        {.token_id = 7, .doc_id = 0, .tf = 1},
+        {.token_id = 999999, .doc_id = 0, .tf = 1}
+    };
+    ii42_term_entry duplicate_entries[] = {
+        {.token_id = 7, .doc_id = 0, .tf = 1},
+        {.token_id = 7, .doc_id = 0, .tf = 1}
+    };
+    ii42_document_version_record versions[2] = {0};
+    ii42_segment_payload payload;
+
+    versions[0].document_slot = 100;
+    versions[0].born_sequence = 1;
+    versions[0].document_length = 1;
+    versions[0].flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    versions[1].document_slot = 101;
+    versions[1].born_sequence = 2;
+    versions[1].document_length = 3;
+    versions[1].flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    ii42_segment_payload_init(&payload);
+
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical_entries(
+        entries,
+        sizeof(entries) / sizeof(entries[0]),
+        1000000,
+        9,
+        100,
+        versions,
+        sizeof(versions) / sizeof(versions[0]),
+        &payload
+    ));
+    ASSERT_TRUE(payload.vocab_size == 1000000);
+    ASSERT_TRUE(payload.run_count == 2);
+    ASSERT_TRUE(payload.posting_count == 3);
+    ASSERT_TRUE(payload.runs[0].term_id == 7);
+    ASSERT_TRUE(payload.runs[0].posting_offset == 0);
+    ASSERT_TRUE(payload.runs[0].posting_count == 1);
+    ASSERT_TRUE(payload.runs[1].term_id == 999999);
+    ASSERT_TRUE(payload.runs[1].posting_offset == 1);
+    ASSERT_TRUE(payload.runs[1].posting_count == 2);
+    ASSERT_TRUE(payload.indices[0] == 0);
+    ASSERT_TRUE(payload.indices[1] == 0);
+    ASSERT_TRUE(payload.indices[2] == 1);
+    ASSERT_TRUE(payload.values[2].term_frequency == 2);
+    ASSERT_TRUE(payload.version_count == 2);
+    ASSERT_TRUE(payload.versions[1].document_slot == 101);
+    ii42_segment_payload_free(&payload);
+
+    ASSERT_TRUE(ii42_segment_payload_build_lexical_entries(
+        duplicate_entries,
+        sizeof(duplicate_entries) / sizeof(duplicate_entries[0]),
+        8,
+        10,
+        100,
+        versions,
+        sizeof(versions) / sizeof(versions[0]),
+        &payload
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(payload.run_count == 0);
+}
+
+static void
 test_lexical_index_builds_canonical_segment(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -11717,6 +11782,7 @@ main(void)
     test_segment_payload_roundtrip_and_validation();
     test_semantic_state_segment_and_merge();
     test_attach_semantic_postings_to_lexical_payload();
+    test_sparse_lexical_entries_build_canonical_segment();
     test_lexical_index_builds_canonical_segment();
     test_segment_payload_merge_and_directory_replacement();
     test_segment_read_view_matches_expanded_index();

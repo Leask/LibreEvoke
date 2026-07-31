@@ -151,6 +151,29 @@ def start_cluster(pg_ctl: Path, data_dir: Path, log_path: Path) -> None:
 
 
 def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
+    command = [
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        'stop',
+        '-m',
+        'fast',
+        '-w',
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        result = None
+    if result is not None and result.returncode == 0:
+        return
+
+    # A failed test backend must not leave an orphan cluster or block the gate.
     run(
         [
             str(pg_ctl),
@@ -158,7 +181,7 @@ def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
             str(data_dir),
             'stop',
             '-m',
-            'fast',
+            'immediate',
             '-w',
         ],
         check=False,
@@ -5009,6 +5032,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> None:
     args = parse_args()
+    if args.output is not None:
+        args.output.unlink(missing_ok=True)
     report = run_smoke(args)
     rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
     if args.output is not None:

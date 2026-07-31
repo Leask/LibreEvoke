@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.37
+Design version: 1.38
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.37: the first workload-convergence and
+Implementation status for version 1.38: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -59,6 +59,16 @@ cache residency remains disposable. Admission still uses query-associated
 block-pruning exposure rather than exact per-term pruning slack. Those
 refinements and the complete qualification-host matrix remain
 implementation-plan work, not properties already claimed by this document.
+
+Ordinary pending-seal publication now compiles the changed lexical rows
+directly from sparse `(term_id, local_document_id, tf)` entries. It sorts only
+those entries, emits only touched term runs, and passes only an unseen lexical
+suffix to the catalog COW writer. It no longer clones a complete query
+contract, constructs a global-vocabulary `ii42_index`, or allocates complete
+DF/IDF/offset arrays merely to publish one pending frontier. The cold text
+worker still reconstructs the checked text-to-term-id map from the catalog;
+that remaining reverse-lookup cost is tracked separately and is not hidden by
+the bounded payload claim.
 
 ## Product Goal
 
@@ -696,6 +706,15 @@ coverage and owner identity, then reconstructs the query dictionary. Model and
 semantic atom ids occupy their fixed namespace and carry zero lexical catalog
 refs. A warm shared lookup may cache catalog or directory pages, but the
 checked relation pages remain the authority and the cold path remains exact.
+
+Pending-seal payload construction follows the same changed-key boundary. The
+worker resolves each changed atom to a stable term id, sorts only changed
+postings by `(term_id, local_document_id)`, and serializes canonical runs
+without constructing vocabulary-sized scoring metadata. Unknown normalized
+terms are sorted and deduplicated only within the pending frontier, receive one
+deterministic append-only id suffix, and are handed directly to the lexical
+catalog writer. Existing catalog bytes and the stable scorer/model contract
+are never cloned for this publication.
 
 This removes persistent `O(vocabulary)` write amplification. It does not by
 itself remove the cold worker's `O(vocabulary)` CPU cost when constructing a

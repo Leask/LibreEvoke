@@ -410,8 +410,8 @@ void ii42_segment_pages_write_sealed_bundle(
  * reading or rewriting ancestor payloads. The new manifest must contain an
  * exact descriptor prefix copied from old_manifest and one unpublished tail
  * descriptor matching build_root->pending_l0. The exact ancestor-owned query
- * contract is always reused. A non-NULL query_contract supplies the expanded
- * vocabulary whose new suffix is published as one immutable lexical catalog.
+ * contract is always reused. A nonempty lexical_terms suffix is published as
+ * one immutable lexical catalog without reconstructing the prior vocabulary.
  *
  * This function writes unreachable COW objects but does not switch the
  * metapage. Foreground active-L0 writes may interleave physically. The caller
@@ -423,7 +423,8 @@ void ii42_segment_pages_write_cow_append(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
-    const ii42_segment_query_contract *query_contract,
+    const char *const *lexical_terms,
+    uint32 lexical_term_count,
     const ii42_segment_payload *new_payload,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out

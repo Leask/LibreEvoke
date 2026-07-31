@@ -954,6 +954,24 @@ ii42_status ii42_segment_payload_build_lexical(
 );
 
 /*
+ * Build the same canonical lexical payload directly from sparse global term
+ * ids. Unlike ii42_segment_payload_build_lexical(), this path allocates only
+ * in proportion to the changed postings and touched term runs; it never
+ * materializes arrays sized to the complete vocabulary. entries may arrive in
+ * any order. payload_out must be initialized.
+ */
+ii42_status ii42_segment_payload_build_lexical_entries(
+    const ii42_term_entry *entries,
+    size_t entry_count,
+    uint32_t vocab_size,
+    uint64_t segment_id,
+    uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    ii42_segment_payload *payload_out
+);
+
+/*
  * Add semantic postings and state transitions to one lexical payload. Global
  * document slots are compiled into one sorted document map, and lexical and
  * semantic runs remain one canonical (term, kind) stream.

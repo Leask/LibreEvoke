@@ -4761,7 +4761,7 @@ ii42_segment_pages_write_lexical_catalog(
     uint64 owner_manifest_id,
     uint32 first_term_id,
     uint32 term_count,
-    const ii42_segment_query_contract *query_contract,
+    const char *const *terms,
     ii42_segment_bundle_write_cleanup *cleanup,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_object_ref *ref_out
@@ -4771,11 +4771,7 @@ ii42_segment_pages_write_lexical_catalog(
     size_t size = 0;
     ii42_status status;
 
-    if (term_count == 0 ||
-        query_contract == NULL ||
-        query_contract->vocab == NULL ||
-        first_term_id > query_contract->vocab_size ||
-        term_count > query_contract->vocab_size - first_term_id)
+    if (term_count == 0 || terms == NULL)
     {
         ereport(ERROR, (errmsg("invalid ii42 lexical catalog write")));
     }
@@ -4784,7 +4780,7 @@ ii42_segment_pages_write_lexical_catalog(
         owner_manifest_id,
         first_term_id,
         term_count,
-        (const char *const *) &query_contract->vocab[first_term_id],
+        terms,
         &catalog
     );
     if (status == II42_OK)
@@ -5522,7 +5518,7 @@ ii42_segment_pages_write_sealed_bundle(
                 manifest->manifest_id,
                 0,
                 manifest->vocab_size,
-                query_contract,
+                (const char *const *) query_contract->vocab,
                 cleanup,
                 NULL,
                 &lexical_catalog
@@ -5599,7 +5595,8 @@ ii42_segment_pages_require_cow_append(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
-    const ii42_segment_query_contract *query_contract,
+    const char *const *lexical_terms,
+    uint32 lexical_term_count,
     const ii42_segment_payload *new_payload
 )
 {
@@ -5707,28 +5704,32 @@ ii42_segment_pages_require_cow_append(
     {
         ereport(ERROR, (errmsg("invalid ii42 reused query contract")));
     }
-    if (query_contract != NULL)
+    if ((lexical_term_count == 0) != (lexical_terms == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 lexical catalog suffix")));
+    }
+    if (lexical_term_count > 0)
     {
         if (next_manifest->vocab_size <= old_manifest->vocab_size ||
-            (query_contract->flags &
-             II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0 ||
-            query_contract->vocab == NULL)
+            lexical_term_count !=
+                next_manifest->vocab_size - old_manifest->vocab_size)
         {
             ereport(
                 ERROR,
                 (errmsg("invalid ii42 lexical catalog source"))
             );
         }
-        status = ii42_segment_query_contract_validate(
-            query_contract,
-            next_manifest
-        );
-        if (status != II42_OK)
+        for (uint32 term_index = 0;
+             term_index < lexical_term_count;
+             term_index++)
         {
-            ii42_segment_pages_report_codec_error(
-                "COW query contract",
-                status
-            );
+            if (lexical_terms[term_index] == NULL)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 lexical catalog term"))
+                );
+            }
         }
     }
     status = ii42_segment_payload_validate(
@@ -5751,7 +5752,8 @@ ii42_segment_pages_write_cow_append(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
-    const ii42_segment_query_contract *query_contract,
+    const char *const *lexical_terms,
+    uint32 lexical_term_count,
     const ii42_segment_payload *new_payload,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
@@ -5779,7 +5781,8 @@ ii42_segment_pages_write_cow_append(
         build_root,
         old_manifest,
         next_manifest,
-        query_contract,
+        lexical_terms,
+        lexical_term_count,
         new_payload
     );
     cleanup = palloc0(sizeof(*cleanup));
@@ -5801,15 +5804,14 @@ ii42_segment_pages_write_cow_append(
 
     PG_TRY();
     {
-        if (query_contract != NULL)
+        if (lexical_term_count > 0)
         {
             ii42_segment_pages_write_lexical_catalog(
                 index_relation,
                 next_manifest->manifest_id,
                 old_manifest->vocab_size,
-                next_manifest->vocab_size -
-                    old_manifest->vocab_size,
-                query_contract,
+                lexical_term_count,
+                lexical_terms,
                 cleanup,
                 reuse_arena,
                 &lexical_catalog
