@@ -887,6 +887,21 @@ ii42_status ii42_term_fold_bundle_advance_neutral(
 );
 
 /*
+ * Promote two adjacent exact neutral-fold intervals into one term-local major
+ * fold without reopening any source segment payload. Both source bundles may
+ * contain runs for other terms; only term_id is copied. bundle_out must be
+ * initialized.
+ */
+ii42_status ii42_term_fold_bundle_merge_neutral(
+    const ii42_segment_manifest *manifest,
+    uint32_t term_id,
+    const ii42_term_fold_bundle *major_bundle,
+    const ii42_term_fold_bundle *minor_bundle,
+    uint64_t owner_manifest_id,
+    ii42_term_fold_bundle *bundle_out
+);
+
+/*
  * bundle_out must be initialized with ii42_term_fold_bundle_init().
  * A failed decode leaves the existing output unchanged.
  */

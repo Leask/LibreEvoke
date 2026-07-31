@@ -42,6 +42,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
 QUERY_TERM = 1
 QUERY_LIMIT = 100
+LATENCY_EQUIVALENCE_LIMIT = 1.05
+P99_EQUIVALENCE_LIMIT = 1.10
+QPS_EQUIVALENCE_FLOOR = 0.95
 QUERY_SQL = (
     'SELECT doc_id, score::float8 '
     'FROM ii42_query_ids(%s::regclass, %s::int4[], %s)'
@@ -687,6 +690,24 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         static_post_fold_benchmark = post_fold_benchmarks['static']
         folded_benchmark = post_fold_benchmarks['folded']
         final_status = fetch_status(connection, fragmented_index)
+        fragmented_over_static = metric_ratios(
+            fragmented_benchmark,
+            static_benchmark,
+        )
+        folded_over_static = metric_ratios(
+            folded_benchmark,
+            static_post_fold_benchmark,
+        )
+        folded_over_fragmented_raw = metric_ratios(
+            folded_benchmark,
+            fragmented_benchmark,
+        )
+        folded_over_fragmented_normalized = normalized_metric_ratios(
+            folded_benchmark,
+            static_post_fold_benchmark,
+            fragmented_benchmark,
+            static_benchmark,
+        )
 
         gates = {
             'static_is_one_segment': (
@@ -711,9 +732,29 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     fragmented_index,
                 )
             ),
+            'folded_mean_is_static_equivalent': (
+                folded_over_static['mean_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'folded_p50_is_static_equivalent': (
+                folded_over_static['p50_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'folded_p95_is_static_equivalent': (
+                folded_over_static['p95_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'folded_p99_is_static_equivalent': (
+                folded_over_static['p99_ms']
+                <= P99_EQUIVALENCE_LIMIT
+            ),
+            'folded_qps_is_static_equivalent': (
+                folded_over_static['qps']
+                >= QPS_EQUIVALENCE_FLOOR
+            ),
         }
         return {
-            'benchmark': 'ii42_convergent_query_states_v1',
+            'benchmark': 'ii42_convergent_query_states_v2',
             'api': 'ii42_query_ids',
             'source': source_identity(),
             'extension_library': extension_library_identity(
@@ -738,6 +779,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'warmup': args.warmup,
                 'samples': args.samples,
                 'trials': args.trials,
+                'performance_equivalence': {
+                    'mean_p50_p95_latency_ratio_max': (
+                        LATENCY_EQUIVALENCE_LIMIT
+                    ),
+                    'p99_latency_ratio_max': P99_EQUIVALENCE_LIMIT,
+                    'qps_ratio_min': QPS_EQUIVALENCE_FLOOR,
+                },
             },
             'gates': gates,
             'all_gates_passed': all(gates.values()),
@@ -762,25 +810,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 },
             },
             'ratios': {
-                'fragmented_over_static': metric_ratios(
-                    fragmented_benchmark,
-                    static_benchmark,
-                ),
-                'folded_over_static': metric_ratios(
-                    folded_benchmark,
-                    static_post_fold_benchmark,
-                ),
-                'folded_over_fragmented_raw': metric_ratios(
-                    folded_benchmark,
-                    fragmented_benchmark,
+                'fragmented_over_static': fragmented_over_static,
+                'folded_over_static': folded_over_static,
+                'folded_over_fragmented_raw': (
+                    folded_over_fragmented_raw
                 ),
                 'folded_over_fragmented_normalized_to_static': (
-                    normalized_metric_ratios(
-                        folded_benchmark,
-                        static_post_fold_benchmark,
-                        fragmented_benchmark,
-                        static_benchmark,
-                    )
+                    folded_over_fragmented_normalized
                 ),
             },
             'exactness': {

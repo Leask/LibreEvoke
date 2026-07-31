@@ -307,6 +307,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_term_fold_state(regclass, int4) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_term_fold_state' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_unpublished_tail_append(regclass) '
             'RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_unpublished_tail_append' "
@@ -540,6 +546,22 @@ def publish_term_fold_probe(
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(f'invalid term fold probe for {index_name}')
+    return row[0]
+
+
+def fetch_term_fold_state(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    term_id: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_term_fold_state(%s::regclass, %s)',
+            (index_name, term_id),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid term fold state for {index_name}')
     return row[0]
 
 
@@ -1203,6 +1225,17 @@ def exercise_structural_term_fold(
             'forced structural-fold setup produced no structural fold'
         )
     for fold in structural_folds:
+        if fold.get('reason') == 'geometric_fold_promotion':
+            if (
+                int(fold['segment_count']) != 0
+                or int(fold['consumed_extents']) != 0
+                or int(fold['input_bytes']) > 64 * 1024 * 1024
+            ):
+                raise AssertionError(
+                    'structural fold promotion was not a bounded '
+                    f'major/minor merge: {fold}'
+                )
+            continue
         if (
             int(fold['segment_count']) > 8
             or int(fold['input_bytes']) > 64 * 1024 * 1024
@@ -1708,6 +1741,346 @@ def exercise_workload_term_fold(
         ):
             release_maintenance_guard(connection, index_name)
 
+    geometric_maintenance: list[str] = []
+    acquire_maintenance_guard(connection, index_name)
+    geometric_guard_released = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET ii42.test_force_structural_term_fold = true'
+            )
+
+        def append_and_seal(
+            rows: list[tuple[int, list[int]]],
+        ) -> None:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'SELECT set_config('
+                    "'ii42.test_convergent_l0_rotation_records', "
+                    '%s, false)',
+                    (str(len(rows)),),
+                )
+                cursor.executemany(
+                    'INSERT INTO parity.workload_docs '
+                    'VALUES (%s, %s::int4[])',
+                    rows,
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+            for _ in range(12):
+                result = try_maintain(connection, index_name)
+                geometric_maintenance.append(result)
+                status = fetch_status(connection, index_name)
+                delta = status['generation']['delta']
+                if (
+                    delta['active']['records'] == 0
+                    and delta['pending']['records'] == 0
+                ):
+                    return
+            raise AssertionError(
+                'geometric workload setup did not drain: '
+                f'{geometric_maintenance[-12:]}'
+            )
+
+        def observe_workload_candidate(
+            label: str,
+        ) -> dict[str, Any]:
+            expected = fetch_ids(connection, index_name, [1])
+            for _ in range(96):
+                assert_rows_close(
+                    expected,
+                    fetch_ids(connection, index_name, [1]),
+                    label=label,
+                )
+            return fetch_status(
+                connection,
+                index_name,
+            )['generation']['workload_fold']
+
+        def publish_workload_fold(
+            label: str,
+        ) -> dict[str, str]:
+            result = try_maintain(connection, index_name)
+            geometric_maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if (
+                fields.get('mode') != 'term_workload_fold'
+                or fields.get('maintained') != 'true'
+            ):
+                state = fetch_term_fold_state(
+                    connection,
+                    index_name,
+                    1,
+                )
+                raise AssertionError(
+                    f'{label} did not publish a workload fold: '
+                    f'result={result}, state={state}'
+                )
+            return fields
+
+        append_and_seal([(400, [1, 4000])])
+        append_and_seal([(401, [1, 4001])])
+        minor_candidate = observe_workload_candidate(
+            'workload geometric initial minor',
+        )
+        if minor_candidate['candidate'] is not True:
+            raise AssertionError(
+                'workload geometric setup did not admit its first minor: '
+                f'{minor_candidate}'
+            )
+        minor_action = publish_workload_fold(
+            'workload geometric initial minor',
+        )
+        initial_minor_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if minor_action.get('reason') != 'workload_heat':
+            raise AssertionError(
+                'workload geometric setup used the wrong action: '
+                f'{minor_action}'
+            )
+        if initial_minor_state['minor'] is not True:
+            raise AssertionError(
+                'workload geometric setup did not publish a minor: '
+                f'{initial_minor_state}'
+            )
+
+        bootstrap_promotion_candidate = observe_workload_candidate(
+            'workload geometric bootstrap promotion',
+        )
+        if bootstrap_promotion_candidate['candidate'] is not True:
+            raise AssertionError(
+                'initial minor did not become promotable: '
+                f'{bootstrap_promotion_candidate}'
+            )
+        bootstrap_promotion_action = publish_workload_fold(
+            'workload geometric bootstrap promotion',
+        )
+        bootstrap_promotion_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            bootstrap_promotion_action.get('reason')
+            != 'workload_fold_promotion'
+            or bootstrap_promotion_state['minor'] is not False
+        ):
+            raise AssertionError(
+                'initial major/minor promotion used the wrong action: '
+                f'action={bootstrap_promotion_action}, '
+                f'state={bootstrap_promotion_state}'
+            )
+
+        bootstrap_rows = [
+            (500 + offset, [1, 5000 + offset])
+            for offset in range(40)
+        ]
+        append_and_seal([(450, [1, 4500])])
+        append_and_seal(bootstrap_rows)
+        large_tail_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        large_minor_candidate = observe_workload_candidate(
+            'workload geometric large minor',
+        )
+        if large_minor_candidate['candidate'] is not True:
+            raise AssertionError(
+                'large bootstrap tail did not admit a minor: '
+                f'{large_minor_candidate}'
+            )
+        large_minor_action = publish_workload_fold(
+            'workload geometric large minor',
+        )
+        large_minor_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            large_minor_action.get('reason') != 'workload_heat'
+            or int(large_minor_action.get('posting_bytes', '0')) < 320
+            or large_minor_state['minor'] is not True
+        ):
+            raise AssertionError(
+                'large bootstrap tail did not become a minor: '
+                f'action={large_minor_action}, '
+                f'before={large_tail_state}, after={large_minor_state}'
+            )
+        large_promotion_candidate = observe_workload_candidate(
+            'workload geometric large promotion',
+        )
+        if large_promotion_candidate['candidate'] is not True:
+            raise AssertionError(
+                'large bootstrap minor did not become promotable: '
+                f'{large_promotion_candidate}'
+            )
+        large_promotion_action = publish_workload_fold(
+            'workload geometric large promotion',
+        )
+        large_promotion_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            large_promotion_action.get('reason')
+            != 'workload_fold_promotion'
+            or large_promotion_state['minor'] is not False
+        ):
+            raise AssertionError(
+                'large bootstrap promotion used the wrong action: '
+                f'action={large_promotion_action}, '
+                f'state={large_promotion_state}'
+            )
+
+        append_and_seal([(600, [1, 6000])])
+        append_and_seal([(601, [1, 6001])])
+        small_minor_candidate = observe_workload_candidate(
+            'workload geometric small minor',
+        )
+        if small_minor_candidate['candidate'] is not True:
+            raise AssertionError(
+                'two small raw surfaces did not admit a minor: '
+                f'{small_minor_candidate}'
+            )
+        small_minor_action = publish_workload_fold(
+            'workload geometric small minor',
+        )
+        small_minor_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            small_minor_action.get('reason') != 'workload_heat'
+            or small_minor_state['minor'] is not True
+        ):
+            raise AssertionError(
+                'small minor used the wrong action: '
+                f'action={small_minor_action}, '
+                f'state={small_minor_state}'
+            )
+
+        append_and_seal([(602, [1, 6002])])
+        deferred_candidate = observe_workload_candidate(
+            'workload geometric small tail',
+        )
+        deferred_before = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        deferred_result = try_maintain(connection, index_name)
+        geometric_maintenance.append(deferred_result)
+        deferred_fields = maintenance_result_fields(deferred_result)
+        deferred_after = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            deferred_fields.get('mode') == 'term_workload_fold'
+            or deferred_before != deferred_after
+        ):
+            raise AssertionError(
+                'small tail rewrote an existing minor before geometric '
+                'parity: '
+                f'candidate={deferred_candidate}, '
+                f'result={deferred_result}, '
+                f'before={deferred_before}, after={deferred_after}'
+            )
+
+        large_rows = [
+            (700 + offset, [1, 7000 + offset])
+            for offset in range(40)
+        ]
+        append_and_seal(large_rows)
+        carry_candidate = observe_workload_candidate(
+            'workload geometric carry',
+        )
+        if carry_candidate['candidate'] is not True:
+            raise AssertionError(
+                'comparable tail did not admit geometric minor carry: '
+                f'{carry_candidate}'
+            )
+        carry_action = publish_workload_fold(
+            'workload geometric carry',
+        )
+        carry_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        carry_posting_bytes = int(
+            carry_action.get('posting_bytes', '0')
+        )
+        if (
+            carry_action.get('reason') != 'workload_heat'
+            or carry_posting_bytes < 320
+            or carry_posting_bytes < deferred_before['minor_bytes']
+            or carry_state['minor'] is not True
+            or carry_state['minor_bytes'] <= deferred_before['minor_bytes']
+        ):
+            raise AssertionError(
+                'geometric minor carry did not consume the comparable '
+                f'tail: action={carry_action}, '
+                f'before={deferred_before}, after={carry_state}'
+            )
+
+        promotion_candidate = observe_workload_candidate(
+            'workload geometric promotion',
+        )
+        if promotion_candidate['candidate'] is not True:
+            raise AssertionError(
+                'geometric minor did not become promotable: '
+                f'{promotion_candidate}'
+            )
+        promotion_action = publish_workload_fold(
+            'workload geometric promotion',
+        )
+        promotion_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            promotion_action.get('reason')
+            != 'workload_fold_promotion'
+            or int(promotion_action.get('consumed_extents', '-1')) != 0
+            or int(promotion_action.get('segment_count', '-1')) != 0
+            or carry_state['minor_bytes'] * 2
+            < carry_state['major_bytes']
+            or promotion_state['minor'] is not False
+            or promotion_state['extent_count'] != 0
+            or promotion_state['major_coverage']
+            != carry_state['minor_coverage']
+        ):
+            raise AssertionError(
+                'major/minor promotion was not an exact metadata-only '
+                f'carry: action={promotion_action}, '
+                f'before={carry_state}, after={promotion_state}'
+            )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        if (
+            not geometric_guard_released
+            and maintenance_guard_is_held(connection, index_name)
+        ):
+            release_maintenance_guard(connection, index_name)
+            geometric_guard_released = True
+
     v2_hits = fetch_ids(
         connection,
         'parity.workload_v2_idx',
@@ -1715,6 +2088,7 @@ def exercise_workload_term_fold(
     )
     v3_hits = fetch_ids(connection, index_name, [1])
     assert_rows_close(v2_hits, v3_hits, label='workload-fold v2-v3')
+    final_status = fetch_status(connection, index_name)
     return {
         'setup_maintenance': setup_maintenance,
         'setup_status': setup_status,
@@ -1724,6 +2098,42 @@ def exercise_workload_term_fold(
         'fold_statuses': fold_statuses,
         'repeat_result': repeat_result,
         'after_status': after_status,
+        'geometric_maintenance': geometric_maintenance,
+        'minor_action': minor_action,
+        'initial_minor_state': initial_minor_state,
+        'bootstrap_promotion_action': bootstrap_promotion_action,
+        'bootstrap_promotion_state': bootstrap_promotion_state,
+        'large_minor_action': large_minor_action,
+        'large_minor_state': large_minor_state,
+        'large_promotion_action': large_promotion_action,
+        'large_promotion_state': large_promotion_state,
+        'small_minor_action': small_minor_action,
+        'small_minor_state': small_minor_state,
+        'deferred_candidate': deferred_candidate,
+        'deferred_result': deferred_result,
+        'deferred_before': deferred_before,
+        'deferred_after': deferred_after,
+        'carry_action': carry_action,
+        'carry_state': carry_state,
+        'promotion_action': promotion_action,
+        'promotion_state': promotion_state,
+        'write_amplification': {
+            'deferred_raw_postings': deferred_before[
+                'raw_posting_count'
+            ],
+            'minor_bytes_before_carry': deferred_before['minor_bytes'],
+            'new_posting_bytes_in_carry': carry_posting_bytes,
+            'minor_bytes_after_carry': carry_state['minor_bytes'],
+            'major_bytes_before_promotion': carry_state['major_bytes'],
+            'minor_bytes_before_promotion': carry_state['minor_bytes'],
+            'major_bytes_after_promotion': promotion_state[
+                'major_bytes'
+            ],
+            'promotion_consumed_extents': int(
+                promotion_action['consumed_extents']
+            ),
+        },
+        'final_status': final_status,
         'v2_hits': v2_hits,
         'v3_hits': v3_hits,
     }
@@ -2579,6 +2989,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['structural_term_fold'] = structural_fold
         workload_fold = exercise_workload_term_fold(connection)
         gates['workload_heat_drives_background_cow_fold'] = True
+        gates['geometric_term_folds_bound_write_amplification'] = True
         evidence['workload_term_fold'] = workload_fold
         pending_headroom = exercise_pending_l0_headroom(connection)
         gates['pending_l0_retains_reserved_active_headroom'] = True
@@ -2708,7 +3119,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         if (
             restarted_workload_status['generation']['generation']
-            != workload_fold['after_status']['generation']['generation']
+            != workload_fold['final_status']['generation']['generation']
             or restarted_workload_status['generation']['workload_fold'][
                 'candidate'
             ]

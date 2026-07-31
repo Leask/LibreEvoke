@@ -4127,6 +4127,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
     uint32_t retained_extent_count = 0;
     bool is_manifest_boundary = false;
     bool consumed_extent = false;
+    bool promoting_existing_minor = false;
     ii42_status status;
 
     if (old_root == NULL || manifest == NULL || fold_ref == NULL ||
@@ -4202,8 +4203,15 @@ ii42_term_cow_build_external_neutral_fold_patch(
          II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
             ? record->neutral_minor_fold_coverage
             : record->neutral_fold_coverage;
+    promoting_existing_minor =
+        fold_level == II42_TERM_COW_NEUTRAL_FOLD_MAJOR &&
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0 &&
+        coverage_sequence == prior_coverage;
     if (record->term_id != term_id ||
-        coverage_sequence <= prior_coverage ||
+        coverage_sequence < prior_coverage ||
+        (coverage_sequence == prior_coverage &&
+         !promoting_existing_minor) ||
         (fold_level == II42_TERM_COW_NEUTRAL_FOLD_MINOR &&
          (record->flags &
           II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) == 0))
@@ -4246,7 +4254,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
         }
         retained_extent_count++;
     }
-    if (!consumed_extent)
+    if (!consumed_extent && !promoting_existing_minor)
     {
         status = II42_ERR_FORMAT;
         goto fail;

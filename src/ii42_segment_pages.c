@@ -6309,6 +6309,7 @@ ii42_segment_pages_write_cow_neutral_fold(
     ii42_segment_object_ref fold_ref;
     ii42_segment_read_root next_root;
     ii42_segment_manifest checked_manifest;
+    ii42_term_fold_bundle checked_fold;
     uint64 fold_checksum = 0;
     size_t fold_size = 0;
     ii42_status status;
@@ -6334,6 +6335,7 @@ ii42_segment_pages_write_cow_neutral_fold(
     memset(&result, 0, sizeof(result));
     memset(&fold_ref, 0, sizeof(fold_ref));
     ii42_segment_manifest_init(&checked_manifest);
+    ii42_term_fold_bundle_init(&checked_fold);
 
     PG_TRY();
     {
@@ -6476,12 +6478,31 @@ ii42_segment_pages_write_cow_neutral_fold(
                 (errmsg("ii42 COW neutral fold cold closure differs"))
             );
         }
+        ii42_segment_pages_load_neutral_fold_bundle(
+            index_relation,
+            &next_root,
+            &checked_manifest,
+            &fold_ref,
+            &checked_fold
+        );
+        if (checked_fold.owner_manifest_id !=
+                fold_bundle->owner_manifest_id ||
+            checked_fold.run_count != fold_bundle->run_count ||
+            checked_fold.posting_count != fold_bundle->posting_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 COW neutral fold cold payload differs"))
+            );
+        }
         *result_out = result;
+        ii42_term_fold_bundle_free(&checked_fold);
         ii42_segment_manifest_free(&checked_manifest);
         ii42_segment_bundle_write_cleanup_free(cleanup);
     }
     PG_CATCH();
     {
+        ii42_term_fold_bundle_free(&checked_fold);
         ii42_segment_manifest_free(&checked_manifest);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();

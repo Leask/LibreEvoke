@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.35
+Design version: 1.36
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.35: the first workload-convergence and
+Implementation status for version 1.36: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -24,12 +24,15 @@ and COW term record, then may publish one bounded neutral term fold when
 measured heat and surface reduction repay its input bytes. Persistent folds
 survive restart; volatile heat does not.
 
-The current fold advancement still rewrites the complete prior folded prefix
-when adding a small tail. Version 1.35 replaces that target shape with a stable
-major fold, a geometrically advanced minor fold, and a bounded raw tail. This
-is a target-format change, not a property of the current native codec. It is
-required before sustained high-DF updates can claim bounded write
-amplification without giving up quiescent hot-path performance.
+COW term-map v6 and the native worker now implement a stable major fold, one
+geometrically advanced minor fold, and a bounded raw tail. Normal minor carry
+is admitted only after the selected new posting bytes are at least the prior
+minor object bytes. Major promotion requires the minor to reach at least half
+the major, a mandatory structural repair, or measured quiet-workload return on
+the rewrite. A one-posting tail therefore remains raw instead of copying an
+existing minor, and no normal carry copies the large major. Promotion merges
+the two disjoint checked intervals without reopening source segments or
+consuming raw extents.
 
 The worker also derives the exact complement of the current root's recursive
 reachability closure. It may reuse those interior pages only after obtaining a
@@ -39,21 +42,23 @@ obtain the fence is a zero-blocking append fallback, not maintenance failure.
 Reused pages receive Generic WAL full-page images. No persistent free-list or
 second storage lifecycle is introduced.
 
-A focused native 40,000-document matrix now gives direct evidence for the
-three-state performance contract. Across three independent isolated PG18
-clusters, a three-extent hot term returned identical rows and scores with
-median p50/p95 ratios of `1.034x`/`1.042x` against a paired one-segment
-control. After an exact workload fold reduced two query surfaces, paired
-p50/p95 were `1.003x`/`1.004x` and QPS was `1.000x`. This is local structural
+A focused native 40,000-document matrix gives direct evidence for the
+three-state performance contract. The v2 gate interleaves the convergent index
+with a one-segment control, requires byte-identical top-100 scores, and rejects
+mean/p50/p95 latency above `1.05x`, p99 above `1.10x`, or QPS below `0.95x`.
+The latest dual-fold run passed with mean/p50/p95/p99 ratios of
+`0.987x`/`0.980x`/`0.958x`/`1.019x` and QPS `1.013x`. This is local structural
 evidence, not qualification-host release evidence; active-L0, mixed-workload,
 larger-corpus, SAE, CPU, and I/O matrices remain open.
 
 This first policy is intentionally narrower than the final design. It selects
-one key per worker action, does not yet colocate a multi-key bundle, does not
-prewarm published pages, and uses query-associated block-pruning exposure
-rather than exact per-term pruning slack. Those refinements and the complete
-latency/QPS qualification remain implementation-plan work, not properties
-already claimed by this document.
+one key per worker action and does not yet colocate a multi-key bundle. Fold
+publication now deserializes and validates the newly written object before the
+root switch, which also warms those exact pages in PostgreSQL shared buffers;
+cache residency remains disposable. Admission still uses query-associated
+block-pruning exposure rather than exact per-term pruning slack. Those
+refinements and the complete qualification-host matrix remain
+implementation-plan work, not properties already claimed by this document.
 
 ## Product Goal
 
@@ -1223,9 +1228,15 @@ rewriting of the large major prefix for small updates. It promotes
 - a quiet interval plus expected hot-query savings repays the complete rewrite;
 - a mandatory surface bound cannot otherwise be restored.
 
-The ratios are policy, not format constants. Publication always validates the
-root and both coverage boundaries. A failed build leaves the prior
-major/minor/tail plan authoritative.
+The initial native policy compares uncompressed selected posting bytes with
+the checked prior minor object bytes and promotes when the checked minor object
+reaches one half of the major. These ratios are scheduler policy, not format
+constants. Hard fanout remains an exceptional correctness-preserving escape
+and is reported separately from optional workload admission. Publication
+always validates the root and both coverage boundaries, writes the replacement
+object outside the current root, reads and checks it back before the root
+switch, and leaves the prior major/minor/tail plan authoritative after any
+failure.
 
 For each selected term, a fold action reduces only the complete globally safe
 immutable interval chosen for that term. It may batch many selected terms into
@@ -1278,6 +1289,25 @@ If writes arrive, the major and minor remain valid and new records form a
 bounded tail. If the same term remains hot, later maintenance first advances
 the minor; it does not copy the major until promotion is justified. No action
 rebuilds unrelated terms.
+
+For optional workload work, the implementation records both selected posting
+bytes and checked fold-object bytes. A carry cannot occur while:
+
+```text
+selected_new_posting_bytes < current_minor_object_bytes
+```
+
+and a ratio promotion cannot occur while:
+
+```text
+2 * current_minor_object_bytes < current_major_object_bytes
+```
+
+Consequently low-rate writes accumulate in bounded immutable tail extents
+instead of repeatedly copying either compiled level. Every optional rewrite
+requires geometrically comparable new work. Structural pressure may override
+the optional rule only to restore the hard read-surface bound, and telemetry
+must distinguish that escape from workload convergence.
 
 Source extents remain immutable and may still serve unrelated terms. The new
 COW term record selects the fold first and the post-coverage tail second;

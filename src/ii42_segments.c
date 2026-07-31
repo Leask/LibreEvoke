@@ -6206,6 +6206,254 @@ fail:
 }
 
 ii42_status
+ii42_term_fold_bundle_merge_neutral(
+    const ii42_segment_manifest *manifest,
+    uint32_t term_id,
+    const ii42_term_fold_bundle *major_bundle,
+    const ii42_term_fold_bundle *minor_bundle,
+    uint64_t owner_manifest_id,
+    ii42_term_fold_bundle *bundle_out
+)
+{
+    const ii42_term_fold_bundle *sources[2] = {
+        major_bundle,
+        minor_bundle
+    };
+    ii42_term_fold_bundle bundle;
+    ii42_term_fold_build_posting *postings = NULL;
+    uint64_t posting_counts[II42_POSTING_EXTENT_SEMANTIC_IMPACT + 1] =
+        {0};
+    uint64_t posting_offsets[
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT + 1] = {0};
+    uint64_t kind_cursors[
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT + 1] = {0};
+    uint64_t coverages[2] = {0};
+    uint64_t posting_cursor = 0;
+    uint32_t output_run_index = 0;
+    uint32_t run_count = 0;
+    ii42_status status;
+
+    if (manifest == NULL || major_bundle == NULL ||
+        minor_bundle == NULL || bundle_out == NULL ||
+        term_id >= manifest->vocab_size ||
+        owner_manifest_id < manifest->manifest_id)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (size_t source_index = 0; source_index < 2; source_index++)
+    {
+        const ii42_term_fold_bundle *source = sources[source_index];
+        bool found_term = false;
+
+        status = ii42_term_fold_bundle_validate(source);
+        if (status != II42_OK ||
+            source->object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD ||
+            source->owner_manifest_id > manifest->manifest_id)
+        {
+            return status == II42_OK ? II42_ERR_FORMAT : status;
+        }
+        for (uint32_t run_index = 0;
+             run_index < source->run_count;
+             run_index++)
+        {
+            const ii42_term_fold_run *run = &source->runs[run_index];
+
+            if (run->term_id != term_id)
+            {
+                continue;
+            }
+            if (run->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT ||
+                (found_term &&
+                 coverages[source_index] != run->coverage_sequence) ||
+                posting_counts[run->kind] >
+                    UINT64_MAX - run->posting_count)
+            {
+                return II42_ERR_FORMAT;
+            }
+            coverages[source_index] = run->coverage_sequence;
+            posting_counts[run->kind] += run->posting_count;
+            found_term = true;
+        }
+        if (!found_term)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    if (coverages[0] == 0 || coverages[1] <= coverages[0] ||
+        coverages[1] > manifest->max_sequence)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    for (ii42_posting_extent_kind kind =
+             II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+         kind <= II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+         kind++)
+    {
+        if (posting_counts[kind] == 0)
+        {
+            continue;
+        }
+        posting_offsets[kind] = posting_cursor;
+        if (posting_cursor > UINT64_MAX - posting_counts[kind])
+        {
+            return II42_ERR_RANGE;
+        }
+        posting_cursor += posting_counts[kind];
+        run_count++;
+    }
+    if (posting_cursor == 0 ||
+        posting_cursor > SIZE_MAX / sizeof(*postings) ||
+        posting_cursor > SIZE_MAX / sizeof(*bundle.document_slots) ||
+        posting_cursor > SIZE_MAX / sizeof(*bundle.values))
+    {
+        return posting_cursor == 0
+            ? II42_ERR_FORMAT
+            : II42_ERR_RANGE;
+    }
+
+    ii42_term_fold_bundle_init(&bundle);
+    bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
+    bundle.owner_manifest_id = owner_manifest_id;
+    bundle.run_count = run_count;
+    bundle.posting_count = posting_cursor;
+    bundle.runs = calloc(run_count, sizeof(*bundle.runs));
+    bundle.document_slots = calloc(
+        (size_t) posting_cursor,
+        sizeof(*bundle.document_slots)
+    );
+    bundle.values = calloc(
+        (size_t) posting_cursor,
+        sizeof(*bundle.values)
+    );
+    postings = calloc((size_t) posting_cursor, sizeof(*postings));
+    if (bundle.runs == NULL || bundle.document_slots == NULL ||
+        bundle.values == NULL || postings == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto fail;
+    }
+    memcpy(kind_cursors, posting_offsets, sizeof(kind_cursors));
+
+    for (size_t source_index = 0; source_index < 2; source_index++)
+    {
+        const ii42_term_fold_bundle *source = sources[source_index];
+
+        for (uint32_t run_index = 0;
+             run_index < source->run_count;
+             run_index++)
+        {
+            const ii42_term_fold_run *run = &source->runs[run_index];
+            uint64_t *kind_cursor;
+
+            if (run->term_id != term_id)
+            {
+                continue;
+            }
+            kind_cursor = &kind_cursors[run->kind];
+            for (uint64_t posting_index = run->posting_offset;
+                 posting_index <
+                    run->posting_offset + run->posting_count;
+                 posting_index++)
+            {
+                if (*kind_cursor >=
+                        posting_offsets[run->kind] +
+                            posting_counts[run->kind] ||
+                    source->document_slots[posting_index] >=
+                        manifest->document_slot_count)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto fail;
+                }
+                postings[*kind_cursor].document_slot =
+                    source->document_slots[posting_index];
+                postings[*kind_cursor].value =
+                    source->values[posting_index];
+                (*kind_cursor)++;
+            }
+        }
+    }
+
+    posting_cursor = 0;
+    for (ii42_posting_extent_kind kind =
+             II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+         kind <= II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+         kind++)
+    {
+        uint64_t run_offset;
+
+        if (posting_counts[kind] == 0)
+        {
+            continue;
+        }
+        if (kind_cursors[kind] !=
+                posting_offsets[kind] + posting_counts[kind])
+        {
+            status = II42_ERR_FORMAT;
+            goto fail;
+        }
+        run_offset = posting_cursor;
+        qsort(
+            &postings[run_offset],
+            (size_t) posting_counts[kind],
+            sizeof(*postings),
+            ii42_compare_term_fold_build_posting
+        );
+        for (uint64_t kind_index = 0;
+             kind_index < posting_counts[kind];
+             kind_index++)
+        {
+            uint64_t source_index = run_offset + kind_index;
+
+            if (kind_index > 0 &&
+                postings[source_index - 1].document_slot >=
+                    postings[source_index].document_slot)
+            {
+                status = II42_ERR_FORMAT;
+                goto fail;
+            }
+            bundle.document_slots[source_index] =
+                postings[source_index].document_slot;
+            bundle.values[source_index] = postings[source_index].value;
+        }
+        bundle.runs[output_run_index].term_id = term_id;
+        bundle.runs[output_run_index].kind = kind;
+        bundle.runs[output_run_index].coverage_sequence = coverages[1];
+        bundle.runs[output_run_index].posting_offset = run_offset;
+        bundle.runs[output_run_index].posting_count =
+            posting_counts[kind];
+        output_run_index++;
+        posting_cursor += posting_counts[kind];
+    }
+    if (output_run_index != bundle.run_count ||
+        posting_cursor != bundle.posting_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto fail;
+    }
+    free(postings);
+    status = ii42_term_fold_bundle_validate(&bundle);
+    if (status != II42_OK)
+    {
+        ii42_term_fold_bundle_free(&bundle);
+        return status;
+    }
+    ii42_term_fold_bundle_free(bundle_out);
+    *bundle_out = bundle;
+    return II42_OK;
+
+fail:
+    free(postings);
+    ii42_term_fold_bundle_free(&bundle);
+    return status;
+}
+
+ii42_status
 ii42_term_fold_bundle_build_neutral_prefix(
     const ii42_segment_manifest *manifest,
     const ii42_term_directory *directory,
