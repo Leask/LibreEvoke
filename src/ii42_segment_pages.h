@@ -76,6 +76,13 @@ ii42_status ii42_segment_page_reuse_arena_build(
     ii42_segment_page_reuse_arena *arena
 );
 
+ii42_status ii42_segment_page_reuse_arena_build_retired(
+    const ii42_block_range *ranges,
+    size_t range_count,
+    uint32_t published_block_high_watermark,
+    ii42_segment_page_reuse_arena *arena
+);
+
 /*
  * Decoded immutable portion and checked L0 records of one read root. L0
  * records are retained but are not attached to read_view yet.

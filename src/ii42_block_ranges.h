@@ -79,6 +79,18 @@ ii42_status ii42_block_range_allocator_build(
 );
 
 /*
+ * Build directly from canonical free ranges authenticated by one manifest.
+ * The ranges must be sorted, non-adjacent, and lie below the checked root
+ * high-water mark. Block zero is never reusable.
+ */
+ii42_status ii42_block_range_allocator_build_free(
+    const ii42_block_range *ranges,
+    size_t range_count,
+    uint32_t published_block_high_watermark,
+    ii42_block_range_allocator *allocator
+);
+
+/*
  * Consume the smallest free run that can hold block_count contiguous pages.
  * Equal-sized runs are selected in physical order.
  */

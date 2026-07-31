@@ -154,6 +154,36 @@ ii42_segment_page_reuse_arena_build(
     return II42_OK;
 }
 
+ii42_status
+ii42_segment_page_reuse_arena_build_retired(
+    const ii42_block_range *ranges,
+    size_t range_count,
+    uint32_t published_block_high_watermark,
+    ii42_segment_page_reuse_arena *arena
+)
+{
+    ii42_status status;
+
+    if (ranges == NULL || range_count == 0 || arena == NULL ||
+        arena->reader_fenced || arena->allocator.initialized)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_block_range_allocator_build_free(
+        ranges,
+        range_count,
+        published_block_high_watermark,
+        &arena->allocator
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    arena->source_high_watermark = published_block_high_watermark;
+    arena->reader_fenced = true;
+    return II42_OK;
+}
+
 static void
 ii42_segment_pages_write_internal(
     Relation index_relation,
@@ -1014,6 +1044,147 @@ ii42_segment_pages_report_codec_error(
             object_name,
             ii42_strerror(status)
         ))
+    );
+}
+
+static void
+ii42_segment_pages_prepare_retired_ranges(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    uint32 first_retired_segment,
+    uint32 retired_segment_count,
+    const ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_manifest *next_manifest
+)
+{
+    ii42_block_range_inventory inventory;
+    const ii42_block_range *carried_ranges;
+    size_t carried_range_count;
+    ii42_status status;
+
+    if (build_root == NULL || old_manifest == NULL ||
+        next_manifest == NULL ||
+        first_retired_segment > old_manifest->segment_count ||
+        retired_segment_count >
+            old_manifest->segment_count - first_retired_segment)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 retirement transition")));
+    }
+    free(next_manifest->retired_ranges);
+    next_manifest->retired_ranges = NULL;
+    next_manifest->retired_range_count = 0;
+    if (reuse_arena != NULL && reuse_arena->reader_fenced &&
+        reuse_arena->allocator.initialized)
+    {
+        carried_ranges = reuse_arena->allocator.ranges;
+        carried_range_count = reuse_arena->allocator.range_count;
+    }
+    else
+    {
+        carried_ranges = old_manifest->retired_ranges;
+        carried_range_count = old_manifest->retired_range_count;
+    }
+
+    ii42_block_range_inventory_init(&inventory);
+    for (size_t index = 0; index < carried_range_count; index++)
+    {
+        status = ii42_block_range_inventory_add(
+            &inventory,
+            carried_ranges[index].start_block,
+            carried_ranges[index].block_count
+        );
+        if (status != II42_OK)
+        {
+            goto fail;
+        }
+    }
+    status = ii42_block_range_inventory_add(
+        &inventory,
+        build_root->manifest.start_block,
+        build_root->manifest.page_count
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    for (uint32 offset = 0; offset < retired_segment_count; offset++)
+    {
+        const ii42_segment_descriptor *segment =
+            &old_manifest->segments[first_retired_segment + offset];
+
+        status = ii42_block_range_inventory_add(
+            &inventory,
+            segment->start_block,
+            segment->block_count
+        );
+        if (status != II42_OK)
+        {
+            goto fail;
+        }
+    }
+    status = ii42_block_range_inventory_finalize(
+        &inventory,
+        build_root->published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    while (inventory.range_count >
+           II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES)
+    {
+        size_t smallest = 0;
+
+        for (size_t index = 1;
+             index < inventory.range_count;
+             index++)
+        {
+            if (inventory.ranges[index].block_count <
+                    inventory.ranges[smallest].block_count ||
+                (inventory.ranges[index].block_count ==
+                     inventory.ranges[smallest].block_count &&
+                 inventory.ranges[index].start_block >
+                     inventory.ranges[smallest].start_block))
+            {
+                smallest = index;
+            }
+        }
+        if (smallest + 1 < inventory.range_count)
+        {
+            memmove(
+                &inventory.ranges[smallest],
+                &inventory.ranges[smallest + 1],
+                (inventory.range_count - smallest - 1) *
+                    sizeof(*inventory.ranges)
+            );
+        }
+        inventory.range_count--;
+    }
+    next_manifest->retired_ranges = calloc(
+        inventory.range_count,
+        sizeof(*next_manifest->retired_ranges)
+    );
+    if (next_manifest->retired_ranges == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto fail;
+    }
+    memcpy(
+        next_manifest->retired_ranges,
+        inventory.ranges,
+        inventory.range_count *
+            sizeof(*next_manifest->retired_ranges)
+    );
+    next_manifest->retired_range_count =
+        (uint32) inventory.range_count;
+    ii42_block_range_inventory_free(&inventory);
+    return;
+
+fail:
+    ii42_block_range_inventory_free(&inventory);
+    ii42_segment_pages_report_codec_error(
+        "retirement transition",
+        status
     );
 }
 
@@ -6593,11 +6764,19 @@ ii42_segment_pages_write_cow_append(
         next_manifest->flags |=
             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY |
             II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+        ii42_segment_pages_prepare_retired_ranges(
+            build_root,
+            old_manifest,
+            0,
+            0,
+            reuse_arena,
+            next_manifest
+        );
         ii42_segment_pages_write_manifest(
             index_relation,
             next_manifest,
             cleanup,
-            reuse_arena,
+            NULL,
             &result.manifest
         );
         result.published_block_high_watermark =
@@ -6942,11 +7121,19 @@ ii42_segment_pages_write_cow_replace(
             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
         free(next_manifest->doc_frequencies);
         next_manifest->doc_frequencies = NULL;
+        ii42_segment_pages_prepare_retired_ranges(
+            build_root,
+            old_manifest,
+            first_segment_index,
+            replaced_segment_count,
+            reuse_arena,
+            next_manifest
+        );
         ii42_segment_pages_write_manifest(
             index_relation,
             next_manifest,
             cleanup,
-            reuse_arena,
+            NULL,
             &result.manifest
         );
         result.published_block_high_watermark =
@@ -7282,11 +7469,19 @@ ii42_segment_pages_write_cow_term_fold(
             ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
         next_manifest->flags |=
             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
+        ii42_segment_pages_prepare_retired_ranges(
+            build_root,
+            old_manifest,
+            0,
+            0,
+            reuse_arena,
+            next_manifest
+        );
         ii42_segment_pages_write_manifest(
             index_relation,
             next_manifest,
             cleanup,
-            reuse_arena,
+            NULL,
             &result.manifest
         );
         result.published_block_high_watermark =

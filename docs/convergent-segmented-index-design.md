@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.45
+Design version: 1.46
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.45: the first workload-convergence and
+Implementation status for version 1.46: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -34,13 +34,21 @@ existing minor, and no normal carry copies the large major. Promotion merges
 the two disjoint checked intervals without reopening source segments or
 consuming raw extents.
 
-The worker also derives the exact complement of the current root's recursive
-reachability closure. It may reuse those interior pages only after obtaining a
-nonblocking relation `AccessExclusiveLock`, draining every reader that could
-hold an older root, and revalidating the root and relation size. Failure to
-obtain the fence is a zero-blocking append fallback, not maintenance failure.
-Reused pages receive Generic WAL full-page images. No persistent free-list or
-second storage lifecycle is introduced.
+Manifest v11 authenticates at most 64 canonical retired block ranges emitted
+by COW transitions. Optional compaction and fold may reuse those ranges only
+after obtaining a nonblocking relation `AccessExclusiveLock`, draining every
+reader that could hold an older root, and revalidating the root and relation
+size. The replacement manifest itself is always append-only so retirement
+evidence cannot name a page consumed after serialization. Failure to obtain
+the fence is a zero-blocking append fallback, not maintenance failure. Reused
+pages receive Generic WAL full-page images. The bounded ranges are advisory
+transition evidence, not a complete free list or second storage lifecycle;
+complete reachability remains the diagnostic and explicit scrub oracle.
+The first native producer covers superseded manifests and explicitly replaced
+segment payloads. Transition-local retirement of path-copied COW nodes and
+consumed linked-L0 pages remains implementation-plan work; until that closes,
+those pages are safe unreachable debt reclaimed by explicit scrub rather than
+routine worker discovery.
 
 A focused native 40,000-document matrix gives direct evidence for the
 three-state performance contract. The v2 gate interleaves the convergent index
@@ -86,15 +94,14 @@ With two changed terms, seal medians at 2,000, 20,000, and 100,000 existing
 terms are `1.29 ms`, `1.51 ms`, and `1.93 ms`; the former catalog reconstruction
 path measured `9.2 ms`, `86.7 ms`, and `452.9 ms`.
 
-Optional compaction still exposes one independent global-cost defect. With
-four fixed 416-byte input segments and two changed terms per segment, cold
-compaction medians at 2,000, 20,000, and 100,000 existing terms are `5.74 ms`,
-`63.83 ms`, and `285.88 ms`. The merged input remains exactly 1,664 bytes, so
-the near-linear growth comes from deriving the complete reachability
-complement before reuse, not from segment rewriting. Normal compaction and
-fold must therefore consume only bounded, manifest-authenticated retirement
-hints. A complete root inventory remains an explicit scrub/recovery action,
-not routine convergence work.
+Optional compaction now consumes only the manifest-authenticated retirement
+ranges. With four fixed 416-byte input segments and two changed terms per
+segment, cold compaction medians at 2,000, 20,000, and 100,000 existing terms
+are `1.27 ms`, `1.27 ms`, and `1.56 ms`, versus `5.74 ms`, `63.83 ms`, and
+`285.88 ms` when it derived a complete reachability complement. The merged
+input remains exactly 1,664 bytes, every run returns the same five rows, and
+every run reuses four blocks. A complete root inventory remains an explicit
+diagnostic/scrub/recovery action, not routine convergence work.
 
 ## Product Goal
 
@@ -556,6 +563,7 @@ ii42 index relation
   |     document identity/version table
   |     global BM25 scalar statistics
   |     reclamation horizon
+  |     bounded authenticated retirement hints
   |
   +-- active L0 segment
   |     lexical postings
@@ -1765,26 +1773,29 @@ Interior reuse uses the same nonblocking fence but remains separate from tail
 truncation and from mandatory L0 sealing. It is attempted only by optional or
 already-rewriting compaction/fold work:
 
-1. under the per-index maintenance publication lock, derive the complete
-   checked reachability inventory for the build root;
+1. under the per-index maintenance publication lock, load the bounded retired
+   ranges authenticated by the build manifest;
 2. conditionally acquire relation `AccessExclusiveLock`;
 3. re-read and match the current manifest root and relation size;
-4. build an in-memory best-fit allocator from the exact unreachable
-   complement below that root's published high-water mark;
+4. build an in-memory best-fit allocator directly from those ranges below the
+   current published high-water mark;
 5. release the relation lock before writing COW objects;
-6. overwrite allocated pages with Generic WAL full-page images and publish the
-   new manifest through the normal latest-root compare-and-switch.
+6. overwrite allocated pages with Generic WAL full-page images;
+7. carry every unused range, add the replaced manifest and known replaced
+   payload ranges, normalize the set to its hard bound, and publish a new
+   append-only manifest through the normal latest-root compare-and-switch.
 
 The fence drains readers that could still reference an ancestor root. Readers
 starting after the fence see the unchanged current root, which cannot reference
-the free complement. Foreground L0 writers continue to append beyond the
-inventory high-water mark, so they cannot collide with reused ranges. The
+the retired ranges. Foreground L0 writers continue to append beyond the
+published high-water mark, so they cannot collide with reused ranges. The
 maintenance publication lock prevents another immutable publisher from
 allocating the same pages. If the fence is busy, maintenance writes append-only
 without waiting. If the COW build or transaction fails, its overwritten pages
-remain unreachable and are rediscovered by the next inventory pass. Thus
-reclamation is an optimization over the one authoritative manifest lifecycle,
-not a second persistent allocator or a correctness dependency.
+remain unreachable and are recovered by explicit scrub rather than trusted as
+free space. The checked manifest continues to be the only publication
+authority. Thus reclamation is an optimization over one lifecycle, not a
+second persistent allocator or a correctness dependency.
 
 ## Memory Ownership
 

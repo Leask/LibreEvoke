@@ -6,10 +6,11 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 472U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 496U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 120U
+#define II42_SEGMENT_RETIRED_RANGE_SIZE 8U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
-#define II42_SEGMENT_CHECKSUM_OFFSET 464U
+#define II42_SEGMENT_CHECKSUM_OFFSET 488U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
 #define II42_QUERY_CONTRACT_VERSION UINT16_C(3)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
@@ -1933,6 +1934,7 @@ ii42_segment_manifest_free(ii42_segment_manifest *manifest)
     }
     free(manifest->segments);
     free(manifest->doc_frequencies);
+    free(manifest->retired_ranges);
     memset(manifest, 0, sizeof(*manifest));
 }
 
@@ -1955,6 +1957,10 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         manifest->statistics_epoch == 0 ||
         manifest->segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
         (manifest->segment_count > 0 && manifest->segments == NULL) ||
+        manifest->retired_range_count >
+            II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES ||
+        (manifest->retired_range_count > 0 &&
+         manifest->retired_ranges == NULL) ||
         manifest->visible_document_count >
             manifest->document_slot_count ||
         manifest->document_slot_count > UINT32_MAX ||
@@ -1963,6 +1969,23 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         manifest->impact_fold_coverage > manifest->max_sequence)
     {
         return II42_ERR_FORMAT;
+    }
+    for (i = 0; i < manifest->retired_range_count; i++)
+    {
+        const ii42_block_range *range =
+            &manifest->retired_ranges[i];
+
+        if (!ii42_block_range_is_valid(
+                range->start_block,
+                range->block_count) ||
+            range->block_count == 0 ||
+            (i > 0 &&
+             (uint64_t) manifest->retired_ranges[i - 1].start_block +
+                 manifest->retired_ranges[i - 1].block_count >=
+                 range->start_block))
+        {
+            return II42_ERR_FORMAT;
+        }
     }
     has_flat_term_directory =
         (manifest->flags &
@@ -2226,6 +2249,46 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             }
         }
     }
+    for (i = 0; i < manifest->retired_range_count; i++)
+    {
+        const ii42_block_range *range =
+            &manifest->retired_ranges[i];
+        const ii42_segment_object_ref *owned_refs[6] = {
+            &manifest->query_contract,
+            &manifest->term_directory,
+            &manifest->neutral_fold,
+            &manifest->impact_fold,
+            &manifest->document_directory,
+            &manifest->lexicon_lookup
+        };
+
+        for (uint32_t owned_index = 0;
+             owned_index < 6;
+             owned_index++)
+        {
+            if (ii42_block_ranges_overlap(
+                    range->start_block,
+                    range->block_count,
+                    owned_refs[owned_index]->start_block,
+                    owned_refs[owned_index]->page_count))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        for (uint32_t segment_index = 0;
+             segment_index < manifest->segment_count;
+             segment_index++)
+        {
+            if (ii42_block_ranges_overlap(
+                    range->start_block,
+                    range->block_count,
+                    manifest->segments[segment_index].start_block,
+                    manifest->segments[segment_index].block_count))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
     if (manifest->segment_count > 0 &&
         manifest->segments[manifest->segment_count - 1].max_sequence !=
         manifest->max_sequence)
@@ -2362,6 +2425,22 @@ ii42_segment_manifest_validate_published(
             }
         }
     }
+    for (i = 0; i < manifest->retired_range_count; i++)
+    {
+        const ii42_block_range *range =
+            &manifest->retired_ranges[i];
+
+        if ((uint64_t) range->start_block + range->block_count >
+                published_block_high_watermark ||
+            ii42_block_ranges_overlap(
+                manifest_ref->start_block,
+                manifest_ref->page_count,
+                range->start_block,
+                range->block_count))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
     return II42_OK;
 }
 
@@ -2372,6 +2451,7 @@ ii42_segment_manifest_serialized_size(
 )
 {
     size_t descriptor_bytes;
+    size_t retired_range_bytes;
     size_t frequency_bytes;
     size_t total_size;
     ii42_status status;
@@ -2391,6 +2471,10 @@ ii42_segment_manifest_serialized_size(
             II42_SEGMENT_DESCRIPTOR_SIZE,
             &descriptor_bytes) ||
         !ii42_checked_mul_size(
+            manifest->retired_range_count,
+            II42_SEGMENT_RETIRED_RANGE_SIZE,
+            &retired_range_bytes) ||
+        !ii42_checked_mul_size(
             (manifest->flags &
              II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0
                 ? 0
@@ -2400,6 +2484,10 @@ ii42_segment_manifest_serialized_size(
         !ii42_checked_add_size(
             II42_SEGMENT_MANIFEST_HEADER_SIZE,
             descriptor_bytes,
+            &total_size) ||
+        !ii42_checked_add_size(
+            total_size,
+            retired_range_bytes,
             &total_size) ||
         !ii42_checked_add_size(
             total_size,
@@ -2466,6 +2554,7 @@ ii42_segment_manifest_serialize(
     uint8_t *bytes;
     size_t total_size;
     size_t segment_offset = II42_SEGMENT_MANIFEST_HEADER_SIZE;
+    size_t retired_range_offset;
     size_t frequency_offset = 0;
     bool has_cow_term_directory;
     uint32_t i;
@@ -2491,12 +2580,16 @@ ii42_segment_manifest_serialize(
     has_cow_term_directory =
         (manifest->flags &
          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0;
+    retired_range_offset =
+        segment_offset +
+        (size_t) manifest->segment_count *
+            II42_SEGMENT_DESCRIPTOR_SIZE;
     if (!has_cow_term_directory)
     {
         frequency_offset =
-            segment_offset +
-            (size_t) manifest->segment_count *
-                II42_SEGMENT_DESCRIPTOR_SIZE;
+            retired_range_offset +
+            (size_t) manifest->retired_range_count *
+                II42_SEGMENT_RETIRED_RANGE_SIZE;
     }
 
     ii42_write_u32_le(bytes + 0, II42_SEGMENT_MANIFEST_MAGIC);
@@ -2535,6 +2628,8 @@ ii42_segment_manifest_serialize(
     );
     ii42_serialize_object_ref(bytes + 408, &manifest->lexicon_lookup);
     ii42_write_u64_le(bytes + 456, manifest->lexicon_hash_seed);
+    ii42_write_u32_le(bytes + 464, manifest->retired_range_count);
+    ii42_write_u64_le(bytes + 472, retired_range_offset);
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -2542,6 +2637,19 @@ ii42_segment_manifest_serialize(
             bytes + segment_offset +
                 (size_t) i * II42_SEGMENT_DESCRIPTOR_SIZE,
             &manifest->segments[i]
+        );
+    }
+    for (i = 0; i < manifest->retired_range_count; i++)
+    {
+        ii42_write_u32_le(
+            bytes + retired_range_offset +
+                (size_t) i * II42_SEGMENT_RETIRED_RANGE_SIZE,
+            manifest->retired_ranges[i].start_block
+        );
+        ii42_write_u32_le(
+            bytes + retired_range_offset +
+                (size_t) i * II42_SEGMENT_RETIRED_RANGE_SIZE + 4,
+            manifest->retired_ranges[i].block_count
         );
     }
     for (i = 0; !has_cow_term_directory &&
@@ -2755,8 +2863,10 @@ ii42_segment_manifest_deserialize(
     uint64_t expected_checksum;
     uint64_t total_size;
     uint64_t frequency_offset;
+    uint64_t retired_range_offset;
     uint64_t segment_offset;
     size_t expected_frequency_offset;
+    size_t expected_retired_range_offset;
     bool has_cow_term_directory;
     uint32_t i;
     ii42_status status;
@@ -2777,7 +2887,9 @@ ii42_segment_manifest_deserialize(
         ii42_read_u32_le(bytes + 204) != 0 ||
         ii42_read_u32_le(bytes + 252) != 0 ||
         ii42_read_u32_le(bytes + 364) != 0 ||
-        ii42_read_u32_le(bytes + 412) != 0)
+        ii42_read_u32_le(bytes + 412) != 0 ||
+        ii42_read_u32_le(bytes + 468) != 0 ||
+        ii42_read_u64_le(bytes + 480) != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -2785,6 +2897,7 @@ ii42_segment_manifest_deserialize(
     total_size = ii42_read_u64_le(bytes + 312);
     segment_offset = ii42_read_u64_le(bytes + 304);
     frequency_offset = ii42_read_u64_le(bytes + 296);
+    retired_range_offset = ii42_read_u64_le(bytes + 472);
     expected_checksum =
         ii42_read_u64_le(bytes + II42_SEGMENT_CHECKSUM_OFFSET);
     if (total_size != size ||
@@ -2837,6 +2950,7 @@ ii42_segment_manifest_deserialize(
         &manifest.lexicon_lookup
     );
     manifest.lexicon_hash_seed = ii42_read_u64_le(bytes + 456);
+    manifest.retired_range_count = ii42_read_u32_le(bytes + 464);
     memcpy(
         manifest.contract_hash,
         bytes + 328,
@@ -2844,16 +2958,29 @@ ii42_segment_manifest_deserialize(
     );
 
     if (manifest.segment_count > II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+        manifest.retired_range_count >
+            II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES ||
         (size_t) manifest.segment_count >
             (SIZE_MAX - II42_SEGMENT_MANIFEST_HEADER_SIZE) /
             II42_SEGMENT_DESCRIPTOR_SIZE)
     {
         return II42_ERR_FORMAT;
     }
-    expected_frequency_offset =
+    expected_retired_range_offset =
         II42_SEGMENT_MANIFEST_HEADER_SIZE +
         (size_t) manifest.segment_count * II42_SEGMENT_DESCRIPTOR_SIZE;
-    if ((has_cow_term_directory &&
+    if ((size_t) manifest.retired_range_count >
+        (SIZE_MAX - expected_retired_range_offset) /
+            II42_SEGMENT_RETIRED_RANGE_SIZE)
+    {
+        return II42_ERR_FORMAT;
+    }
+    expected_frequency_offset =
+        expected_retired_range_offset +
+        (size_t) manifest.retired_range_count *
+            II42_SEGMENT_RETIRED_RANGE_SIZE;
+    if (retired_range_offset != expected_retired_range_offset ||
+        (has_cow_term_directory &&
          (frequency_offset != 0 ||
           expected_frequency_offset != size)) ||
         (!has_cow_term_directory &&
@@ -2866,6 +2993,17 @@ ii42_segment_manifest_deserialize(
         return II42_ERR_FORMAT;
     }
 
+    if (manifest.retired_range_count > 0)
+    {
+        manifest.retired_ranges = calloc(
+            manifest.retired_range_count,
+            sizeof(*manifest.retired_ranges)
+        );
+        if (manifest.retired_ranges == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
     if (manifest.segment_count > 0)
     {
         manifest.segments = calloc(
@@ -2874,6 +3012,7 @@ ii42_segment_manifest_deserialize(
         );
         if (manifest.segments == NULL)
         {
+            ii42_segment_manifest_free(&manifest);
             return II42_ERR_NOMEM;
         }
     }
@@ -2896,6 +3035,17 @@ ii42_segment_manifest_deserialize(
             bytes + II42_SEGMENT_MANIFEST_HEADER_SIZE +
                 (size_t) i * II42_SEGMENT_DESCRIPTOR_SIZE,
             &manifest.segments[i]
+        );
+    }
+    for (i = 0; i < manifest.retired_range_count; i++)
+    {
+        manifest.retired_ranges[i].start_block = ii42_read_u32_le(
+            bytes + expected_retired_range_offset +
+                (size_t) i * II42_SEGMENT_RETIRED_RANGE_SIZE
+        );
+        manifest.retired_ranges[i].block_count = ii42_read_u32_le(
+            bytes + expected_retired_range_offset +
+                (size_t) i * II42_SEGMENT_RETIRED_RANGE_SIZE + 4
         );
     }
     for (i = 0; !has_cow_term_directory &&

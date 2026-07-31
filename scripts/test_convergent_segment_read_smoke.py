@@ -1040,6 +1040,10 @@ def exercise_reader_fenced_page_reuse(
     final_hits = fetch_ids(connection, index_name, [1])
     if (
         int(final_compaction.get('reused_blocks', '0')) <= 0
+        or not 0 < final_primary['retired_hint_ranges'] <= 64
+        or not 0 < final_primary['retired_hint_blocks']
+        or final_primary['retired_hint_blocks']
+        > final_primary['interior_unreachable_blocks']
         or len(positive_result_ids(final_hits)) != 8
         or final_primary['trailing_unpublished_blocks'] != 0
         or final_primary['reachable_blocks']
@@ -3315,6 +3319,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         page_reuse = exercise_reader_fenced_page_reuse(connection)
         gates['interior_page_reuse_respects_old_readers'] = True
+        gates['bounded_retirement_hints_drive_routine_reuse'] = True
         evidence['interior_page_reuse'] = page_reuse
 
         cow_probe = write_term_cow_probe(

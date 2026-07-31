@@ -4,10 +4,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ii42_block_ranges.h"
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(10)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(11)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
+#define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
@@ -271,6 +273,8 @@ typedef struct ii42_segment_manifest
     ii42_segment_object_ref lexicon_lookup;
     uint64_t lexicon_hash_seed;
     uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
+    ii42_block_range *retired_ranges;
+    uint32_t retired_range_count;
     ii42_segment_descriptor *segments;
     uint32_t segment_count;
     uint32_t *doc_frequencies;

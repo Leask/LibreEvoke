@@ -281,6 +281,56 @@ ii42_block_range_allocator_build(
     return II42_OK;
 }
 
+ii42_status
+ii42_block_range_allocator_build_free(
+    const ii42_block_range *ranges,
+    size_t range_count,
+    uint32_t published_block_high_watermark,
+    ii42_block_range_allocator *allocator
+)
+{
+    uint64_t available_blocks = 0;
+
+    if (ranges == NULL || range_count == 0 ||
+        published_block_high_watermark <= 1 || allocator == NULL ||
+        allocator->initialized ||
+        range_count > SIZE_MAX / sizeof(*allocator->ranges))
+    {
+        return II42_ERR_INVALID;
+    }
+    allocator->ranges = calloc(
+        range_count,
+        sizeof(*allocator->ranges)
+    );
+    if (allocator->ranges == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    for (size_t index = 0; index < range_count; index++)
+    {
+        const ii42_block_range *range = &ranges[index];
+        uint64_t range_end =
+            (uint64_t) range->start_block + range->block_count;
+
+        if (range->start_block == 0 || range->block_count == 0 ||
+            range_end > published_block_high_watermark ||
+            (index > 0 &&
+             (uint64_t) ranges[index - 1].start_block +
+                 ranges[index - 1].block_count >= range->start_block) ||
+            available_blocks > UINT64_MAX - range->block_count)
+        {
+            ii42_block_range_allocator_free(allocator);
+            return II42_ERR_FORMAT;
+        }
+        allocator->ranges[index] = *range;
+        available_blocks += range->block_count;
+    }
+    allocator->range_count = range_count;
+    allocator->available_block_count = available_blocks;
+    allocator->initialized = true;
+    return II42_OK;
+}
+
 bool
 ii42_block_range_allocator_allocate_best_fit(
     ii42_block_range_allocator *allocator,

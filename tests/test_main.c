@@ -326,6 +326,11 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     );
     manifest->lexicon_hash_seed = UINT64_C(0x42C0FFEE12345678);
     manifest->segment_count = 2;
+    manifest->retired_range_count = 2;
+    manifest->retired_ranges = calloc(
+        manifest->retired_range_count,
+        sizeof(*manifest->retired_ranges)
+    );
     manifest->segments = calloc(
         manifest->segment_count,
         sizeof(*manifest->segments)
@@ -335,7 +340,13 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         sizeof(*manifest->doc_frequencies)
     );
     ASSERT_TRUE(manifest->segments != NULL);
+    ASSERT_TRUE(manifest->retired_ranges != NULL);
     ASSERT_TRUE(manifest->doc_frequencies != NULL);
+
+    manifest->retired_ranges[0].start_block = 10;
+    manifest->retired_ranges[0].block_count = 2;
+    manifest->retired_ranges[1].start_block = 14;
+    manifest->retired_ranges[1].block_count = 1;
 
     manifest->doc_frequencies[0] = 3;
     manifest->doc_frequencies[1] = 2;
@@ -388,6 +399,10 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
 static void
 test_block_range_inventory_classifies_physical_debt(void)
 {
+    const ii42_block_range retired_ranges[] = {
+        {5, 3},
+        {10, 2}
+    };
     ii42_block_range_inventory inventory;
     ii42_block_range_allocator allocator;
     uint32_t start_block = 0;
@@ -466,6 +481,28 @@ test_block_range_inventory_classifies_physical_debt(void)
     ));
     ii42_block_range_allocator_free(&allocator);
     ii42_block_range_inventory_free(&inventory);
+
+    ii42_block_range_allocator_init(&allocator);
+    ASSERT_STATUS_OK(ii42_block_range_allocator_build_free(
+        retired_ranges,
+        sizeof(retired_ranges) / sizeof(retired_ranges[0]),
+        12,
+        &allocator
+    ));
+    ASSERT_TRUE(allocator.available_block_count == 5);
+    ASSERT_TRUE(ii42_block_range_allocator_allocate_best_fit(
+        &allocator,
+        2,
+        &start_block
+    ));
+    ASSERT_TRUE(start_block == 10);
+    ASSERT_TRUE(ii42_block_range_allocator_allocate_best_fit(
+        &allocator,
+        3,
+        &start_block
+    ));
+    ASSERT_TRUE(start_block == 5);
+    ii42_block_range_allocator_free(&allocator);
 
     ii42_block_range_inventory_init(&inventory);
     ii42_block_range_allocator_init(&allocator);
@@ -1299,7 +1336,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 472);
+    ASSERT_TRUE(size > 496);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -1341,6 +1378,13 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(
         restored.lexicon_hash_seed == manifest.lexicon_hash_seed
     );
+    ASSERT_TRUE(
+        restored.retired_range_count == manifest.retired_range_count
+    );
+    ASSERT_TRUE(restored.retired_ranges[0].start_block == 10);
+    ASSERT_TRUE(restored.retired_ranges[0].block_count == 2);
+    ASSERT_TRUE(restored.retired_ranges[1].start_block == 14);
+    ASSERT_TRUE(restored.retired_ranges[1].block_count == 1);
     assert_uint32_array(
         restored.doc_frequencies,
         manifest.doc_frequencies,
@@ -1466,6 +1510,13 @@ test_segment_manifest_roundtrip_and_validation(void)
     manifest.visible_document_count = 5;
     manifest.document_slot_count = (uint64_t) UINT32_MAX + 1;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.document_slot_count = 5;
+    manifest.retired_ranges[0].start_block = 1;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.retired_ranges[0].start_block = 10;
+    manifest.retired_ranges[1].start_block = 12;
+    ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
+    manifest.retired_ranges[1].start_block = 14;
 
     free(bytes);
     free(mutated);
@@ -1499,8 +1550,9 @@ test_cow_segment_manifest_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(
         size ==
-        472 +
-        (size_t) manifest.segment_count * 120
+        496 +
+        (size_t) manifest.segment_count * 120 +
+        (size_t) manifest.retired_range_count * 8
     );
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
@@ -1593,6 +1645,21 @@ test_segment_manifest_published_closure(void)
         &manifest,
         &manifest_ref,
         53
+    ) == II42_ERR_FORMAT);
+    manifest.retired_ranges[1].start_block = 63;
+    manifest.retired_ranges[1].block_count = 2;
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
+    ) == II42_ERR_FORMAT);
+    manifest.retired_ranges[1].start_block = 14;
+    manifest.retired_ranges[1].block_count = 1;
+    manifest_ref.start_block = 10;
+    ASSERT_TRUE(ii42_segment_manifest_validate_published(
+        &manifest,
+        &manifest_ref,
+        64
     ) == II42_ERR_FORMAT);
     manifest_ref.start_block = 51;
     ASSERT_TRUE(ii42_segment_manifest_validate_published(

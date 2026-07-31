@@ -31083,6 +31083,7 @@ ii42_am_convergent_generation_status_datum(
     char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     uint64 object_bytes;
     uint64 payload_bytes;
+    uint64 retired_hint_blocks = 0;
     uint64 delta_records;
     uint64 delta_bytes;
     uint64 delta_pages;
@@ -31153,6 +31154,15 @@ ii42_am_convergent_generation_status_datum(
             &manifest,
             &payload_bytes
         );
+        for (uint32 range_index = 0;
+             range_index < manifest.retired_range_count;
+             range_index++)
+        {
+            retired_hint_blocks = ii42_am_segment_object_bytes_add(
+                retired_hint_blocks,
+                manifest.retired_ranges[range_index].block_count
+            );
+        }
         ii42_segment_pages_inventory_reachable(
             indexRelation,
             &root,
@@ -31281,6 +31291,8 @@ ii42_am_convergent_generation_status_datum(
             "\"reachable_blocks\":" UINT64_FORMAT ","
             "\"interior_unreachable_blocks\":" UINT64_FORMAT ","
             "\"trailing_unpublished_blocks\":%u,"
+            "\"retired_hint_ranges\":%u,"
+            "\"retired_hint_blocks\":" UINT64_FORMAT ","
             "\"reachable_ranges\":%zu,"
             "\"observed_references\":%zu,"
             "\"tid_bytes\":0,\"identity\":\"segment_versions\","
@@ -31343,6 +31355,8 @@ ii42_am_convergent_generation_status_datum(
             reachability.blocks.reachable_block_count,
             reachability.blocks.interior_unreachable_block_count,
             reachability.trailing_unpublished_block_count,
+            manifest.retired_range_count,
+            retired_hint_blocks,
             reachability.blocks.range_count,
             reachability.blocks.observed_range_count,
             payload_bytes,
@@ -35049,10 +35063,9 @@ ii42_am_segment_maintenance_codec_error(
 }
 
 /*
- * Reuse is opportunistic and never part of publication correctness. Build the
- * exact complement of the current root, briefly drain older readers, then
- * allocate only from that in-memory inventory. Foreground L0 writers append
- * beyond the inventory high-water mark and therefore cannot collide.
+ * Reuse is opportunistic and never part of publication correctness. Routine
+ * maintenance consumes only bounded retirement evidence authenticated by the
+ * current manifest. Full-root orphan discovery belongs to explicit scrub.
  */
 static bool
 ii42_am_prepare_convergent_reuse_arena(
@@ -35062,7 +35075,6 @@ ii42_am_prepare_convergent_reuse_arena(
     ii42_segment_page_reuse_arena *arena
 )
 {
-    ii42_segment_reachability_inventory inventory;
     ii42_am_meta_page latest_meta;
     ii42_segment_read_root latest_root;
     BlockNumber physical_blocks;
@@ -35078,17 +35090,13 @@ ii42_am_prepare_convergent_reuse_arena(
         ereport(ERROR, (errmsg("invalid ii42 page-reuse preparation")));
     }
 
-    ii42_segment_reachability_inventory_init(&inventory);
+    if (old_manifest->retired_range_count == 0)
+    {
+        return false;
+    }
     PG_TRY();
     {
-        ii42_segment_pages_inventory_reachable(
-            index_relation,
-            build_root,
-            old_manifest,
-            &inventory
-        );
-        if (inventory.blocks.interior_unreachable_block_count > 0 &&
-            ConditionalLockRelation(
+        if (ConditionalLockRelation(
                 index_relation,
                 AccessExclusiveLock))
         {
@@ -35110,12 +35118,15 @@ ii42_am_prepare_convergent_reuse_arena(
                     &latest_root.manifest,
                     &build_root->manifest) &&
                 latest_root.published_block_high_watermark >=
-                    inventory.blocks.published_block_high_watermark &&
+                    build_root->published_block_high_watermark &&
                 physical_blocks >=
                     latest_root.published_block_high_watermark)
             {
-                status = ii42_segment_page_reuse_arena_build(
-                    &inventory.blocks,
+                status =
+                    ii42_segment_page_reuse_arena_build_retired(
+                    old_manifest->retired_ranges,
+                    old_manifest->retired_range_count,
+                    latest_root.published_block_high_watermark,
                     arena
                 );
                 if (status != II42_OK)
@@ -35136,7 +35147,6 @@ ii42_am_prepare_convergent_reuse_arena(
         {
             UnlockRelation(index_relation, AccessExclusiveLock);
         }
-        ii42_segment_reachability_inventory_free(&inventory);
     }
     PG_END_TRY();
     return prepared;
