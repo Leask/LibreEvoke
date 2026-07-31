@@ -436,13 +436,16 @@ tombstones use the same tail-handoff fence while both physical base sections
 are staged as one replacement generation. Semantic completion is prioritized
 before that larger replacement build.
 
-`ii42_index_maintain_due(...)` scans due `eventual` indexes owned by
-the current role, then calls the same try-maintenance primitive. It is revoked
-from `PUBLIC` and suitable for a trusted pg_cron or systemd maintenance role,
-not an application query role. That role must also satisfy each target index's
-ownership check. Stale/full-fold pressure, pending record/byte debt, preload
-priority, relation size, and OID feed its ordering. The built-in C worker uses
-the same decision surface.
+`ii42_index_maintain_due(...)` scans automatic-policy (`realtime` and
+`eventual`) indexes owned by the current role, then calls the same
+try-maintenance primitive. It is revoked from `PUBLIC` and suitable for a
+trusted pg_cron or systemd maintenance role, not an application query role.
+That role must also satisfy each target index's ownership check. The public
+entrypoint and built-in worker share one C candidate classifier and comparator:
+query-visibility work precedes semantic completion, which precedes structural
+convergence and optional workload folds. Urgent/stale state and the
+database-local fairness cursor are applied by that same comparator. Manual
+indexes are never discovered implicitly.
 `auto_preload` controls proactive warmup; it does not suppress convergence for
 a manually warmed or query-warmed index.
 On a standby or during crash recovery, maintenance helpers are explicit no-ops:

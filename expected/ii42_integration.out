@@ -5128,8 +5128,8 @@ COPY (
     )
     ORDER BY ordinality
 ) TO STDOUT;
-docs_due_priority_big_bm25_idx
 docs_due_priority_small_bm25_idx
+docs_due_priority_big_bm25_idx
 DO $$
 BEGIN
     PERFORM public.ii42_index_maintenance_unlock(

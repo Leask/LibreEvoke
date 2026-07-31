@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1267,6 +1268,255 @@ def exercise_structural_term_fold(
     }
 
 
+def exercise_unified_maintenance_scheduler(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    optional_index = 'parity.scheduler_optional_v3_idx'
+    mandatory_index = 'parity.scheduler_mandatory_v3_idx'
+    optional_guard_released = True
+    mandatory_guard_released = True
+    setup_maintenance: list[str] = []
+    mandatory_maintenance: list[str] = []
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.scheduler_optional_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.scheduler_optional_docs '
+            'VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX scheduler_optional_v3_idx '
+            'ON parity.scheduler_optional_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=eventual)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.scheduler_mandatory_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX scheduler_mandatory_v3_idx '
+            'ON parity.scheduler_mandatory_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=eventual)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    acquire_maintenance_guard(connection, optional_index)
+    optional_guard_released = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET ii42.test_force_structural_term_fold = true'
+            )
+        for row_offset in range(2):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.scheduler_optional_docs VALUES '
+                    '(%s, ARRAY[1, %s])',
+                    (100 + row_offset, 1000 + row_offset),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+            for _ in range(8):
+                setup_maintenance.append(
+                    try_maintain(connection, optional_index)
+                )
+                status = fetch_status(connection, optional_index)
+                delta = status['generation']['delta']
+                if (
+                    delta['active']['records'] == 0
+                    and delta['pending']['records'] == 0
+                ):
+                    break
+            else:
+                raise AssertionError(
+                    'scheduler optional surface did not drain: '
+                    f'{setup_maintenance}'
+                )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+
+        optional_before_hits = fetch_ids(
+            connection,
+            optional_index,
+            [1],
+        )
+        optional_candidate_status = fetch_status(
+            connection,
+            optional_index,
+        )
+        for _batch_index in range(4):
+            for _ in range(32):
+                assert_rows_close(
+                    optional_before_hits,
+                    fetch_ids(connection, optional_index, [1]),
+                    label='unified scheduler heat admission',
+                )
+            optional_candidate_status = fetch_status(
+                connection,
+                optional_index,
+            )
+            if optional_candidate_status['generation'][
+                'workload_fold'
+            ]['candidate'] is True:
+                break
+        optional_candidate = optional_candidate_status['generation'][
+            'workload_fold'
+        ]
+        if (
+            optional_candidate['candidate'] is not True
+            or optional_candidate['extents'] < 2
+        ):
+            raise AssertionError(
+                'scheduler optional heat was not admitted: '
+                f'{optional_candidate}'
+            )
+
+        acquire_maintenance_guard(connection, mandatory_index)
+        mandatory_guard_released = False
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO parity.scheduler_mandatory_docs '
+                'VALUES (1, ARRAY[10, 20])'
+            )
+            cursor.execute(
+                'SELECT index_oid::oid, result '
+                'FROM ii42_index_maintain_due(1)'
+            )
+            first_due = cursor.fetchone()
+            cursor.execute(
+                'SELECT %s::regclass::oid',
+                (mandatory_index,),
+            )
+            mandatory_oid = int(cursor.fetchone()[0])
+        if first_due is None or int(first_due[0]) != mandatory_oid:
+            raise AssertionError(
+                'public scheduler did not prioritize mandatory work: '
+                f'row={first_due}, expected_oid={mandatory_oid}'
+            )
+        first_fields = maintenance_result_fields(str(first_due[1]))
+        optional_still_due = fetch_status(connection, optional_index)
+        if (
+            first_fields.get('mode') != 'segment_rotation'
+            or optional_still_due['generation']['workload_fold'][
+                'candidate'
+            ]
+            is not True
+        ):
+            raise AssertionError(
+                'mandatory scheduling consumed or bypassed optional work: '
+                f'first={first_due[1]}, optional={optional_still_due}'
+            )
+
+        for _ in range(8):
+            mandatory_status = fetch_status(connection, mandatory_index)
+            mandatory_delta = mandatory_status['generation']['delta']
+            if (
+                mandatory_delta['active']['records'] == 0
+                and mandatory_delta['pending']['records'] == 0
+            ):
+                break
+            mandatory_maintenance.append(
+                try_maintain(connection, mandatory_index)
+            )
+        else:
+            raise AssertionError(
+                'mandatory scheduler surface did not converge: '
+                f'{mandatory_maintenance}'
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT index_oid::oid, result '
+                'FROM ii42_index_maintain_due(1)'
+            )
+            second_due = cursor.fetchone()
+            cursor.execute(
+                'SELECT %s::regclass::oid',
+                (optional_index,),
+            )
+            optional_oid = int(cursor.fetchone()[0])
+        if second_due is None or int(second_due[0]) != optional_oid:
+            raise AssertionError(
+                'public scheduler did not discover optional heat work: '
+                f'row={second_due}, expected_oid={optional_oid}'
+            )
+        second_fields = maintenance_result_fields(str(second_due[1]))
+        optional_after_status = fetch_status(connection, optional_index)
+        optional_after_hits = fetch_ids(connection, optional_index, [1])
+        assert_rows_close(
+            optional_before_hits,
+            optional_after_hits,
+            label='public scheduler workload fold',
+        )
+        if (
+            second_fields.get('mode') != 'term_workload_fold'
+            or optional_after_status['generation']['generation']
+            == optional_candidate_status['generation']['generation']
+            or optional_after_status['generation']['workload_fold'][
+                'candidate'
+            ]
+            is True
+        ):
+            raise AssertionError(
+                'public scheduler did not publish exact optional fold: '
+                f'second={second_due[1]}, status={optional_after_status}'
+            )
+
+        release_maintenance_guard(connection, mandatory_index)
+        mandatory_guard_released = True
+        release_maintenance_guard(connection, optional_index)
+        optional_guard_released = True
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        if (
+            not mandatory_guard_released
+            and maintenance_guard_is_held(connection, mandatory_index)
+        ):
+            release_maintenance_guard(connection, mandatory_index)
+        if (
+            not optional_guard_released
+            and maintenance_guard_is_held(connection, optional_index)
+        ):
+            release_maintenance_guard(connection, optional_index)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'DROP TABLE IF EXISTS parity.scheduler_mandatory_docs'
+            )
+            cursor.execute(
+                'DROP TABLE IF EXISTS parity.scheduler_optional_docs'
+            )
+
+    return {
+        'setup_maintenance': setup_maintenance,
+        'optional_candidate_status': optional_candidate_status,
+        'first_due_result': str(first_due[1]),
+        'mandatory_maintenance': mandatory_maintenance,
+        'second_due_result': str(second_due[1]),
+        'optional_after_status': optional_after_status,
+        'before_hits': optional_before_hits,
+        'after_hits': optional_after_hits,
+    }
+
+
 def exercise_workload_term_fold(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -1394,19 +1644,30 @@ def exercise_workload_term_fold(
                 f'{candidate}'
             )
 
-        fold_result = try_maintain(connection, index_name)
-        fold_fields = maintenance_result_fields(fold_result)
-        if (
-            fold_fields.get('maintained') != 'true'
-            or fold_fields.get('mode') != 'term_workload_fold'
-            or fold_fields.get('reason') != 'workload_heat'
-            or int(fold_fields.get('surface_reduction', '0')) < 1
-            or not maintenance_guard_is_held(connection, index_name)
-        ):
-            raise AssertionError(
-                'hot posting key did not publish a workload fold: '
-                f'{fold_result}'
-            )
+        release_maintenance_guard(connection, index_name)
+        guard_released = True
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_index_touch_maintenance()')
+            touch_result = str(cursor.fetchone()[0])
+
+        fold_statuses: list[dict[str, Any]] = []
+        deadline = time.monotonic() + 15.0
+        while True:
+            observed = fetch_status(connection, index_name)
+            fold_statuses.append(observed)
+            if (
+                observed['generation']['generation']
+                != candidate_status['generation']['generation']
+                and observed['generation']['workload_fold']['candidate']
+                is False
+            ):
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    'background worker did not publish workload fold: '
+                    f'touch={touch_result}, statuses={fold_statuses}'
+                )
+            time.sleep(0.05)
 
         after_hits = fetch_ids(connection, index_name, [1])
         assert_rows_close(
@@ -1433,8 +1694,6 @@ def exercise_workload_term_fold(
                 'workload fold repeated without new-root observations: '
                 f'{repeat_result}'
             )
-        release_maintenance_guard(connection, index_name)
-        guard_released = True
     finally:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1461,11 +1720,148 @@ def exercise_workload_term_fold(
         'setup_status': setup_status,
         'first_batch_status': first_batch_status,
         'candidate_status': candidate_status,
-        'fold_result': fold_result,
+        'touch_result': touch_result,
+        'fold_statuses': fold_statuses,
         'repeat_result': repeat_result,
         'after_status': after_status,
         'v2_hits': v2_hits,
         'v3_hits': v3_hits,
+    }
+
+
+def exercise_pending_l0_headroom(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.headroom_v3_idx'
+    rows = [
+        (row_id, [1, 1000 + row_id])
+        for row_id in range(1, 6)
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.headroom_v2 '
+            '(id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE TABLE parity.headroom_v3 '
+            '(id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE INDEX headroom_v2_idx '
+            'ON parity.headroom_v2 USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX headroom_v3_idx '
+            'ON parity.headroom_v3 USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+        cursor.executemany(
+            'INSERT INTO parity.headroom_v2 VALUES (%s, %s::int4[])',
+            rows,
+        )
+
+    acquire_maintenance_guard(connection, index_name)
+    guard_released = False
+    maintenance: list[str] = []
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '2'"
+            )
+            cursor.executemany(
+                'INSERT INTO parity.headroom_v3 VALUES (%s, %s::int4[])',
+                rows[:2],
+            )
+
+        rotation = try_maintain(connection, index_name)
+        rotation_fields = maintenance_result_fields(rotation)
+        rotated_status = fetch_status(connection, index_name)
+        rotated_delta = rotated_status['generation']['delta']
+        if (
+            rotation_fields.get('mode') != 'segment_rotation'
+            or rotated_delta['pending']['records'] != 2
+            or rotated_delta['active']['records'] != 0
+        ):
+            raise AssertionError(
+                'headroom setup did not preserve one pending L0: '
+                f'result={rotation}, status={rotated_status}'
+            )
+
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                'INSERT INTO parity.headroom_v3 VALUES (%s, %s::int4[])',
+                rows[2:],
+            )
+        headroom_status = fetch_status(connection, index_name)
+        headroom_delta = headroom_status['generation']['delta']
+        if (
+            headroom_delta['pending']['records'] != 2
+            or headroom_delta['active']['records'] != 3
+            or headroom_delta['records'] != 5
+        ):
+            raise AssertionError(
+                'active L0 did not use reserved headroom: '
+                f'{headroom_status}'
+            )
+
+        v2_hits = fetch_ids(
+            connection,
+            'parity.headroom_v2_idx',
+            [1],
+        )
+        before_hits = fetch_ids(connection, index_name, [1])
+        assert_rows_close(
+            v2_hits,
+            before_hits,
+            label='pending-L0 headroom v2-v3',
+        )
+
+        for _ in range(16):
+            status = fetch_status(connection, index_name)
+            delta = status['generation']['delta']
+            if (
+                delta['active']['records'] == 0
+                and delta['pending']['records'] == 0
+            ):
+                break
+            maintenance.append(try_maintain(connection, index_name))
+        else:
+            raise AssertionError(
+                'reserved active headroom did not converge: '
+                f'status={status}, maintenance={maintenance}'
+            )
+
+        converged_status = fetch_status(connection, index_name)
+        after_hits = fetch_ids(connection, index_name, [1])
+        assert_rows_close(
+            v2_hits,
+            after_hits,
+            label='pending-L0 headroom convergence',
+        )
+        release_maintenance_guard(connection, index_name)
+        guard_released = True
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        if not guard_released and maintenance_guard_is_held(
+            connection,
+            index_name,
+        ):
+            release_maintenance_guard(connection, index_name)
+
+    return {
+        'rotation': rotation,
+        'rotated_status': rotated_status,
+        'headroom_status': headroom_status,
+        'maintenance': maintenance,
+        'converged_status': converged_status,
+        'v2_hits': v2_hits,
+        'v3_hits': after_hits,
     }
 
 
@@ -2170,17 +2566,23 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['term_fold_probe'] = fold_probe
         evidence['interior_orphan_status'] = interior_status
-        structural_fold = exercise_structural_term_fold(connection)
-        gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
-        evidence['structural_term_fold'] = structural_fold
         posting_heat_batching = exercise_posting_heat_query_batching(
             connection,
         )
         gates['posting_heat_shared_lock_is_query_batched'] = True
         evidence['posting_heat_query_batching'] = posting_heat_batching
+        scheduler = exercise_unified_maintenance_scheduler(connection)
+        gates['public_and_worker_scheduler_share_action_priority'] = True
+        evidence['unified_maintenance_scheduler'] = scheduler
+        structural_fold = exercise_structural_term_fold(connection)
+        gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
+        evidence['structural_term_fold'] = structural_fold
         workload_fold = exercise_workload_term_fold(connection)
-        gates['workload_heat_drives_exact_cow_fold'] = True
+        gates['workload_heat_drives_background_cow_fold'] = True
         evidence['workload_term_fold'] = workload_fold
+        pending_headroom = exercise_pending_l0_headroom(connection)
+        gates['pending_l0_retains_reserved_active_headroom'] = True
+        evidence['pending_l0_headroom'] = pending_headroom
         fold_safe_compaction = exercise_fold_safe_compaction(connection)
         gates['fold_straddling_compaction_is_safely_refined'] = True
         evidence['fold_safe_compaction'] = fold_safe_compaction

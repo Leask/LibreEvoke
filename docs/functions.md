@@ -13,7 +13,7 @@ The same functions apply to BM25-only and `sae = true` indexes.
 | `ii42_index_options(index_name)` | Effective index type, model source, consistency, and ownership. |
 | `ii42_index_status(index_name)` | Common readiness gate and payload health. |
 | `ii42_index_maintain(index_name)` | As index owner, converge pending index state. |
-| `ii42_index_maintain_due(max_indexes)` | As a trusted maintenance role, maintain due eventual indexes. |
+| `ii42_index_maintain_due(max_indexes)` | As a trusted maintenance role, maintain due automatic-policy indexes. |
 | `ii42_index_drop(index_name)` | As index owner, drop the index and every relation-owned payload. |
 
 ### Search
@@ -107,7 +107,8 @@ ii42_index_maintain_due(max_indexes integer = 1)
 These functions use the same pending counters, maintenance lock, rebuild, and
 publication path for both index modes. `ii42_index_refresh(...)` forces a
 rebuild; `maintain` follows the configured policy; `try_maintain` is
-scheduler-safe.
+scheduler-safe. `maintain_due` and the built-in worker use the same native
+candidate classification, action priority, fairness, and result accounting.
 
 `ii42_index_touch_maintenance()` and `ii42_index_maintain_due(...)` are global
 scheduler controls and are not granted to `PUBLIC`. Grant them explicitly only

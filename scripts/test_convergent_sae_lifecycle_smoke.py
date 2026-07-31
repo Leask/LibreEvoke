@@ -345,6 +345,49 @@ def maintain_until_converged(
     )
 
 
+def wait_for_background_convergence(
+    connection: psycopg.Connection[Any],
+    *,
+    expected_docs: int,
+    timeout_seconds: float = 30.0,
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT ii42_index_touch_maintenance()')
+        row = cursor.fetchone()
+    if row is None:
+        raise AssertionError('background maintenance touch returned no result')
+    touch_result = str(row[0])
+
+    observations: list[dict[str, Any]] = []
+    last_identity: tuple[int, int, int, bool] | None = None
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = fetch_status(connection)
+        completion = semantic_completion(status)
+        delta = status['generation']['delta']
+        identity = (
+            int(status['generation']['generation']),
+            int(delta['records']),
+            int(completion['pending']),
+            bool(completion['pending_exact']),
+        )
+        if identity != last_identity:
+            observations.append(status)
+            last_identity = identity
+        if (
+            is_converged(status)
+            and int(status['generation']['docs']) == expected_docs
+        ):
+            return touch_result, observations, status
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                'background semantic maintenance did not converge: '
+                f'touch={touch_result}, observations={observations}, '
+                f'last_status={status}'
+            )
+        time.sleep(0.05)
+
+
 def assert_initial_status(status: dict[str, Any]) -> None:
     generation = status['generation']
     completion = semantic_completion(status)
@@ -481,7 +524,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         release_maintenance_lock(maintenance_guard)
         maintenance_guard = None
 
-        insert_phases, insert_status = maintain_until_converged(
+        (
+            insert_touch,
+            insert_phases,
+            insert_status,
+        ) = wait_for_background_convergence(
             connection,
             expected_docs=4,
         )
@@ -497,7 +544,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'semantic completion did not change the inserted document '
                 f'score: {insert_immediate_score}'
             )
-        gates['insert_semantics_converge_in_worker'] = True
+        gates['background_candidate_drains_sealed_semantic_debt'] = True
 
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
@@ -614,6 +661,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'insert_pending_status': insert_pending_status,
             'insert_immediate_hits': insert_immediate_hits,
             'insert_complete_hits': insert_complete_hits,
+            'insert_touch': insert_touch,
             'insert_maintenance': insert_phases,
             'insert_status': insert_status,
             'update_pending_status': update_pending_status,

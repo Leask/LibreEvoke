@@ -527,6 +527,15 @@ typedef struct ii42_am_background_launch_stamp
     TimestampTz last_launch;
 } ii42_am_background_launch_stamp;
 
+typedef enum ii42_am_maintenance_action_class
+{
+    II42_AM_MAINTENANCE_QUERY_VISIBILITY = 0,
+    II42_AM_MAINTENANCE_SEMANTIC_COMPLETION,
+    II42_AM_MAINTENANCE_STRUCTURAL,
+    II42_AM_MAINTENANCE_OPTIONAL,
+    II42_AM_MAINTENANCE_IDLE
+} ii42_am_maintenance_action_class;
+
 typedef struct ii42_am_maintenance_candidate
 {
     Oid index_oid;
@@ -538,10 +547,12 @@ typedef struct ii42_am_maintenance_candidate
     bool tombstone_delta_publish_due;
     bool unified_delta_publish_due;
     bool covered_delta_fold_due;
+    bool workload_fold_due;
     bool hot;
     int auto_preload_priority;
     bool stale;
     bool urgent;
+    ii42_am_maintenance_action_class action_class;
     bool fairness_after_cursor;
     bool hinted;
     uint64 hint_sequence;
@@ -20465,10 +20476,8 @@ ii42_am_append_convergent_l0_record(
         chain_pages = ii42_am_l0_record_chain_pages(record_size);
         rotation_record_limit =
             ii42_am_active_l0_rotation_record_limit();
-        rotate_active =
-            root.active_l0.record_count >= rotation_record_limit;
 
-        if (!rotate_active && root.active_l0.record_count != 0)
+        if (root.active_l0.record_count != 0)
         {
             Buffer tail_buffer;
             Page tail_page;
@@ -20493,15 +20502,48 @@ ii42_am_append_convergent_l0_record(
                 record_size
             );
             UnlockReleaseBuffer(tail_buffer);
-            if (!inline_append &&
-                (uint64) root.active_l0.page_count + chain_pages >
-                    II42_ACTIVE_L0_MAX_PAGES)
-            {
-                rotate_active = true;
-            }
+        }
+        rotate_active =
+            root.active_l0.record_count != 0 &&
+            (
+                root.active_l0.record_count >= rotation_record_limit ||
+                (
+                    !inline_append &&
+                    (uint64) root.active_l0.page_count + chain_pages >
+                        II42_ACTIVE_L0_ROTATION_PAGES
+                )
+            );
+
+        if (rotate_active && root.pending_l0.segment_id != 0)
+        {
+            /*
+             * Soft rotation leaves a second bounded frontier as ingress
+             * headroom. Pending sealing is urgent worker work; foreground
+             * writers never compact or infer.
+             */
+            rotate_active = false;
+            ii42_am_work_hint_mark(
+                RelationGetRelid(indexRelation),
+                II42_AM_WORK_HINT_MAINTENANCE
+            );
         }
 
         if (rotate_active)
+        {
+            ii42_am_l0_rotate_active_locked(
+                indexRelation,
+                &meta,
+                &root
+            );
+            inline_append = false;
+        }
+        if (root.active_l0.record_count >=
+                II42_ACTIVE_L0_MAX_RECORDS ||
+            root.active_l0.payload_bytes >
+                UINT64_MAX - (uint64) record_size ||
+            (!inline_append &&
+             (uint64) root.active_l0.page_count + chain_pages >
+                 II42_ACTIVE_L0_MAX_PAGES))
         {
             if (root.pending_l0.segment_id != 0)
             {
@@ -20510,30 +20552,20 @@ ii42_am_append_convergent_l0_record(
                     (
                         errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
                         errmsg(
-                            "ii42 active L0 cannot rotate while the "
-                            "pending L0 is unsealed"
+                            "ii42 active L0 hard frontier is exhausted "
+                            "while pending L0 is unsealed"
                         ),
                         errhint(
-                            "Allow background maintenance to seal the "
-                            "pending segment before retrying."
+                            "Allow urgent background maintenance to seal "
+                            "the pending segment before retrying."
                         )
                     )
                 );
             }
-            ii42_am_l0_rotate_active_locked(
-                indexRelation,
-                &meta,
-                &root
+            ereport(
+                ERROR,
+                (errmsg("ii42 active L0 hard frontier is exhausted"))
             );
-            inline_append = false;
-        }
-        if (root.active_l0.payload_bytes >
-                UINT64_MAX - (uint64) record_size ||
-            (!inline_append &&
-             (uint64) root.active_l0.page_count + chain_pages >
-                 II42_ACTIVE_L0_MAX_PAGES))
-        {
-            ereport(ERROR, (errmsg("ii42 active L0 frontier is exhausted")));
         }
 
         if (inline_append)
@@ -22987,12 +23019,20 @@ ii42_am_publish_replacement_segments(
             {
                 ereport(ERROR, (errmsg("out of memory")));
             }
-            memcpy(
-                manifest->doc_frequencies,
-                index->doc_frequencies,
-                (size_t) manifest->vocab_size *
-                    sizeof(*manifest->doc_frequencies)
-            );
+            /*
+             * An empty numeric index can retain its synthetic empty-token
+             * vocabulary while omitting exact-stat arrays. Its document
+             * frequencies are all zero, which calloc already materialized.
+             */
+            if (index->doc_frequencies != NULL)
+            {
+                memcpy(
+                    manifest->doc_frequencies,
+                    index->doc_frequencies,
+                    (size_t) manifest->vocab_size *
+                        sizeof(*manifest->doc_frequencies)
+                );
+            }
             for (size_t posting_index = 0;
                  posting_index <
                      replacement->segment_semantic_posting_count;
@@ -24913,7 +24953,7 @@ ii42_am_active_l0_rotation_record_limit(void)
 
     if (setting == NULL || setting[0] == '\0')
     {
-        return II42_ACTIVE_L0_MAX_RECORDS;
+        return II42_ACTIVE_L0_ROTATION_RECORDS;
     }
     if (!superuser_arg(GetOuterUserId()))
     {
@@ -60963,6 +61003,12 @@ ii42_am_try_maintain_index_oid(
                     }
                 }
             }
+            result = cstring_to_text(
+                "ii42_maintenance_result(maintained=false, "
+                "reason=no_pending, mode=convergent_segment)"
+            );
+            use_online = true;
+            goto maintenance_selected;
         }
         use_online = ii42_am_background_policy_active(indexRelation);
         if (use_online)
@@ -61453,6 +61499,51 @@ ii42_am_maintenance_result_counts(text *result)
 }
 
 static bool
+ii42_am_convergent_semantic_completion_due(
+    Relation index_relation,
+    const ii42_segment_read_root *root
+)
+{
+    ii42_segment_manifest manifest;
+    ii42_document_cow_record document;
+    bool due = false;
+
+    if (index_relation == NULL || root == NULL ||
+        !ii42_am_sae_enabled(index_relation) ||
+        !ii42_am_eventual_policy_enabled(index_relation))
+    {
+        return false;
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_maintenance_manifest(
+            index_relation,
+            root,
+            &manifest
+        );
+        if ((manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0 &&
+            manifest.document_slot_count > 0)
+        {
+            due = ii42_segment_pages_find_actionable_document(
+                index_relation,
+                root,
+                &manifest,
+                GetCurrentTimestamp(),
+                &document
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+    return due;
+}
+
+static bool
 ii42_am_get_background_due_candidate(
     Oid index_oid,
     ii42_am_maintenance_candidate *candidate_out,
@@ -61465,6 +61556,7 @@ ii42_am_get_background_due_candidate(
     bool due = false;
 
     memset(candidate_out, 0, sizeof(*candidate_out));
+    candidate_out->action_class = II42_AM_MAINTENANCE_IDLE;
     if (retry_out == NULL)
     {
         ereport(ERROR, (errmsg("ii42 retry output is required")));
@@ -61507,8 +61599,11 @@ ii42_am_get_background_due_candidate(
             if (ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
                 ii42_segment_read_root root;
+                ii42_posting_heat_entry heat;
                 BlockNumber physical_blocks;
                 uint64 tail_blocks;
+                bool semantic_due = false;
+                bool workload_fold_due = false;
 
                 if (ii42_am_segment_read_root_from_meta(
                         &meta,
@@ -61532,9 +61627,26 @@ ii42_am_get_background_due_candidate(
                 tail_blocks =
                     (uint64) physical_blocks -
                     root.published_block_high_watermark;
+                if (root.pending_l0.segment_id == 0 &&
+                    root.active_l0.record_count == 0)
+                {
+                    semantic_due =
+                        ii42_am_convergent_semantic_completion_due(
+                            indexRelation,
+                            &root
+                        );
+                    workload_fold_due =
+                        ii42_am_posting_heat_candidate_snapshot(
+                            index_oid,
+                            root.root_id,
+                            &heat
+                        );
+                }
                 due = root.pending_l0.segment_id != 0 ||
                     root.active_l0.record_count > 0 ||
-                    tail_blocks > 0;
+                    tail_blocks > 0 ||
+                    semantic_due ||
+                    workload_fold_due;
                 if (due)
                 {
                     candidate_out->index_oid = index_oid;
@@ -61553,6 +61665,10 @@ ii42_am_get_background_due_candidate(
                         ii42_am_auto_preload_priority(indexRelation);
                     candidate_out->stale =
                         (meta.flags & II42_AM_FLAG_STALE) != 0;
+                    candidate_out->semantic_completion_due =
+                        semantic_due;
+                    candidate_out->workload_fold_due =
+                        workload_fold_due;
                     /*
                      * A pending frontier blocks the next rotation. It must
                      * outrank ordinary fold/preload work even when its byte
@@ -61560,6 +61676,15 @@ ii42_am_get_background_due_candidate(
                      */
                     candidate_out->urgent =
                         root.pending_l0.segment_id != 0;
+                    candidate_out->action_class = semantic_due
+                        ? II42_AM_MAINTENANCE_SEMANTIC_COMPLETION
+                        : (
+                            root.pending_l0.segment_id != 0 ||
+                            root.active_l0.record_count > 0 ||
+                            tail_blocks > 0
+                        )
+                        ? II42_AM_MAINTENANCE_STRUCTURAL
+                        : II42_AM_MAINTENANCE_OPTIONAL;
                 }
                 goto maintenance_candidate_done;
             }
@@ -61728,6 +61853,14 @@ ii42_am_get_background_due_candidate(
                 candidate_out->stale = stale;
                 candidate_out->urgent = health.corrupt ||
                     health.rebuild_required;
+                candidate_out->action_class =
+                    candidate_out->lexical_delta_publish_due ||
+                    candidate_out->tombstone_delta_publish_due ||
+                    candidate_out->unified_delta_publish_due
+                    ? II42_AM_MAINTENANCE_QUERY_VISIBILITY
+                    : candidate_out->semantic_completion_due
+                    ? II42_AM_MAINTENANCE_SEMANTIC_COMPLETION
+                    : II42_AM_MAINTENANCE_STRUCTURAL;
             }
 maintenance_candidate_done:
             ;
@@ -61758,10 +61891,14 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     {
         return a->stale ? -1 : 1;
     }
+    if (a->action_class != b->action_class)
+    {
+        return a->action_class < b->action_class ? -1 : 1;
+    }
     /*
      * Within an urgency class, resume immediately after the last successfully
-     * served index OID and wrap once. Action type and debt only break ties
-     * inside that database-local round-robin order.
+     * served index OID and wrap once. Mandatory query visibility, semantic,
+     * and structural work always precedes optional workload folding.
      */
     if (a->fairness_after_cursor != b->fairness_after_cursor)
     {
@@ -61772,6 +61909,205 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
         return 0;
     }
     return a->index_oid < b->index_oid ? -1 : 1;
+}
+
+/*
+ * An explicit scheduler scans the catalog, while the built-in worker normally
+ * starts from shared work hints. Both routes classify, order, and execute the
+ * resulting OIDs through the same authority below.
+ */
+PG_FUNCTION_INFO_V1(ii42_maintain_due);
+Datum
+ii42_maintain_due(PG_FUNCTION_ARGS)
+{
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    Oid *candidate_oids = NULL;
+    size_t candidate_oid_len = 0;
+    ii42_am_maintenance_candidate *candidates = NULL;
+    size_t candidate_len = 0;
+    Oid fairness_cursor;
+    int32 max_indexes;
+    int32 emitted = 0;
+    volatile bool spi_connected = false;
+
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo) ||
+        (rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+    if (tupdesc->natts != 2)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 maintenance result contract")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(
+        rsinfo->econtext->ecxt_per_query_memory
+    );
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    if (PG_ARGISNULL(0))
+    {
+        MemoryContextSwitchTo(oldcontext);
+        return (Datum) 0;
+    }
+    max_indexes = PG_GETARG_INT32(0);
+    if (max_indexes < 1 || RecoveryInProgress())
+    {
+        MemoryContextSwitchTo(oldcontext);
+        return (Datum) 0;
+    }
+
+    ii42_init_reloptions();
+    PG_TRY();
+    {
+        int ret;
+        uint64 i;
+
+        ret = SPI_connect();
+        if (ret != SPI_OK_CONNECT)
+        {
+            ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+        }
+        spi_connected = true;
+        ret = SPI_execute(
+            "SELECT c.oid "
+            "FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_am am ON am.oid = c.relam "
+            "JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid "
+            "WHERE c.relkind = 'i' "
+            "AND am.amname = 'ii42' "
+            "AND i.indisvalid "
+            "AND i.indisready "
+            "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
+            "AND NOT COALESCE(c.reloptions, ARRAY[]::text[]) "
+            "@> ARRAY['consistency=manual']::text[] "
+            "ORDER BY c.oid",
+            true,
+            0
+        );
+        if (ret != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+        }
+        if (SPI_processed > SIZE_MAX / sizeof(*candidate_oids))
+        {
+            ii42_am_oom();
+        }
+        if (SPI_processed > 0)
+        {
+            candidate_oids = palloc(
+                (size_t) SPI_processed * sizeof(*candidate_oids)
+            );
+        }
+        for (i = 0; i < SPI_processed; i++)
+        {
+            bool isnull;
+            Datum datum;
+
+            datum = SPI_getbinval(
+                SPI_tuptable->vals[i],
+                SPI_tuptable->tupdesc,
+                1,
+                &isnull
+            );
+            if (!isnull)
+            {
+                candidate_oids[candidate_oid_len++] =
+                    DatumGetObjectId(datum);
+            }
+        }
+        SPI_finish();
+        spi_connected = false;
+
+        if (candidate_oid_len > 0)
+        {
+            candidates = palloc(
+                candidate_oid_len * sizeof(*candidates)
+            );
+        }
+        fairness_cursor = ii42_am_maintenance_fairness_cursor();
+        for (i = 0; i < candidate_oid_len; i++)
+        {
+            ii42_am_maintenance_candidate candidate;
+            bool retry = false;
+
+            if (!ii42_am_get_background_due_candidate(
+                    candidate_oids[i],
+                    &candidate,
+                    &retry))
+            {
+                continue;
+            }
+            candidate.fairness_after_cursor =
+                !OidIsValid(fairness_cursor) ||
+                candidate.index_oid > fairness_cursor;
+            candidates[candidate_len++] = candidate;
+        }
+
+        if (candidate_len > 1)
+        {
+            qsort(
+                candidates,
+                candidate_len,
+                sizeof(*candidates),
+                ii42_am_cmp_maintenance_candidate
+            );
+        }
+        if (candidate_len > 0)
+        {
+            ii42_am_note_maintenance_cycle();
+        }
+        for (i = 0;
+             i < candidate_len && emitted < max_indexes;
+             i++)
+        {
+            Datum values[2];
+            bool nulls[2] = {false};
+            text *result;
+
+            result = ii42_am_try_maintain_index_oid(
+                candidates[i].index_oid,
+                false
+            );
+            if (!ii42_am_maintenance_result_counts(result))
+            {
+                if (result != NULL)
+                {
+                    pfree(result);
+                }
+                continue;
+            }
+
+            values[0] = ObjectIdGetDatum(candidates[i].index_oid);
+            values[1] = PointerGetDatum(result);
+            tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+            ii42_am_note_maintenance_service(candidates[i].index_oid);
+            emitted++;
+            pfree(result);
+        }
+    }
+    PG_FINALLY();
+    {
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+    }
+    PG_END_TRY();
+
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 static ii42_am_auto_preload_attempt

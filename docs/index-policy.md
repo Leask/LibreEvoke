@@ -117,11 +117,14 @@ SAE deployments must load `ii42` through `shared_preload_libraries` and
 configure a positive `ii42.shared_generation_cache_size`. That starts the
 shared runtime, arena, and timer-based catch-up supervisor. Each worker
 maintains at most one due index, exits, and uses advisory locks to avoid
-duplicate work on the same index. Due indexes are prioritized by shared-cache
-publication, stale state, urgency, and debt. BM25-only deployments may still
-use lightweight touch wakeups without shared preload. External schedulers may
-also call the maintenance helpers. Canceled maintenance before the final swap
-is retryable and leaves the old index plus debt intact.
+duplicate work on the same index. Urgent and stale work is considered first;
+within that state, query visibility precedes semantic completion, structural
+convergence, and optional workload folds. A database-local fairness cursor
+rotates service within each action class. BM25-only deployments may still use
+lightweight touch wakeups without shared preload. External schedulers use the
+same classifier and comparator through the maintenance helpers. Canceled
+maintenance before the final swap is retryable and leaves the old index plus
+debt intact.
 
 For `sae=true`, every changed text value appends its exact lexical posting map
 and a semantic-pending identity before commit, without invoking the document
@@ -515,9 +518,12 @@ semantic-pending identity before commit.
   primitive. It returns retryable no-op results when locks are busy or the
   staged payload is invalidated by non-tail-compatible concurrent changes.
 - `ii42_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
-  `eventual` indexes owned by the current role in the current database and
-  calls the same non-blocking maintenance primitive. It uses the same stale and
-  debt priority as the built-in catch-up worker.
+  automatic-policy (`realtime` and `eventual`) indexes owned by the current
+  role in the current database and calls the same non-blocking maintenance
+  primitive. It shares the built-in worker's native classifier and order:
+  query visibility, semantic completion, structural convergence, then optional
+  workload fold, with urgent/stale state and database-local fairness applied
+  consistently.
 - `ii42_index_refresh(regclass)` forces a refresh of the named index.
 - `ii42_generation_cache_clear()` clears backend-local cache state and
   best-effort volatile shared-generation descriptors.
@@ -677,7 +683,7 @@ Minimal setup:
 2. Create `pg_cron` in the scheduling database.
 3. Schedule one lightweight SQL maintenance command per target database.
 
-For `eventual` indexes, schedule the due-index helper:
+For automatic-policy indexes, schedule the due-index helper:
 
 ```sql
 SELECT ii42_index_maintain_due(2);
