@@ -371,6 +371,11 @@ typedef struct ii42_term_fold_read_plan
     uint32_t neutral_minor_bundle_index;
     uint32_t neutral_minor_first_run;
     uint32_t neutral_minor_run_count;
+    uint64_t impact_coverage;
+    uint64_t impact_statistics_epoch;
+    uint32_t impact_bundle_index;
+    uint32_t impact_first_run;
+    uint32_t impact_run_count;
 } ii42_term_fold_read_plan;
 
 /*

@@ -60035,7 +60035,7 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             cleanup->after.term_fold_states[
                 term_id
             ].neutral_coverage != coverage_sequence ||
-            cleanup->after.neutral_fold_bundle_count == 0)
+            cleanup->after.term_fold_bundle_count == 0)
         {
             ereport(ERROR, (errmsg("invalid ii42 published term fold")));
         }

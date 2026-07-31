@@ -4188,7 +4188,7 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_fold_bundle advanced_fold_bundle;
     ii42_term_fold_bundle full_fold_bundle;
     ii42_term_fold_bundle impact_fold_bundle;
-    ii42_term_fold_bundle dual_fold_bundles[2];
+    ii42_term_fold_bundle selected_fold_bundles[3];
     ii42_term_fold_read_plan *fold_plans = NULL;
     ii42_index base;
     ii42_index delta;
@@ -4716,8 +4716,8 @@ test_segment_read_view_matches_expanded_index(void)
             &impact_fold_bundle
         ) == II42_ERR_FORMAT
     );
-    dual_fold_bundles[0] = fold_bundle;
-    dual_fold_bundles[1] = minor_fold_bundle;
+    selected_fold_bundles[0] = fold_bundle;
+    selected_fold_bundles[1] = minor_fold_bundle;
     fold_plans[0].neutral_minor_coverage =
         minor_fold_bundle.runs[0].coverage_sequence;
     fold_plans[0].neutral_minor_bundle_index = 1;
@@ -4728,7 +4728,7 @@ test_segment_read_view_matches_expanded_index(void)
         &dual_fold_tail_directory,
         payloads,
         2,
-        dual_fold_bundles,
+        selected_fold_bundles,
         2,
         fold_plans,
         expanded.vocab_size,
@@ -4750,6 +4750,81 @@ test_segment_read_view_matches_expanded_index(void)
         expected_scores,
         expanded.num_docs
     );
+    selected_fold_bundles[2] = impact_fold_bundle;
+    selected_fold_bundles[2].owner_manifest_id =
+        manifest.manifest_id;
+    fold_plans[0].impact_coverage =
+        impact_fold_bundle.runs[0].coverage_sequence;
+    fold_plans[0].impact_statistics_epoch =
+        impact_fold_bundle.statistics_epoch;
+    fold_plans[0].impact_bundle_index = 2;
+    fold_plans[0].impact_run_count = 1;
+    ASSERT_STATUS_OK(ii42_segment_read_view_build_folded(
+        &expanded,
+        &manifest,
+        &dual_fold_tail_directory,
+        payloads,
+        2,
+        selected_fold_bundles,
+        3,
+        fold_plans,
+        expanded.vocab_size,
+        &folded_view
+    ));
+    ASSERT_TRUE(folded_view.terms[0].len == 1);
+    ASSERT_TRUE(
+        folded_view.terms[0].extents[0].kind ==
+            II42_POSTING_EXTENT_LEXICAL_IMPACT
+    );
+    free(folded_scores);
+    folded_scores = NULL;
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &expanded,
+        &stats,
+        folded_view.terms,
+        folded_view.vocab_size,
+        query,
+        3,
+        NULL,
+        &folded_scores
+    ));
+    assert_float_array(
+        folded_scores,
+        expected_scores,
+        expanded.num_docs
+    );
+    fold_plans[0].impact_statistics_epoch++;
+    ASSERT_TRUE(ii42_segment_read_view_build_folded(
+        &expanded,
+        &manifest,
+        &dual_fold_tail_directory,
+        payloads,
+        2,
+        selected_fold_bundles,
+        3,
+        fold_plans,
+        expanded.vocab_size,
+        &folded_view
+    ) == II42_ERR_FORMAT);
+    fold_plans[0].impact_statistics_epoch =
+        impact_fold_bundle.statistics_epoch;
+    fold_plans[0].impact_coverage--;
+    ASSERT_TRUE(ii42_segment_read_view_build_folded(
+        &expanded,
+        &manifest,
+        &dual_fold_tail_directory,
+        payloads,
+        2,
+        selected_fold_bundles,
+        3,
+        fold_plans,
+        expanded.vocab_size,
+        &folded_view
+    ) == II42_ERR_FORMAT);
+    fold_plans[0].impact_coverage = 0;
+    fold_plans[0].impact_statistics_epoch = 0;
+    fold_plans[0].impact_bundle_index = 0;
+    fold_plans[0].impact_run_count = 0;
     fold_plans[0].neutral_minor_coverage = 0;
     fold_plans[0].neutral_minor_bundle_index = 0;
     fold_plans[0].neutral_minor_run_count = 0;

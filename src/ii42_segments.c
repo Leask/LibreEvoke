@@ -10031,9 +10031,9 @@ ii42_segment_fold_plan_mark_runs(
     uint32_t run_count,
     const ii42_term_fold_bundle *fold_bundles,
     size_t fold_bundle_count,
+    ii42_segment_object_kind expected_object_kind,
     const size_t *bundle_run_offsets,
-    bool *bundle_runs_used,
-    uint64_t *total_extents
+    bool *bundle_runs_used
 )
 {
     const ii42_term_fold_bundle *bundle;
@@ -10052,8 +10052,8 @@ ii42_segment_fold_plan_mark_runs(
     }
     bundle = &fold_bundles[bundle_index];
     run_end = (uint64_t) first_run + run_count;
-    if (run_end > bundle->run_count ||
-        *total_extents > UINT32_MAX - run_count)
+    if (bundle->object_kind != expected_object_kind ||
+        run_end > bundle->run_count)
     {
         return II42_ERR_FORMAT;
     }
@@ -10074,7 +10074,6 @@ ii42_segment_fold_plan_mark_runs(
         }
         bundle_runs_used[used_index] = true;
     }
-    *total_extents += run_count;
     return II42_OK;
 }
 
@@ -10137,8 +10136,15 @@ ii42_segment_read_view_build_folded(
 
         status = ii42_term_fold_bundle_validate(bundle);
         if (status != II42_OK ||
-            bundle->object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD ||
+            (bundle->object_kind !=
+                II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
+             bundle->object_kind !=
+                II42_SEGMENT_OBJECT_IMPACT_FOLD) ||
             bundle->owner_manifest_id > manifest->manifest_id ||
+            (bundle->object_kind ==
+                 II42_SEGMENT_OBJECT_IMPACT_FOLD &&
+             bundle->statistics_epoch !=
+                manifest->statistics_epoch) ||
             total_bundle_runs > SIZE_MAX - bundle->run_count)
         {
             status = status == II42_OK ? II42_ERR_FORMAT : status;
@@ -10177,9 +10183,9 @@ ii42_segment_read_view_build_folded(
             plan->neutral_run_count,
             fold_bundles,
             fold_bundle_count,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
             bundle_run_offsets,
-            bundle_runs_used,
-            &total_extents
+            bundle_runs_used
         );
         if (status != II42_OK)
         {
@@ -10194,9 +10200,9 @@ ii42_segment_read_view_build_folded(
             plan->neutral_minor_run_count,
             fold_bundles,
             fold_bundle_count,
+            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
             bundle_run_offsets,
-            bundle_runs_used,
-            &total_extents
+            bundle_runs_used
         );
         if (status != II42_OK ||
             (plan->neutral_minor_run_count > 0 &&
@@ -10206,6 +10212,98 @@ ii42_segment_read_view_build_folded(
         {
             status = II42_ERR_FORMAT;
             goto fail;
+        }
+        status = ii42_segment_fold_plan_mark_runs(
+            manifest,
+            term_id,
+            plan->impact_coverage,
+            plan->impact_bundle_index,
+            plan->impact_first_run,
+            plan->impact_run_count,
+            fold_bundles,
+            fold_bundle_count,
+            II42_SEGMENT_OBJECT_IMPACT_FOLD,
+            bundle_run_offsets,
+            bundle_runs_used
+        );
+        if (status != II42_OK)
+        {
+            goto fail;
+        }
+        {
+            uint64_t effective_coverage =
+                plan->neutral_minor_run_count > 0
+                    ? plan->neutral_minor_coverage
+                    : plan->neutral_coverage;
+            bool use_impact = plan->impact_run_count > 0;
+            bool lexical_neutral_seen = false;
+            uint32_t neutral_bundle_indices[2] = {
+                plan->neutral_bundle_index,
+                plan->neutral_minor_bundle_index
+            };
+            uint32_t neutral_first_runs[2] = {
+                plan->neutral_first_run,
+                plan->neutral_minor_first_run
+            };
+            uint32_t neutral_run_counts[2] = {
+                plan->neutral_run_count,
+                plan->neutral_minor_run_count
+            };
+            uint64_t selected_count = plan->impact_run_count;
+
+            if ((!use_impact &&
+                 (plan->impact_statistics_epoch != 0 ||
+                  plan->impact_coverage != 0)) ||
+                (use_impact &&
+                 (effective_coverage == 0 ||
+                  plan->impact_coverage != effective_coverage ||
+                  plan->impact_statistics_epoch !=
+                    manifest->statistics_epoch)))
+            {
+                status = II42_ERR_FORMAT;
+                goto fail;
+            }
+            for (size_t level = 0; level < 2; level++)
+            {
+                const ii42_term_fold_bundle *bundle;
+
+                if (neutral_run_counts[level] == 0)
+                {
+                    continue;
+                }
+                bundle = &fold_bundles[
+                    neutral_bundle_indices[level]
+                ];
+                for (uint32_t run_offset = 0;
+                     run_offset < neutral_run_counts[level];
+                     run_offset++)
+                {
+                    const ii42_term_fold_run *run =
+                        &bundle->runs[
+                            neutral_first_runs[level] + run_offset
+                        ];
+
+                    if (run->kind ==
+                        II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+                    {
+                        lexical_neutral_seen = true;
+                        if (use_impact)
+                        {
+                            continue;
+                        }
+                    }
+                    selected_count++;
+                }
+            }
+            if ((use_impact && !lexical_neutral_seen) ||
+                total_extents > UINT32_MAX - selected_count)
+            {
+                status = use_impact && !lexical_neutral_seen
+                    ? II42_ERR_FORMAT
+                    : II42_ERR_RANGE;
+                goto fail;
+            }
+            total_extents += selected_count;
         }
     }
     for (size_t run_index = 0;
@@ -10283,12 +10381,47 @@ ii42_segment_read_view_build_folded(
             plan->neutral_minor_run_count > 0
                 ? plan->neutral_minor_coverage
                 : plan->neutral_coverage;
+        bool use_impact = plan->impact_run_count > 0;
         uint32_t folded_kind_mask = 0;
         uint32_t covered_kind_mask = 0;
-        uint32_t term_extent_count =
-            plan->neutral_run_count +
-            plan->neutral_minor_run_count +
-            (uint32_t) (tail_end - tail_start);
+        uint32_t term_extent_count = (uint32_t) (
+            tail_end - tail_start
+        );
+
+        for (size_t level = 0; level < 2; level++)
+        {
+            uint32_t bundle_index = level == 0
+                ? plan->neutral_bundle_index
+                : plan->neutral_minor_bundle_index;
+            uint32_t first_run = level == 0
+                ? plan->neutral_first_run
+                : plan->neutral_minor_first_run;
+            uint32_t run_count = level == 0
+                ? plan->neutral_run_count
+                : plan->neutral_minor_run_count;
+
+            if (run_count == 0)
+            {
+                continue;
+            }
+            for (uint32_t run_offset = 0;
+                 run_offset < run_count;
+                 run_offset++)
+            {
+                const ii42_term_fold_run *run =
+                    &fold_bundles[bundle_index].runs[
+                        first_run + run_offset
+                    ];
+
+                if (!use_impact ||
+                    run->kind !=
+                        II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+                {
+                    term_extent_count++;
+                }
+            }
+        }
+        term_extent_count += plan->impact_run_count;
 
         if (term_extent_count > 0)
         {
@@ -10310,6 +10443,12 @@ ii42_segment_read_view_build_folded(
                         plan->neutral_first_run + plan_run_index
                     ];
 
+                if (use_impact &&
+                    run->kind ==
+                        II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+                {
+                    continue;
+                }
                 folded_kind_mask |= UINT32_C(1) << run->kind;
                 status = ii42_segment_attach_fold_extent(
                     global_index,
@@ -10338,7 +10477,42 @@ ii42_segment_read_view_build_folded(
                         plan_run_index
                     ];
 
+                if (use_impact &&
+                    run->kind ==
+                        II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+                {
+                    continue;
+                }
                 folded_kind_mask |= UINT32_C(1) << run->kind;
+                status = ii42_segment_attach_fold_extent(
+                    global_index,
+                    bundle,
+                    run,
+                    &view.extents[extent_cursor++]
+                );
+                if (status != II42_OK)
+                {
+                    goto fail_view;
+                }
+            }
+        }
+        if (use_impact)
+        {
+            const ii42_term_fold_bundle *bundle =
+                &fold_bundles[plan->impact_bundle_index];
+
+            for (uint32_t plan_run_index = 0;
+                 plan_run_index < plan->impact_run_count;
+                 plan_run_index++)
+            {
+                const ii42_term_fold_run *run =
+                    &bundle->runs[
+                        plan->impact_first_run + plan_run_index
+                    ];
+
+                folded_kind_mask |=
+                    UINT32_C(1) <<
+                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
                 status = ii42_segment_attach_fold_extent(
                     global_index,
                     bundle,

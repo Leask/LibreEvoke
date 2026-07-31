@@ -85,8 +85,8 @@ typedef struct ii42_segment_storage_snapshot
     uint32 *materialized_doc_frequencies;
     ii42_segment_object_ref *lexical_catalog_refs;
     ii42_term_cow_fold_state *term_fold_states;
-    ii42_term_fold_bundle *neutral_fold_bundles;
-    uint32 neutral_fold_bundle_count;
+    ii42_term_fold_bundle *term_fold_bundles;
+    uint32 term_fold_bundle_count;
     ii42_term_fold_read_plan *term_fold_plans;
     ii42_segment_payload *payloads;
     ii42_segment_payload_view *payload_views;
