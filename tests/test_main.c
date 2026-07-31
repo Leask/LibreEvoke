@@ -8524,6 +8524,254 @@ test_fragmented_extent_scoring_matches_contiguous(void)
 }
 
 static void
+assert_posting_bound_contains(float exact, float bound)
+{
+    ASSERT_TRUE(isfinite(exact));
+    ASSERT_TRUE(!isnan(bound));
+    ASSERT_TRUE(exact <= bound);
+}
+
+static void
+test_document_block_bounds_are_conservative(void)
+{
+    uint32_t document_lengths[] = {
+        4, 10, 7, 3, 8, 12, 6, 9, 5, 11, 2, 13
+    };
+    uint32_t document_ids[] = {0, 1, 3, 4, 6, 7, 8, 11};
+    uint32_t term_frequencies[] = {1, 3, 2, 7, 1, 4, 5, 2};
+    float impacts[] = {
+        -2.0f, 0.5f, 3.0f, 1.25f, -0.25f, 4.0f, 2.0f, -1.0f
+    };
+    float query_weights[] = {2.5f, -1.25f};
+    ii42_method methods[] = {
+        II42_METHOD_ROBERTSON,
+        II42_METHOD_LUCENE,
+        II42_METHOD_ATIRE,
+        II42_METHOD_BM25L,
+        II42_METHOD_BM25PLUS
+    };
+    ii42_index index;
+    ii42_corpus_stats stats;
+    ii42_posting_extent extent;
+    ii42_posting_block_bound *bounds = NULL;
+    float lexical_impact_bound = 0.0f;
+    size_t bound_count = 0;
+    size_t method_index;
+    size_t weight_index;
+    size_t bound_index;
+
+    ii42_index_init(&index);
+    index.num_docs = 12;
+    index.doc_lengths = document_lengths;
+    index.params.k1 = 1.5f;
+    index.params.b = 0.75f;
+    index.params.delta = 0.5f;
+    stats.document_count = 12;
+    stats.total_document_length = 90;
+    stats.doc_frequencies = NULL;
+    stats.vocab_size = 0;
+
+    memset(&extent, 0, sizeof(extent));
+    extent.indices = document_ids;
+    extent.term_frequencies = term_frequencies;
+    extent.len = 8;
+    extent.local_document_count = 12;
+    extent.kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    ASSERT_STATUS_OK(ii42_posting_extent_build_block_bounds(
+        &index,
+        &extent,
+        2,
+        &bounds,
+        &bound_count
+    ));
+    ASSERT_TRUE(bound_count == 3);
+    ASSERT_TRUE(bounds[0].block_id == 0);
+    ASSERT_TRUE(bounds[0].posting_offset == 0);
+    ASSERT_TRUE(bounds[0].posting_count == 3);
+    ASSERT_TRUE(bounds[1].block_id == 1);
+    ASSERT_TRUE(bounds[1].posting_offset == 3);
+    ASSERT_TRUE(bounds[1].posting_count == 3);
+    ASSERT_TRUE(bounds[2].block_id == 2);
+    ASSERT_TRUE(bounds[2].posting_offset == 6);
+    ASSERT_TRUE(bounds[2].posting_count == 2);
+
+    for (method_index = 0;
+         method_index < sizeof(methods) / sizeof(methods[0]);
+         method_index++)
+    {
+        index.params.method = methods[method_index];
+        index.params.idf_method = methods[method_index];
+        for (weight_index = 0;
+             weight_index <
+                sizeof(query_weights) / sizeof(query_weights[0]);
+             weight_index++)
+        {
+            float query_weight = query_weights[weight_index];
+            double average_document_length =
+                (double) stats.total_document_length /
+                (double) stats.document_count;
+            double idf = ii42_score_idf(
+                index.params.idf_method,
+                8.0,
+                (double) stats.document_count
+            );
+            double nonoccurrence = 0.0;
+
+            if (ii42_method_requires_nonoccurrence(index.params.method))
+            {
+                nonoccurrence = idf * ii42_score_tfc(
+                    index.params.method,
+                    0.0,
+                    0.0,
+                    average_document_length,
+                    index.params.k1,
+                    index.params.b,
+                    index.params.delta
+                );
+            }
+            for (bound_index = 0;
+                 bound_index < bound_count;
+                 bound_index++)
+            {
+                float upper_bound = 0.0f;
+                uint64_t first = bounds[bound_index].posting_offset;
+                uint64_t end =
+                    first + bounds[bound_index].posting_count;
+                uint64_t posting_index;
+
+                ASSERT_STATUS_OK(ii42_posting_block_score_upper_bound(
+                    &index,
+                    &stats,
+                    8,
+                    &bounds[bound_index],
+                    query_weight,
+                    &upper_bound
+                ));
+                for (posting_index = first;
+                     posting_index < end;
+                     posting_index++)
+                {
+                    uint32_t document_id = document_ids[posting_index];
+                    double tfc = ii42_score_tfc(
+                        index.params.method,
+                        term_frequencies[posting_index],
+                        document_lengths[document_id],
+                        average_document_length,
+                        index.params.k1,
+                        index.params.b,
+                        index.params.delta
+                    );
+                    float exact = (float) (
+                        (double) query_weight *
+                        (idf * tfc - nonoccurrence)
+                    );
+
+                    assert_posting_bound_contains(exact, upper_bound);
+                }
+            }
+        }
+    }
+    ii42_posting_block_bounds_free(bounds);
+    bounds = NULL;
+
+    extent.term_frequencies = NULL;
+    extent.data = impacts;
+    extent.kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+    ASSERT_STATUS_OK(ii42_posting_extent_build_block_bounds(
+        &index,
+        &extent,
+        2,
+        &bounds,
+        &bound_count
+    ));
+    ASSERT_TRUE(bound_count == 3);
+    for (weight_index = 0;
+         weight_index < sizeof(query_weights) / sizeof(query_weights[0]);
+         weight_index++)
+    {
+        float query_weight = query_weights[weight_index];
+
+        for (bound_index = 0;
+             bound_index < bound_count;
+             bound_index++)
+        {
+            float upper_bound = 0.0f;
+            uint64_t first = bounds[bound_index].posting_offset;
+            uint64_t end = first + bounds[bound_index].posting_count;
+            uint64_t posting_index;
+
+            ASSERT_STATUS_OK(ii42_posting_block_score_upper_bound(
+                &index,
+                &stats,
+                0,
+                &bounds[bound_index],
+                query_weight,
+                &upper_bound
+            ));
+            for (posting_index = first;
+                 posting_index < end;
+                 posting_index++)
+            {
+                float exact = query_weight * impacts[posting_index];
+
+                assert_posting_bound_contains(exact, upper_bound);
+            }
+        }
+    }
+    ii42_posting_block_bounds_free(bounds);
+    bounds = NULL;
+
+    extent.kind = II42_POSTING_EXTENT_LEXICAL_IMPACT;
+    ASSERT_STATUS_OK(ii42_posting_extent_build_block_bounds(
+        &index,
+        &extent,
+        2,
+        &bounds,
+        &bound_count
+    ));
+    ASSERT_STATUS_OK(ii42_posting_block_score_upper_bound(
+        &index,
+        &stats,
+        8,
+        &bounds[1],
+        1.0f,
+        &lexical_impact_bound
+    ));
+    ASSERT_TRUE(lexical_impact_bound >= 4.0f);
+    ii42_posting_block_bounds_free(bounds);
+    bounds = NULL;
+
+    {
+        uint32_t unsorted_map[] = {3, 2};
+        uint32_t local_ids[] = {0, 1};
+        float local_impacts[] = {1.0f, 2.0f};
+
+        memset(&extent, 0, sizeof(extent));
+        extent.indices = local_ids;
+        extent.data = local_impacts;
+        extent.document_id_map = unsorted_map;
+        extent.len = 2;
+        extent.local_document_count = 2;
+        extent.kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+        ASSERT_TRUE(ii42_posting_extent_build_block_bounds(
+            &index,
+            &extent,
+            2,
+            &bounds,
+            &bound_count
+        ) == II42_ERR_FORMAT);
+        ASSERT_TRUE(bounds == NULL);
+        ASSERT_TRUE(ii42_posting_extent_build_block_bounds(
+            &index,
+            &extent,
+            32,
+            &bounds,
+            &bound_count
+        ) == II42_ERR_INVALID);
+    }
+}
+
+static void
 test_neutral_segment_scoring_survives_statistics_change(void)
 {
     uint32_t base_doc0[] = {0, 0, 1};
@@ -9842,6 +10090,7 @@ main(void)
     test_exact_stats_scoring_matches_dense_ids();
     test_exact_stats_scoring_matches_dense_tokens();
     test_fragmented_extent_scoring_matches_contiguous();
+    test_document_block_bounds_are_conservative();
     test_neutral_segment_scoring_survives_statistics_change();
     test_neutral_scoring_matches_all_methods();
     test_serialization_roundtrip();

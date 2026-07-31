@@ -115,6 +115,28 @@ typedef struct ii42_term_extent_list
     size_t len;
 } ii42_term_extent_list;
 
+/*
+ * One query-independent upper-bound unit aligned to the stable global
+ * document-slot space. Every extent and fold uses the same block identity, so
+ * bounds from folded prefixes and exact tails can later enter one global
+ * pruning schedule.
+ */
+typedef struct ii42_posting_block_bound
+{
+    uint64_t posting_offset;
+    uint32_t posting_count;
+    uint32_t block_id;
+    uint32_t first_document_id;
+    uint32_t last_document_id;
+    uint32_t min_term_frequency;
+    uint32_t max_term_frequency;
+    uint32_t min_document_length;
+    uint32_t max_document_length;
+    float min_impact;
+    float max_impact;
+    ii42_posting_extent_kind kind;
+} ii42_posting_block_bound;
+
 typedef struct ii42_corpus_stats
 {
     uint64_t document_count;
@@ -131,6 +153,25 @@ typedef struct ii42_corpus_stats
 ii42_status ii42_posting_extent_validate_layout(
     const ii42_index *index,
     const ii42_posting_extent *extent
+);
+
+ii42_status ii42_posting_extent_build_block_bounds(
+    const ii42_index *index,
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    ii42_posting_block_bound **bounds_out,
+    size_t *bound_count_out
+);
+
+void ii42_posting_block_bounds_free(ii42_posting_block_bound *bounds);
+
+ii42_status ii42_posting_block_score_upper_bound(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    uint32_t live_document_frequency,
+    const ii42_posting_block_bound *bound,
+    float query_weight,
+    float *score_upper_bound_out
 );
 
 const char *ii42_strerror(ii42_status status);

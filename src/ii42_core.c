@@ -1,5 +1,6 @@
 #include "ii42_core.h"
 
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2791,6 +2792,348 @@ ii42_posting_extent_validate_layout(
             }
         }
     }
+    return II42_OK;
+}
+
+static uint32_t
+ii42_posting_extent_document_id(
+    const ii42_posting_extent *extent,
+    uint64_t posting_index
+)
+{
+    uint32_t local_id = extent->indices[posting_index];
+
+    return extent->document_id_map == NULL
+        ? extent->document_id_base + local_id
+        : extent->document_id_map[local_id];
+}
+
+static void
+ii42_posting_block_bound_init(
+    ii42_posting_block_bound *bound,
+    const ii42_posting_extent *extent,
+    uint64_t posting_offset,
+    uint32_t document_id,
+    uint32_t block_id
+)
+{
+    memset(bound, 0, sizeof(*bound));
+    bound->posting_offset = posting_offset;
+    bound->block_id = block_id;
+    bound->first_document_id = document_id;
+    bound->last_document_id = document_id;
+    bound->kind = extent->kind;
+}
+
+ii42_status
+ii42_posting_extent_build_block_bounds(
+    const ii42_index *index,
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    ii42_posting_block_bound **bounds_out,
+    size_t *bound_count_out
+)
+{
+    ii42_posting_block_bound *bounds = NULL;
+    size_t bound_count = 0;
+    size_t bytes;
+    uint64_t posting_index;
+    uint32_t prior_document_id = 0;
+
+    if (index == NULL || extent == NULL || bounds_out == NULL ||
+        bound_count_out == NULL || block_shift >= 32)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bounds_out = NULL;
+    *bound_count_out = 0;
+    if (ii42_posting_extent_validate_layout(index, extent) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if ((extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+         extent->term_frequencies == NULL && extent->values == NULL) ||
+        ((extent->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+          extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT) &&
+         extent->data == NULL && extent->values == NULL) ||
+        (extent->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+         extent->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
+         extent->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT) ||
+        (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+         index->doc_lengths == NULL))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (extent->len == 0)
+    {
+        return II42_OK;
+    }
+    if (extent->len > SIZE_MAX ||
+        !ii42_checked_mul_size(
+            (size_t) extent->len,
+            sizeof(*bounds),
+            &bytes))
+    {
+        return II42_ERR_RANGE;
+    }
+    bounds = calloc(1, bytes);
+    if (bounds == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    for (posting_index = 0;
+         posting_index < extent->len;
+         posting_index++)
+    {
+        uint32_t document_id = ii42_posting_extent_document_id(
+            extent,
+            posting_index
+        );
+        uint32_t block_id = document_id >> block_shift;
+        ii42_posting_block_bound *bound;
+
+        if (posting_index > 0 && document_id <= prior_document_id)
+        {
+            free(bounds);
+            return II42_ERR_FORMAT;
+        }
+        if (bound_count == 0 ||
+            bounds[bound_count - 1].block_id != block_id)
+        {
+            ii42_posting_block_bound_init(
+                &bounds[bound_count],
+                extent,
+                posting_index,
+                document_id,
+                block_id
+            );
+            bound_count++;
+        }
+        bound = &bounds[bound_count - 1];
+        if (bound->posting_count == UINT32_MAX)
+        {
+            free(bounds);
+            return II42_ERR_RANGE;
+        }
+        bound->posting_count++;
+        bound->last_document_id = document_id;
+
+        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+        {
+            uint32_t term_frequency =
+                extent->term_frequencies == NULL
+                ? extent->values[posting_index].term_frequency
+                : extent->term_frequencies[posting_index];
+            uint32_t document_length = index->doc_lengths[document_id];
+
+            if (term_frequency == 0)
+            {
+                free(bounds);
+                return II42_ERR_FORMAT;
+            }
+            if (bound->posting_count == 1)
+            {
+                bound->min_term_frequency = term_frequency;
+                bound->max_term_frequency = term_frequency;
+                bound->min_document_length = document_length;
+                bound->max_document_length = document_length;
+            }
+            else
+            {
+                if (term_frequency < bound->min_term_frequency)
+                {
+                    bound->min_term_frequency = term_frequency;
+                }
+                if (term_frequency > bound->max_term_frequency)
+                {
+                    bound->max_term_frequency = term_frequency;
+                }
+                if (document_length < bound->min_document_length)
+                {
+                    bound->min_document_length = document_length;
+                }
+                if (document_length > bound->max_document_length)
+                {
+                    bound->max_document_length = document_length;
+                }
+            }
+        }
+        else
+        {
+            float impact = extent->data == NULL
+                ? extent->values[posting_index].impact
+                : extent->data[posting_index];
+
+            if (!isfinite(impact))
+            {
+                free(bounds);
+                return II42_ERR_FORMAT;
+            }
+            if (bound->posting_count == 1)
+            {
+                bound->min_impact = impact;
+                bound->max_impact = impact;
+            }
+            else
+            {
+                if (impact < bound->min_impact)
+                {
+                    bound->min_impact = impact;
+                }
+                if (impact > bound->max_impact)
+                {
+                    bound->max_impact = impact;
+                }
+            }
+        }
+        prior_document_id = document_id;
+    }
+
+    *bounds_out = bounds;
+    *bound_count_out = bound_count;
+    return II42_OK;
+}
+
+void
+ii42_posting_block_bounds_free(ii42_posting_block_bound *bounds)
+{
+    free(bounds);
+}
+
+static float
+ii42_posting_score_round_up(double value)
+{
+    float rounded;
+
+    if (!(value > 0.0))
+    {
+        return 0.0f;
+    }
+    if (!isfinite(value) || value > FLT_MAX)
+    {
+        return INFINITY;
+    }
+    rounded = (float) value;
+    if (!isfinite(rounded))
+    {
+        return INFINITY;
+    }
+    return nextafterf(rounded, INFINITY);
+}
+
+ii42_status
+ii42_posting_block_score_upper_bound(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    uint32_t live_document_frequency,
+    const ii42_posting_block_bound *bound,
+    float query_weight,
+    float *score_upper_bound_out
+)
+{
+    double best = 0.0;
+
+    if (index == NULL || stats == NULL || bound == NULL ||
+        score_upper_bound_out == NULL || !isfinite(query_weight) ||
+        bound->posting_count == 0 ||
+        bound->first_document_id > bound->last_document_id ||
+        bound->last_document_id >= index->num_docs)
+    {
+        return II42_ERR_INVALID;
+    }
+    *score_upper_bound_out = 0.0f;
+    if (bound->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+    {
+        uint32_t term_frequencies[2];
+        uint32_t document_lengths[2];
+        double average_document_length;
+        double idf;
+        double nonoccurrence = 0.0;
+        size_t tf_index;
+        size_t length_index;
+
+        if (!ii42_params_are_valid(&index->params) ||
+            stats->document_count == 0 ||
+            stats->total_document_length == 0 ||
+            live_document_frequency == 0 ||
+            (uint64_t) live_document_frequency > stats->document_count ||
+            bound->min_term_frequency == 0 ||
+            bound->min_term_frequency > bound->max_term_frequency ||
+            bound->min_document_length > bound->max_document_length)
+        {
+            return II42_ERR_FORMAT;
+        }
+        average_document_length =
+            (double) stats->total_document_length /
+            (double) stats->document_count;
+        idf = ii42_score_idf(
+            index->params.idf_method,
+            (double) live_document_frequency,
+            (double) stats->document_count
+        );
+        if (ii42_method_requires_nonoccurrence(index->params.method))
+        {
+            nonoccurrence = idf * ii42_score_tfc(
+                index->params.method,
+                0.0,
+                0.0,
+                average_document_length,
+                index->params.k1,
+                index->params.b,
+                index->params.delta
+            );
+        }
+        term_frequencies[0] = bound->min_term_frequency;
+        term_frequencies[1] = bound->max_term_frequency;
+        document_lengths[0] = bound->min_document_length;
+        document_lengths[1] = bound->max_document_length;
+        for (tf_index = 0; tf_index < 2; tf_index++)
+        {
+            for (length_index = 0; length_index < 2; length_index++)
+            {
+                double score = idf * ii42_score_tfc(
+                    index->params.method,
+                    term_frequencies[tf_index],
+                    document_lengths[length_index],
+                    average_document_length,
+                    index->params.k1,
+                    index->params.b,
+                    index->params.delta
+                );
+                double contribution =
+                    (double) query_weight * (score - nonoccurrence);
+
+                if (contribution > best)
+                {
+                    best = contribution;
+                }
+            }
+        }
+    }
+    else if (
+        bound->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+        bound->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
+    {
+        double low;
+        double high;
+
+        if (!isfinite(bound->min_impact) ||
+            !isfinite(bound->max_impact) ||
+            bound->min_impact > bound->max_impact)
+        {
+            return II42_ERR_FORMAT;
+        }
+        low = (double) query_weight * (double) bound->min_impact;
+        high = (double) query_weight * (double) bound->max_impact;
+        best = fmax(0.0, fmax(low, high));
+    }
+    else
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    *score_upper_bound_out = ii42_posting_score_round_up(best);
     return II42_OK;
 }
 

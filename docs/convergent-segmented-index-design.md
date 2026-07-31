@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.28
+Design version: 1.29
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -1014,6 +1014,35 @@ batch that is already being sealed. It does not read an older payload or
 attempt cross-corpus contiguity. The COW term entry then exposes one logical
 read plan containing an optional folded prefix plus ordered tail extents and
 their block bounds.
+
+Block identity is global, not segment-local:
+
+```text
+block_id = immutable_document_slot >> block_shift
+```
+
+`block_shift` belongs to the checked query/storage contract and changes only
+through explicit rebuild or migration. Every segment run, neutral fold, and
+impact specialization therefore describes the same document-slot ranges.
+Mapped runs must remain strictly increasing in global document-slot order.
+This lets query planning add the bounds from a folded prefix, multiple tail
+extents, and semantic transitions into one block upper bound without opening
+one result heap per segment. A segment-local block ordinal would make those
+bounds incomparable and is forbidden.
+
+The first product format stores enough extrema to derive a safe contribution
+for either sign of query weight:
+
+- lexical-neutral blocks store minimum/maximum term frequency and document
+  length;
+- direct semantic and lexical-impact blocks store minimum/maximum impact;
+- every block stores its posting range and first/last global document slot.
+
+The block size is a measured format parameter, not copied from the old
+read-only SAE prototype. One-document blocks produced tight bounds there but
+also made block-entry visitation scale nearly linearly with corpus size.
+Qualification must choose the coarsest block size that preserves useful
+pruning without increasing the static performance matrix.
 
 For neutral lexical blocks, query-time pruning may use a conservative bound
 derived from persisted term-frequency/document-length extrema and the current
