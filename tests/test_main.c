@@ -4178,12 +4178,15 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_directory incremental_directory;
     ii42_term_directory old_directory;
     ii42_term_directory folded_tail_directory;
+    ii42_term_directory dual_fold_tail_directory;
     ii42_segment_payload_view payloads[2];
     ii42_segment_read_view view;
     ii42_segment_read_view folded_view;
     ii42_term_fold_bundle fold_bundle;
+    ii42_term_fold_bundle minor_fold_bundle;
     ii42_term_fold_bundle advanced_fold_bundle;
     ii42_term_fold_bundle full_fold_bundle;
+    ii42_term_fold_bundle dual_fold_bundles[2];
     ii42_term_fold_read_plan *fold_plans = NULL;
     ii42_index base;
     ii42_index delta;
@@ -4205,9 +4208,11 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_directory_init(&incremental_directory);
     ii42_term_directory_init(&old_directory);
     ii42_term_directory_init(&folded_tail_directory);
+    ii42_term_directory_init(&dual_fold_tail_directory);
     ii42_segment_read_view_init(&view);
     ii42_segment_read_view_init(&folded_view);
     ii42_term_fold_bundle_init(&fold_bundle);
+    ii42_term_fold_bundle_init(&minor_fold_bundle);
     ii42_term_fold_bundle_init(&advanced_fold_bundle);
     ii42_term_fold_bundle_init(&full_fold_bundle);
     memset(payloads, 0, sizeof(payloads));
@@ -4534,6 +4539,92 @@ test_segment_read_view_matches_expanded_index(void)
         expanded.num_docs
     );
 
+    dual_fold_tail_directory.vocab_size = directory.vocab_size;
+    dual_fold_tail_directory.extent_count =
+        directory.extent_count - 2;
+    dual_fold_tail_directory.term_offsets = calloc(
+        (size_t) dual_fold_tail_directory.vocab_size + 1,
+        sizeof(*dual_fold_tail_directory.term_offsets)
+    );
+    dual_fold_tail_directory.extents = calloc(
+        dual_fold_tail_directory.extent_count,
+        sizeof(*dual_fold_tail_directory.extents)
+    );
+    ASSERT_TRUE(dual_fold_tail_directory.term_offsets != NULL);
+    ASSERT_TRUE(dual_fold_tail_directory.extents != NULL);
+    for (uint32_t term_id = 0;
+         term_id <= dual_fold_tail_directory.vocab_size;
+         term_id++)
+    {
+        uint64_t removed = directory.term_offsets[term_id] > 2
+            ? 2
+            : directory.term_offsets[term_id];
+
+        dual_fold_tail_directory.term_offsets[term_id] =
+            directory.term_offsets[term_id] - removed;
+    }
+    memcpy(
+        dual_fold_tail_directory.extents,
+        &directory.extents[2],
+        (size_t) dual_fold_tail_directory.extent_count *
+            sizeof(*dual_fold_tail_directory.extents)
+    );
+    ASSERT_STATUS_OK(ii42_term_directory_validate(
+        &dual_fold_tail_directory,
+        &manifest
+    ));
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_advance_neutral(
+        &manifest,
+        0,
+        &directory.extents[1],
+        1,
+        &payloads[1],
+        tail_payload_segment_indices,
+        1,
+        NULL,
+        manifest.segments[0].max_sequence,
+        manifest.manifest_id,
+        manifest.segments[1].max_sequence,
+        &minor_fold_bundle
+    ));
+    dual_fold_bundles[0] = fold_bundle;
+    dual_fold_bundles[1] = minor_fold_bundle;
+    fold_plans[0].neutral_minor_coverage =
+        minor_fold_bundle.runs[0].coverage_sequence;
+    fold_plans[0].neutral_minor_bundle_index = 1;
+    fold_plans[0].neutral_minor_run_count = 1;
+    ASSERT_STATUS_OK(ii42_segment_read_view_build_folded(
+        &expanded,
+        &manifest,
+        &dual_fold_tail_directory,
+        payloads,
+        2,
+        dual_fold_bundles,
+        2,
+        fold_plans,
+        expanded.vocab_size,
+        &folded_view
+    ));
+    ASSERT_TRUE(folded_view.terms[0].len == 2);
+    ASSERT_STATUS_OK(ii42_scores_from_ids_mixed(
+        &expanded,
+        &stats,
+        folded_view.terms,
+        folded_view.vocab_size,
+        query,
+        3,
+        NULL,
+        &folded_scores
+    ));
+    assert_float_array(
+        folded_scores,
+        expected_scores,
+        expanded.num_docs
+    );
+    fold_plans[0].neutral_minor_coverage = 0;
+    fold_plans[0].neutral_minor_bundle_index = 0;
+    fold_plans[0].neutral_minor_run_count = 0;
+
     fold_plans[0].neutral_coverage =
         manifest.segments[0].max_sequence - 1;
     fold_bundle.runs[0].coverage_sequence =
@@ -4600,10 +4691,12 @@ test_segment_read_view_matches_expanded_index(void)
     free(delta_values);
     ii42_term_fold_bundle_free(&full_fold_bundle);
     ii42_term_fold_bundle_free(&advanced_fold_bundle);
+    ii42_term_fold_bundle_free(&minor_fold_bundle);
     ii42_term_fold_bundle_free(&fold_bundle);
     ii42_segment_read_view_free(&folded_view);
     ii42_segment_read_view_free(&view);
     ii42_term_directory_free(&folded_tail_directory);
+    ii42_term_directory_free(&dual_fold_tail_directory);
     ii42_term_directory_free(&old_directory);
     ii42_term_directory_free(&incremental_directory);
     ii42_term_directory_free(&directory);
@@ -5220,6 +5313,22 @@ test_term_cow_neutral_fold_patch(void)
             17,
             &fold_ref,
             5,
+            II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
+            load_term_cow_fake_object,
+            &ancestor_store,
+            &rejected,
+            &stats
+        ) == II42_ERR_FORMAT
+    );
+    ASSERT_TRUE(
+        ii42_term_cow_build_external_neutral_fold_patch(
+            &ancestor.root,
+            &old_manifest,
+            next_manifest.manifest_id,
+            17,
+            &fold_ref,
+            10,
+            II42_TERM_COW_NEUTRAL_FOLD_MINOR,
             load_term_cow_fake_object,
             &ancestor_store,
             &rejected,
@@ -5233,6 +5342,7 @@ test_term_cow_neutral_fold_patch(void)
         17,
         &fold_ref,
         10,
+        II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
         load_term_cow_fake_object,
         &ancestor_store,
         &patch,
@@ -5651,6 +5761,7 @@ test_term_cow_external_replace_patch(void)
     ii42_segment_manifest next_manifest;
     ii42_segment_manifest folded_manifest;
     ii42_segment_manifest folded_next_manifest;
+    ii42_segment_manifest minor_manifest;
     ii42_term_directory first_directory;
     ii42_term_directory old_directory;
     ii42_term_directory expected_directory;
@@ -5659,6 +5770,7 @@ test_term_cow_external_replace_patch(void)
     ii42_term_cow_tree patch;
     ii42_term_cow_tree fold_patch;
     ii42_term_cow_tree prefix_fold_patch;
+    ii42_term_cow_tree minor_fold_patch;
     ii42_term_cow_tree folded_replace_patch;
     ii42_term_cow_tree rejected_patch;
     ii42_term_cow_update_stats stats;
@@ -5792,10 +5904,13 @@ test_term_cow_external_replace_patch(void)
     term_cow_composite_store folded_source_store;
     term_cow_composite_store prefix_source_store;
     term_cow_layered_store folded_result_store;
+    term_cow_layered_store minor_result_store;
     ii42_segment_object_ref fold_ref;
     ii42_segment_object_ref prefix_fold_ref;
+    ii42_segment_object_ref minor_fold_ref;
     ii42_segment_payload_view folded_replacement_payload;
     ii42_term_cow_record folded_record;
+    ii42_term_cow_record minor_record;
     ii42_term_cow_fold_state *fold_states = NULL;
     uint32_t *materialized_frequencies = NULL;
     uint32_t next_block = 700;
@@ -5809,6 +5924,7 @@ test_term_cow_external_replace_patch(void)
     ii42_segment_manifest_init(&next_manifest);
     ii42_segment_manifest_init(&folded_manifest);
     ii42_segment_manifest_init(&folded_next_manifest);
+    ii42_segment_manifest_init(&minor_manifest);
     ii42_term_directory_init(&first_directory);
     ii42_term_directory_init(&old_directory);
     ii42_term_directory_init(&expected_directory);
@@ -5817,6 +5933,7 @@ test_term_cow_external_replace_patch(void)
     ii42_term_cow_tree_init(&patch);
     ii42_term_cow_tree_init(&fold_patch);
     ii42_term_cow_tree_init(&prefix_fold_patch);
+    ii42_term_cow_tree_init(&minor_fold_patch);
     ii42_term_cow_tree_init(&folded_replace_patch);
     ii42_term_cow_tree_init(&rejected_patch);
     memset(&ancestor_store, 0, sizeof(ancestor_store));
@@ -5824,6 +5941,7 @@ test_term_cow_external_replace_patch(void)
     memset(&folded_source_store, 0, sizeof(folded_source_store));
     memset(&prefix_source_store, 0, sizeof(prefix_source_store));
     memset(&folded_result_store, 0, sizeof(folded_result_store));
+    memset(&minor_result_store, 0, sizeof(minor_result_store));
 
     first_directory.vocab_size = first_manifest.vocab_size;
     first_directory.extent_count = 3;
@@ -6027,6 +6145,7 @@ test_term_cow_external_replace_patch(void)
         17,
         &fold_ref,
         old_manifest.max_sequence,
+        II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
         load_term_cow_fake_object,
         &ancestor_store,
         &fold_patch,
@@ -6176,6 +6295,7 @@ test_term_cow_external_replace_patch(void)
         17,
         &prefix_fold_ref,
         old_manifest.segments[0].max_sequence,
+        II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
         load_term_cow_fake_object,
         &ancestor_store,
         &prefix_fold_patch,
@@ -6195,6 +6315,121 @@ test_term_cow_external_replace_patch(void)
     ));
     prefix_source_store.ancestor.tree = &ancestor;
     prefix_source_store.patch.tree = &prefix_fold_patch;
+
+    clone_segment_manifest_for_test(
+        &folded_manifest,
+        &minor_manifest
+    );
+    minor_manifest.manifest_id = folded_manifest.manifest_id + 1;
+    minor_manifest.parent_manifest_id = folded_manifest.manifest_id;
+    initialize_test_object_ref(
+        &minor_fold_ref,
+        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        820,
+        1,
+        minor_manifest.manifest_id,
+        821
+    );
+    ASSERT_STATUS_OK(ii42_term_cow_build_external_neutral_fold_patch(
+        &prefix_fold_patch.root,
+        &folded_manifest,
+        minor_manifest.manifest_id,
+        17,
+        &minor_fold_ref,
+        old_manifest.segments[1].max_sequence,
+        II42_TERM_COW_NEUTRAL_FOLD_MINOR,
+        load_term_cow_composite_object,
+        &prefix_source_store,
+        &minor_fold_patch,
+        &stats
+    ));
+    bind_term_cow_test_tree(
+        &minor_fold_patch,
+        minor_manifest.manifest_id,
+        &next_block
+    );
+    ASSERT_STATUS_OK(ii42_term_cow_ref_as_segment_object_ref(
+        &minor_fold_patch.root,
+        &minor_manifest.term_directory
+    ));
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(
+        &minor_manifest
+    ));
+    minor_result_store.layer_count = 3;
+    minor_result_store.layers[0].tree = &minor_fold_patch;
+    minor_result_store.layers[1].tree = &prefix_fold_patch;
+    minor_result_store.layers[2].tree = &ancestor;
+    ASSERT_STATUS_OK(ii42_term_cow_validate_external(
+        &minor_fold_patch.root,
+        minor_manifest.vocab_size,
+        load_term_cow_layered_object,
+        &minor_result_store
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_lookup_external(
+        &minor_fold_patch.root,
+        minor_manifest.vocab_size,
+        17,
+        load_term_cow_layered_object,
+        &minor_result_store,
+        &minor_record
+    ));
+    ASSERT_TRUE(minor_record.extent_count == 0);
+    ASSERT_TRUE(
+        (minor_record.flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
+    );
+    ASSERT_TRUE(
+        minor_record.neutral_fold_coverage ==
+        old_manifest.segments[0].max_sequence
+    );
+    ASSERT_TRUE(
+        minor_record.neutral_minor_fold_coverage ==
+        old_manifest.segments[1].max_sequence
+    );
+    ASSERT_TRUE(memcmp(
+        &minor_record.neutral_fold,
+        &prefix_fold_ref,
+        sizeof(prefix_fold_ref)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        &minor_record.neutral_minor_fold,
+        &minor_fold_ref,
+        sizeof(minor_fold_ref)
+    ) == 0);
+    free(fold_states);
+    fold_states = NULL;
+    free(materialized_frequencies);
+    materialized_frequencies = NULL;
+    ii42_term_directory_free(&materialized_directory);
+    ii42_term_directory_init(&materialized_directory);
+    ASSERT_STATUS_OK(ii42_term_cow_materialize_external(
+        &minor_fold_patch.root,
+        &minor_manifest,
+        load_term_cow_layered_object,
+        &minor_result_store,
+        &materialized_directory,
+        &materialized_frequencies,
+        NULL,
+        &fold_states
+    ));
+    ASSERT_TRUE(
+        materialized_directory.term_offsets[18] ==
+        materialized_directory.term_offsets[17]
+    );
+    ASSERT_TRUE(
+        fold_states[17].neutral_coverage ==
+        old_manifest.segments[0].max_sequence
+    );
+    ASSERT_TRUE(
+        fold_states[17].neutral_minor_coverage ==
+        old_manifest.segments[1].max_sequence
+    );
+    ASSERT_TRUE(memcmp(
+        &fold_states[17].neutral_minor_ref,
+        &minor_fold_ref,
+        sizeof(minor_fold_ref)
+    ) == 0);
+
     fold_safe = true;
     conflict_term_id = UINT32_MAX;
     ASSERT_STATUS_OK(
@@ -6230,6 +6465,7 @@ test_term_cow_external_replace_patch(void)
     free(materialized_frequencies);
     ii42_term_cow_tree_free(&rejected_patch);
     ii42_term_cow_tree_free(&folded_replace_patch);
+    ii42_term_cow_tree_free(&minor_fold_patch);
     ii42_term_cow_tree_free(&prefix_fold_patch);
     ii42_term_cow_tree_free(&fold_patch);
     ii42_term_cow_tree_free(&patch);
@@ -6240,6 +6476,7 @@ test_term_cow_external_replace_patch(void)
     ii42_term_directory_free(&first_directory);
     ii42_segment_manifest_free(&folded_next_manifest);
     ii42_segment_manifest_free(&folded_manifest);
+    ii42_segment_manifest_free(&minor_manifest);
     ii42_segment_manifest_free(&next_manifest);
     ii42_segment_manifest_free(&old_manifest);
     ii42_segment_manifest_free(&first_manifest);

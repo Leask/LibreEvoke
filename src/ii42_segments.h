@@ -367,6 +367,10 @@ typedef struct ii42_term_fold_read_plan
     uint32_t neutral_bundle_index;
     uint32_t neutral_first_run;
     uint32_t neutral_run_count;
+    uint64_t neutral_minor_coverage;
+    uint32_t neutral_minor_bundle_index;
+    uint32_t neutral_minor_first_run;
+    uint32_t neutral_minor_run_count;
 } ii42_term_fold_read_plan;
 
 /*
@@ -860,10 +864,12 @@ ii42_status ii42_term_fold_bundle_build_neutral_prefix(
 
 /*
  * Advance one term fold from an optional prior bundle by consuming only
- * post-coverage tail extents. payload_segment_indices maps each supplied
- * payload view to its immutable manifest segment. The caller may therefore
- * load only segments touched by the selected term instead of reopening the
- * complete corpus. bundle_out must be initialized.
+ * post-coverage tail extents. When prior_bundle is NULL and
+ * prior_coverage_sequence is nonzero, the output is the disjoint interval
+ * (prior_coverage_sequence, coverage_sequence]. payload_segment_indices maps
+ * each supplied payload view to its immutable manifest segment. The caller
+ * may therefore load only segments touched by the selected term instead of
+ * reopening the complete corpus. bundle_out must be initialized.
  */
 ii42_status ii42_term_fold_bundle_advance_neutral(
     const ii42_segment_manifest *manifest,

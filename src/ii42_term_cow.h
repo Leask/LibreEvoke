@@ -14,6 +14,7 @@
 
 #define II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD UINT32_C(0x0001)
 #define II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD UINT32_C(0x0002)
+#define II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD UINT32_C(0x0004)
 
 typedef enum ii42_term_cow_object_kind
 {
@@ -50,9 +51,11 @@ typedef struct ii42_term_cow_record
     uint32_t flags;
     uint32_t extent_count;
     uint64_t neutral_fold_coverage;
+    uint64_t neutral_minor_fold_coverage;
     uint64_t impact_fold_coverage;
     uint64_t impact_statistics_epoch;
     ii42_segment_object_ref neutral_fold;
+    ii42_segment_object_ref neutral_minor_fold;
     ii42_segment_object_ref impact_fold;
     ii42_segment_object_ref lexical_catalog;
     ii42_stable_term_extent extents[
@@ -63,9 +66,11 @@ typedef struct ii42_term_cow_record
 typedef struct ii42_term_cow_fold_state
 {
     uint64_t neutral_coverage;
+    uint64_t neutral_minor_coverage;
     uint64_t impact_coverage;
     uint64_t impact_statistics_epoch;
     ii42_segment_object_ref neutral_ref;
+    ii42_segment_object_ref neutral_minor_ref;
     ii42_segment_object_ref impact_ref;
 } ii42_term_cow_fold_state;
 
@@ -121,6 +126,12 @@ typedef struct ii42_term_cow_update_stats
     uint32_t written_leaves;
     uint64_t written_bytes;
 } ii42_term_cow_update_stats;
+
+typedef enum ii42_term_cow_neutral_fold_level
+{
+    II42_TERM_COW_NEUTRAL_FOLD_MAJOR = 0,
+    II42_TERM_COW_NEUTRAL_FOLD_MINOR = 1
+} ii42_term_cow_neutral_fold_level;
 
 typedef ii42_status (*ii42_term_cow_object_loader)(
     void *context,
@@ -309,6 +320,7 @@ ii42_status ii42_term_cow_build_external_neutral_fold_patch(
     uint32_t term_id,
     const ii42_segment_object_ref *fold_ref,
     uint64_t coverage_sequence,
+    ii42_term_cow_neutral_fold_level fold_level,
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_tree *patch_out,

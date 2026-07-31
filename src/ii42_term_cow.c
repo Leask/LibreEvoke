@@ -5,11 +5,11 @@
 #include <string.h>
 
 #define II42_TERM_COW_MAGIC UINT32_C(0x574F4332)
-#define II42_TERM_COW_VERSION UINT16_C(5)
+#define II42_TERM_COW_VERSION UINT16_C(6)
 #define II42_TERM_COW_HEADER_SIZE 64U
 #define II42_TERM_COW_CHECKSUM_OFFSET 56U
 #define II42_TERM_COW_CHILD_SIZE 56U
-#define II42_TERM_COW_RECORD_SIZE 192U
+#define II42_TERM_COW_RECORD_SIZE 248U
 #define II42_TERM_COW_EXTENT_SIZE 32U
 #define II42_TERM_COW_OBJECT_REF_SIZE 48U
 
@@ -187,12 +187,14 @@ static ii42_status
 ii42_term_cow_record_validate(const ii42_term_cow_record *record)
 {
     bool has_neutral;
+    bool has_neutral_minor;
     bool has_impact;
 
     if (record == NULL ||
         (record->flags &
          ~(II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD |
-           II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD)) != 0 ||
+           II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD |
+           II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD)) != 0 ||
         record->extent_count >
             II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
     {
@@ -202,6 +204,9 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
         (record->flags & II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0;
     has_impact =
         (record->flags & II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD) != 0;
+    has_neutral_minor =
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0;
     if (has_neutral !=
             ii42_term_cow_object_ref_valid(
                 &record->neutral_fold,
@@ -210,6 +215,25 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
         (!has_neutral &&
          (!ii42_term_cow_object_ref_absent(&record->neutral_fold) ||
           record->neutral_fold_coverage != 0)) ||
+        has_neutral_minor !=
+            ii42_term_cow_object_ref_valid(
+                &record->neutral_minor_fold,
+                II42_SEGMENT_OBJECT_NEUTRAL_FOLD
+            ) ||
+        (!has_neutral_minor &&
+         (!ii42_term_cow_object_ref_absent(
+             &record->neutral_minor_fold
+          ) ||
+          record->neutral_minor_fold_coverage != 0)) ||
+        (has_neutral_minor &&
+         (!has_neutral ||
+          record->neutral_minor_fold_coverage <=
+            record->neutral_fold_coverage ||
+          memcmp(
+              &record->neutral_minor_fold,
+              &record->neutral_fold,
+              sizeof(record->neutral_fold)
+          ) == 0)) ||
         has_impact !=
             ii42_term_cow_object_ref_valid(
                 &record->impact_fold,
@@ -223,7 +247,11 @@ ii42_term_cow_record_validate(const ii42_term_cow_record *record)
          (!has_neutral ||
           record->impact_statistics_epoch == 0 ||
           record->impact_fold_coverage >
-            record->neutral_fold_coverage)))
+            (
+                has_neutral_minor
+                    ? record->neutral_minor_fold_coverage
+                    : record->neutral_fold_coverage
+            ))))
     {
         return II42_ERR_FORMAT;
     }
@@ -559,23 +587,32 @@ ii42_term_cow_object_encode(
             );
             ii42_term_cow_write_u64(
                 record_bytes + 24,
-                record->impact_fold_coverage
+                record->neutral_minor_fold_coverage
             );
             ii42_term_cow_write_u64(
                 record_bytes + 32,
+                record->impact_fold_coverage
+            );
+            ii42_term_cow_write_u64(
+                record_bytes + 40,
                 record->impact_statistics_epoch
             );
             ii42_term_cow_encode_object_ref(
-                record_bytes + 40,
+                record_bytes + 48,
                 &record->neutral_fold
             );
             ii42_term_cow_encode_object_ref(
-                record_bytes + 40 + II42_TERM_COW_OBJECT_REF_SIZE,
+                record_bytes + 48 + II42_TERM_COW_OBJECT_REF_SIZE,
+                &record->neutral_minor_fold
+            );
+            ii42_term_cow_encode_object_ref(
+                record_bytes + 48 +
+                    2 * II42_TERM_COW_OBJECT_REF_SIZE,
                 &record->impact_fold
             );
             ii42_term_cow_encode_object_ref(
-                record_bytes + 40 +
-                    2 * II42_TERM_COW_OBJECT_REF_SIZE,
+                record_bytes + 48 +
+                    3 * II42_TERM_COW_OBJECT_REF_SIZE,
                 &record->lexical_catalog
             );
 
@@ -2207,12 +2244,21 @@ ii42_term_cow_materialize_leaf(
         bool has_neutral =
             (record->flags &
              II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0;
+        bool has_neutral_minor =
+            (record->flags &
+             II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0;
+        uint64_t neutral_coverage = has_neutral_minor
+            ? record->neutral_minor_fold_coverage
+            : record->neutral_fold_coverage;
 
         if (record->term_id != materialize->next_term_id ||
             record->raw_document_frequency >
                 materialize->manifest->document_slot_count ||
             (has_neutral &&
              record->neutral_fold.owner_manifest_id >
+                materialize->manifest->manifest_id) ||
+            (has_neutral_minor &&
+             record->neutral_minor_fold.owner_manifest_id >
                 materialize->manifest->manifest_id) ||
             ((record->flags &
               II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD) != 0 &&
@@ -2241,15 +2287,15 @@ ii42_term_cow_materialize_leaf(
             segment = &materialize->manifest->segments[segment_index];
             if (has_neutral &&
                 segment->min_sequence <=
-                    record->neutral_fold_coverage &&
+                    neutral_coverage &&
                 segment->max_sequence >
-                    record->neutral_fold_coverage)
+                    neutral_coverage)
             {
                 return II42_ERR_FORMAT;
             }
             if (!has_neutral ||
                 segment->max_sequence >
-                    record->neutral_fold_coverage)
+                    neutral_coverage)
             {
                 tail_extent_count++;
             }
@@ -2277,11 +2323,15 @@ ii42_term_cow_materialize_leaf(
 
             state->neutral_coverage =
                 record->neutral_fold_coverage;
+            state->neutral_minor_coverage =
+                record->neutral_minor_fold_coverage;
             state->impact_coverage =
                 record->impact_fold_coverage;
             state->impact_statistics_epoch =
                 record->impact_statistics_epoch;
             state->neutral_ref = record->neutral_fold;
+            state->neutral_minor_ref =
+                record->neutral_minor_fold;
             state->impact_ref = record->impact_fold;
         }
         if (required_extents > materialize->extent_capacity)
@@ -2332,7 +2382,7 @@ ii42_term_cow_materialize_leaf(
             segment = &materialize->manifest->segments[segment_index];
             if (has_neutral &&
                 segment->max_sequence <=
-                    record->neutral_fold_coverage)
+                    neutral_coverage)
             {
                 continue;
             }
@@ -2636,6 +2686,7 @@ ii42_term_cow_classify_replace_fold_relation(
 {
     bool has_covered_run = false;
     bool has_tail_run = false;
+    uint64_t neutral_coverage;
 
     if (record == NULL || manifest == NULL ||
         replaced_payloads == NULL || relation_out == NULL ||
@@ -2652,6 +2703,11 @@ ii42_term_cow_classify_replace_fold_relation(
         *relation_out = II42_TERM_COW_REPLACE_TAIL;
         return II42_OK;
     }
+    neutral_coverage =
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
+            ? record->neutral_minor_fold_coverage
+            : record->neutral_fold_coverage;
     for (uint32_t payload_index = 0;
          payload_index < replaced_payload_count;
          payload_index++)
@@ -2677,12 +2733,12 @@ ii42_term_cow_classify_replace_fold_relation(
                 break;
             }
             if (segment->max_sequence <=
-                    record->neutral_fold_coverage)
+                    neutral_coverage)
             {
                 has_covered_run = true;
             }
             else if (segment->min_sequence >
-                     record->neutral_fold_coverage)
+                     neutral_coverage)
             {
                 has_tail_run = true;
             }
@@ -4055,6 +4111,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
     uint32_t term_id,
     const ii42_segment_object_ref *fold_ref,
     uint64_t coverage_sequence,
+    ii42_term_cow_neutral_fold_level fold_level,
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_tree *patch_out,
@@ -4066,6 +4123,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
     ii42_term_cow_update_stats stats = {0};
     ii42_term_cow_record *record;
     uint64_t leaf_index;
+    uint64_t prior_coverage;
     uint32_t retained_extent_count = 0;
     bool is_manifest_boundary = false;
     bool consumed_extent = false;
@@ -4084,7 +4142,9 @@ ii42_term_cow_build_external_neutral_fold_patch(
             II42_SEGMENT_OBJECT_NEUTRAL_FOLD
         ) ||
         coverage_sequence == 0 ||
-        coverage_sequence > manifest->max_sequence)
+        coverage_sequence > manifest->max_sequence ||
+        (fold_level != II42_TERM_COW_NEUTRAL_FOLD_MAJOR &&
+         fold_level != II42_TERM_COW_NEUTRAL_FOLD_MINOR))
     {
         return II42_ERR_INVALID;
     }
@@ -4137,8 +4197,16 @@ ii42_term_cow_build_external_neutral_fold_patch(
     record = &builder.leaves[0].leaf.records[
         term_id % II42_TERM_COW_LEAF_TERMS
     ];
+    prior_coverage =
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
+            ? record->neutral_minor_fold_coverage
+            : record->neutral_fold_coverage;
     if (record->term_id != term_id ||
-        coverage_sequence <= record->neutral_fold_coverage)
+        coverage_sequence <= prior_coverage ||
+        (fold_level == II42_TERM_COW_NEUTRAL_FOLD_MINOR &&
+         (record->flags &
+          II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) == 0))
     {
         status = II42_ERR_FORMAT;
         goto fail;
@@ -4191,9 +4259,27 @@ ii42_term_cow_build_external_neutral_fold_patch(
     );
     record->extent_count = retained_extent_count;
 
-    record->flags |= II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD;
-    record->neutral_fold_coverage = coverage_sequence;
-    record->neutral_fold = *fold_ref;
+    if (fold_level == II42_TERM_COW_NEUTRAL_FOLD_MAJOR)
+    {
+        record->flags |= II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD;
+        record->flags &=
+            ~II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD;
+        record->neutral_fold_coverage = coverage_sequence;
+        record->neutral_fold = *fold_ref;
+        record->neutral_minor_fold_coverage = 0;
+        memset(
+            &record->neutral_minor_fold,
+            0,
+            sizeof(record->neutral_minor_fold)
+        );
+    }
+    else
+    {
+        record->flags |=
+            II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD;
+        record->neutral_minor_fold_coverage = coverage_sequence;
+        record->neutral_minor_fold = *fold_ref;
+    }
     status = ii42_term_cow_record_validate(record);
     if (status != II42_OK)
     {
@@ -5037,25 +5123,32 @@ ii42_term_cow_object_deserialize(
                 ii42_term_cow_read_u32(record_bytes + 12);
             record->neutral_fold_coverage =
                 ii42_term_cow_read_u64(record_bytes + 16);
-            record->impact_fold_coverage =
+            record->neutral_minor_fold_coverage =
                 ii42_term_cow_read_u64(record_bytes + 24);
-            record->impact_statistics_epoch =
+            record->impact_fold_coverage =
                 ii42_term_cow_read_u64(record_bytes + 32);
+            record->impact_statistics_epoch =
+                ii42_term_cow_read_u64(record_bytes + 40);
             if (ii42_term_cow_decode_object_ref(
-                    record_bytes + 40,
+                    record_bytes + 48,
                     &record->neutral_fold
                 ) != II42_OK ||
                 ii42_term_cow_decode_object_ref(
-                    record_bytes + 40 +
+                    record_bytes + 48 +
                         II42_TERM_COW_OBJECT_REF_SIZE,
+                    &record->neutral_minor_fold
+                ) != II42_OK ||
+                ii42_term_cow_decode_object_ref(
+                    record_bytes + 48 +
+                        2 * II42_TERM_COW_OBJECT_REF_SIZE,
                     &record->impact_fold
                 ) != II42_OK ||
                 ii42_term_cow_decode_object_ref(
-                    record_bytes + 40 +
-                        2 * II42_TERM_COW_OBJECT_REF_SIZE,
+                    record_bytes + 48 +
+                        3 * II42_TERM_COW_OBJECT_REF_SIZE,
                     &record->lexical_catalog
                 ) != II42_OK ||
-                ii42_term_cow_read_u64(record_bytes + 184) != 0)
+                ii42_term_cow_read_u64(record_bytes + 240) != 0)
             {
                 return II42_ERR_FORMAT;
             }

@@ -37260,6 +37260,7 @@ ii42_am_try_term_fold(
                 &cleanup->old_manifest,
                 &cleanup->next_manifest,
                 fold_record.term_id,
+                II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
                 &cleanup->next_fold,
                 reuse_prepared ? &reuse_arena : NULL,
                 &cow_result
@@ -59576,6 +59577,7 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             &cleanup->before.manifest,
             &cleanup->next_manifest,
             term_id,
+            II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
             &cleanup->fold_bundle,
             NULL,
             &cow_result

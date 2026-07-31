@@ -445,6 +445,7 @@ void ii42_segment_pages_write_cow_neutral_fold(
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
     uint32 term_id,
+    ii42_term_cow_neutral_fold_level fold_level,
     const ii42_term_fold_bundle *fold_bundle,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out

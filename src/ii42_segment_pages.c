@@ -2741,13 +2741,14 @@ ii42_segment_pages_inventory_term_object(
     {
         const ii42_term_cow_record *record =
             &object->value.leaf.records[record_index];
-        const ii42_segment_object_ref *refs[3] = {
+        const ii42_segment_object_ref *refs[4] = {
             &record->lexical_catalog,
             &record->neutral_fold,
+            &record->neutral_minor_fold,
             &record->impact_fold
         };
 
-        for (size_t ref_index = 0; ref_index < 3; ref_index++)
+        for (size_t ref_index = 0; ref_index < 4; ref_index++)
         {
             status = ii42_segment_pages_inventory_add_object_ref(
                 context,
@@ -3775,6 +3776,7 @@ typedef struct ii42_segment_fold_ref_entry
 {
     ii42_segment_object_ref ref;
     uint32 term_id;
+    bool minor;
 } ii42_segment_fold_ref_entry;
 
 static int
@@ -3809,6 +3811,10 @@ ii42_segment_compare_fold_ref_entries(
     if (left->term_id != right->term_id)
     {
         return left->term_id < right->term_id ? -1 : 1;
+    }
+    if (left->minor != right->minor)
+    {
+        return left->minor ? 1 : -1;
     }
     return 0;
 }
@@ -3918,6 +3924,10 @@ ii42_segment_collect_fold_entries(
         {
             entry_count++;
         }
+        if (!impact && states[term_id].neutral_minor_coverage != 0)
+        {
+            entry_count++;
+        }
     }
     if (entry_count == 0)
     {
@@ -3943,7 +3953,16 @@ ii42_segment_collect_fold_entries(
             ? states[term_id].impact_ref
             : states[term_id].neutral_ref;
         entries[entry_count].term_id = term_id;
+        entries[entry_count].minor = false;
         entry_count++;
+        if (!impact && states[term_id].neutral_minor_coverage != 0)
+        {
+            entries[entry_count].ref =
+                states[term_id].neutral_minor_ref;
+            entries[entry_count].term_id = term_id;
+            entries[entry_count].minor = true;
+            entry_count++;
+        }
     }
     qsort(
         entries,
@@ -4143,6 +4162,14 @@ ii42_segment_pages_load_term_folds(
         {
             uint32 term_id = entries[group_index].term_id;
             uint32 first_run = run_index;
+            bool minor = entries[group_index].minor;
+            uint64 coverage = minor
+                ? snapshot->term_fold_states[
+                    term_id
+                  ].neutral_minor_coverage
+                : snapshot->term_fold_states[
+                    term_id
+                  ].neutral_coverage;
             ii42_term_fold_read_plan *plan =
                 &snapshot->term_fold_plans[term_id];
 
@@ -4150,9 +4177,7 @@ ii42_segment_pages_load_term_folds(
                    bundle->runs[run_index].term_id == term_id)
             {
                 if (bundle->runs[run_index].coverage_sequence !=
-                    snapshot->term_fold_states[
-                        term_id
-                    ].neutral_coverage)
+                    coverage)
                 {
                     status = II42_ERR_FORMAT;
                     break;
@@ -4164,13 +4189,21 @@ ii42_segment_pages_load_term_folds(
                 status = II42_ERR_FORMAT;
                 break;
             }
-            plan->neutral_coverage =
-                snapshot->term_fold_states[
-                    term_id
-                ].neutral_coverage;
-            plan->neutral_bundle_index = bundle_index;
-            plan->neutral_first_run = first_run;
-            plan->neutral_run_count = run_index - first_run;
+            if (minor)
+            {
+                plan->neutral_minor_coverage = coverage;
+                plan->neutral_minor_bundle_index = bundle_index;
+                plan->neutral_minor_first_run = first_run;
+                plan->neutral_minor_run_count =
+                    run_index - first_run;
+            }
+            else
+            {
+                plan->neutral_coverage = coverage;
+                plan->neutral_bundle_index = bundle_index;
+                plan->neutral_first_run = first_run;
+                plan->neutral_run_count = run_index - first_run;
+            }
         }
         if (status == II42_OK && run_index != bundle->run_count)
         {
@@ -6125,6 +6158,7 @@ ii42_segment_pages_require_cow_neutral_fold(
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
     uint32 term_id,
+    ii42_term_cow_neutral_fold_level fold_level,
     const ii42_term_fold_bundle *fold_bundle
 )
 {
@@ -6134,7 +6168,9 @@ ii42_segment_pages_require_cow_neutral_fold(
     if (build_root == NULL || old_manifest == NULL ||
         next_manifest == NULL || fold_bundle == NULL ||
         fold_bundle->run_count == 0 ||
-        term_id >= old_manifest->vocab_size)
+        term_id >= old_manifest->vocab_size ||
+        (fold_level != II42_TERM_COW_NEUTRAL_FOLD_MAJOR &&
+         fold_level != II42_TERM_COW_NEUTRAL_FOLD_MINOR))
     {
         ereport(ERROR, (errmsg("invalid ii42 COW neutral fold")));
     }
@@ -6260,6 +6296,7 @@ ii42_segment_pages_write_cow_neutral_fold(
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
     uint32 term_id,
+    ii42_term_cow_neutral_fold_level fold_level,
     const ii42_term_fold_bundle *fold_bundle,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
@@ -6285,6 +6322,7 @@ ii42_segment_pages_write_cow_neutral_fold(
         old_manifest,
         next_manifest,
         term_id,
+        fold_level,
         fold_bundle
     );
     cleanup = palloc0(sizeof(*cleanup));
@@ -6349,6 +6387,7 @@ ii42_segment_pages_write_cow_neutral_fold(
                 term_id,
                 &fold_ref,
                 fold_bundle->runs[0].coverage_sequence,
+                fold_level,
                 ii42_segment_pages_load_term_cow_object,
                 &loader,
                 &cleanup->term_cow_tree,

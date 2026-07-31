@@ -512,7 +512,16 @@ cancel, and retry are idempotent.
     unrelated historical payloads. Native worker selection and restart-safe
     publication now pass for mandatory structural pressure; optional
     heat-based admission and multi-term batching remain open.
-- [ ] Replace single-prefix advancement with a stable major fold, one
+- [x] Replace single-prefix attachment and COW identity with a stable major
+  fold, one independently referenced minor fold, and a bounded raw tail per
+  posting key.
+  - COW term-map v6 persists disjoint major/minor coverage and complete object
+    references. Cold attachment scores major, minor, and raw tail through the
+    same global read view, excludes every covered source run exactly once, and
+    includes both fold objects in reachability/reclamation. Core tests publish
+    two descendant generations, serialize and reload both levels, and match
+    the unfurled score oracle.
+- [ ] Replace single-prefix *worker advancement* with a stable major fold, one
   geometrically advanced minor fold, and a bounded raw tail per posting key.
   The current codec copies the complete prior fold when a small tail advances;
   that behavior is exact but cannot qualify sustained high-DF write
@@ -707,7 +716,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I83 | P0 | Physical standby WAL replay can replace an `auto_preload` generation without emitting a foreground work hint. The preload worker then waits for the five-minute catalog-reconcile interval while the obsolete resident remains hot and the current generation stays cold. | Recovery-mode preload reconciliation now polls only `auto_preload` catalog metadata at the greater of five seconds and the configured preload interval. Standby replay retired the old resident and loaded the replacement generation in about seven seconds while every durable maintenance surface remained a recovery no-op. | Resolved |
 | CSG-I84 | P0 | The superuser-only full-overlay oracle gate is evaluated only after opening the semantic payload. A malformed or absent payload can therefore mask the required `insufficient_privilege` rejection for an unprivileged application role. | The privilege gate now runs after source-table/RLS authorization but before semantic payload I/O or result allocation. The complete runtime-service privilege smoke passes for an ordinary application role. | Resolved |
 | CSG-I85 | P0 | The low-memory SAE builder conflates retaining a streamable primary index with selecting convergent-segment output. It discards the legacy semantic payload whenever a segment source exists, even if publication still selects v2, so `CREATE INDEX ... WITH (sae=true)` can succeed with a BM25-only physical generation that fails its declared contract. | Streaming retention and convergent output are now independent. Legacy v2 publishes its complete unified semantic payload without a duplicate primary matrix; v3 consumes the checked segment source. The runtime privilege smoke and all eight real-model convergent lifecycle gates pass. | Resolved |
-| CSG-I86 | P0 | Advancing one high-DF term currently copies its complete prior neutral fold plus a small selected tail. Repeated low-rate updates are exact but can create unbounded write amplification and cache churn, contradicting the sustained-update product goal. | Introduce two coverage boundaries and a stable major/geometric minor/raw-tail read plan in the same COW term entry. Enforce disjoint complete-extent intervals, hard total-surface bounds, geometric carry, ROI/hysteresis promotion, and pre-publication warming. Qualify exact parity, amortized write bytes, sustained CRUD latency, and quiescent hot-set return to the one-surface baseline. | Open |
+| CSG-I86 | P0 | Advancing one high-DF term currently copies its complete prior neutral fold plus a small selected tail. Repeated low-rate updates are exact but can create unbounded write amplification and cache churn, contradicting the sustained-update product goal. | COW term-map v6 and cold attach now preserve independently referenced major/minor coverage plus raw tail with exact scoring and reachability. Remaining: make the worker publish geometric minor intervals, promote only under ratio/structural/quiet-hot ROI, prewarm before optional publication, and qualify amortized write bytes, sustained CRUD latency, and quiescent one-surface performance. | In progress |
 
 ## Decision Log
 
@@ -851,3 +860,4 @@ Add one row for every closed phase or issue.
 | 2026-07-31 | CSG-I83 standby replay preload | `scripts/test_shared_preload_standby_auto_preload.py --timeout 20` | The initial and WAL-replayed replacement generations both became shared-resident. Recovery catalog reconciliation ran twice, the replacement was visible in about seven seconds, and all explicit plus automatic durable-maintenance routes remained no-ops. |
 | 2026-07-31 | CSG-I84 runtime oracle boundary | `scripts/test_runtime_service_privilege_smoke.py` | The ordinary application role received the owner/superuser boundary before semantic payload access, while owner-visible runtime service and query behavior remained valid. |
 | 2026-07-31 | CSG-I85 SAE output-mode separation | `scripts/test_runtime_service_privilege_smoke.py` and `/tmp/ii42-convergent-post-output-split-sae-smoke.json` | Legacy v2 unified publication passed the runtime privilege smoke. Convergent v3 passed all eight real-model lexical-first, completion, CRUD, VACUUM, and restart gates with `all_gates_passed=true`. |
+| 2026-07-31 | CSG-I86 dual-coverage COW foundation | Core unit tests, PG18 PGXS build, isolated `ii42_integration`, and `git diff --check` | COW term-map v6 persisted separate major/minor fold references and complete-extent coverage. A two-generation major-then-minor round trip removed the covered raw tail, cold-attached both exact intervals through one global scorer, included both objects in reachability, rejected a minor without a major, and matched the unfurled score oracle. Worker carry, promotion, prewarm, and sustained-write qualification remain open. |
