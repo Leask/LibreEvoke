@@ -9871,6 +9871,7 @@ test_global_blockmax_matches_exact_mixed_scoring(void)
     ii42_topk_result actual = {0};
     ii42_blockmax_stats blockmax_stats;
     float *scores = NULL;
+    uint32_t live_document_frequency = 0;
     uint64_t total_document_length = 0;
 
     ii42_index_init(&index);
@@ -9970,6 +9971,36 @@ test_global_blockmax_matches_exact_mixed_scoring(void)
     stats.total_document_length = total_document_length;
     stats.doc_frequencies = document_frequencies;
     stats.vocab_size = 3;
+    ASSERT_STATUS_OK(ii42_term_live_document_frequency(
+        &index,
+        &stats,
+        terms,
+        0,
+        retired_ids,
+        2,
+        &live_document_frequency
+    ));
+    ASSERT_TRUE(live_document_frequency == 9);
+    ASSERT_STATUS_OK(ii42_term_live_document_frequency(
+        &index,
+        &stats,
+        terms,
+        1,
+        retired_ids,
+        2,
+        &live_document_frequency
+    ));
+    ASSERT_TRUE(live_document_frequency == 0);
+    ASSERT_STATUS_OK(ii42_term_live_document_frequency(
+        &index,
+        &stats,
+        terms,
+        2,
+        retired_ids,
+        2,
+        &live_document_frequency
+    ));
+    ASSERT_TRUE(live_document_frequency == 5);
     ASSERT_STATUS_OK(ii42_scores_from_weighted_ids_mixed_retired(
         &index,
         &stats,

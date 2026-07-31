@@ -388,6 +388,21 @@ ii42_status ii42_scores_from_ids_mixed_retired(
     float **scores_out
 );
 
+/*
+ * Resolve the exact live lexical document frequency for one mixed read-view
+ * term. This is the shared authority for query scoring and epoch-bound impact
+ * compilation; semantic extents do not contribute to lexical DF.
+ */
+ii42_status ii42_term_live_document_frequency(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    uint32_t term_id,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    uint32_t *live_document_frequency_out
+);
+
 ii42_status ii42_scores_from_weighted_ids_mixed_retired(
     const ii42_index *index,
     const ii42_corpus_stats *stats,

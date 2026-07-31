@@ -4150,6 +4150,110 @@ ii42_retired_document_ids_validate(
     return II42_OK;
 }
 
+static ii42_status
+ii42_term_live_document_frequency_unchecked(
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    uint32_t term_id,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    uint32_t *live_document_frequency_out
+)
+{
+    const ii42_term_extent_list *list;
+    uint32_t live_document_frequency;
+    uint32_t retired_document_frequency = 0;
+
+    if (stats == NULL || term_extents == NULL ||
+        live_document_frequency_out == NULL ||
+        stats->doc_frequencies == NULL ||
+        term_id >= stats->vocab_size)
+    {
+        return II42_ERR_INVALID;
+    }
+    list = &term_extents[term_id];
+    if (list->len > 0 && list->extents == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    live_document_frequency = stats->doc_frequencies[term_id];
+    for (size_t extent_index = 0;
+         extent_index < list->len;
+         extent_index++)
+    {
+        const ii42_posting_extent *extent =
+            &list->extents[extent_index];
+        uint32_t retired_in_extent;
+
+        if (extent->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+            extent->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT)
+        {
+            continue;
+        }
+        retired_in_extent = ii42_extent_retired_posting_count(
+            extent,
+            retired_document_ids,
+            retired_document_count
+        );
+        if (UINT32_MAX - retired_document_frequency <
+            retired_in_extent)
+        {
+            return II42_ERR_RANGE;
+        }
+        retired_document_frequency += retired_in_extent;
+    }
+    if (retired_document_frequency > live_document_frequency)
+    {
+        return II42_ERR_FORMAT;
+    }
+    live_document_frequency -= retired_document_frequency;
+    if ((uint64_t) live_document_frequency > stats->document_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *live_document_frequency_out = live_document_frequency;
+    return II42_OK;
+}
+
+ii42_status
+ii42_term_live_document_frequency(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    uint32_t term_id,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    uint32_t *live_document_frequency_out
+)
+{
+    ii42_status status;
+
+    if (index == NULL || stats == NULL || term_extents == NULL ||
+        live_document_frequency_out == NULL ||
+        term_id >= index->vocab_size ||
+        stats->vocab_size < index->vocab_size)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_retired_document_ids_validate(
+        index,
+        retired_document_ids,
+        retired_document_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_term_live_document_frequency_unchecked(
+        stats,
+        term_extents,
+        term_id,
+        retired_document_ids,
+        retired_document_count,
+        live_document_frequency_out
+    );
+}
+
 ii42_status
 ii42_scores_from_weighted_ids_mixed_retired(
     const ii42_index *index,
@@ -4318,13 +4422,13 @@ ii42_scores_from_weighted_ids_mixed_retired(
         uint32_t token_id = filtered_ids[i];
         float query_weight = filtered_weights[i];
         const ii42_term_extent_list *list = &term_extents[token_id];
-        uint32_t df = stats->doc_frequencies[token_id];
-        uint32_t retired_df = 0;
+        uint32_t df;
         double idf = 0.0;
         double nonocc = 0.0;
         bool lexical_seen = false;
         bool lexical_stats_ready = false;
         size_t extent_index;
+        ii42_status live_df_status;
 
         if (list->len > 0 && list->extents == NULL)
         {
@@ -4333,49 +4437,21 @@ ii42_scores_from_weighted_ids_mixed_retired(
             free(scores);
             return II42_ERR_INVALID;
         }
-        for (extent_index = 0;
-             extent_index < list->len;
-             extent_index++)
-        {
-            const ii42_posting_extent *extent =
-                &list->extents[extent_index];
-
-            if (extent->kind ==
-                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
-                extent->kind ==
-                    II42_POSTING_EXTENT_LEXICAL_IMPACT)
-            {
-                uint32_t extent_retired =
-                    ii42_extent_retired_posting_count(
-                        extent,
-                        retired_document_ids,
-                        retired_document_count
-                    );
-
-                if (UINT32_MAX - retired_df < extent_retired)
-                {
-                    free(filtered_ids);
-                    free(filtered_weights);
-                    free(scores);
-                    return II42_ERR_RANGE;
-                }
-                retired_df += extent_retired;
-            }
-        }
-        if (retired_df > df)
+        live_df_status =
+            ii42_term_live_document_frequency_unchecked(
+                stats,
+                term_extents,
+                token_id,
+                retired_document_ids,
+                retired_document_count,
+                &df
+            );
+        if (live_df_status != II42_OK)
         {
             free(filtered_ids);
             free(filtered_weights);
             free(scores);
-            return II42_ERR_FORMAT;
-        }
-        df -= retired_df;
-        if ((uint64_t) df > stats->document_count)
-        {
-            free(filtered_ids);
-            free(filtered_weights);
-            free(scores);
-            return II42_ERR_FORMAT;
+            return live_df_status;
         }
         for (extent_index = 0;
              extent_index < list->len;
@@ -5764,49 +5840,21 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax(
         uint32_t token_id = filtered_ids[query_index];
         float query_weight = filtered_weights[query_index];
         const ii42_term_extent_list *list = &term_extents[token_id];
-        uint32_t live_document_frequency =
-            stats->doc_frequencies[token_id];
-        uint32_t retired_document_frequency = 0;
+        uint32_t live_document_frequency;
         double idf = 0.0;
         double nonoccurrence = 0.0;
         bool lexical_seen = false;
 
-        for (size_t extent_index = 0;
-             extent_index < list->len;
-             extent_index++)
+        status = ii42_term_live_document_frequency_unchecked(
+            stats,
+            term_extents,
+            token_id,
+            retired_document_ids,
+            retired_document_count,
+            &live_document_frequency
+        );
+        if (status != II42_OK)
         {
-            const ii42_posting_extent *extent =
-                &list->extents[extent_index];
-
-            if (extent->kind ==
-                    II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
-                extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
-            {
-                uint32_t retired_in_extent =
-                    ii42_extent_retired_posting_count(
-                        extent,
-                        retired_document_ids,
-                        retired_document_count
-                    );
-
-                if (UINT32_MAX - retired_document_frequency <
-                    retired_in_extent)
-                {
-                    status = II42_ERR_RANGE;
-                    goto cleanup;
-                }
-                retired_document_frequency += retired_in_extent;
-            }
-        }
-        if (retired_document_frequency > live_document_frequency)
-        {
-            status = II42_ERR_FORMAT;
-            goto cleanup;
-        }
-        live_document_frequency -= retired_document_frequency;
-        if ((uint64_t) live_document_frequency > stats->document_count)
-        {
-            status = II42_ERR_FORMAT;
             goto cleanup;
         }
         if (live_document_frequency > 0)
