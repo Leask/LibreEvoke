@@ -902,6 +902,24 @@ ii42_status ii42_term_fold_bundle_merge_neutral(
 );
 
 /*
+ * Compile the lexical-neutral runs of one complete effective neutral prefix
+ * into exact impacts for one corpus-statistics epoch. Semantic runs remain in
+ * the neutral source bundles and are not copied. live_document_frequency must
+ * already include the complete visible tail and retirement correction.
+ */
+ii42_status ii42_term_fold_bundle_build_impact(
+    const ii42_index *global_index,
+    const ii42_corpus_stats *stats,
+    uint32_t term_id,
+    uint32_t live_document_frequency,
+    const ii42_term_fold_bundle *major_bundle,
+    const ii42_term_fold_bundle *minor_bundle,
+    uint64_t owner_manifest_id,
+    uint64_t statistics_epoch,
+    ii42_term_fold_bundle *bundle_out
+);
+
+/*
  * bundle_out must be initialized with ii42_term_fold_bundle_init().
  * A failed decode leaves the existing output unchanged.
  */

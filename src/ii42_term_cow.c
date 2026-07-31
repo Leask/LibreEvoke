@@ -4318,6 +4318,130 @@ fail:
     return status;
 }
 
+ii42_status
+ii42_term_cow_build_external_impact_fold_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint64_t next_owner_manifest_id,
+    uint32_t term_id,
+    const ii42_segment_object_ref *fold_ref,
+    uint64_t coverage_sequence,
+    uint64_t statistics_epoch,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
+)
+{
+    ii42_term_cow_patch_builder builder;
+    ii42_term_cow_tree patch;
+    ii42_term_cow_update_stats stats = {0};
+    ii42_term_cow_record *record;
+    uint64_t effective_coverage;
+    uint64_t leaf_index;
+    ii42_status status;
+
+    if (old_root == NULL || manifest == NULL || fold_ref == NULL ||
+        loader == NULL || patch_out == NULL || stats_out == NULL ||
+        !ii42_term_cow_ref_valid(old_root) ||
+        ii42_term_cow_ref_is_unbound(old_root) ||
+        old_root->kind != II42_TERM_COW_OBJECT_NODE ||
+        term_id >= manifest->vocab_size ||
+        next_owner_manifest_id <= manifest->manifest_id ||
+        fold_ref->owner_manifest_id != next_owner_manifest_id ||
+        !ii42_term_cow_object_ref_valid(
+            fold_ref,
+            II42_SEGMENT_OBJECT_IMPACT_FOLD
+        ) ||
+        coverage_sequence == 0 ||
+        coverage_sequence > manifest->max_sequence ||
+        statistics_epoch == 0 ||
+        statistics_epoch != manifest->statistics_epoch)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    memset(&builder, 0, sizeof(builder));
+    ii42_term_cow_tree_init(&patch);
+    builder.old_root = old_root;
+    builder.old_vocab_size = manifest->vocab_size;
+    builder.next_vocab_size = manifest->vocab_size;
+    builder.loader = loader;
+    builder.loader_context = loader_context;
+    builder.leaf_count = 1;
+    builder.leaves = calloc(1, sizeof(*builder.leaves));
+    if (builder.leaves == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    patch.vocab_size = manifest->vocab_size;
+    patch.root = *old_root;
+    leaf_index = term_id / II42_TERM_COW_LEAF_TERMS;
+    status = ii42_term_cow_patch_load_leaf(
+        &builder,
+        leaf_index,
+        &builder.leaves[0]
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    record = &builder.leaves[0].leaf.records[
+        term_id % II42_TERM_COW_LEAF_TERMS
+    ];
+    effective_coverage =
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
+            ? record->neutral_minor_fold_coverage
+            : record->neutral_fold_coverage;
+    if (record->term_id != term_id ||
+        (record->flags &
+         II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) == 0 ||
+        coverage_sequence != effective_coverage)
+    {
+        status = II42_ERR_FORMAT;
+        goto fail;
+    }
+
+    record->flags |= II42_TERM_COW_RECORD_FLAG_IMPACT_FOLD;
+    record->impact_fold_coverage = coverage_sequence;
+    record->impact_statistics_epoch = statistics_epoch;
+    record->impact_fold = *fold_ref;
+    status = ii42_term_cow_record_validate(record);
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+    stats.changed_terms = 1;
+    stats.changed_leaves = 1;
+    status = ii42_term_cow_patch_append_objects(
+        &builder,
+        &patch,
+        &stats
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
+    }
+
+    ii42_term_cow_patch_builder_free(&builder);
+    ii42_term_cow_tree_free(patch_out);
+    *patch_out = patch;
+    *stats_out = stats;
+    return II42_OK;
+
+fail:
+    ii42_term_cow_patch_builder_free(&builder);
+    ii42_term_cow_tree_free(&patch);
+    memset(stats_out, 0, sizeof(*stats_out));
+    return status;
+}
+
 static ii42_status
 ii42_term_cow_tree_replace_leaf(
     ii42_term_cow_tree *tree,

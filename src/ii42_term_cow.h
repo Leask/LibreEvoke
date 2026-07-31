@@ -327,6 +327,26 @@ ii42_status ii42_term_cow_build_external_neutral_fold_patch(
     ii42_term_cow_update_stats *stats_out
 );
 
+/*
+ * Attach one epoch-bound impact specialization to the complete effective
+ * neutral prefix without changing authoritative extents or fold coverage.
+ * The caller must separately prove that no lexical L0 mutation is attached to
+ * the publication root.
+ */
+ii42_status ii42_term_cow_build_external_impact_fold_patch(
+    const ii42_term_cow_ref *old_root,
+    const ii42_segment_manifest *manifest,
+    uint64_t next_owner_manifest_id,
+    uint32_t term_id,
+    const ii42_segment_object_ref *fold_ref,
+    uint64_t coverage_sequence,
+    uint64_t statistics_epoch,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_tree *patch_out,
+    ii42_term_cow_update_stats *stats_out
+);
+
 ii42_status ii42_term_cow_tree_lookup_at(
     const ii42_term_cow_tree *tree,
     const ii42_term_cow_ref *root,
