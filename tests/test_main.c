@@ -11491,6 +11491,70 @@ test_posting_heat_bounded_decay_and_root_stability(void)
     ASSERT_TRUE(candidate.query_heat == 64);
     ASSERT_TRUE(candidate.root_heat == 64);
 
+    {
+        ii42_posting_heat_entry specialization_entries[4] = {0};
+        ii42_posting_heat_observation specialization_observation =
+            observation;
+
+        specialization_observation.root_id = 200;
+        specialization_observation.query_count = 32;
+        specialization_observation.root_query_count = 32;
+        specialization_observation.last_extent_count = 1;
+        specialization_observation.observed_at_ms = 1050;
+        merge_result = ii42_posting_heat_merge(
+            specialization_entries,
+            4,
+            &specialization_observation,
+            1000,
+            64,
+            32
+        );
+        ASSERT_TRUE(merge_result.valid);
+        ASSERT_TRUE(!merge_result.became_candidate);
+        ASSERT_TRUE(!ii42_posting_heat_select(
+            specialization_entries,
+            4,
+            11,
+            22,
+            200,
+            1050,
+            1000,
+            64,
+            32,
+            500,
+            &candidate
+        ));
+
+        specialization_observation.query_count = 32;
+        specialization_observation.root_query_count = 32;
+        specialization_observation.impact_specialization_ready = true;
+        specialization_observation.observed_at_ms = 1100;
+        merge_result = ii42_posting_heat_merge(
+            specialization_entries,
+            4,
+            &specialization_observation,
+            1000,
+            64,
+            32
+        );
+        ASSERT_TRUE(merge_result.valid);
+        ASSERT_TRUE(merge_result.became_candidate);
+        ASSERT_TRUE(ii42_posting_heat_select(
+            specialization_entries,
+            4,
+            11,
+            22,
+            200,
+            1100,
+            1000,
+            64,
+            32,
+            500,
+            &candidate
+        ));
+        ASSERT_TRUE(candidate.impact_specialization_ready);
+    }
+
     ASSERT_TRUE(ii42_posting_heat_note_attempt(
         entries,
         4,

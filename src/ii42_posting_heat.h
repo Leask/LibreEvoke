@@ -25,6 +25,7 @@ typedef struct ii42_posting_heat_observation
     uint64_t last_posting_count;
     uint32_t last_extent_count;
     uint32_t last_block_count;
+    bool impact_specialization_ready;
     uint64_t observed_at_ms;
 } ii42_posting_heat_observation;
 
@@ -35,7 +36,8 @@ typedef struct ii42_posting_heat_entry
     uint32_t term_id;
     uint32_t last_extent_count;
     uint32_t last_block_count;
-    uint32_t reserved;
+    bool impact_specialization_ready;
+    uint8_t reserved[3];
     uint64_t root_id;
     uint64_t query_heat;
     uint64_t root_heat;

@@ -2139,6 +2139,256 @@ def exercise_workload_term_fold(
     }
 
 
+def exercise_impact_specialization(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.workload_v3_idx'
+    v2_index_name = 'parity.workload_v2_idx'
+    maintenance: list[str] = []
+    guard_released = False
+
+    def assert_query_parity(label: str) -> list[tuple[int, float]]:
+        expected = fetch_ids(connection, v2_index_name, [1])
+        actual = fetch_ids(connection, index_name, [1])
+        assert_rows_close(expected, actual, label=label)
+        return actual
+
+    def observe_candidate(label: str) -> dict[str, Any]:
+        expected = fetch_ids(connection, v2_index_name, [1])
+        for _ in range(96):
+            assert_rows_close(
+                expected,
+                fetch_ids(connection, index_name, [1]),
+                label=label,
+            )
+        candidate = fetch_status(
+            connection,
+            index_name,
+        )['generation']['workload_fold']
+        if candidate['candidate'] is not True:
+            raise AssertionError(
+                f'{label} did not admit its hot term: {candidate}'
+            )
+        return candidate
+
+    def drain_l0(label: str) -> None:
+        for _ in range(12):
+            result = try_maintain(connection, index_name)
+            maintenance.append(result)
+            status = fetch_status(connection, index_name)
+            delta = status['generation']['delta']
+            if (
+                delta['active']['records'] == 0
+                and delta['pending']['records'] == 0
+            ):
+                return
+        raise AssertionError(
+            f'{label} did not drain its L0: {maintenance[-12:]}'
+        )
+
+    def converge_to_impact(
+        label: str,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        actions: list[dict[str, Any]] = []
+        for action_index in range(8):
+            candidate = observe_candidate(
+                f'{label} heat {action_index}'
+            )
+            result = try_maintain(connection, index_name)
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            state = fetch_term_fold_state(
+                connection,
+                index_name,
+                1,
+            )
+            actions.append(
+                {
+                    'candidate': candidate,
+                    'result': result,
+                    'state': state,
+                }
+            )
+            assert_query_parity(f'{label} action {action_index}')
+            if (
+                fields.get('mode') == 'term_impact_specialization'
+                and fields.get('maintained') == 'true'
+            ):
+                return actions, state
+            if (
+                fields.get('mode') != 'term_workload_fold'
+                or fields.get('maintained') != 'true'
+            ):
+                raise AssertionError(
+                    f'{label} used an unexpected maintenance action: '
+                    f'{result}, state={state}'
+                )
+        raise AssertionError(
+            f'{label} did not converge to impact specialization: '
+            f'{actions}'
+        )
+
+    acquire_maintenance_guard(connection, index_name)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET ii42.test_force_structural_term_fold = true'
+            )
+
+        initial_actions, initial_state = converge_to_impact(
+            'initial impact specialization',
+        )
+        initial_coverage = (
+            initial_state['minor_coverage']
+            if initial_state['minor']
+            else initial_state['major_coverage']
+        )
+        if (
+            initial_state['impact'] is not True
+            or initial_state['impact_selected'] is not True
+            or initial_state['impact_coverage'] != initial_coverage
+            or initial_state['impact_statistics_epoch']
+            != initial_state['statistics_epoch']
+            or initial_state['active_l0_records'] != 0
+            or initial_state['pending_l0_records'] != 0
+        ):
+            raise AssertionError(
+                'impact specialization was not exact and selectable: '
+                f'{initial_state}'
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_generation_cache_clear()')
+            cache_clear_count = int(cursor.fetchone()[0])
+        cache_cold_hits = assert_query_parity(
+            'impact specialization cache clear',
+        )
+        cache_cold_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if cache_cold_state['impact_selected'] is not True:
+            raise AssertionError(
+                'cache clear did not reload the impact specialization: '
+                f'{cache_cold_state}'
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.workload_docs '
+                'VALUES (900, ARRAY[1, 9000])'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        invalidated_hits = assert_query_parity(
+            'impact specialization active L0 invalidation',
+        )
+        invalidated_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            invalidated_state['impact'] is not True
+            or invalidated_state['impact_selected'] is not False
+            or invalidated_state['active_l0_records'] == 0
+        ):
+            raise AssertionError(
+                'active L0 did not invalidate the impact read image: '
+                f'{invalidated_state}'
+            )
+        drain_l0('first impact invalidation')
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.workload_docs '
+                'VALUES (901, ARRAY[1, 9001])'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        assert_query_parity('second impact invalidation')
+        drain_l0('second impact invalidation')
+        stale_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            stale_state['impact'] is not True
+            or stale_state['impact_selected'] is not False
+            or stale_state['active_l0_records'] != 0
+            or stale_state['pending_l0_records'] != 0
+        ):
+            raise AssertionError(
+                'sealed lexical changes selected a stale impact image: '
+                f'{stale_state}'
+            )
+
+        rebuild_actions, rebuilt_state = converge_to_impact(
+            'rebuilt impact specialization',
+        )
+        rebuilt_coverage = (
+            rebuilt_state['minor_coverage']
+            if rebuilt_state['minor']
+            else rebuilt_state['major_coverage']
+        )
+        if (
+            rebuilt_state['impact_selected'] is not True
+            or rebuilt_state['impact_coverage'] != rebuilt_coverage
+            or rebuilt_state['impact_statistics_epoch']
+            != rebuilt_state['statistics_epoch']
+            or rebuilt_state['impact_statistics_epoch']
+            == initial_state['impact_statistics_epoch']
+        ):
+            raise AssertionError(
+                'impact specialization did not rebuild for the new epoch: '
+                f'initial={initial_state}, rebuilt={rebuilt_state}'
+            )
+        final_hits = assert_query_parity(
+            'rebuilt impact specialization',
+        )
+        final_status = fetch_status(connection, index_name)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        if (
+            not guard_released
+            and maintenance_guard_is_held(connection, index_name)
+        ):
+            release_maintenance_guard(connection, index_name)
+            guard_released = True
+
+    return {
+        'initial_actions': initial_actions,
+        'initial_state': initial_state,
+        'cache_clear_count': cache_clear_count,
+        'cache_cold_hits': cache_cold_hits,
+        'cache_cold_state': cache_cold_state,
+        'invalidated_hits': invalidated_hits,
+        'invalidated_state': invalidated_state,
+        'stale_state': stale_state,
+        'rebuild_actions': rebuild_actions,
+        'rebuilt_state': rebuilt_state,
+        'maintenance': maintenance,
+        'final_hits': final_hits,
+        'final_status': final_status,
+    }
+
+
 def exercise_pending_l0_headroom(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -2991,6 +3241,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['workload_heat_drives_background_cow_fold'] = True
         gates['geometric_term_folds_bound_write_amplification'] = True
         evidence['workload_term_fold'] = workload_fold
+        impact_specialization = exercise_impact_specialization(connection)
+        gates['epoch_bound_impact_specialization_is_exact'] = True
+        gates['l0_invalidates_impact_specialization_immediately'] = True
+        gates['maintenance_rebuilds_impact_after_convergence'] = True
+        gates['cache_clear_reloads_impact_specialization'] = True
+        evidence['impact_specialization'] = impact_specialization
         pending_headroom = exercise_pending_l0_headroom(connection)
         gates['pending_l0_retains_reserved_active_headroom'] = True
         evidence['pending_l0_headroom'] = pending_headroom
@@ -3109,7 +3365,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             [1],
         )
         assert_rows_close(
-            workload_fold['v3_hits'],
+            impact_specialization['final_hits'],
             restarted_workload_hits,
             label='workload-fold restart',
         )
@@ -3119,7 +3375,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         if (
             restarted_workload_status['generation']['generation']
-            != workload_fold['final_status']['generation']['generation']
+            != impact_specialization['final_status']['generation'][
+                'generation'
+            ]
             or restarted_workload_status['generation']['workload_fold'][
                 'candidate'
             ]
@@ -3128,11 +3386,40 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'restart changed workload fold or restored stale heat: '
                 f'{restarted_workload_status}'
-            )
+        )
         gates['restart_preserves_workload_fold'] = True
         evidence['restarted_workload_status'] = (
             restarted_workload_status
         )
+        restarted_impact_hits = fetch_ids(
+            connection,
+            'parity.workload_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            impact_specialization['final_hits'],
+            restarted_impact_hits,
+            label='impact-specialization restart',
+        )
+        restarted_impact_state = fetch_term_fold_state(
+            connection,
+            'parity.workload_v3_idx',
+            1,
+        )
+        if (
+            restarted_impact_state['impact_selected'] is not True
+            or restarted_impact_state['impact_statistics_epoch']
+            != restarted_impact_state['statistics_epoch']
+        ):
+            raise AssertionError(
+                'restart did not restore the exact impact read image: '
+                f'{restarted_impact_state}'
+            )
+        gates['restart_preserves_impact_specialization'] = True
+        evidence['restarted_impact_specialization'] = {
+            'hits': restarted_impact_hits,
+            'state': restarted_impact_state,
+        }
         restarted_fold_safe_hits = fetch_ids(
             connection,
             'parity.fold_compaction_v3_idx',

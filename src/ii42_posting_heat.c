@@ -319,6 +319,8 @@ ii42_posting_heat_merge(
         entry->last_extent_count = observation->last_extent_count;
         entry->last_block_count = observation->last_block_count;
         entry->last_posting_count = observation->last_posting_count;
+        entry->impact_specialization_ready =
+            observation->impact_specialization_ready;
     }
     entry->last_seen_ms =
         observation->observed_at_ms > entry->last_seen_ms
@@ -329,7 +331,8 @@ ii42_posting_heat_merge(
     result.query_heat = entry->query_heat;
     result.root_heat = entry->root_heat;
     result.became_candidate =
-        entry->last_extent_count > 1 &&
+        (entry->last_extent_count > 1 ||
+         entry->impact_specialization_ready) &&
         entry->query_heat >= candidate_heat &&
         entry->root_heat >= candidate_root_heat &&
         (prior_heat < candidate_heat ||
@@ -422,7 +425,8 @@ ii42_posting_heat_select(
         if (entry->root_id != root_id ||
             entry->query_heat < minimum_heat ||
             entry->root_heat < minimum_root_heat ||
-            entry->last_extent_count < 2)
+            (entry->last_extent_count < 2 &&
+             !entry->impact_specialization_ready))
         {
             continue;
         }
