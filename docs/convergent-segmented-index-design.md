@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.44
+Design version: 1.45
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.44: the first workload-convergence and
+Implementation status for version 1.45: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -85,6 +85,16 @@ manifest lifecycle. The cold worker now uses this bounded lookup directly.
 With two changed terms, seal medians at 2,000, 20,000, and 100,000 existing
 terms are `1.29 ms`, `1.51 ms`, and `1.93 ms`; the former catalog reconstruction
 path measured `9.2 ms`, `86.7 ms`, and `452.9 ms`.
+
+Optional compaction still exposes one independent global-cost defect. With
+four fixed 416-byte input segments and two changed terms per segment, cold
+compaction medians at 2,000, 20,000, and 100,000 existing terms are `5.74 ms`,
+`63.83 ms`, and `285.88 ms`. The merged input remains exactly 1,664 bytes, so
+the near-linear growth comes from deriving the complete reachability
+complement before reuse, not from segment rewriting. Normal compaction and
+fold must therefore consume only bounded, manifest-authenticated retirement
+hints. A complete root inventory remains an explicit scrub/recovery action,
+not routine convergence work.
 
 ## Product Goal
 
