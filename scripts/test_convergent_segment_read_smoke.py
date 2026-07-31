@@ -164,6 +164,21 @@ def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
     )
 
 
+def crash_cluster(pg_ctl: Path, data_dir: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            'stop',
+            '-m',
+            'immediate',
+            '-w',
+        ],
+        check=False,
+    )
+
+
 def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     return psycopg.connect(
         dbname='postgres',
@@ -805,6 +820,150 @@ def exercise_unpublished_tail_cleanup(
         'cleanup_result': cleanup_result,
         'cleaned_status': cleaned_status,
         'hits': cleaned_hits,
+    }
+
+
+def exercise_reader_fenced_page_reuse(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.reuse_v3_idx'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.reuse_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.reuse_docs VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX reuse_v3_idx '
+            'ON parity.reuse_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    def append_row(row_id: int) -> None:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'INSERT INTO parity.reuse_docs VALUES (%s, ARRAY[1, %s])',
+                (row_id, row_id + 10),
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+
+    def rotate_and_seal(
+        row_id: int,
+    ) -> tuple[list[str], dict[str, str]]:
+        maintenance: list[str] = []
+        for _ in range(12):
+            result = try_maintain(connection, index_name)
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if (
+                fields.get('mode') == 'segment_seal'
+                and fields.get('maintained') == 'true'
+            ):
+                return maintenance, fields
+            if fields.get('maintained') == 'true':
+                continue
+            if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                continue
+            raise AssertionError(
+                'page-reuse setup stopped before sealing: '
+                f'{maintenance}'
+            )
+        raise AssertionError(
+            f'page-reuse setup did not seal row {row_id}: {maintenance}'
+        )
+
+    append_row(2)
+    first_maintenance, first_seal = rotate_and_seal(2)
+    first_status = fetch_status(connection, index_name)
+    append_row(3)
+
+    reader = psycopg.connect(connection.info.dsn, autocommit=False)
+    reader_pid = reader.info.backend_pid
+    try:
+        with reader.cursor() as cursor:
+            cursor.execute('SET LOCAL enable_seqscan = false')
+        reader_hits = fetch_ids_ordered(
+            reader,
+            'parity.reuse_docs',
+            [1],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT mode FROM pg_locks '
+                'WHERE pid = %s AND relation = %s::regclass '
+                'AND granted ORDER BY mode',
+                (reader_pid, index_name),
+            )
+            reader_locks = [str(row[0]) for row in cursor.fetchall()]
+        if 'AccessShareLock' not in reader_locks:
+            raise AssertionError(
+                'page-reuse reader did not retain its index lock: '
+                f'{reader_locks}'
+            )
+
+        second_maintenance, second_seal = rotate_and_seal(3)
+        second_status = fetch_status(connection, index_name)
+        if (
+            int(second_seal.get('reused_blocks', '-1')) != 0
+            or first_status['generation']['primary'][
+                'interior_unreachable_blocks'
+            ]
+            <= 0
+            or second_status['generation']['primary'][
+                'interior_unreachable_blocks'
+            ]
+            <= 0
+        ):
+            raise AssertionError(
+                'page reuse crossed an old-reader fence: '
+                f'first={first_seal}, second={second_seal}, '
+                f'first_status={first_status}, '
+                f'second_status={second_status}'
+            )
+    finally:
+        reader.rollback()
+        reader.close()
+
+    append_row(4)
+    third_maintenance, third_seal = rotate_and_seal(4)
+    final_status = fetch_status(connection, index_name)
+    final_primary = final_status['generation']['primary']
+    final_hits = fetch_ids(connection, index_name, [1])
+    if (
+        int(third_seal.get('reused_blocks', '0')) <= 0
+        or len(positive_result_ids(final_hits)) != 4
+        or final_primary['trailing_unpublished_blocks'] != 0
+        or final_primary['reachable_blocks']
+        + final_primary['interior_unreachable_blocks']
+        != final_primary['published_block_high_watermark']
+    ):
+        raise AssertionError(
+            'reader-fenced page reuse did not converge exactly: '
+            f'third={third_seal}, status={final_status}, '
+            f'hits={final_hits}'
+        )
+    return {
+        'reader_hits': reader_hits,
+        'reader_locks': reader_locks,
+        'first_maintenance': first_maintenance,
+        'first_seal': first_seal,
+        'first_status': first_status,
+        'second_maintenance': second_maintenance,
+        'second_seal': second_seal,
+        'second_status': second_status,
+        'third_maintenance': third_maintenance,
+        'third_seal': third_seal,
+        'final_status': final_status,
+        'final_hits': final_hits,
     }
 
 
@@ -1938,6 +2097,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['unpublished_tail_cleanup_respects_old_readers'] = True
         evidence['unpublished_tail_cleanup'] = tail_cleanup
 
+        page_reuse = exercise_reader_fenced_page_reuse(connection)
+        gates['interior_page_reuse_respects_old_readers'] = True
+        evidence['interior_page_reuse'] = page_reuse
+
         cow_probe = write_term_cow_probe(
             connection,
             'parity.docs_v3_idx',
@@ -2029,7 +2192,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         connection.close()
         connection = None
-        stop_cluster(pg_ctl, data_dir)
+        crash_cluster(pg_ctl, data_dir)
         started = False
         start_cluster(pg_ctl, data_dir, log_path)
         started = True
@@ -2071,6 +2234,38 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['restarted_tail_cleanup_status'] = (
             restarted_tail_status
         )
+        restarted_reuse_hits = fetch_ids(
+            connection,
+            'parity.reuse_v3_idx',
+            [1],
+        )
+        restarted_reuse_status = fetch_status(
+            connection,
+            'parity.reuse_v3_idx',
+        )
+        restarted_reuse_primary = (
+            restarted_reuse_status['generation']['primary']
+        )
+        assert_rows_close(
+            page_reuse['final_hits'],
+            restarted_reuse_hits,
+            label='reader-fenced page reuse restart',
+        )
+        gates['restart_preserves_reader_fenced_page_reuse'] = (
+            restarted_reuse_primary['trailing_unpublished_blocks'] == 0
+            and restarted_reuse_primary['reachable_blocks']
+            + restarted_reuse_primary['interior_unreachable_blocks']
+            == restarted_reuse_primary['published_block_high_watermark']
+        )
+        if not gates['restart_preserves_reader_fenced_page_reuse']:
+            raise AssertionError(
+                'restart changed reader-fenced page reuse closure: '
+                f'{restarted_reuse_status}'
+            )
+        evidence['restarted_reader_fenced_page_reuse'] = {
+            'status': restarted_reuse_status,
+            'hits': restarted_reuse_hits,
+        }
         restarted_cow_lookup = read_term_cow_probe(
             connection,
             'parity.docs_v3_idx',
@@ -2859,11 +3054,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 ]
             )
         )
+        pending_sealed_and_active_rotated = (
+            restarted_delta['pending'] == rotation_delta['active']
+            and restarted_delta['active']['records'] == 0
+            and restarted_delta['active']['bytes'] == 0
+            and restarted_delta['active']['pages'] == 0
+            and (
+                restarted_rotation_status['generation']['primary'][
+                    'segment_count'
+                ]
+                == rotation_status['generation']['primary']['segment_count']
+                + 1
+            )
+            and (
+                restarted_rotation_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+                >= rotation_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+            )
+        )
         restarted_rotation_checks = {
             'frontiers_or_sealed_manifest': (
                 pending_remains
                 or active_rotated_on_restart
                 or pending_was_sealed
+                or pending_sealed_and_active_rotated
             ),
             'pending_query': (
                 len(
@@ -2894,6 +3111,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'rotated L0 restart closure failed: '
                 f'{restarted_rotation_checks}, '
+                f'before={rotation_status}, '
                 f'status={restarted_rotation_status}'
             )
 
@@ -3050,11 +3268,6 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             }
             pre_compaction_delta = compaction_status['generation']['delta']
             pre_compaction_docs = compaction_status['generation']['docs']
-            pre_compaction_high_watermark = (
-                compaction_status['generation']['primary'][
-                    'published_block_high_watermark'
-                ]
-            )
             pre_compaction_cow_probe = write_term_cow_probe(
                 connection,
                 'parity.docs_v3_idx',
@@ -3119,10 +3332,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 post_compaction_hits == pre_compaction_hits
             ),
             'publication_advanced': (
-                compacted_status['generation']['primary'][
-                    'published_block_high_watermark'
+                compacted_status['generation']['generation']
+                > compaction_status['generation']['generation']
+                and compacted_status['generation']['primary'][
+                    'manifest_start_block'
                 ]
-                > pre_compaction_high_watermark
+                != compaction_status['generation']['primary'][
+                    'manifest_start_block'
+                ]
             ),
             'stable_contract_and_catalogs_preserved': (
                 term_cow_query_contract_identity(

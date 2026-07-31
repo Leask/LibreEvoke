@@ -34737,6 +34737,100 @@ ii42_am_segment_maintenance_codec_error(
     );
 }
 
+/*
+ * Reuse is opportunistic and never part of publication correctness. Build the
+ * exact complement of the current root, briefly drain older readers, then
+ * allocate only from that in-memory inventory. Foreground L0 writers append
+ * beyond the inventory high-water mark and therefore cannot collide.
+ */
+static bool
+ii42_am_prepare_convergent_reuse_arena(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_page_reuse_arena *arena
+)
+{
+    ii42_segment_reachability_inventory inventory;
+    ii42_am_meta_page latest_meta;
+    ii42_segment_read_root latest_root;
+    BlockNumber physical_blocks;
+    volatile bool relation_locked = false;
+    bool prepared = false;
+    ii42_status status;
+
+    if (index_relation == NULL || build_root == NULL ||
+        old_manifest == NULL || arena == NULL ||
+        !ii42_am_maintenance_lock_held(
+            RelationGetRelid(index_relation)))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 page-reuse preparation")));
+    }
+
+    ii42_segment_reachability_inventory_init(&inventory);
+    PG_TRY();
+    {
+        ii42_segment_pages_inventory_reachable(
+            index_relation,
+            build_root,
+            old_manifest,
+            &inventory
+        );
+        if (inventory.blocks.interior_unreachable_block_count > 0 &&
+            ConditionalLockRelation(
+                index_relation,
+                AccessExclusiveLock))
+        {
+            relation_locked = true;
+            ii42_am_read_meta(index_relation, &latest_meta);
+            status = ii42_am_segment_read_root_from_meta(
+                &latest_meta,
+                &latest_root
+            );
+            physical_blocks =
+                RelationGetNumberOfBlocks(index_relation);
+            if (ii42_am_meta_uses_convergent_segment_storage(
+                    &latest_meta) &&
+                status == II42_OK &&
+                latest_root.root_id == build_root->root_id &&
+                latest_root.next_segment_id ==
+                    build_root->next_segment_id &&
+                ii42_am_segment_object_ref_equal(
+                    &latest_root.manifest,
+                    &build_root->manifest) &&
+                latest_root.published_block_high_watermark >=
+                    inventory.blocks.published_block_high_watermark &&
+                physical_blocks >=
+                    latest_root.published_block_high_watermark)
+            {
+                status = ii42_segment_page_reuse_arena_build(
+                    &inventory.blocks,
+                    arena
+                );
+                if (status != II42_OK)
+                {
+                    ii42_am_segment_maintenance_codec_error(
+                        "build the page-reuse arena",
+                        status
+                    );
+                }
+                prepared =
+                    arena->allocator.available_block_count > 0;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        if (relation_locked)
+        {
+            UnlockRelation(index_relation, AccessExclusiveLock);
+        }
+        ii42_segment_reachability_inventory_free(&inventory);
+    }
+    PG_END_TRY();
+    return prepared;
+}
+
 static void
 ii42_am_pending_seal_clone_contract_index(
     const ii42_segment_query_contract *contract,
@@ -35640,23 +35734,29 @@ ii42_am_publish_cow_manifest(
 static ii42_am_pending_seal_outcome
 ii42_am_try_seal_pending_l0(
     Relation index_relation,
-    const char **reason_out
+    const char **reason_out,
+    uint32 *reused_block_count_out
 )
 {
     ii42_am_pending_seal_cleanup *cleanup;
     ii42_am_meta_page build_meta;
     ii42_segment_read_root build_root;
     ii42_segment_cow_result cow_result;
+    ii42_segment_page_reuse_arena reuse_arena;
     ii42_am_pending_seal_outcome outcome =
         II42_AM_PENDING_SEAL_NONE;
+    bool reuse_prepared = false;
     ii42_status status;
 
-    if (index_relation == NULL || reason_out == NULL)
+    if (index_relation == NULL || reason_out == NULL ||
+        reused_block_count_out == NULL)
     {
         ereport(ERROR, (errmsg("invalid ii42 pending seal request")));
     }
     *reason_out = "no_pending";
+    *reused_block_count_out = 0;
     memset(&cow_result, 0, sizeof(cow_result));
+    ii42_segment_page_reuse_arena_init(&reuse_arena);
     cleanup = palloc0(sizeof(*cleanup));
     ii42_am_pending_seal_cleanup_init(cleanup);
 
@@ -35743,6 +35843,13 @@ ii42_am_try_seal_pending_l0(
                     }
                     else
                     {
+                        reuse_prepared =
+                            ii42_am_prepare_convergent_reuse_arena(
+                                index_relation,
+                                &build_root,
+                                &cleanup->old_manifest,
+                                &reuse_arena
+                            );
                         ii42_segment_pages_write_cow_append(
                             index_relation,
                             &build_root,
@@ -35752,8 +35859,11 @@ ii42_am_try_seal_pending_l0(
                                 ? &cleanup->next_contract
                                 : NULL,
                             &cleanup->payload,
+                            reuse_prepared ? &reuse_arena : NULL,
                             &cow_result
                         );
+                        *reused_block_count_out =
+                            cow_result.reused_block_count;
                         if (ii42_am_publish_cow_manifest(
                                 index_relation,
                                 &build_root,
@@ -35778,6 +35888,7 @@ ii42_am_try_seal_pending_l0(
     }
     PG_FINALLY();
     {
+        ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_pending_seal_cleanup_free(cleanup);
         pfree(cleanup);
     }
@@ -35812,6 +35923,7 @@ typedef struct ii42_am_segment_compaction_plan
     bool has_fold_conflict;
     uint32 fold_conflict_term_id;
     uint64 fold_conflict_coverage_sequence;
+    uint32 reused_block_count;
 } ii42_am_segment_compaction_plan;
 
 typedef struct ii42_am_segment_compaction_cleanup
@@ -35873,6 +35985,7 @@ typedef struct ii42_am_term_structural_fold_plan
     uint64 workload_heat;
     uint64 workload_root_heat;
     uint32 surface_reduction;
+    uint32 reused_block_count;
 } ii42_am_term_structural_fold_plan;
 
 typedef struct ii42_am_term_structural_fold_cleanup
@@ -36909,11 +37022,13 @@ ii42_am_try_term_fold(
     ii42_am_meta_page build_meta;
     ii42_segment_read_root build_root;
     ii42_segment_cow_result cow_result;
+    ii42_segment_page_reuse_arena reuse_arena;
     ii42_term_cow_record fold_record;
     ii42_am_term_structural_fold_outcome outcome =
         II42_AM_TERM_STRUCTURAL_FOLD_NONE;
     const ii42_term_fold_bundle *prior_fold = NULL;
     bool has_fold_record = false;
+    bool reuse_prepared = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -36924,6 +37039,7 @@ ii42_am_try_term_fold(
     *reason_out = "no_extent_pressure";
     memset(published_plan_out, 0, sizeof(*published_plan_out));
     memset(&cow_result, 0, sizeof(cow_result));
+    ii42_segment_page_reuse_arena_init(&reuse_arena);
     cleanup = palloc0(sizeof(*cleanup));
     ii42_am_term_structural_fold_cleanup_init(cleanup);
 
@@ -37073,6 +37189,13 @@ ii42_am_try_term_fold(
                     status
                 );
             }
+            reuse_prepared =
+                ii42_am_prepare_convergent_reuse_arena(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    &reuse_arena
+                );
             ii42_segment_pages_write_cow_neutral_fold(
                 index_relation,
                 &build_root,
@@ -37080,6 +37203,7 @@ ii42_am_try_term_fold(
                 &cleanup->next_manifest,
                 fold_record.term_id,
                 &cleanup->next_fold,
+                reuse_prepared ? &reuse_arena : NULL,
                 &cow_result
             );
             if (ii42_am_publish_cow_manifest(
@@ -37099,11 +37223,14 @@ ii42_am_try_term_fold(
                 outcome = II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
                 *reason_out = "root_changed";
             }
+            plan.reused_block_count =
+                cow_result.reused_block_count;
             *published_plan_out = plan;
         }
     }
     PG_FINALLY();
     {
+        ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_term_structural_fold_cleanup_free(cleanup);
         pfree(cleanup);
     }
@@ -37286,7 +37413,7 @@ ii42_am_try_workload_term_fold_result(
         "coverage_sequence=" UINT64_FORMAT ", "
         "consumed_extents=%u, remaining_extents=%u, "
         "surface_reduction=%u, segment_count=%u, "
-        "input_bytes=" UINT64_FORMAT ", "
+        "input_bytes=" UINT64_FORMAT ", reused_blocks=%u, "
         "query_heat=" UINT64_FORMAT ", "
         "root_heat=" UINT64_FORMAT ")",
         maintained ? "true" : "false",
@@ -37299,6 +37426,7 @@ ii42_am_try_workload_term_fold_result(
         fold_plan.surface_reduction,
         fold_plan.segment_count,
         fold_plan.input_bytes,
+        fold_plan.reused_block_count,
         fold_plan.workload_heat,
         fold_plan.workload_root_heat
     ));
@@ -37350,6 +37478,7 @@ ii42_am_try_compaction_fold_forward(
         "coverage_sequence=" UINT64_FORMAT ", "
         "consumed_extents=%u, remaining_extents=%u, "
         "segment_count=%u, input_bytes=" UINT64_FORMAT ", "
+        "reused_blocks=%u, "
         "compaction_first_segment=%u, "
         "compaction_segment_count=%u)",
         maintained ? "true" : "false",
@@ -37361,6 +37490,7 @@ ii42_am_try_compaction_fold_forward(
         fold_plan.remaining_extent_count,
         fold_plan.segment_count,
         fold_plan.input_bytes,
+        fold_plan.reused_block_count,
         compaction_plan->first_segment_index,
         compaction_plan->segment_count
     ));
@@ -37541,8 +37671,10 @@ ii42_am_try_compact_segments(
     ii42_segment_read_root build_root;
     ii42_am_meta_page build_meta;
     ii42_segment_cow_result cow_result;
+    ii42_segment_page_reuse_arena reuse_arena;
     ii42_am_segment_compaction_outcome outcome =
         II42_AM_SEGMENT_COMPACTION_NONE;
+    bool reuse_prepared = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -37553,6 +37685,7 @@ ii42_am_try_compact_segments(
     *reason_out = "no_bounded_candidate";
     memset(published_plan_out, 0, sizeof(*published_plan_out));
     memset(&cow_result, 0, sizeof(cow_result));
+    ii42_segment_page_reuse_arena_init(&reuse_arena);
     cleanup = palloc0(sizeof(*cleanup));
     ii42_am_segment_compaction_cleanup_init(cleanup);
 
@@ -37636,6 +37769,13 @@ ii42_am_try_compact_segments(
                     &plan,
                     cleanup
                 );
+                reuse_prepared =
+                    ii42_am_prepare_convergent_reuse_arena(
+                        index_relation,
+                        &build_root,
+                        &cleanup->old_manifest,
+                        &reuse_arena
+                    );
                 ii42_segment_pages_write_cow_replace(
                     index_relation,
                     &build_root,
@@ -37646,8 +37786,11 @@ ii42_am_try_compact_segments(
                     selected_payloads,
                     plan.segment_count,
                     &cleanup->replacement_payload,
+                    reuse_prepared ? &reuse_arena : NULL,
                     &cow_result
                 );
+                plan.reused_block_count =
+                    cow_result.reused_block_count;
                 if (ii42_am_publish_cow_manifest(
                     index_relation,
                     &build_root,
@@ -37672,6 +37815,7 @@ ii42_am_try_compact_segments(
     }
     PG_FINALLY();
     {
+        ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_segment_compaction_cleanup_free(cleanup);
         pfree(cleanup);
     }
@@ -59366,6 +59510,7 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
             &cleanup->next_manifest,
             term_id,
             &cleanup->fold_bundle,
+            NULL,
             &cow_result
         );
 
@@ -60391,6 +60536,7 @@ ii42_am_try_maintain_index_oid(
         {
             const char *seal_reason = NULL;
             ii42_am_pending_seal_outcome seal_outcome;
+            uint32 seal_reused_block_count = 0;
 
             /*
              * Foreground writers only append to the query-visible active L0.
@@ -60412,7 +60558,8 @@ ii42_am_try_maintain_index_oid(
             }
             seal_outcome = ii42_am_try_seal_pending_l0(
                 indexRelation,
-                &seal_reason
+                &seal_reason,
+                &seal_reused_block_count
             );
 
             if (seal_outcome ==
@@ -60481,7 +60628,7 @@ ii42_am_try_maintain_index_oid(
                             "coverage_sequence=" UINT64_FORMAT ", "
                             "consumed_extents=%u, remaining_extents=%u, "
                             "segment_count=%u, input_bytes="
-                            UINT64_FORMAT ")",
+                            UINT64_FORMAT ", reused_blocks=%u)",
                             maintained ? "true" : "false",
                             fold_reason,
                             fold_plan.term_id,
@@ -60489,7 +60636,8 @@ ii42_am_try_maintain_index_oid(
                             fold_plan.consumed_extent_count,
                             fold_plan.remaining_extent_count,
                             fold_plan.segment_count,
-                            fold_plan.input_bytes
+                            fold_plan.input_bytes,
+                            fold_plan.reused_block_count
                         ));
                         use_online = true;
                         goto maintenance_selected;
@@ -60528,12 +60676,14 @@ ii42_am_try_maintain_index_oid(
                     "ii42_maintenance_result(maintained=%s, "
                     "reason=%s, mode=segment_compaction, "
                     "pending_blocked=true, first_segment=%u, "
-                    "segment_count=%u, input_bytes=" UINT64_FORMAT ")",
+                    "segment_count=%u, input_bytes=" UINT64_FORMAT ", "
+                    "reused_blocks=%u)",
                     maintained ? "true" : "false",
                     compaction_reason,
                     compaction_plan.first_segment_index,
                     compaction_plan.segment_count,
-                    compaction_plan.input_bytes
+                    compaction_plan.input_bytes,
+                    compaction_plan.reused_block_count
                 ));
                 use_online = true;
                 goto maintenance_selected;
@@ -60564,13 +60714,14 @@ ii42_am_try_maintain_index_oid(
                 result = cstring_to_text(psprintf(
                     "ii42_maintenance_result(maintained=%s, "
                     "reason=%s, mode=segment_seal, "
-                    "compaction_required=%s)",
+                    "compaction_required=%s, reused_blocks=%u)",
                     maintained ? "true" : "false",
                     seal_reason,
                     seal_outcome ==
                         II42_AM_PENDING_SEAL_COMPACTION_REQUIRED
                         ? "true"
-                        : "false"
+                        : "false",
+                    seal_reused_block_count
                 ));
                 use_online = true;
                 goto maintenance_selected;
@@ -60702,12 +60853,14 @@ ii42_am_try_maintain_index_oid(
                         "ii42_maintenance_result(maintained=%s, "
                         "reason=%s, mode=segment_compaction, "
                         "pending_blocked=false, first_segment=%u, "
-                        "segment_count=%u, input_bytes=" UINT64_FORMAT ")",
+                        "segment_count=%u, input_bytes=" UINT64_FORMAT ", "
+                        "reused_blocks=%u)",
                         maintained ? "true" : "false",
                         compaction_reason,
                         compaction_plan.first_segment_index,
                         compaction_plan.segment_count,
-                        compaction_plan.input_bytes
+                        compaction_plan.input_bytes,
+                        compaction_plan.reused_block_count
                     ));
                     use_online = true;
                     goto maintenance_selected;
@@ -60746,7 +60899,7 @@ ii42_am_try_maintain_index_oid(
                             "coverage_sequence=" UINT64_FORMAT ", "
                             "consumed_extents=%u, remaining_extents=%u, "
                             "segment_count=%u, input_bytes="
-                            UINT64_FORMAT ")",
+                            UINT64_FORMAT ", reused_blocks=%u)",
                             maintained ? "true" : "false",
                             fold_reason,
                             fold_plan.term_id,
@@ -60754,7 +60907,8 @@ ii42_am_try_maintain_index_oid(
                             fold_plan.consumed_extent_count,
                             fold_plan.remaining_extent_count,
                             fold_plan.segment_count,
-                            fold_plan.input_bytes
+                            fold_plan.input_bytes,
+                            fold_plan.reused_block_count
                         ));
                         use_online = true;
                         goto maintenance_selected;

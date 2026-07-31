@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.32
+Design version: 1.33
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,8 +12,9 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.32: the first workload-convergence slice
-is native. Successful segmented queries retain at most 64 posting keys in a
+Implementation status for version 1.33: the first workload-convergence and
+physical-reclamation slices are native. Successful segmented queries retain
+at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
 four-way, 4,096-entry shared heavy-hitter table. Excess keys are deliberately
 dropped rather than forcing a shared-lock flush inside a wide query. Heat is
@@ -22,6 +23,14 @@ after the shared lock is released. The worker revalidates the exact manifest
 and COW term record, then may publish one bounded neutral term fold when
 measured heat and surface reduction repay its input bytes. Persistent folds
 survive restart; volatile heat does not.
+
+The worker also derives the exact complement of the current root's recursive
+reachability closure. It may reuse those interior pages only after obtaining a
+nonblocking relation `AccessExclusiveLock`, draining every reader that could
+hold an older root, and revalidating the root and relation size. Failure to
+obtain the fence is a zero-blocking append fallback, not maintenance failure.
+Reused pages receive Generic WAL full-page images. No persistent free-list or
+second storage lifecycle is introduced.
 
 This first policy is intentionally narrower than the final design. It selects
 one key per worker action, does not yet colocate a multi-key bundle, does not
@@ -1465,9 +1474,10 @@ semantics:
 
 Cleanup is idempotent. Relation extension without manifest reachability is
 recoverable garbage, not visible data. Recovery may truncate a provably
-unreachable trailing range. Because active-L0 and COW object appends may
-interleave, interior orphan pages are reclaimed only by a later WAL-safe
-live-object compaction; the worker accounts and bounds that debt meanwhile.
+unreachable trailing range. Active-L0 and COW object appends may interleave,
+so interior orphan pages are not assumed to form a truncatable suffix. They
+are accounted exactly and may be consumed by later COW maintenance through
+the reader-fenced reuse arena described below.
 
 The current-root inventory is derived rather than persisted as a second
 locator. It starts at the checked metapage root and visits the manifest,
@@ -1481,9 +1491,30 @@ Trailing cleanup uses a nonblocking relation `AccessExclusiveLock` as an
 old-reader fence. After obtaining it, the worker re-reads the metapage and
 root, then truncates only blocks at or above that root's published high-water
 mark. A foreground reader therefore makes cleanup yield rather than wait.
-Interior holes are never reused by this path: safe reuse still requires an
-explicit WAL-safe free-range allocator or bounded live-object compaction with
-the same reader-fence guarantee.
+
+Interior reuse uses the same nonblocking fence but remains separate from tail
+truncation:
+
+1. under the per-index maintenance publication lock, derive the complete
+   checked reachability inventory for the build root;
+2. conditionally acquire relation `AccessExclusiveLock`;
+3. re-read and match the current manifest root and relation size;
+4. build an in-memory best-fit allocator from the exact unreachable
+   complement below that root's published high-water mark;
+5. release the relation lock before writing COW objects;
+6. overwrite allocated pages with Generic WAL full-page images and publish the
+   new manifest through the normal latest-root compare-and-switch.
+
+The fence drains readers that could still reference an ancestor root. Readers
+starting after the fence see the unchanged current root, which cannot reference
+the free complement. Foreground L0 writers continue to append beyond the
+inventory high-water mark, so they cannot collide with reused ranges. The
+maintenance publication lock prevents another immutable publisher from
+allocating the same pages. If the fence is busy, maintenance writes append-only
+without waiting. If the COW build or transaction fails, its overwritten pages
+remain unreachable and are rediscovered by the next inventory pass. Thus
+reclamation is an optimization over the one authoritative manifest lifecycle,
+not a second persistent allocator or a correctness dependency.
 
 ## Memory Ownership
 

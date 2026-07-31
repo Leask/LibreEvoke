@@ -21,7 +21,15 @@ typedef struct ii42_segment_cow_result
 {
     ii42_segment_object_ref manifest;
     uint32 published_block_high_watermark;
+    uint32 reused_block_count;
 } ii42_segment_cow_result;
+
+typedef struct ii42_segment_page_reuse_arena
+{
+    ii42_block_range_allocator allocator;
+    uint32 source_high_watermark;
+    bool reader_fenced;
+} ii42_segment_page_reuse_arena;
 
 typedef struct ii42_segment_reachability_inventory
 {
@@ -44,6 +52,23 @@ typedef struct ii42_l0_storage_snapshot
     uint32 page_count;
     uint64 payload_bytes;
 } ii42_l0_storage_snapshot;
+
+void ii42_segment_page_reuse_arena_init(
+    ii42_segment_page_reuse_arena *arena
+);
+
+void ii42_segment_page_reuse_arena_free(
+    ii42_segment_page_reuse_arena *arena
+);
+
+/*
+ * Build an in-memory allocator from exact unreachable interior ranges. The
+ * caller must first fence every reader that could still hold an older root.
+ */
+ii42_status ii42_segment_page_reuse_arena_build(
+    const ii42_block_range_inventory *inventory,
+    ii42_segment_page_reuse_arena *arena
+);
 
 /*
  * Decoded immutable portion and checked L0 records of one read root. L0
@@ -383,6 +408,7 @@ void ii42_segment_pages_write_cow_append(
     ii42_segment_manifest *next_manifest,
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *new_payload,
+    ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
 );
 
@@ -402,6 +428,7 @@ void ii42_segment_pages_write_cow_replace(
     const ii42_segment_payload *replaced_payloads,
     uint32 replaced_payload_count,
     const ii42_segment_payload *replacement_payload,
+    ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
 );
 
@@ -419,6 +446,7 @@ void ii42_segment_pages_write_cow_neutral_fold(
     ii42_segment_manifest *next_manifest,
     uint32 term_id,
     const ii42_term_fold_bundle *fold_bundle,
+    ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
 );
 

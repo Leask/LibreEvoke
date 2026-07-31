@@ -378,8 +378,11 @@ static void
 test_block_range_inventory_classifies_physical_debt(void)
 {
     ii42_block_range_inventory inventory;
+    ii42_block_range_allocator allocator;
+    uint32_t start_block = 0;
 
     ii42_block_range_inventory_init(&inventory);
+    ii42_block_range_allocator_init(&allocator);
     ASSERT_STATUS_OK(ii42_block_range_inventory_add(
         &inventory,
         8,
@@ -423,9 +426,38 @@ test_block_range_inventory_classifies_physical_debt(void)
     ASSERT_TRUE(inventory.reachable_block_count == 7);
     ASSERT_TRUE(inventory.interior_unreachable_block_count == 5);
     ASSERT_TRUE(inventory.highest_reachable_block_exclusive == 10);
+    ASSERT_STATUS_OK(ii42_block_range_allocator_build(
+        &inventory,
+        &allocator
+    ));
+    ASSERT_TRUE(allocator.range_count == 2);
+    ASSERT_TRUE(allocator.available_block_count == 5);
+    ASSERT_TRUE(ii42_block_range_allocator_allocate_best_fit(
+        &allocator,
+        2,
+        &start_block
+    ));
+    ASSERT_TRUE(start_block == 10);
+    ASSERT_TRUE(allocator.available_block_count == 3);
+    ASSERT_TRUE(allocator.allocated_block_count == 2);
+    ASSERT_TRUE(ii42_block_range_allocator_allocate_best_fit(
+        &allocator,
+        3,
+        &start_block
+    ));
+    ASSERT_TRUE(start_block == 5);
+    ASSERT_TRUE(allocator.range_count == 0);
+    ASSERT_TRUE(allocator.available_block_count == 0);
+    ASSERT_TRUE(!ii42_block_range_allocator_allocate_best_fit(
+        &allocator,
+        1,
+        &start_block
+    ));
+    ii42_block_range_allocator_free(&allocator);
     ii42_block_range_inventory_free(&inventory);
 
     ii42_block_range_inventory_init(&inventory);
+    ii42_block_range_allocator_init(&allocator);
     ASSERT_STATUS_OK(ii42_block_range_inventory_add(
         &inventory,
         0,
@@ -440,9 +472,15 @@ test_block_range_inventory_classifies_physical_debt(void)
         &inventory,
         8
     ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_block_range_allocator_build(
+        &inventory,
+        &allocator
+    ) == II42_ERR_INVALID);
+    ii42_block_range_allocator_free(&allocator);
     ii42_block_range_inventory_free(&inventory);
 
     ii42_block_range_inventory_init(&inventory);
+    ii42_block_range_allocator_init(&allocator);
     ASSERT_STATUS_OK(ii42_block_range_inventory_add(
         &inventory,
         0,
@@ -457,6 +495,7 @@ test_block_range_inventory_classifies_physical_debt(void)
         &inventory,
         10
     ) == II42_ERR_RANGE);
+    ii42_block_range_allocator_free(&allocator);
     ii42_block_range_inventory_free(&inventory);
 }
 

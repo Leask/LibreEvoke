@@ -183,3 +183,154 @@ ii42_block_range_inventory_finalize(
     inventory->finalized = true;
     return II42_OK;
 }
+
+void
+ii42_block_range_allocator_init(ii42_block_range_allocator *allocator)
+{
+    if (allocator != NULL)
+    {
+        memset(allocator, 0, sizeof(*allocator));
+    }
+}
+
+void
+ii42_block_range_allocator_free(ii42_block_range_allocator *allocator)
+{
+    if (allocator == NULL)
+    {
+        return;
+    }
+    free(allocator->ranges);
+    memset(allocator, 0, sizeof(*allocator));
+}
+
+ii42_status
+ii42_block_range_allocator_build(
+    const ii42_block_range_inventory *inventory,
+    ii42_block_range_allocator *allocator
+)
+{
+    uint32_t cursor = 0;
+    size_t gap_count = 0;
+    uint64_t available_blocks = 0;
+
+    if (inventory == NULL || allocator == NULL ||
+        !inventory->finalized || allocator->initialized ||
+        inventory->range_count == 0 ||
+        inventory->ranges[0].start_block != 0 ||
+        inventory->ranges[0].block_count == 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (inventory->range_count >=
+        SIZE_MAX / sizeof(*allocator->ranges))
+    {
+        return II42_ERR_RANGE;
+    }
+    allocator->ranges = calloc(
+        inventory->range_count,
+        sizeof(*allocator->ranges)
+    );
+    if (allocator->ranges == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    for (size_t index = 0; index < inventory->range_count; index++)
+    {
+        const ii42_block_range *live = &inventory->ranges[index];
+        uint64_t live_end =
+            (uint64_t) live->start_block + live->block_count;
+
+        if (live->start_block < cursor ||
+            live_end > inventory->published_block_high_watermark)
+        {
+            ii42_block_range_allocator_free(allocator);
+            return II42_ERR_FORMAT;
+        }
+        if (live->start_block > cursor)
+        {
+            uint32_t gap_blocks = live->start_block - cursor;
+
+            allocator->ranges[gap_count].start_block = cursor;
+            allocator->ranges[gap_count].block_count = gap_blocks;
+            available_blocks += gap_blocks;
+            gap_count++;
+        }
+        cursor = (uint32_t) live_end;
+    }
+    if (cursor < inventory->published_block_high_watermark)
+    {
+        uint32_t gap_blocks =
+            inventory->published_block_high_watermark - cursor;
+
+        allocator->ranges[gap_count].start_block = cursor;
+        allocator->ranges[gap_count].block_count = gap_blocks;
+        available_blocks += gap_blocks;
+        gap_count++;
+    }
+    if (available_blocks !=
+        inventory->interior_unreachable_block_count)
+    {
+        ii42_block_range_allocator_free(allocator);
+        return II42_ERR_FORMAT;
+    }
+    allocator->range_count = gap_count;
+    allocator->available_block_count = available_blocks;
+    allocator->initialized = true;
+    return II42_OK;
+}
+
+bool
+ii42_block_range_allocator_allocate_best_fit(
+    ii42_block_range_allocator *allocator,
+    uint32_t block_count,
+    uint32_t *start_block_out
+)
+{
+    size_t selected = SIZE_MAX;
+
+    if (allocator == NULL || !allocator->initialized ||
+        block_count == 0 || start_block_out == NULL)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < allocator->range_count; index++)
+    {
+        const ii42_block_range *range = &allocator->ranges[index];
+
+        if (range->block_count < block_count)
+        {
+            continue;
+        }
+        if (selected == SIZE_MAX ||
+            range->block_count < allocator->ranges[selected].block_count)
+        {
+            selected = index;
+        }
+    }
+    if (selected == SIZE_MAX)
+    {
+        return false;
+    }
+
+    *start_block_out = allocator->ranges[selected].start_block;
+    allocator->ranges[selected].start_block += block_count;
+    allocator->ranges[selected].block_count -= block_count;
+    allocator->available_block_count -= block_count;
+    allocator->allocated_block_count += block_count;
+    if (allocator->ranges[selected].block_count == 0)
+    {
+        if (selected + 1 < allocator->range_count)
+        {
+            memmove(
+                &allocator->ranges[selected],
+                &allocator->ranges[selected + 1],
+                (allocator->range_count - selected - 1) *
+                    sizeof(*allocator->ranges)
+            );
+        }
+        allocator->range_count--;
+    }
+    return true;
+}
