@@ -512,6 +512,18 @@ cancel, and retry are idempotent.
     unrelated historical payloads. Native worker selection and restart-safe
     publication now pass for mandatory structural pressure; optional
     heat-based admission and multi-term batching remain open.
+- [ ] Replace single-prefix advancement with a stable major fold, one
+  geometrically advanced minor fold, and a bounded raw tail per posting key.
+  The current codec copies the complete prior fold when a small tail advances;
+  that behavior is exact but cannot qualify sustained high-DF write
+  amplification.
+- [ ] Prove geometric carry and promotion: minor replacement must normally add
+  at least comparable new bytes, while major promotion requires a size ratio,
+  mandatory surface repair, or quiet-period workload ROI. Record bytes read
+  and written per newly indexed posting under sustained updates.
+- [ ] After a quiet interval, promote and prewarm the measured hot working set
+  to one major surface per key. Preserve exact rows, scores, ties, and top-k in
+  fragmented, major/minor/tail, and promoted states.
 - [ ] Implement optional per-hot-term statistics-epoch impact specialization.
 - [ ] Select the best exact surface without gaps or duplicate scoring.
 - [ ] Persist fold descriptors across restart and use them as a bounded shared
@@ -695,6 +707,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I83 | P0 | Physical standby WAL replay can replace an `auto_preload` generation without emitting a foreground work hint. The preload worker then waits for the five-minute catalog-reconcile interval while the obsolete resident remains hot and the current generation stays cold. | Recovery-mode preload reconciliation now polls only `auto_preload` catalog metadata at the greater of five seconds and the configured preload interval. Standby replay retired the old resident and loaded the replacement generation in about seven seconds while every durable maintenance surface remained a recovery no-op. | Resolved |
 | CSG-I84 | P0 | The superuser-only full-overlay oracle gate is evaluated only after opening the semantic payload. A malformed or absent payload can therefore mask the required `insufficient_privilege` rejection for an unprivileged application role. | The privilege gate now runs after source-table/RLS authorization but before semantic payload I/O or result allocation. The complete runtime-service privilege smoke passes for an ordinary application role. | Resolved |
 | CSG-I85 | P0 | The low-memory SAE builder conflates retaining a streamable primary index with selecting convergent-segment output. It discards the legacy semantic payload whenever a segment source exists, even if publication still selects v2, so `CREATE INDEX ... WITH (sae=true)` can succeed with a BM25-only physical generation that fails its declared contract. | Streaming retention and convergent output are now independent. Legacy v2 publishes its complete unified semantic payload without a duplicate primary matrix; v3 consumes the checked segment source. The runtime privilege smoke and all eight real-model convergent lifecycle gates pass. | Resolved |
+| CSG-I86 | P0 | Advancing one high-DF term currently copies its complete prior neutral fold plus a small selected tail. Repeated low-rate updates are exact but can create unbounded write amplification and cache churn, contradicting the sustained-update product goal. | Introduce two coverage boundaries and a stable major/geometric minor/raw-tail read plan in the same COW term entry. Enforce disjoint complete-extent intervals, hard total-surface bounds, geometric carry, ROI/hysteresis promotion, and pre-publication warming. Qualify exact parity, amortized write bytes, sustained CRUD latency, and quiescent hot-set return to the one-surface baseline. | Open |
 
 ## Decision Log
 
@@ -702,6 +715,7 @@ Acceptance: all completion rules at the top of this document pass.
 | --- | --- | --- |
 | 2026-07-31 | Reuse interior pages only through a derived, reader-fenced COW arena. | The current manifest remains the sole authority. A nonblocking old-reader fence and root revalidation make its exact unreachable complement safe to overwrite, while append fallback preserves foreground availability and avoids a persistent free-list lifecycle. |
 | 2026-07-30 | Keep workload fold optional; allow the same term-local representation as mandatory structural work. | Quiescent hot paths should recover peak locality, while a hard extent bound still needs a bounded escape hatch when whole-segment compaction is too large. |
+| 2026-07-31 | Split an advancing fold into stable major, geometric minor, and bounded raw tail. | FIII-style grouping recovers locality without continuously rewriting the largest list. The current single-fold advance is exact but has the wrong sustained-write amplification; quiet hot keys may still collapse to one prewarmed major without a corpus-wide fold. |
 | 2026-07-30 | Keep eventual semantic inference in the worker. | Foreground model inference would make writes unsuitable for dense update workloads. |
 | 2026-07-30 | Use one global term directory and one score workspace. | Per-segment top-k would sacrifice the existing II-42 query advantage and complicate exactness. |
 | 2026-07-30 | Make the logical global directory physically paged and copy-on-write. | A full flat-directory rewrite on every seal is still corpus-scale metadata work; stable leaves preserve one lookup while making publication proportional to changed terms. |

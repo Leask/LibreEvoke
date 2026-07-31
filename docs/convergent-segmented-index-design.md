@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.34
+Design version: 1.35
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.34: the first workload-convergence and
+Implementation status for version 1.35: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -23,6 +23,13 @@ after the shared lock is released. The worker revalidates the exact manifest
 and COW term record, then may publish one bounded neutral term fold when
 measured heat and surface reduction repay its input bytes. Persistent folds
 survive restart; volatile heat does not.
+
+The current fold advancement still rewrites the complete prior folded prefix
+when adding a small tail. Version 1.35 replaces that target shape with a stable
+major fold, a geometrically advanced minor fold, and a bounded raw tail. This
+is a target-format change, not a property of the current native codec. It is
+required before sustained high-DF updates can claim bounded write
+amplification without giving up quiescent hot-path performance.
 
 The worker also derives the exact complement of the current root's recursive
 reachability closure. It may reuse those interior pages only after obtaining a
@@ -355,6 +362,21 @@ alone. II-42 does not cache query results or make a volatile cache
 authoritative. It uses bounded heat and measured traversal cost only to choose
 which exact term prefixes are worth materializing persistently.
 
+Together these results imply a three-part policy rather than a binary choice
+between one static image and permanently fragmented segments:
+
+1. make new postings immediately searchable in a bounded append shape;
+2. group recent fragments geometrically without rewriting the stable large
+   prefix for every update;
+3. compile and warm the observed hot working set only when the expected query
+   savings repay rewrite and cache-displacement cost.
+
+Tantivy supplies the immutable publication and background-merge precedent;
+FIII and immediate-access indexing supply the grouped-fragment locality
+precedent; dLSM supplies the stable-hot-surface precedent; SILK supplies the
+resource-isolated scheduling precedent. None requires II-42 to adopt
+per-segment top-k or a second index lifecycle.
+
 ## Core Invariants
 
 The following invariants are release gates, not implementation preferences.
@@ -365,13 +387,17 @@ For snapshot `S`, term `t`, and active manifest `M`:
 
 ```text
 visible_postings(t, S, M)
-    = folded_prefix(t, M.coverage)
-    + visible_tail_extents(t, after=M.coverage)
+    = major_fold(t, <= M.major_coverage)
+    + minor_fold(t, (M.major_coverage, M.minor_coverage])
+    + visible_tail_extents(t, after=M.minor_coverage)
     - visible_retirements(t, S)
 ```
 
 Each live document version contributes at most one effective posting per term.
 An update cannot score both the retired and replacement document version.
+When no minor fold exists, `minor_coverage == major_coverage` and its term is
+empty. Every nonempty component spans a disjoint sequence interval ending at a
+complete immutable-extent boundary.
 
 ### Fold invariant
 
@@ -388,42 +414,51 @@ and top-k output. A fold that cannot prove the invariant is not publishable.
 ### Fold inheritance invariant
 
 A neutral fold is a persistent reduction of one term's globally safe immutable
-event prefix, not a snapshot of the whole corpus and not a query-result cache.
-For term `t` and frozen sequence coverage `c`:
+event interval, not a snapshot of the whole corpus and not a query-result
+cache. For term `t`, stable major coverage `c0`, and optional minor coverage
+`c1`:
 
 ```text
 postings(t, S)
-    = reduce(fold(t, <= c), visible_events(t, > c, S))
+    = reduce(
+        major_fold(t, <= c0),
+        minor_fold(t, (c0, c1]),
+        visible_events(t, > c1, S)
+      )
 ```
 
-An append-only UPSERT, RETIRE, semantic completion, or quarantine after `c`
-does not invalidate the neutral fold. It becomes part of the exact visible
-tail. A descendant manifest inherits the fold until a newer fold for the same
-term is atomically published. Only a contract change invalidates a neutral
-fold; a lexical statistics-epoch change invalidates only its optional
-impact-specialized derivative.
+An append-only UPSERT, RETIRE, semantic completion, or quarantine after `c1`
+does not invalidate either neutral fold. It becomes part of the exact visible
+tail. A descendant manifest inherits both fold intervals until a newer minor
+or major fold for the same term is atomically published. Promoting
+`major + minor` changes only physical grouping. Only a contract change
+invalidates a neutral fold; a lexical statistics-epoch change invalidates only
+its optional impact-specialized derivative.
 
 ### Fold boundary invariant
 
-A term-local coverage sequence is also a physical extent boundary. For a
-published neutral fold `F(t, c)`:
+A term-local coverage sequence is also a physical extent boundary. For
+published neutral folds `F0(t, c0)` and optional `F1(t, c0, c1)`:
 
 ```text
-every consumed extent.max_sequence <= c
-every retained tail extent.min_sequence > c
+every major source extent.max_sequence <= c0
+every minor source extent is wholly inside (c0, c1]
+every retained tail extent.min_sequence > c1
 ```
 
-No retained extent may straddle `c`. This avoids adding a sequence number to
-every posting solely to split a compacted run at query time. A fold builder
-therefore chooses `c` only from complete immutable extent boundaries.
+No retained extent may straddle either coverage boundary. This avoids adding a
+sequence number to every posting solely to split a compacted run at query
+time. A fold builder therefore chooses `c0` and `c1` only from complete
+immutable extent boundaries.
 
 Whole-segment compaction must preserve this property for every folded term it
-touches. A candidate that would create one run spanning both sides of `c`
-must atomically split its replacement at the existing boundary, advance that
-term's fold through the selected immutable range, or defer and choose another
-bounded candidate. It may not silently invalidate the fold or expose both its
-prefix and covered source postings. Old snapshots retain the old COW root and
-read plan; new snapshots see the replacement fold and tail together.
+touches. A candidate that would create one run spanning either coverage
+boundary must atomically split its replacement at the existing boundary,
+advance or promote that term's fold through the selected immutable range, or
+defer and choose another bounded candidate. It may not silently invalidate a
+fold or expose both its compiled interval and covered source postings. Old
+snapshots retain the old COW root and read plan; new snapshots see the
+replacement folds and tail together.
 
 Selection first searches the already loaded compaction range for a smaller
 legal contiguous subrange. If every useful subrange still straddles a fold,
@@ -703,12 +738,20 @@ branch-free.
 
 The reader must not execute an isolated search per segment.
 
-For each term, one global directory lookup returns an ordered, bounded extent
-chain and its optional folded prefix:
+For each term, one global directory lookup returns an ordered, bounded read
+plan with an optional stable major fold, an optional geometric minor fold, and
+the remaining extents:
 
 ```text
 term_id -> [
-    folded_prefix(object, offset, count, coverage_sequence)?,
+    major_fold(object, offset, count, coverage_sequence)?,
+    minor_fold(
+        object,
+        offset,
+        count,
+        start_sequence,
+        coverage_sequence
+    )?,
     (
         stable_segment_id,
         posting_offset,
@@ -733,7 +776,7 @@ Query execution:
 
 1. resolves the term once;
 2. obtains its extent chain;
-3. scans every visible extent directly into the same score workspace;
+3. scans every visible fold/extent directly into the same score workspace;
 4. applies retirements/version validity;
 5. performs one exact top-k.
 
@@ -759,8 +802,9 @@ completion appends semantic-impact extents to the same term directory; it does
 not create a semantic result list that must later be fused with lexical
 results.
 
-The fully folded case contains one extent per term and uses the existing
-contiguous scorer hot loop.
+The quiescent hot-key case contains one major fold per selected term and uses
+the existing contiguous scorer hot loop. A structurally converged cold key may
+retain bounded minor/tail surfaces indefinitely.
 
 ## Stable Document Identity
 
@@ -1057,6 +1101,11 @@ Policy targets:
 - preserve enough free pages for foreground append;
 - rate-limit background write amplification.
 
+The soft and hard counts include every major, minor, and raw-tail read surface
+for that posting key. Structural convergence may leave one major, one minor,
+and a bounded tail; it need not pay for a major rewrite merely to reach the
+optional one-surface hot shape.
+
 Whole-segment compaction is preferred when a small contiguous descriptor range
 can remove pressure. It is not sufficient as the only escape hatch: extents
 for one term may span large, unlike segments whose combined bytes exceed one
@@ -1082,7 +1131,7 @@ each block records enough checked metadata for bounded seek and pruning:
 This is the cheap FIII-style locality step: it reorganizes only the pending
 batch that is already being sealed. It does not read an older payload or
 attempt cross-corpus contiguity. The COW term entry then exposes one logical
-read plan containing an optional folded prefix plus ordered tail extents and
+read plan containing optional major/minor folds plus ordered tail extents and
 their block bounds.
 
 Block identity is global, not segment-local:
@@ -1095,7 +1144,7 @@ block_id = immutable_document_slot >> block_shift
 through explicit rebuild or migration. Every segment run, neutral fold, and
 impact specialization therefore describes the same document-slot ranges.
 Mapped runs must remain strictly increasing in global document-slot order.
-This lets query planning add the bounds from a folded prefix, multiple tail
+This lets query planning add the bounds from major/minor folds, multiple tail
 extents, and semantic transitions into one block upper bound without opening
 one result heap per segment. A segment-local block ordinal would make those
 bounds incomparable and is forbidden.
@@ -1148,20 +1197,41 @@ semantic atoms. It does not persist query strings or result lists. Query
 traffic selects posting keys, because posting-key folds remain reusable across
 different queries and preserve the single additive scorer.
 
-Hard-pressured or frequently queried fragmented posting keys receive a folded
-prefix:
+Hard-pressured or frequently queried fragmented posting keys receive at most
+three exact physical regions:
 
 ```text
-hot_term_fold(term, coverage_sequence)
+major_fold(term, <= c0)
+minor_fold(term, (c0, c1])
+raw_tail(term, > c1)
 ```
 
-For each selected term, the worker reduces the complete globally safe
-immutable prefix of that term across the corpus. It may batch many selected
-terms into one immutable fold bundle, but it does not scan or rewrite
-unselected terms. A query reads the folded prefix and only events newer than
-its term-local coverage sequence. The watermark prevents gaps and duplicate
-scoring. The fold is a reconstructible persistent projection inside the same
-relation and manifest, not a second authority.
+The major fold is a stable large prefix. The minor fold is a geometrically
+grown compiled interval after the major. The raw tail is a bounded chain of
+later durable extents. A query reads all present regions through one global
+block schedule and one score workspace. Their sequence intervals are disjoint,
+so the result is identical to reducing the authoritative fragment history.
+
+The worker builds a first minor from a bounded set of complete tail extents. It
+replaces an existing minor with `minor + tail` only when the new eligible tail
+is at least comparable to the current minor, or when a mandatory hard-fanout
+repair requires a bounded action. This geometric carry prevents repeated
+rewriting of the large major prefix for small updates. It promotes
+`major + minor` into a new major only when one of these conditions holds:
+
+- the minor reaches a measured fraction of the major;
+- a quiet interval plus expected hot-query savings repays the complete rewrite;
+- a mandatory surface bound cannot otherwise be restored.
+
+The ratios are policy, not format constants. Publication always validates the
+root and both coverage boundaries. A failed build leaves the prior
+major/minor/tail plan authoritative.
+
+For each selected term, a fold action reduces only the complete globally safe
+immutable interval chosen for that term. It may batch many selected terms into
+one immutable fold bundle, but it does not scan or rewrite unselected terms.
+The fold is a reconstructible persistent projection inside the same relation
+and manifest, not a second authority.
 
 Physical bundling may use decayed posting-key co-access statistics to place a
 small set of independently selected hot terms or atoms in one immutable
@@ -1179,12 +1249,18 @@ There are two admission modes:
 - workload admission is benefit-driven, not just frequency-driven:
 
 ```text
-fold_priority(term)
-    = decayed_query_rate
+expected_fold_benefit(term)
+    = expected_queries_before_obsolete
     * max(0, measured_fragment_cost - estimated_folded_cost)
+
+fold_priority(term)
+    = expected_fold_benefit
     * max(1, measured_pruning_slack)
     * stability_probability
-    / bytes_to_rewrite
+    / (
+        bytes_to_rewrite
+        + estimated_cache_displacement_bytes
+      )
 ```
 
 The exact formula is implementation policy, not stored correctness state. It
@@ -1193,14 +1269,15 @@ statistics churn, block-bound tightness, and candidate work that loose bounds
 failed to prune. It is bounded by per-index and database-wide byte budgets.
 Frequency alone is insufficient: a frequent one-extent term has no fold
 benefit, while a moderately frequent fragmented term with loose bounds may be
-expensive.
+expensive. Admission and eviction use hysteresis so a small heat fluctuation
+cannot repeatedly promote and discard the same surface.
 
 A worker folds a stable immutable prefix while foreground writes continue in
 the active L0. Publication updates only the affected term-directory leaves.
-If writes arrive, the old or newly completed neutral prefix remains valid and
-new records form a bounded tail. If the same term remains hot, later
-maintenance advances its coverage rather than rebuilding unrelated terms. A
-failed or cancelled build leaves the prior prefix authoritative.
+If writes arrive, the major and minor remain valid and new records form a
+bounded tail. If the same term remains hot, later maintenance first advances
+the minor; it does not copy the major until promotion is justified. No action
+rebuilds unrelated terms.
 
 Source extents remain immutable and may still serve unrelated terms. The new
 COW term record selects the fold first and the post-coverage tail second;
@@ -1217,7 +1294,7 @@ degradation during writes and exact recovery after worker convergence.
 The following validity rules prevent ordinary updates from causing global
 fold churn:
 
-| Change | Neutral fold | Impact specialization | Action |
+| Change | Neutral major/minor folds | Impact specialization | Action |
 | --- | --- | --- | --- |
 | lexical UPSERT after coverage | valid | ineligible if corpus statistics change | scan the new tail |
 | RETIRE after coverage | valid | ineligible if corpus statistics change | apply the retirement tail |
@@ -1227,10 +1304,11 @@ fold churn:
 | cache eviction or restart | valid | valid if its epoch still matches | cold-read exact fold pages and warm lazily |
 
 Fold publication never edits the source segment descriptor set merely because
-one term was folded. The COW term entry selects the standalone folded prefix
-and excludes exactly the covered source events for that term; other terms may
-continue to use those source segments. Segment reclamation remains governed by
-structural compaction and snapshot reachability, not by hot-fold publication.
+one term was folded. The COW term entry selects the standalone major/minor
+intervals and excludes exactly the covered source events for that term; other
+terms may continue to use those source segments. Segment reclamation remains
+governed by structural compaction and snapshot reachability, not by hot-fold
+publication.
 
 Fold bundles and term-local coverage persist across restart and physical
 replication. Volatile heat counters may be lost; correctness and previously
@@ -1251,13 +1329,16 @@ A persistent fold and a cache entry are intentionally different:
 - query strings and result lists are never persisted as fold state.
 
 Because workload folding is optional, the worker may build and warm a new
-fold while foreground writes continue. The old fold plus its visible tail
-remains exact until one short root publication switches to the new coverage.
-After a quiet interval, repeatedly used posting keys therefore reach the same
-contiguous scoring path as a static index without requiring a complete-corpus
-fold. During sustained writes they use the same mathematical input through a
-bounded fold-plus-tail path and may pay only the documented read-amplification
-penalty.
+minor or replacement major while foreground writes continue. The old
+major/minor plus its visible tail remains exact until one short root
+publication switches both coverage boundaries. The worker may prefetch the
+replacement's selected blocks before that switch; failed or evicted warming
+never delays publication correctness. After a quiet interval, repeatedly used
+posting keys can promote `major + minor + tail` into one contiguous major and
+reach the same scorer shape as a static index without requiring a
+complete-corpus fold. During sustained writes they use the same mathematical
+input through a bounded major/minor/tail path and may pay only the documented
+read-amplification penalty.
 
 Static-peak recovery is qualified on a frozen observed hot set, not inferred
 from fold count. After semantic debt and mandatory structural debt reach zero,
@@ -1286,7 +1367,7 @@ A "fold" always means layer 2. A cache hit always means layer 3. Calling a
 durable fragment a delta, or calling a volatile warmed page a fold, would
 recreate ambiguous lifecycle authority and is forbidden.
 
-### Folded-prefix and exact-tail operating model
+### Major/minor fold and exact-tail operating model
 
 The normal steady state is not "base plus temporary delta" and does not require
 an eventual complete-corpus fold. For each posting key, the COW directory
@@ -1294,16 +1375,21 @@ selects one exact logical stream:
 
 ```text
 read_plan(key, snapshot)
-    = inherited_neutral_fold(key, coverage)
-    + ordered_visible_extents(key, after=coverage)
+    = inherited_major_fold(key, <= major_coverage)
+    + optional_minor_fold(
+        key,
+        (major_coverage, minor_coverage]
+      )
+    + ordered_visible_extents(key, after=minor_coverage)
     - visible_retirements(key, snapshot)
 ```
 
-The first component is a persistent, checksummed, term- or atom-local compiled
-prefix. The second contains active L0, immutable pending L0, later sealed
-segments, and later semantic transitions. Both are first-class parts of the
-same index. The word `tail` describes their position after the fold watermark;
-it does not make them temporary, approximate, or a second lifecycle.
+The first two components are persistent, checksummed, term- or atom-local
+compiled intervals. The final positive component contains active L0,
+immutable pending L0, later sealed segments, and later semantic transitions.
+All are first-class parts of the same index. The word `tail` describes its
+position after the minor watermark; it does not make it temporary,
+approximate, or a second lifecycle.
 
 This model gives the two required operating points:
 
@@ -1312,8 +1398,9 @@ This model gives the two required operating points:
   temporary read amplification;
 - after a quiet interval, the worker advances folds for posting keys whose
   measured query cost repays the rewrite, optionally specializes current-epoch
-  lexical impacts, and warms selected immutable blocks. Repeated hot queries
-  then use the same contiguous scorer shape as a static index.
+  lexical impacts, promotes each selected hot key to one major fold, and warms
+  selected immutable blocks. Repeated hot queries then use the same contiguous
+  scorer shape as a static index.
 
 Heat identifies reusable posting keys, never query-result rows. It may be
 derived from complete queries, but the durable projection is still a
@@ -1348,8 +1435,9 @@ Normal convergence ends when:
 - active and pending L0 remain below their latency budgets;
 - semantic pending work is drained;
 - tier and extent limits are satisfied;
-- every term or semantic atom in the observed hot working set has an eligible
-  folded prefix advanced through the current globally safe sequence;
+- every term or semantic atom in the observed hot working set has one eligible
+  major fold advanced through the current globally safe sequence, with no
+  residual minor or immutable tail at the qualification watermark;
 - current-statistics specialization exists for the hottest lexical terms when
   the corpus statistics have remained stable long enough.
 
@@ -1384,13 +1472,13 @@ fold coverage, semantic state, and exact L0 frontiers may not.
 
 ### Impact specialization
 
-After a neutral term prefix is folded, an idle worker may derive exact
+After a neutral term interval is folded, an idle worker may derive exact
 current-statistics impacts for that hot term. The specialization is atomically
-publishable only if the statistics epoch and fold coverage are unchanged at
-validation. A concurrent lexical write makes the specialized view ineligible,
-but leaves the neutral folded prefix and dynamic exact path valid. The worker
-therefore re-specializes only hot affected terms rather than rewriting all
-lexical postings.
+publishable only if the statistics epoch and both fold coverages are unchanged
+at validation. A concurrent lexical write makes the specialized view
+ineligible, but leaves the neutral folds and dynamic exact path valid. The
+worker therefore re-specializes only hot affected terms rather than rewriting
+all lexical postings.
 
 ## Worker Scheduling
 
