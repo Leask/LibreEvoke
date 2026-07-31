@@ -56,6 +56,10 @@ per-path raw data:
 - `scifact-ids-spotcheck-2026-03-21.json`
 - `scifact-text-spotcheck-2026-03-21.json`
 - `scifact-upstream-spotcheck-2026-03-21.json`
+- `convergent-query-states-2026-07-31/`
+  Three independent isolated PostgreSQL 18 runs of the native static,
+  three-segment, and workload-folded query-state matrix. This is local
+  structural evidence, not the qualification-host release matrix.
 
 The refreshed `2026-04-02` PG18 matrix files are now the preferred
 reference when the question is "what is the current cross-engine

@@ -1,0 +1,839 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import shutil
+import statistics
+import time
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+from ii42_test_support import (
+    create_short_socket_root,
+    extension_control_root,
+)
+from test_convergent_segment_read_smoke import (
+    acquire_maintenance_guard,
+    assert_rows_close,
+    configure_cluster,
+    connect,
+    fetch_ids,
+    fetch_status,
+    maintenance_guard_is_held,
+    maintenance_result_fields,
+    pg_config_value,
+    release_maintenance_guard,
+    reserve_port,
+    run,
+    start_cluster,
+    stop_cluster,
+    try_maintain,
+)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
+QUERY_TERM = 1
+QUERY_LIMIT = 100
+QUERY_SQL = (
+    'SELECT doc_id, score::float8 '
+    'FROM ii42_query_ids(%s::regclass, %s::int4[], %s)'
+)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Benchmark exact native II-42 queries across static, '
+            'fragmented, and workload-folded convergent index states.'
+        ),
+    )
+    parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
+    parser.add_argument('--extension-libdir', type=Path, required=True)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        required=True,
+        help=(
+            'PostgreSQL share root containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
+    parser.add_argument('--base-docs', type=int, default=30_000)
+    parser.add_argument('--delta-docs', type=int, default=5_000)
+    parser.add_argument('--delta-batches', type=int, default=2)
+    parser.add_argument('--warmup', type=int, default=16)
+    parser.add_argument('--samples', type=int, default=96)
+    parser.add_argument('--trials', type=int, default=5)
+    parser.add_argument('--output', type=Path)
+    return parser.parse_args()
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    positive_fields = (
+        'base_docs',
+        'delta_docs',
+        'delta_batches',
+        'samples',
+        'trials',
+    )
+    for name in positive_fields:
+        if getattr(args, name) <= 0:
+            raise ValueError(f'--{name.replace("_", "-")} must be positive')
+    if args.warmup < 0:
+        raise ValueError('--warmup must not be negative')
+    if args.delta_batches != 2:
+        raise ValueError(
+            '--delta-batches must be 2 for the three-state matrix'
+        )
+
+
+def command_output(command: list[str]) -> str:
+    return run(command).stdout.strip()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def source_identity() -> dict[str, Any]:
+    status = command_output([
+        'git',
+        'status',
+        '--porcelain',
+        '--untracked-files=normal',
+    ])
+    product_status = command_output([
+        'git',
+        'status',
+        '--porcelain',
+        '--',
+        'Makefile',
+        'ii42.control',
+        'sql',
+        'src',
+    ])
+    return {
+        'commit': command_output(['git', 'rev-parse', 'HEAD']),
+        'tree': 'clean' if not status else 'dirty',
+        'product_tree': 'clean' if not product_status else 'dirty',
+        'branch': command_output(['git', 'branch', '--show-current']),
+    }
+
+
+def host_snapshot() -> dict[str, Any]:
+    load_1m, load_5m, load_15m = os.getloadavg()
+    return {
+        'platform': platform.platform(),
+        'machine': platform.machine(),
+        'logical_cpus': os.cpu_count(),
+        'load_average': {
+            '1m': round(load_1m, 3),
+            '5m': round(load_5m, 3),
+            '15m': round(load_15m, 3),
+        },
+    }
+
+
+def extension_library_exists(extension_libdir: Path) -> bool:
+    return any(
+        (extension_libdir / name).is_file()
+        for name in ('ii42.so', 'ii42.dylib')
+    )
+
+
+def extension_library_identity(extension_libdir: Path) -> dict[str, Any]:
+    libraries = [
+        extension_libdir / name
+        for name in ('ii42.so', 'ii42.dylib')
+        if (extension_libdir / name).is_file()
+    ]
+    if len(libraries) != 1:
+        raise FileNotFoundError(
+            'expected exactly one staged ii42 extension library in '
+            f'{extension_libdir}'
+        )
+    library = libraries[0]
+    return {
+        'path': str(library),
+        'size': library.stat().st_size,
+        'sha256': sha256_file(library),
+    }
+
+
+def insert_documents(
+    connection: psycopg.Connection[Any],
+    start_id: int,
+    document_count: int,
+) -> None:
+    end_id = start_id + document_count - 1
+    statement = (
+        'INSERT INTO bench.documents '
+        'SELECT document_id, '
+        'ARRAY['
+        '1, '
+        '2 + (document_id %% 2048), '
+        '4096 + ((document_id * 17) %% 4096), '
+        '8192 + ((document_id * 31) %% 8192)'
+        ']::int4[] '
+        'FROM generate_series(%s::int4, %s::int4) '
+        'AS rows(document_id)'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(statement, (start_id, end_id))
+
+
+def create_convergent_index(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        try:
+            cursor.execute(
+                f'CREATE INDEX {index_name} '
+                'ON bench.documents USING ii42 (tokens) '
+                'WITH (sae=false, consistency=realtime)'
+            )
+        finally:
+            cursor.execute('RESET ii42.test_convergent_segment_build')
+
+
+def drain_l0(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> list[str]:
+    results: list[str] = []
+    for _ in range(8):
+        status = fetch_status(connection, index_name)
+        delta = status['generation']['delta']
+        if (
+            delta['active']['records'] == 0
+            and delta['pending']['records'] == 0
+        ):
+            return results
+        result = try_maintain(connection, index_name)
+        fields = maintenance_result_fields(result)
+        results.append(result)
+        if fields.get('mode') == 'segment_compaction':
+            raise AssertionError(
+                'benchmark setup unexpectedly compacted segments: '
+                f'{result}'
+            )
+    raise AssertionError(
+        f'benchmark L0 did not drain for {index_name}: {results}'
+    )
+
+
+def append_sealed_batch(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    start_id: int,
+    document_count: int,
+) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config("
+            "'ii42.test_convergent_l0_rotation_records', %s, false)",
+            (str(document_count),),
+        )
+    try:
+        insert_documents(connection, start_id, document_count)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+    return drain_l0(connection, index_name)
+
+
+def query_once(
+    cursor: psycopg.Cursor[Any],
+    index_name: str,
+) -> list[tuple[int, float]]:
+    cursor.execute(
+        QUERY_SQL,
+        (index_name, [QUERY_TERM], QUERY_LIMIT),
+    )
+    return [
+        (int(row[0]), float(row[1]))
+        for row in cursor.fetchall()
+    ]
+
+
+def percentile(values: list[float], fraction: float) -> float:
+    if not values:
+        raise ValueError('cannot compute a percentile of an empty sample')
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * fraction
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1.0 - weight) + ordered[upper] * weight
+
+
+def result_id_sha256(rows: list[tuple[int, float]]) -> str:
+    payload = ','.join(str(document_id) for document_id, _ in rows)
+    return hashlib.sha256(payload.encode('ascii')).hexdigest()
+
+
+def max_score_difference(
+    left: list[tuple[int, float]],
+    right: list[tuple[int, float]],
+) -> float:
+    if len(left) != len(right):
+        raise AssertionError('cannot compare differently sized result sets')
+    return max(
+        (
+            abs(left_row[1] - right_row[1])
+            for left_row, right_row in zip(left, right)
+        ),
+        default=0.0,
+    )
+
+
+def measure_trial(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    expected: list[tuple[int, float]],
+    *,
+    samples: int,
+) -> dict[str, float]:
+    latencies_ms: list[float] = []
+    with connection.cursor() as cursor:
+        for _ in range(samples):
+            started = time.perf_counter_ns()
+            rows = query_once(cursor, index_name)
+            elapsed_ms = (
+                time.perf_counter_ns() - started
+            ) / 1_000_000.0
+            assert_rows_close(
+                expected,
+                rows,
+                label=f'{index_name} timed query',
+            )
+            latencies_ms.append(elapsed_ms)
+    elapsed_trial = sum(latencies_ms) / 1000.0
+    return {
+        'mean_ms': statistics.fmean(latencies_ms),
+        'p50_ms': percentile(latencies_ms, 0.50),
+        'p95_ms': percentile(latencies_ms, 0.95),
+        'p99_ms': percentile(latencies_ms, 0.99),
+        'qps': samples / elapsed_trial,
+    }
+
+
+def summarize_trials(
+    index_name: str,
+    expected: list[tuple[int, float]],
+    *,
+    warmup: int,
+    samples: int,
+    trial_rows: list[dict[str, float | int]],
+) -> dict[str, Any]:
+    metric_names = ('mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'qps')
+    aggregate = {
+        name: statistics.median(
+            float(trial[name]) for trial in trial_rows
+        )
+        for name in metric_names
+    }
+    return {
+        'index': index_name,
+        'queries': warmup + samples * len(trial_rows),
+        'warmup': warmup,
+        'samples_per_trial': samples,
+        'trials': trial_rows,
+        'median_trial': aggregate,
+        'result_count': len(expected),
+        'result_id_sha256': result_id_sha256(expected),
+    }
+
+
+def benchmark_pair(
+    connection: psycopg.Connection[Any],
+    states: tuple[tuple[str, str], tuple[str, str]],
+    expected: list[tuple[int, float]],
+    *,
+    warmup: int,
+    samples: int,
+    trials: int,
+) -> dict[str, dict[str, Any]]:
+    trial_rows: dict[str, list[dict[str, float | int]]] = {
+        label: []
+        for label, _ in states
+    }
+    with connection.cursor() as cursor:
+        for label, index_name in states:
+            for _ in range(warmup):
+                rows = query_once(cursor, index_name)
+                assert_rows_close(
+                    expected,
+                    rows,
+                    label=f'{label} warmup',
+                )
+
+    for trial in range(trials):
+        ordered_states = states if trial % 2 == 0 else tuple(reversed(states))
+        for label, index_name in ordered_states:
+            row: dict[str, float | int] = {
+                'trial': trial + 1,
+            }
+            row.update(
+                measure_trial(
+                    connection,
+                    index_name,
+                    expected,
+                    samples=samples,
+                )
+            )
+            trial_rows[label].append(row)
+
+    return {
+        label: summarize_trials(
+            index_name,
+            expected,
+            warmup=warmup,
+            samples=samples,
+            trial_rows=trial_rows[label],
+        )
+        for label, index_name in states
+    }
+
+
+def compact_status(status: dict[str, Any]) -> dict[str, Any]:
+    generation = status['generation']
+    primary = generation['primary']
+    workload = generation['workload_fold']
+    return {
+        'query_ready': status['query_ready'],
+        'index_bytes': status['details']['index_bytes'],
+        'generation': generation['generation'],
+        'docs': generation['docs'],
+        'segment_count': primary['segment_count'],
+        'reachable_blocks': primary['reachable_blocks'],
+        'reachable_ranges': primary['reachable_ranges'],
+        'physical_blocks': primary['physical_blocks'],
+        'workload_fold': {
+            'candidate': workload['candidate'],
+            'term_id': workload['term_id'],
+            'query_heat': workload['query_heat'],
+            'root_heat': workload['root_heat'],
+            'extents': workload['extents'],
+            'blocks': workload['blocks'],
+            'postings': workload['postings'],
+        },
+    }
+
+
+def ratio(
+    numerator: dict[str, Any],
+    denominator: dict[str, Any],
+    metric: str,
+) -> float:
+    top = float(numerator['median_trial'][metric])
+    bottom = float(denominator['median_trial'][metric])
+    if bottom == 0.0:
+        raise ZeroDivisionError(f'zero benchmark denominator for {metric}')
+    return top / bottom
+
+
+def metric_ratios(
+    numerator: dict[str, Any],
+    denominator: dict[str, Any],
+) -> dict[str, float]:
+    return {
+        metric: ratio(numerator, denominator, metric)
+        for metric in ('mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'qps')
+    }
+
+
+def normalized_metric_ratios(
+    numerator: dict[str, Any],
+    numerator_control: dict[str, Any],
+    denominator: dict[str, Any],
+    denominator_control: dict[str, Any],
+) -> dict[str, float]:
+    metrics = ('mean_ms', 'p50_ms', 'p95_ms', 'p99_ms', 'qps')
+    return {
+        metric: (
+            ratio(numerator, numerator_control, metric)
+            / ratio(denominator, denominator_control, metric)
+        )
+        for metric in metrics
+    }
+
+
+def ensure_workload_candidate(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    expected: list[tuple[int, float]],
+) -> tuple[dict[str, Any], int]:
+    additional_queries = 0
+    while additional_queries <= 512:
+        status = fetch_status(connection, index_name)
+        candidate = status['generation']['workload_fold']
+        if candidate['candidate'] is True:
+            return status, additional_queries
+        with connection.cursor() as cursor:
+            for _ in range(32):
+                rows = query_once(cursor, index_name)
+                assert_rows_close(
+                    expected,
+                    rows,
+                    label='workload-fold admission',
+                )
+                additional_queries += 1
+    raise AssertionError(
+        f'workload fold did not become eligible for {index_name}'
+    )
+
+
+def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
+    validate_args(args)
+    extension_libdir = args.extension_libdir.expanduser().resolve()
+    extension_control_dir = extension_control_root(
+        args.extension_control_dir
+    )
+    if not extension_library_exists(extension_libdir):
+        raise FileNotFoundError(
+            f'ii42 library is missing from {extension_libdir}'
+        )
+
+    initdb = args.pg_bin / 'initdb'
+    pg_ctl = args.pg_bin / 'pg_ctl'
+    system_libdir = pg_config_value(args.pg_bin, '--pkglibdir')
+    system_sharedir = pg_config_value(args.pg_bin, '--sharedir')
+    root = create_short_socket_root('ii42-query-states-')
+    data_dir = root / 'data'
+    socket_dir = root / 's'
+    log_path = root / 'postgres.log'
+    port = reserve_port()
+    socket_dir.mkdir()
+    started = False
+    guarded = False
+    connection: psycopg.Connection[Any] | None = None
+
+    try:
+        run([
+            str(initdb),
+            '-D',
+            str(data_dir),
+            '-A',
+            'trust',
+            '-U',
+            'postgres',
+        ])
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        with connection.cursor() as cursor:
+            cursor.execute('CREATE EXTENSION ii42')
+            cursor.execute('CREATE SCHEMA bench')
+            cursor.execute(
+                'CREATE TABLE bench.documents ('
+                'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+            )
+
+        insert_documents(connection, 1, args.base_docs)
+        create_convergent_index(connection, 'fragmented_idx')
+        fragmented_index = 'bench.fragmented_idx'
+        acquire_maintenance_guard(connection, fragmented_index)
+        guarded = True
+        if not maintenance_guard_is_held(
+            connection,
+            fragmented_index,
+        ):
+            raise AssertionError('benchmark maintenance guard was lost')
+
+        maintenance: list[str] = []
+        next_id = args.base_docs + 1
+        with connection.cursor() as cursor:
+            cursor.execute('SET ii42.test_force_structural_term_fold = true')
+        try:
+            for _ in range(args.delta_batches):
+                maintenance.extend(
+                    append_sealed_batch(
+                        connection,
+                        fragmented_index,
+                        next_id,
+                        args.delta_docs,
+                    )
+                )
+                next_id += args.delta_docs
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_force_structural_term_fold'
+                )
+
+        fragmented_status = fetch_status(
+            connection,
+            fragmented_index,
+        )
+        expected_segments = 1 + args.delta_batches
+        if (
+            fragmented_status['generation']['primary']['segment_count']
+            != expected_segments
+        ):
+            raise AssertionError(
+                'fragmented benchmark index has the wrong segment count: '
+                f'{compact_status(fragmented_status)}'
+            )
+
+        create_convergent_index(connection, 'static_idx')
+        static_index = 'bench.static_idx'
+        static_status = fetch_status(connection, static_index)
+        if static_status['generation']['primary']['segment_count'] != 1:
+            raise AssertionError(
+                'static benchmark index is not a one-segment rebuild: '
+                f'{compact_status(static_status)}'
+            )
+
+        expected = fetch_ids(connection, static_index, [QUERY_TERM])
+        fragmented_rows = fetch_ids(
+            connection,
+            fragmented_index,
+            [QUERY_TERM],
+        )
+        assert_rows_close(
+            expected,
+            fragmented_rows,
+            label='static-fragmented benchmark baseline',
+        )
+        pre_fold_benchmarks = benchmark_pair(
+            connection,
+            (
+                ('static', static_index),
+                ('fragmented', fragmented_index),
+            ),
+            expected,
+            warmup=args.warmup,
+            samples=args.samples,
+            trials=args.trials,
+        )
+        static_benchmark = pre_fold_benchmarks['static']
+        fragmented_benchmark = pre_fold_benchmarks['fragmented']
+
+        candidate_status, admission_queries = ensure_workload_candidate(
+            connection,
+            fragmented_index,
+            expected,
+        )
+        candidate = candidate_status['generation']['workload_fold']
+        if candidate['extents'] < expected_segments:
+            raise AssertionError(
+                'workload candidate did not observe every segment: '
+                f'{candidate}'
+            )
+        fold_result = try_maintain(connection, fragmented_index)
+        fold_fields = maintenance_result_fields(fold_result)
+        if (
+            fold_fields.get('maintained') != 'true'
+            or fold_fields.get('mode') != 'term_workload_fold'
+            or fold_fields.get('reason') != 'workload_heat'
+            or int(fold_fields.get('surface_reduction', '0'))
+            < args.delta_batches
+        ):
+            raise AssertionError(
+                f'workload fold was not published: {fold_result}'
+            )
+
+        post_fold_status = fetch_status(
+            connection,
+            fragmented_index,
+        )
+        folded_rows = fetch_ids(
+            connection,
+            fragmented_index,
+            [QUERY_TERM],
+        )
+        assert_rows_close(
+            expected,
+            folded_rows,
+            label='static-workload-fold benchmark baseline',
+        )
+        post_fold_benchmarks = benchmark_pair(
+            connection,
+            (
+                ('static', static_index),
+                ('folded', fragmented_index),
+            ),
+            expected,
+            warmup=args.warmup,
+            samples=args.samples,
+            trials=args.trials,
+        )
+        static_post_fold_benchmark = post_fold_benchmarks['static']
+        folded_benchmark = post_fold_benchmarks['folded']
+        final_status = fetch_status(connection, fragmented_index)
+
+        gates = {
+            'static_is_one_segment': (
+                static_status['generation']['primary']['segment_count'] == 1
+            ),
+            'fragmented_is_three_segments': (
+                fragmented_status['generation']['primary']['segment_count']
+                == expected_segments
+            ),
+            'static_fragmented_rows_and_scores_match': True,
+            'workload_candidate_observed_all_extents': (
+                candidate['extents'] >= expected_segments
+            ),
+            'workload_fold_reduced_surfaces': (
+                int(fold_fields['surface_reduction'])
+                >= args.delta_batches
+            ),
+            'static_folded_rows_and_scores_match': True,
+            'maintenance_guard_remained_held': (
+                maintenance_guard_is_held(
+                    connection,
+                    fragmented_index,
+                )
+            ),
+        }
+        return {
+            'benchmark': 'ii42_convergent_query_states_v1',
+            'api': 'ii42_query_ids',
+            'source': source_identity(),
+            'extension_library': extension_library_identity(
+                extension_libdir
+            ),
+            'host': host_snapshot(),
+            'postgresql': command_output([
+                str(args.pg_bin / 'pg_config'),
+                '--version',
+            ]),
+            'configuration': {
+                'base_docs': args.base_docs,
+                'delta_docs': args.delta_docs,
+                'delta_batches': args.delta_batches,
+                'total_docs': (
+                    args.base_docs
+                    + args.delta_docs * args.delta_batches
+                ),
+                'tokens_per_document': 4,
+                'query': [QUERY_TERM],
+                'top_k': QUERY_LIMIT,
+                'warmup': args.warmup,
+                'samples': args.samples,
+                'trials': args.trials,
+            },
+            'gates': gates,
+            'all_gates_passed': all(gates.values()),
+            'states': {
+                'static': {
+                    'status': compact_status(static_status),
+                    'performance_before_fold': static_benchmark,
+                    'performance_after_fold': (
+                        static_post_fold_benchmark
+                    ),
+                },
+                'fragmented': {
+                    'status': compact_status(fragmented_status),
+                    'performance': fragmented_benchmark,
+                },
+                'workload_folded': {
+                    'status_after_publication': compact_status(
+                        post_fold_status
+                    ),
+                    'status_after_benchmark': compact_status(final_status),
+                    'performance': folded_benchmark,
+                },
+            },
+            'ratios': {
+                'fragmented_over_static': metric_ratios(
+                    fragmented_benchmark,
+                    static_benchmark,
+                ),
+                'folded_over_static': metric_ratios(
+                    folded_benchmark,
+                    static_post_fold_benchmark,
+                ),
+                'folded_over_fragmented_raw': metric_ratios(
+                    folded_benchmark,
+                    fragmented_benchmark,
+                ),
+                'folded_over_fragmented_normalized_to_static': (
+                    normalized_metric_ratios(
+                        folded_benchmark,
+                        static_post_fold_benchmark,
+                        fragmented_benchmark,
+                        static_benchmark,
+                    )
+                ),
+            },
+            'exactness': {
+                'result_count': len(expected),
+                'result_id_sha256': result_id_sha256(expected),
+                'fragmented_max_score_abs_diff': max_score_difference(
+                    expected,
+                    fragmented_rows,
+                ),
+                'folded_max_score_abs_diff': max_score_difference(
+                    expected,
+                    folded_rows,
+                ),
+            },
+            'maintenance': {
+                'setup': maintenance,
+                'admission_queries': admission_queries,
+                'candidate': candidate,
+                'fold_result': fold_result,
+                'fold_fields': fold_fields,
+            },
+        }
+    except Exception:
+        if log_path.is_file():
+            print(log_path.read_text(encoding='utf-8'))
+        raise
+    finally:
+        if connection is not None:
+            if guarded and maintenance_guard_is_held(
+                connection,
+                'bench.fragmented_idx',
+            ):
+                release_maintenance_guard(
+                    connection,
+                    'bench.fragmented_idx',
+                )
+            connection.close()
+        if started:
+            stop_cluster(pg_ctl, data_dir)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def main() -> None:
+    args = parse_args()
+    report = run_benchmark(args)
+    rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding='utf-8')
+    print(rendered, end='')
+    if not report['all_gates_passed']:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

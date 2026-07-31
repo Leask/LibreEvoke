@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.33
+Design version: 1.34
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.33: the first workload-convergence and
+Implementation status for version 1.34: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -31,6 +31,15 @@ hold an older root, and revalidating the root and relation size. Failure to
 obtain the fence is a zero-blocking append fallback, not maintenance failure.
 Reused pages receive Generic WAL full-page images. No persistent free-list or
 second storage lifecycle is introduced.
+
+A focused native 40,000-document matrix now gives direct evidence for the
+three-state performance contract. Across three independent isolated PG18
+clusters, a three-extent hot term returned identical rows and scores with
+median p50/p95 ratios of `1.034x`/`1.042x` against a paired one-segment
+control. After an exact workload fold reduced two query surfaces, paired
+p50/p95 were `1.003x`/`1.004x` and QPS was `1.000x`. This is local structural
+evidence, not qualification-host release evidence; active-L0, mixed-workload,
+larger-corpus, SAE, CPU, and I/O matrices remain open.
 
 This first policy is intentionally narrower than the final design. It selects
 one key per worker action, does not yet colocate a multi-key bundle, does not

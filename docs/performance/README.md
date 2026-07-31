@@ -51,6 +51,7 @@ Raw data used by this page:
 Feature-specific local checks:
 
 - [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
+- [Convergent Query-State Matrix](reports/convergent-query-state-matrix-2026-07-31.md)
 
 Full raw per-task archives:
 
