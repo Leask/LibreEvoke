@@ -6266,11 +6266,12 @@ ii42_segment_pages_write_cow_replace(
 }
 
 static void
-ii42_segment_pages_require_cow_neutral_fold(
+ii42_segment_pages_require_cow_term_fold(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
     uint32 term_id,
+    bool impact,
     ii42_term_cow_neutral_fold_level fold_level,
     const ii42_term_fold_bundle *fold_bundle
 )
@@ -6282,10 +6283,11 @@ ii42_segment_pages_require_cow_neutral_fold(
         next_manifest == NULL || fold_bundle == NULL ||
         fold_bundle->run_count == 0 ||
         term_id >= old_manifest->vocab_size ||
-        (fold_level != II42_TERM_COW_NEUTRAL_FOLD_MAJOR &&
+        (!impact &&
+         fold_level != II42_TERM_COW_NEUTRAL_FOLD_MAJOR &&
          fold_level != II42_TERM_COW_NEUTRAL_FOLD_MINOR))
     {
-        ereport(ERROR, (errmsg("invalid ii42 COW neutral fold")));
+        ereport(ERROR, (errmsg("invalid ii42 COW term fold")));
     }
     status = ii42_segment_read_root_validate(build_root);
     if (status != II42_OK)
@@ -6308,7 +6310,7 @@ ii42_segment_pages_require_cow_neutral_fold(
     if (status != II42_OK)
     {
         ii42_segment_pages_report_codec_error(
-            "COW neutral fold bundle",
+            "COW term fold bundle",
             status
         );
     }
@@ -6365,9 +6367,15 @@ ii42_segment_pages_require_cow_neutral_fold(
         next_manifest->impact_statistics_epoch !=
             old_manifest->impact_statistics_epoch ||
         next_manifest->doc_frequencies != NULL ||
-        fold_bundle->object_kind !=
-            II42_SEGMENT_OBJECT_NEUTRAL_FOLD ||
+        fold_bundle->object_kind != (impact
+            ? II42_SEGMENT_OBJECT_IMPACT_FOLD
+            : II42_SEGMENT_OBJECT_NEUTRAL_FOLD) ||
         fold_bundle->owner_manifest_id != next_manifest->manifest_id ||
+        (impact &&
+         (build_root->active_l0.record_count != 0 ||
+          build_root->pending_l0.record_count != 0 ||
+          fold_bundle->statistics_epoch !=
+            old_manifest->statistics_epoch)) ||
         coverage_sequence == 0 ||
         coverage_sequence > old_manifest->max_sequence)
     {
@@ -6402,13 +6410,14 @@ ii42_segment_pages_require_cow_neutral_fold(
     }
 }
 
-void
-ii42_segment_pages_write_cow_neutral_fold(
+static void
+ii42_segment_pages_write_cow_term_fold(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
     uint32 term_id,
+    bool impact,
     ii42_term_cow_neutral_fold_level fold_level,
     const ii42_term_fold_bundle *fold_bundle,
     ii42_segment_page_reuse_arena *reuse_arena,
@@ -6429,13 +6438,14 @@ ii42_segment_pages_write_cow_neutral_fold(
 
     if (index_relation == NULL || result_out == NULL)
     {
-        ereport(ERROR, (errmsg("invalid ii42 COW neutral fold write")));
+        ereport(ERROR, (errmsg("invalid ii42 COW term fold write")));
     }
-    ii42_segment_pages_require_cow_neutral_fold(
+    ii42_segment_pages_require_cow_term_fold(
         build_root,
         old_manifest,
         next_manifest,
         term_id,
+        impact,
         fold_level,
         fold_bundle
     );
@@ -6461,13 +6471,15 @@ ii42_segment_pages_write_cow_neutral_fold(
         if (status != II42_OK)
         {
             ii42_segment_pages_report_codec_error(
-                "COW neutral fold bundle",
+                "COW term fold bundle",
                 status
             );
         }
         ii42_segment_pages_write_internal(
             index_relation,
-            II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+            impact
+                ? II42_SEGMENT_OBJECT_IMPACT_FOLD
+                : II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
             (uint64) term_id + 1,
             next_manifest->manifest_id,
             cleanup->serialized_bytes,
@@ -6482,7 +6494,7 @@ ii42_segment_pages_write_cow_neutral_fold(
         {
             ereport(
                 ERROR,
-                (errmsg("ii42 COW neutral fold identity mismatch"))
+                (errmsg("ii42 COW term fold identity mismatch"))
             );
         }
 
@@ -6493,7 +6505,23 @@ ii42_segment_pages_write_cow_neutral_fold(
             old_manifest->manifest_id,
             &loader
         );
-        if (status == II42_OK)
+        if (status == II42_OK && impact)
+        {
+            status = ii42_term_cow_build_external_impact_fold_patch(
+                &loader.root_object.ref,
+                old_manifest,
+                next_manifest->manifest_id,
+                term_id,
+                &fold_ref,
+                fold_bundle->runs[0].coverage_sequence,
+                fold_bundle->statistics_epoch,
+                ii42_segment_pages_load_term_cow_object,
+                &loader,
+                &cleanup->term_cow_tree,
+                &update_stats
+            );
+        }
+        else if (status == II42_OK)
         {
             status = ii42_term_cow_build_external_neutral_fold_patch(
                 &loader.root_object.ref,
@@ -6512,7 +6540,7 @@ ii42_segment_pages_write_cow_neutral_fold(
         if (status != II42_OK)
         {
             ii42_segment_pages_report_codec_error(
-                "COW neutral fold term patch",
+                "COW term fold term patch",
                 status
             );
         }
@@ -6557,7 +6585,7 @@ ii42_segment_pages_write_cow_neutral_fold(
         if (status != II42_OK)
         {
             ii42_segment_pages_report_codec_error(
-                "COW neutral fold manifest closure",
+                "COW term fold manifest closure",
                 status
             );
         }
@@ -6571,7 +6599,7 @@ ii42_segment_pages_write_cow_neutral_fold(
         if (status != II42_OK)
         {
             ii42_segment_pages_report_codec_error(
-                "COW neutral fold descendant root",
+                "COW term fold descendant root",
                 status
             );
         }
@@ -6588,24 +6616,30 @@ ii42_segment_pages_write_cow_neutral_fold(
         {
             ereport(
                 ERROR,
-                (errmsg("ii42 COW neutral fold cold closure differs"))
+                (errmsg("ii42 COW term fold cold closure differs"))
             );
         }
-        ii42_segment_pages_load_neutral_fold_bundle(
+        status = ii42_segment_pages_read_fold_bundle(
             index_relation,
             &next_root,
             &checked_manifest,
             &fold_ref,
+            impact
+                ? II42_SEGMENT_OBJECT_IMPACT_FOLD
+                : II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
             &checked_fold
         );
-        if (checked_fold.owner_manifest_id !=
+        if (status != II42_OK ||
+            checked_fold.owner_manifest_id !=
                 fold_bundle->owner_manifest_id ||
+            checked_fold.statistics_epoch !=
+                fold_bundle->statistics_epoch ||
             checked_fold.run_count != fold_bundle->run_count ||
             checked_fold.posting_count != fold_bundle->posting_count)
         {
             ereport(
                 ERROR,
-                (errmsg("ii42 COW neutral fold cold payload differs"))
+                (errmsg("ii42 COW term fold cold payload differs"))
             );
         }
         *result_out = result;
@@ -6621,4 +6655,57 @@ ii42_segment_pages_write_cow_neutral_fold(
         PG_RE_THROW();
     }
     PG_END_TRY();
+}
+
+void
+ii42_segment_pages_write_cow_neutral_fold(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    uint32 term_id,
+    ii42_term_cow_neutral_fold_level fold_level,
+    const ii42_term_fold_bundle *fold_bundle,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result_out
+)
+{
+    ii42_segment_pages_write_cow_term_fold(
+        index_relation,
+        build_root,
+        old_manifest,
+        next_manifest,
+        term_id,
+        false,
+        fold_level,
+        fold_bundle,
+        reuse_arena,
+        result_out
+    );
+}
+
+void
+ii42_segment_pages_write_cow_impact_fold(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    uint32 term_id,
+    const ii42_term_fold_bundle *fold_bundle,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result_out
+)
+{
+    ii42_segment_pages_write_cow_term_fold(
+        index_relation,
+        build_root,
+        old_manifest,
+        next_manifest,
+        term_id,
+        true,
+        II42_TERM_COW_NEUTRAL_FOLD_MAJOR,
+        fold_bundle,
+        reuse_arena,
+        result_out
+    );
 }
