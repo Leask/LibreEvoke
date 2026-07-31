@@ -9,6 +9,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ INITIAL_ROWS = (
 )
 INSERT_TEXT = 'new database maintenance indexing document'
 UPDATE_TEXT = 'updated semantic lifecycle maintenance query'
+RACE_SOURCE_TEXT = 'semantic completion stale source version'
+RACE_REPLACEMENT_TEXT = 'semantic completion current replacement version'
 
 
 def parse_args() -> argparse.Namespace:
@@ -345,6 +348,54 @@ def maintain_until_converged(
     )
 
 
+def maintain_once(connection: psycopg.Connection[Any]) -> str:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_maintain("
+            "'convergent_sae.docs_idx'::regclass)"
+        )
+        row = cursor.fetchone()
+    connection.commit()
+    if row is None:
+        raise AssertionError('maintenance returned no result')
+    return str(row[0])
+
+
+def wait_for_extension_pause(
+    connection: psycopg.Connection[Any],
+    backend_pid: int,
+    timeout_seconds: float = 5.0,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_seconds
+    last: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT state, wait_event_type, wait_event, query '
+                'FROM pg_stat_activity WHERE pid = %s',
+                (backend_pid,),
+            )
+            row = cursor.fetchone()
+        if row is not None:
+            last = {
+                'state': row[0],
+                'wait_event_type': row[1],
+                'wait_event': row[2],
+                'query': row[3],
+            }
+            if (
+                row[0] == 'active'
+                and row[1] == 'Extension'
+                and 'ii42_index_maintain' in str(row[3])
+            ):
+                return last
+        time.sleep(0.01)
+    raise AssertionError(
+        'semantic maintenance did not reach publication pause: '
+        f'{last}'
+    )
+
+
 def wait_for_background_convergence(
     connection: psycopg.Connection[Any],
     *,
@@ -546,6 +597,107 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['background_candidate_drains_sealed_semantic_debt'] = True
 
+        race_maintenance = acquire_maintenance_lock(socket_dir, port)
+        race_thread: threading.Thread | None = None
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'UPDATE convergent_sae.docs SET body = %s WHERE id = 4',
+                    (RACE_SOURCE_TEXT,),
+                )
+            race_prepare = [
+                maintain_once(race_maintenance),
+                maintain_once(race_maintenance),
+            ]
+            race_pending_status = fetch_status(connection)
+            race_delta = race_pending_status['generation']['delta']
+            race_completion = semantic_completion(race_pending_status)
+            if not (
+                int(race_delta['active']['records']) == 0
+                and int(race_delta['pending']['records']) == 0
+                and int(race_completion['sealed_pending']) == 1
+                and race_completion['pending_exact'] is True
+            ):
+                raise AssertionError(
+                    'race source did not reach sealed semantic debt: '
+                    f'{race_prepare}, {race_pending_status}'
+                )
+
+            with race_maintenance.cursor() as cursor:
+                cursor.execute('SELECT pg_backend_pid()')
+                race_backend_pid = int(cursor.fetchone()[0])
+            race_maintenance.commit()
+            race_result: dict[str, Any] = {}
+
+            def run_race_maintenance() -> None:
+                try:
+                    with race_maintenance.cursor() as cursor:
+                        cursor.execute(
+                            "SET ii42.test_semantic_publish_pause_ms = '2000'"
+                        )
+                    race_maintenance.commit()
+                    race_result['result'] = maintain_once(race_maintenance)
+                except Exception as error:
+                    race_maintenance.rollback()
+                    race_result['error'] = repr(error)
+
+            race_thread = threading.Thread(
+                target=run_race_maintenance,
+                daemon=True,
+            )
+            race_thread.start()
+            race_pause = wait_for_extension_pause(
+                connection,
+                race_backend_pid,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'UPDATE convergent_sae.docs SET body = %s WHERE id = 4',
+                    (RACE_REPLACEMENT_TEXT,),
+                )
+            race_thread.join(timeout=8.0)
+            if race_thread.is_alive():
+                raise AssertionError(
+                    'stale semantic maintenance did not finish'
+                )
+            if race_result.get('error') is not None:
+                raise AssertionError(
+                    'stale semantic maintenance failed: '
+                    f"{race_result['error']}"
+                )
+            race_publish_result = str(race_result.get('result') or '')
+            if (
+                'semantic_completed=0' not in race_publish_result
+                or 'semantic_retired=1' not in race_publish_result
+            ):
+                raise AssertionError(
+                    'stale semantic output was not rejected: '
+                    f'{race_publish_result}'
+                )
+        finally:
+            if race_thread is not None and race_thread.is_alive():
+                race_thread.join(timeout=12.0)
+            release_maintenance_lock(race_maintenance)
+
+        race_phases, race_status = maintain_until_converged(
+            connection,
+            expected_docs=None,
+        )
+        race_current_hits = fetch_hits(connection, RACE_REPLACEMENT_TEXT)
+        score_for_id(race_current_hits, 4)
+        race_stale_hits = fetch_hits(connection, RACE_SOURCE_TEXT)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT body FROM convergent_sae.docs WHERE id = 4'
+            )
+            race_current_body = str(cursor.fetchone()[0])
+        if race_current_body != RACE_REPLACEMENT_TEXT:
+            raise AssertionError(
+                'semantic race changed the current heap version: '
+                f'{race_current_body}'
+            )
+        gates['semantic_completion_rejects_stale_tuple_version'] = True
+
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -664,6 +816,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'insert_touch': insert_touch,
             'insert_maintenance': insert_phases,
             'insert_status': insert_status,
+            'race_prepare': race_prepare,
+            'race_pending_status': race_pending_status,
+            'race_pause': race_pause,
+            'race_publish_result': race_publish_result,
+            'race_maintenance': race_phases,
+            'race_status': race_status,
+            'race_current_hits': race_current_hits,
+            'race_stale_hits': race_stale_hits,
+            'race_current_body': race_current_body,
             'update_pending_status': update_pending_status,
             'update_immediate_hits': update_immediate_hits,
             'update_complete_hits': update_complete_hits,

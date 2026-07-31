@@ -1344,6 +1344,8 @@ typedef struct ii42_am_convergent_semantic_row
 {
     ii42_document_cow_record source;
     char *input_text;
+    ii42_l0_semantic_atom *semantic_atoms;
+    uint32 semantic_atom_count;
 } ii42_am_convergent_semantic_row;
 
 typedef struct ii42_am_semantic_completion_result
@@ -42624,12 +42626,18 @@ ii42_am_compile_convergent_semantic_subset(
              row_index < row_count;
              row_index++)
         {
-            ii42_am_append_convergent_semantic_complete(
-                indexRelation,
-                &rows[row_index].source,
-                cleanup->atoms[row_index],
-                cleanup->atom_counts[row_index]
-            );
+            if (rows[row_index].semantic_atoms != NULL)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic row was compiled twice"))
+                );
+            }
+            rows[row_index].semantic_atoms =
+                cleanup->atoms[row_index];
+            rows[row_index].semantic_atom_count =
+                cleanup->atom_counts[row_index];
+            cleanup->atoms[row_index] = NULL;
         }
     }
     PG_FINALLY();
@@ -42880,18 +42888,7 @@ ii42_am_compile_convergent_semantic_batch_isolated(
     {
         uint32 row_index =
             result->failures[failure_index].row_index;
-        TimestampTz retry_at;
 
-        retry_at = ii42_am_append_convergent_semantic_quarantine(
-            indexRelation,
-            &rows[row_index].source,
-            &result->failures[failure_index]
-        );
-        if (result->next_retry_at == 0 ||
-            retry_at < result->next_retry_at)
-        {
-            result->next_retry_at = retry_at;
-        }
         result->outcomes[row_index] =
             II42_AM_SEMANTIC_OUTCOME_QUARANTINED;
     }
@@ -44252,6 +44249,7 @@ ii42_am_convergent_semantic_live_input(
 {
     Datum values[INDEX_MAX_KEYS];
     bool isnull[INDEX_MAX_KEYS];
+    ItemPointerData expected_tid;
     ItemPointerData fetch_tid;
     ExprContext *expr_context;
     char *input_text;
@@ -44263,10 +44261,11 @@ ii42_am_convergent_semantic_live_input(
     *input_text_out = NULL;
     ExecClearTuple(slot);
     ItemPointerSet(
-        &fetch_tid,
+        &expected_tid,
         document->version.heap_block,
         document->version.heap_offset
     );
+    fetch_tid = expected_tid;
     found = table_index_fetch_tuple(
         index_fetch,
         &fetch_tid,
@@ -44276,7 +44275,9 @@ ii42_am_convergent_semantic_live_input(
         &all_dead
     );
     table_index_fetch_reset(index_fetch);
-    if (!found)
+    if (!found ||
+        !ItemPointerIsValid(&slot->tts_tid) ||
+        !ItemPointerEquals(&slot->tts_tid, &expected_tid))
     {
         return false;
     }
@@ -44595,7 +44596,20 @@ ii42_am_complete_convergent_semantic(
                     &source,
                     &input_text))
             {
+                /*
+                 * The exact heap version is gone or a HOT successor replaced
+                 * it. Publish an empty terminal transition so the immutable
+                 * slot stops generating semantic debt without attaching stale
+                 * model output to any current version.
+                 */
+                ii42_am_append_convergent_semantic_complete(
+                    indexRelation,
+                    &source,
+                    NULL,
+                    0
+                );
                 result_out->retired++;
+                acted = true;
                 continue;
             }
             cleanup->rows[cleanup->row_count].source = source;
@@ -44627,14 +44641,117 @@ ii42_am_complete_convergent_semantic(
                 cleanup->manifest.vocab_size,
                 &cleanup->isolation
             );
-            result_out->completed = cleanup->isolation.completed;
-            result_out->quarantined =
-                cleanup->isolation.failure_count;
-            result_out->quarantine_active =
-                cleanup->isolation.failure_count;
-            result_out->quarantine_next_retry_at =
-                cleanup->isolation.next_retry_at;
-            acted = result_out->completed > 0 ||
+            /*
+             * Inference can be slow enough for UPDATE/DELETE/HOT to replace
+             * the source tuple. Keep model work outside any write-blocking
+             * lock, then bind publication to the latest exact TID and input
+             * fingerprint. A later race remains harmless because completion
+             * records also carry the immutable document slot and fingerprint.
+             */
+            ii42_am_test_pause_ms(
+                "ii42.test_semantic_publish_pause_ms",
+                "ii42 semantic publication"
+            );
+            PushActiveSnapshot(GetLatestSnapshot());
+            cleanup->snapshot_pushed = true;
+            for (uint32 row_index = 0;
+                 row_index < cleanup->row_count;
+                 row_index++)
+            {
+                ii42_am_semantic_completion_outcome outcome =
+                    cleanup->isolation.outcomes[row_index];
+                char *current_input = NULL;
+
+                if (!ii42_am_convergent_semantic_live_input(
+                        indexRelation,
+                        cleanup->index_fetch,
+                        cleanup->slot,
+                        cleanup->estate,
+                        cleanup->index_info,
+                        natts,
+                        &cleanup->rows[row_index].source,
+                        &current_input))
+                {
+                    ii42_am_append_convergent_semantic_complete(
+                        indexRelation,
+                        &cleanup->rows[row_index].source,
+                        NULL,
+                        0
+                    );
+                    cleanup->isolation.outcomes[row_index] =
+                        II42_AM_SEMANTIC_OUTCOME_NONE;
+                    result_out->retired++;
+                    acted = true;
+                    continue;
+                }
+                if (current_input != NULL)
+                {
+                    pfree(current_input);
+                }
+
+                if (outcome == II42_AM_SEMANTIC_OUTCOME_COMPLETED)
+                {
+                    ii42_am_append_convergent_semantic_complete(
+                        indexRelation,
+                        &cleanup->rows[row_index].source,
+                        cleanup->rows[row_index].semantic_atoms,
+                        cleanup->rows[row_index].semantic_atom_count
+                    );
+                    result_out->completed++;
+                    continue;
+                }
+                if (outcome == II42_AM_SEMANTIC_OUTCOME_QUARANTINED)
+                {
+                    ii42_am_semantic_batch_failure *failure = NULL;
+                    TimestampTz retry_at;
+
+                    for (uint32 failure_index = 0;
+                         failure_index <
+                             cleanup->isolation.failure_count;
+                         failure_index++)
+                    {
+                        if (cleanup->isolation.failures[
+                                failure_index
+                            ].row_index == row_index)
+                        {
+                            failure = &cleanup->isolation.failures[
+                                failure_index
+                            ];
+                            break;
+                        }
+                    }
+                    if (failure == NULL)
+                    {
+                        ereport(
+                            ERROR,
+                            (
+                                errmsg(
+                                    "ii42 semantic failure row is missing"
+                                )
+                            )
+                        );
+                    }
+                    retry_at =
+                        ii42_am_append_convergent_semantic_quarantine(
+                            indexRelation,
+                            &cleanup->rows[row_index].source,
+                            failure
+                        );
+                    if (result_out->quarantine_next_retry_at == 0 ||
+                        retry_at <
+                            result_out->quarantine_next_retry_at)
+                    {
+                        result_out->quarantine_next_retry_at =
+                            retry_at;
+                    }
+                    result_out->quarantined++;
+                    result_out->quarantine_active++;
+                }
+            }
+            PopActiveSnapshot();
+            cleanup->snapshot_pushed = false;
+            acted = acted ||
+                result_out->completed > 0 ||
                 result_out->quarantined > 0;
         }
         result_out->deferred = result_out->pending -
@@ -44693,6 +44810,10 @@ convergent_completion_done:
             if (cleanup->rows[row_index].input_text != NULL)
             {
                 pfree(cleanup->rows[row_index].input_text);
+            }
+            if (cleanup->rows[row_index].semantic_atoms != NULL)
+            {
+                pfree(cleanup->rows[row_index].semantic_atoms);
             }
         }
         if (cleanup->rows != NULL)
@@ -62208,8 +62329,10 @@ ii42_am_try_maintain_index_oid(
                             semantic_acted ? "true" : "false",
                             completion.quarantined > 0
                                 ? "semantic_quarantined"
-                                : semantic_acted
+                                : completion.completed > 0
                                 ? "semantic_completed"
+                                : completion.retired > 0
+                                ? "semantic_retired"
                                 : "semantic_pending_deferred",
                             completion.pending,
                             completion.completed,
