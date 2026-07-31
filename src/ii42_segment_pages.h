@@ -5,6 +5,7 @@
 
 #include "utils/rel.h"
 
+#include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
@@ -21,6 +22,13 @@ typedef struct ii42_segment_cow_result
     ii42_segment_object_ref manifest;
     uint32 published_block_high_watermark;
 } ii42_segment_cow_result;
+
+typedef struct ii42_segment_reachability_inventory
+{
+    ii42_block_range_inventory blocks;
+    uint32 physical_block_count;
+    uint32 trailing_unpublished_block_count;
+} ii42_segment_reachability_inventory;
 
 typedef struct ii42_l0_stored_record
 {
@@ -455,6 +463,26 @@ void ii42_segment_pages_load_pending_l0_snapshot(
     Relation index_relation,
     const ii42_segment_read_root *root,
     ii42_l0_storage_snapshot *snapshot_out
+);
+
+void ii42_segment_reachability_inventory_init(
+    ii42_segment_reachability_inventory *inventory
+);
+
+void ii42_segment_reachability_inventory_free(
+    ii42_segment_reachability_inventory *inventory
+);
+
+/*
+ * Validate and inventory the exact physical closure reachable from one
+ * checked root. This is control-plane accounting, not a second persistent
+ * locator or query accelerator.
+ */
+void ii42_segment_pages_inventory_reachable(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_reachability_inventory *inventory_out
 );
 
 #endif

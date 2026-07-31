@@ -291,6 +291,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_unpublished_tail_append(regclass) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_unpublished_tail_append' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE TABLE parity.docs_v2 ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
@@ -351,6 +357,21 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX empty_v3_idx ON parity.empty_v3 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.tail_v3 ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO parity.tail_v3 VALUES (%s, %s)',
+            TEXT_ROWS,
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX tail_v3_idx ON parity.tail_v3 '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)'
         )
         cursor.execute('RESET ii42.test_convergent_segment_build')
@@ -506,6 +527,23 @@ def publish_term_fold_probe(
     return row[0]
 
 
+def append_unpublished_tail_probe(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_unpublished_tail_append(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid unpublished-tail probe for {index_name}'
+        )
+    return row[0]
+
+
 def term_cow_query_contract_identity(
     probe: dict[str, Any],
 ) -> tuple[int, int, str, str, str, str]:
@@ -616,6 +654,158 @@ def maintenance_result_fields(result: str) -> dict[str, str]:
             raise AssertionError(f'invalid maintenance field: {item}')
         fields[name] = value
     return fields
+
+
+def exercise_unpublished_tail_cleanup(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.tail_v3_idx'
+    baseline_hits = fetch_search(
+        connection,
+        index_name,
+        TEXT_QUERIES[0],
+    )
+    baseline_ordered_hits = fetch_ordered(
+        connection,
+        'parity.tail_v3',
+        index_name,
+        TEXT_QUERIES[0],
+    )
+    baseline_status = fetch_status(connection, index_name)
+    baseline_primary = baseline_status['generation']['primary']
+    if (
+        baseline_primary['trailing_unpublished_blocks'] != 0
+        or baseline_primary['physical_blocks']
+        != baseline_primary['published_block_high_watermark']
+    ):
+        raise AssertionError(
+            'fresh tail-cleanup index has physical debt: '
+            f'{baseline_status}'
+        )
+
+    probe = append_unpublished_tail_probe(connection, index_name)
+    dirty_status = fetch_status(connection, index_name)
+    dirty_primary = dirty_status['generation']['primary']
+    if (
+        dirty_primary['trailing_unpublished_blocks'] <= 0
+        or dirty_primary['physical_blocks']
+        != (
+            dirty_primary['published_block_high_watermark']
+            + dirty_primary['trailing_unpublished_blocks']
+        )
+        or dirty_primary['reachable_blocks']
+        + dirty_primary['interior_unreachable_blocks']
+        != dirty_primary['published_block_high_watermark']
+    ):
+        raise AssertionError(
+            'unpublished tail was not classified exactly: '
+            f'{dirty_status}, probe={probe}'
+        )
+
+    reader = psycopg.connect(connection.info.dsn, autocommit=False)
+    reader_pid = reader.info.backend_pid
+    try:
+        with reader.cursor() as cursor:
+            cursor.execute('SET LOCAL enable_seqscan = false')
+        reader_hits = fetch_ordered(
+            reader,
+            'parity.tail_v3',
+            index_name,
+            TEXT_QUERIES[0],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT mode '
+                'FROM pg_locks '
+                'WHERE pid = %s '
+                'AND relation = %s::regclass '
+                'AND granted '
+                'ORDER BY mode',
+                (reader_pid, index_name),
+            )
+            reader_locks = [str(row[0]) for row in cursor.fetchall()]
+        if 'AccessShareLock' not in reader_locks:
+            raise AssertionError(
+                'native reader did not retain an index lock: '
+                f'{reader_locks}'
+            )
+
+        busy_result = try_maintain(connection, index_name)
+        busy_fields = maintenance_result_fields(busy_result)
+        if (
+            busy_fields.get('maintained') != 'false'
+            or busy_fields.get('reason') != 'reader_fence_busy'
+            or busy_fields.get('mode') != 'segment_tail_cleanup'
+            or int(busy_fields.get('truncated_blocks', '-1')) != 0
+        ):
+            raise AssertionError(
+                'tail cleanup did not yield to an old reader: '
+                f'{busy_result}'
+            )
+        busy_status = fetch_status(connection, index_name)
+        if (
+            busy_status['generation']['primary'][
+                'trailing_unpublished_blocks'
+            ]
+            != dirty_primary['trailing_unpublished_blocks']
+        ):
+            raise AssertionError(
+                'busy cleanup changed the unpublished tail: '
+                f'{busy_status}'
+            )
+    finally:
+        reader.rollback()
+        reader.close()
+
+    cleanup_result = try_maintain(connection, index_name)
+    cleanup_fields = maintenance_result_fields(cleanup_result)
+    cleaned_status = fetch_status(connection, index_name)
+    cleaned_primary = cleaned_status['generation']['primary']
+    cleaned_hits = fetch_search(
+        connection,
+        index_name,
+        TEXT_QUERIES[0],
+    )
+    assert_rows_close(
+        baseline_hits,
+        cleaned_hits,
+        label='unpublished tail cleanup',
+    )
+    if (
+        cleanup_fields.get('maintained') != 'true'
+        or cleanup_fields.get('reason')
+        != 'unpublished_tail_truncated'
+        or cleanup_fields.get('mode') != 'segment_tail_cleanup'
+        or int(cleanup_fields.get('truncated_blocks', '0'))
+        != dirty_primary['trailing_unpublished_blocks']
+        or cleaned_primary['trailing_unpublished_blocks'] != 0
+        or cleaned_primary['physical_blocks']
+        != cleaned_primary['published_block_high_watermark']
+        or cleaned_primary['reachable_blocks']
+        != dirty_primary['reachable_blocks']
+        or cleaned_primary['interior_unreachable_blocks']
+        != dirty_primary['interior_unreachable_blocks']
+    ):
+        raise AssertionError(
+            'unpublished tail cleanup was not exact: '
+            f'result={cleanup_result}, dirty={dirty_status}, '
+            f'cleaned={cleaned_status}'
+        )
+    assert_rows_close(
+        sorted(baseline_ordered_hits),
+        sorted(reader_hits),
+        label='old reader during unpublished tail cleanup',
+    )
+    return {
+        'probe': probe,
+        'baseline_status': baseline_status,
+        'dirty_status': dirty_status,
+        'busy_result': busy_result,
+        'busy_status': busy_status,
+        'cleanup_result': cleanup_result,
+        'cleaned_status': cleaned_status,
+        'hits': cleaned_hits,
+    }
 
 
 def exercise_extent_pressure(
@@ -1744,6 +1934,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'empty v3 index failed: {empty_status}, {empty_hits}'
             )
 
+        tail_cleanup = exercise_unpublished_tail_cleanup(connection)
+        gates['unpublished_tail_cleanup_respects_old_readers'] = True
+        evidence['unpublished_tail_cleanup'] = tail_cleanup
+
         cow_probe = write_term_cow_probe(
             connection,
             'parity.docs_v3_idx',
@@ -1792,7 +1986,27 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 f'invalid term fold publication: {fold_probe}'
             )
+        interior_status = fetch_status(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        interior_primary = interior_status['generation']['primary']
+        gates['interior_orphans_are_accounted_not_reclaimed'] = (
+            interior_primary['interior_unreachable_blocks'] > 0
+            and interior_primary['trailing_unpublished_blocks'] == 0
+            and interior_primary['physical_blocks']
+            == interior_primary['published_block_high_watermark']
+            and interior_primary['reachable_blocks']
+            + interior_primary['interior_unreachable_blocks']
+            == interior_primary['published_block_high_watermark']
+        )
+        if not gates['interior_orphans_are_accounted_not_reclaimed']:
+            raise AssertionError(
+                'interior physical debt was not classified exactly: '
+                f'{interior_status}'
+            )
         evidence['term_fold_probe'] = fold_probe
+        evidence['interior_orphan_status'] = interior_status
         structural_fold = exercise_structural_term_fold(connection)
         gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
         evidence['structural_term_fold'] = structural_fold
@@ -1827,6 +2041,36 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='v3 restart',
         )
         gates['restart_preserves_v3_surfaces'] = True
+        restarted_tail_status = fetch_status(
+            connection,
+            'parity.tail_v3_idx',
+        )
+        restarted_tail_hits = fetch_search(
+            connection,
+            'parity.tail_v3_idx',
+            TEXT_QUERIES[0],
+        )
+        assert_rows_close(
+            tail_cleanup['hits'],
+            restarted_tail_hits,
+            label='unpublished tail cleanup restart',
+        )
+        restarted_tail_primary = (
+            restarted_tail_status['generation']['primary']
+        )
+        gates['restart_preserves_tail_cleanup'] = (
+            restarted_tail_primary['trailing_unpublished_blocks'] == 0
+            and restarted_tail_primary['physical_blocks']
+            == restarted_tail_primary['published_block_high_watermark']
+        )
+        if not gates['restart_preserves_tail_cleanup']:
+            raise AssertionError(
+                'restart restored unpublished tail debt: '
+                f'{restarted_tail_status}'
+            )
+        evidence['restarted_tail_cleanup_status'] = (
+            restarted_tail_status
+        )
         restarted_cow_lookup = read_term_cow_probe(
             connection,
             'parity.docs_v3_idx',

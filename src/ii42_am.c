@@ -1613,6 +1613,7 @@ Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS);
 Datum ii42_test_term_fold_publish(PG_FUNCTION_ARGS);
+Datum ii42_test_unpublished_tail_append(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
     ii42_am_scan_opaque *opaque
@@ -24342,6 +24343,78 @@ ii42_am_try_truncate_retired_tail(
     return true;
 }
 
+typedef enum ii42_am_convergent_tail_cleanup_outcome
+{
+    II42_AM_CONVERGENT_TAIL_CLEANUP_NONE = 0,
+    II42_AM_CONVERGENT_TAIL_CLEANUP_LOCK_BUSY = 1,
+    II42_AM_CONVERGENT_TAIL_CLEANUP_TRUNCATED = 2
+} ii42_am_convergent_tail_cleanup_outcome;
+
+static ii42_am_convergent_tail_cleanup_outcome
+ii42_am_try_truncate_convergent_unpublished_tail(
+    Relation indexRelation,
+    uint32 *truncated_blocks_out
+)
+{
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    BlockNumber nblocks;
+
+    if (indexRelation == NULL || truncated_blocks_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 segment tail cleanup")));
+    }
+    *truncated_blocks_out = 0;
+    ii42_am_read_meta(indexRelation, &meta);
+    if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+        ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+    {
+        return II42_AM_CONVERGENT_TAIL_CLEANUP_NONE;
+    }
+    nblocks = ii42_am_relation_nblocks(indexRelation);
+    if (nblocks <= root.published_block_high_watermark)
+    {
+        return II42_AM_CONVERGENT_TAIL_CLEANUP_NONE;
+    }
+
+    /*
+     * This is an old-reader fence, not ordinary maintenance serialization.
+     * Never wait behind a foreground scan. Once acquired, no old root can
+     * remain pinned and relation writers cannot append while we re-read the
+     * current root and truncate only its unpublished physical tail.
+     */
+    if (!ConditionalLockRelation(indexRelation, AccessExclusiveLock))
+    {
+        return II42_AM_CONVERGENT_TAIL_CLEANUP_LOCK_BUSY;
+    }
+    ii42_am_read_meta(indexRelation, &meta);
+    if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+        ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+    {
+        UnlockRelation(indexRelation, AccessExclusiveLock);
+        return II42_AM_CONVERGENT_TAIL_CLEANUP_NONE;
+    }
+    nblocks = ii42_am_relation_nblocks(indexRelation);
+    if (nblocks < root.published_block_high_watermark)
+    {
+        UnlockRelation(indexRelation, AccessExclusiveLock);
+        ereport(ERROR, (errmsg("ii42 segment relation is truncated")));
+    }
+    if (nblocks > root.published_block_high_watermark)
+    {
+        *truncated_blocks_out =
+            nblocks - root.published_block_high_watermark;
+        RelationTruncate(
+            indexRelation,
+            root.published_block_high_watermark
+        );
+    }
+    UnlockRelation(indexRelation, AccessExclusiveLock);
+    return *truncated_blocks_out > 0
+        ? II42_AM_CONVERGENT_TAIL_CLEANUP_TRUNCATED
+        : II42_AM_CONVERGENT_TAIL_CLEANUP_NONE;
+}
+
 static bool
 ii42_am_try_front_retired_segment(
     Relation indexRelation,
@@ -30836,6 +30909,7 @@ ii42_am_convergent_generation_status_datum(
     ii42_am_convergent_mutation_debt debt;
     ii42_segment_read_root root;
     ii42_segment_manifest manifest;
+    ii42_segment_reachability_inventory reachability;
     uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     uint64 object_bytes;
@@ -30886,6 +30960,7 @@ ii42_am_convergent_generation_status_datum(
     }
 
     ii42_segment_manifest_init(&manifest);
+    ii42_segment_reachability_inventory_init(&reachability);
     PG_TRY();
     {
         ii42_segment_pages_load_sealed_manifest(
@@ -30908,6 +30983,12 @@ ii42_am_convergent_generation_status_datum(
             &root,
             &manifest,
             &payload_bytes
+        );
+        ii42_segment_pages_inventory_reachable(
+            indexRelation,
+            &root,
+            &manifest,
+            &reachability
         );
         delta_records =
             (uint64) root.active_l0.record_count +
@@ -31027,6 +31108,12 @@ ii42_am_convergent_generation_status_datum(
             "\"fragmented\":true,\"start_block\":0,\"pages\":0,"
             "\"manifest_start_block\":%u,\"manifest_pages\":%u,"
             "\"published_block_high_watermark\":%u,"
+            "\"physical_blocks\":%u,"
+            "\"reachable_blocks\":" UINT64_FORMAT ","
+            "\"interior_unreachable_blocks\":" UINT64_FORMAT ","
+            "\"trailing_unpublished_blocks\":%u,"
+            "\"reachable_ranges\":%zu,"
+            "\"observed_references\":%zu,"
             "\"tid_bytes\":0,\"identity\":\"segment_versions\","
             "\"payload_bytes\":" UINT64_FORMAT ","
             "\"bytes\":" UINT64_FORMAT ","
@@ -31082,6 +31169,12 @@ ii42_am_convergent_generation_status_datum(
             root.manifest.start_block,
             root.manifest.page_count,
             root.published_block_high_watermark,
+            reachability.physical_block_count,
+            reachability.blocks.reachable_block_count,
+            reachability.blocks.interior_unreachable_block_count,
+            reachability.trailing_unpublished_block_count,
+            reachability.blocks.range_count,
+            reachability.blocks.observed_range_count,
             payload_bytes,
             object_bytes,
             manifest.segment_count,
@@ -31142,6 +31235,7 @@ ii42_am_convergent_generation_status_datum(
     }
     PG_FINALLY();
     {
+        ii42_segment_reachability_inventory_free(&reachability);
         ii42_segment_manifest_free(&manifest);
     }
     PG_END_TRY();
@@ -58899,6 +58993,116 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(result);
 }
 
+PG_FUNCTION_INFO_V1(ii42_test_unpublished_tail_append);
+Datum
+ii42_test_unpublished_tail_append(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root read_root;
+    ii42_segment_object_ref object_ref;
+    uint8 *bytes = NULL;
+    Size object_bytes = 2 * BLCKSZ;
+    BlockNumber before_blocks;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 unpublished-tail probe is superuser-only")
+            )
+        );
+    }
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessExclusiveLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(
+                &meta,
+                &read_root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 unpublished-tail probe requires "
+                        "a convergent index"
+                    )
+                )
+            );
+        }
+        before_blocks = RelationGetNumberOfBlocks(indexRelation);
+        if (before_blocks !=
+            read_root.published_block_high_watermark)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 unpublished-tail probe requires "
+                        "a clean physical tail"
+                    )
+                )
+            );
+        }
+        bytes = palloc(object_bytes);
+        memset(bytes, 0xA5, object_bytes);
+        ii42_segment_pages_write(
+            indexRelation,
+            II42_SEGMENT_OBJECT_PAYLOAD,
+            read_root.next_sequence,
+            read_root.manifest.owner_manifest_id,
+            bytes,
+            object_bytes,
+            &object_ref
+        );
+        pfree(bytes);
+        bytes = NULL;
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"start_block\":%u,\"page_count\":%u,"
+            "\"object_id\":\"" UINT64_FORMAT "\","
+            "\"owner_manifest_id\":\"" UINT64_FORMAT "\","
+            "\"object_bytes\":\"" UINT64_FORMAT "\","
+            "\"published_block_high_watermark\":%u,"
+            "\"physical_blocks\":%u}",
+            object_ref.start_block,
+            object_ref.page_count,
+            object_ref.object_id,
+            object_ref.owner_manifest_id,
+            object_ref.object_bytes,
+            read_root.published_block_high_watermark,
+            RelationGetNumberOfBlocks(indexRelation)
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        if (bytes != NULL)
+        {
+            pfree(bytes);
+        }
+        index_close(indexRelation, AccessExclusiveLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
+}
+
 PG_FUNCTION_INFO_V1(ii42_test_term_cow_pages_read);
 Datum
 ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS)
@@ -60556,6 +60760,44 @@ ii42_am_try_maintain_index_oid(
                         goto maintenance_selected;
                     }
 
+                    {
+                        uint32 truncated_blocks = 0;
+                        ii42_am_convergent_tail_cleanup_outcome
+                            cleanup_outcome =
+                                ii42_am_try_truncate_convergent_unpublished_tail(
+                                    indexRelation,
+                                    &truncated_blocks
+                                );
+
+                        if (cleanup_outcome !=
+                            II42_AM_CONVERGENT_TAIL_CLEANUP_NONE)
+                        {
+                            bool maintained =
+                                cleanup_outcome ==
+                                II42_AM_CONVERGENT_TAIL_CLEANUP_TRUNCATED;
+
+                            if (!maintained)
+                            {
+                                ii42_am_work_hint_mark(
+                                    index_oid,
+                                    II42_AM_WORK_HINT_MAINTENANCE
+                                );
+                            }
+                            result = cstring_to_text(psprintf(
+                                "ii42_maintenance_result(maintained=%s, "
+                                "reason=%s, mode=segment_tail_cleanup, "
+                                "truncated_blocks=%u)",
+                                maintained ? "true" : "false",
+                                maintained
+                                    ? "unpublished_tail_truncated"
+                                    : "reader_fence_busy",
+                                truncated_blocks
+                            ));
+                            use_online = true;
+                            goto maintenance_selected;
+                        }
+                    }
+
                     result = ii42_am_try_workload_term_fold_result(
                         indexRelation,
                         false
@@ -61043,6 +61285,7 @@ ii42_am_maintenance_result_counts(text *result)
     counts = strstr(result_str, "reason=no_pending") == NULL &&
         strstr(result_str, "reason=not_due") == NULL &&
         strstr(result_str, "reason=lock_busy") == NULL &&
+        strstr(result_str, "reason=reader_fence_busy") == NULL &&
         strstr(result_str, "reason=recovery") == NULL &&
         strstr(result_str, "reason=concurrent_change") == NULL &&
         strstr(result_str, "reason=meta_changed") == NULL &&
@@ -61110,6 +61353,8 @@ ii42_am_get_background_due_candidate(
             if (ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
                 ii42_segment_read_root root;
+                BlockNumber physical_blocks;
+                uint64 tail_blocks;
 
                 if (ii42_am_segment_read_root_from_meta(
                         &meta,
@@ -61120,8 +61365,22 @@ ii42_am_get_background_due_candidate(
                         (errmsg("invalid ii42 maintenance segment root"))
                     );
                 }
+                physical_blocks =
+                    RelationGetNumberOfBlocks(indexRelation);
+                if (physical_blocks <
+                    root.published_block_high_watermark)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 segment relation is truncated"))
+                    );
+                }
+                tail_blocks =
+                    (uint64) physical_blocks -
+                    root.published_block_high_watermark;
                 due = root.pending_l0.segment_id != 0 ||
-                    root.active_l0.record_count > 0;
+                    root.active_l0.record_count > 0 ||
+                    tail_blocks > 0;
                 if (due)
                 {
                     candidate_out->index_oid = index_oid;
@@ -61130,8 +61389,11 @@ ii42_am_get_background_due_candidate(
                         (uint64) root.active_l0.record_count;
                     candidate_out->debt_bytes =
                         ii42_am_segment_object_bytes_add(
-                            root.pending_l0.payload_bytes,
-                            root.active_l0.payload_bytes
+                            ii42_am_segment_object_bytes_add(
+                                root.pending_l0.payload_bytes,
+                                root.active_l0.payload_bytes
+                            ),
+                            tail_blocks * BLCKSZ
                         );
                     candidate_out->auto_preload_priority =
                         ii42_am_auto_preload_priority(indexRelation);

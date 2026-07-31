@@ -10,6 +10,7 @@
 #include "utils/rel.h"
 
 #include "ii42_core.h"
+#include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
 #include "ii42_segment_pages.h"
 #include "ii42_segments.h"
@@ -2484,6 +2485,480 @@ ii42_segment_pages_validate_document_cow_closure(
             status
         );
     }
+}
+
+typedef struct ii42_segment_reachability_context
+{
+    ii42_block_range_inventory *blocks;
+    uint32 published_block_high_watermark;
+} ii42_segment_reachability_context;
+
+static bool
+ii42_segment_pages_object_ref_absent(
+    const ii42_segment_object_ref *ref
+)
+{
+    static const ii42_segment_object_ref zero_ref = {0};
+
+    return ref != NULL &&
+        memcmp(ref, &zero_ref, sizeof(*ref)) == 0;
+}
+
+static ii42_status
+ii42_segment_pages_inventory_add_object_ref(
+    ii42_segment_reachability_context *context,
+    const ii42_segment_object_ref *ref
+)
+{
+    ii42_status status;
+
+    if (context == NULL || ref == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_segment_pages_object_ref_absent(ref))
+    {
+        return II42_OK;
+    }
+    status = ii42_segment_object_ref_validate(
+        ref,
+        context->published_block_high_watermark
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_block_range_inventory_add(
+        context->blocks,
+        ref->start_block,
+        ref->page_count
+    );
+}
+
+static ii42_status
+ii42_segment_pages_inventory_term_object(
+    void *context_pointer,
+    const ii42_term_cow_object *object
+)
+{
+    ii42_segment_reachability_context *context = context_pointer;
+    ii42_segment_object_ref ref;
+    ii42_status status;
+
+    if (context == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_term_cow_ref_as_segment_object_ref(
+        &object->ref,
+        &ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_segment_pages_inventory_add_object_ref(context, &ref);
+    if (status != II42_OK ||
+        object->ref.kind != II42_TERM_COW_OBJECT_LEAF)
+    {
+        return status;
+    }
+
+    for (uint32 record_index = 0;
+         record_index < object->value.leaf.record_count;
+         record_index++)
+    {
+        const ii42_term_cow_record *record =
+            &object->value.leaf.records[record_index];
+        const ii42_segment_object_ref *refs[3] = {
+            &record->lexical_catalog,
+            &record->neutral_fold,
+            &record->impact_fold
+        };
+
+        for (size_t ref_index = 0; ref_index < 3; ref_index++)
+        {
+            status = ii42_segment_pages_inventory_add_object_ref(
+                context,
+                refs[ref_index]
+            );
+            if (status != II42_OK)
+            {
+                return status;
+            }
+        }
+    }
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_pages_inventory_document_object(
+    void *context_pointer,
+    const ii42_document_cow_object *object
+)
+{
+    ii42_segment_reachability_context *context = context_pointer;
+    ii42_segment_object_ref ref;
+    ii42_status status;
+
+    if (context == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_document_cow_ref_as_segment_object_ref(
+        &object->ref,
+        &ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_segment_pages_inventory_add_object_ref(context, &ref);
+}
+
+static ii42_status
+ii42_segment_pages_inventory_l0_frontier(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_active_l0_frontier *frontier,
+    ii42_block_range_inventory *blocks
+)
+{
+    uint32 *visited_blocks = NULL;
+    uint32 current_block;
+    volatile Buffer buffer = InvalidBuffer;
+    ii42_status result = II42_OK;
+
+    if (frontier->record_count == 0)
+    {
+        return II42_OK;
+    }
+    visited_blocks = palloc(
+        sizeof(*visited_blocks) * (Size) frontier->page_count
+    );
+    current_block = frontier->head_block;
+    PG_TRY();
+    {
+        for (uint32 page_index = 0;
+             page_index < frontier->page_count;
+             page_index++)
+        {
+            Page page;
+            const uint8 *content;
+            ii42_active_l0_page_header page_header;
+
+            if (current_block == 0 ||
+                current_block == II42_ACTIVE_L0_NO_NEXT_BLOCK ||
+                current_block >= root->published_block_high_watermark)
+            {
+                result = II42_ERR_FORMAT;
+                break;
+            }
+            for (uint32 visited_index = 0;
+                 visited_index < page_index;
+                 visited_index++)
+            {
+                if (visited_blocks[visited_index] == current_block)
+                {
+                    result = II42_ERR_FORMAT;
+                    break;
+                }
+            }
+            if (result != II42_OK)
+            {
+                break;
+            }
+            visited_blocks[page_index] = current_block;
+            buffer = ReadBufferExtended(
+                index_relation,
+                MAIN_FORKNUM,
+                current_block,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(buffer, BUFFER_LOCK_SHARE);
+            page = BufferGetPage(buffer);
+            if (PageIsNew(page))
+            {
+                result = II42_ERR_FORMAT;
+            }
+            else
+            {
+                content = (const uint8 *) PageGetContents(page);
+                result = ii42_active_l0_page_header_deserialize(
+                    content,
+                    II42_ACTIVE_L0_PAGE_HEADER_SIZE,
+                    ii42_segment_page_content_bytes(),
+                    &page_header
+                );
+            }
+            if (result == II42_OK &&
+                (page_header.segment_id != frontier->segment_id ||
+                 page_header.ordinal != page_index))
+            {
+                result = II42_ERR_FORMAT;
+            }
+            if (result == II42_OK)
+            {
+                result = ii42_block_range_inventory_add(
+                    blocks,
+                    current_block,
+                    1
+                );
+            }
+            if (result == II42_OK &&
+                page_index + 1 == frontier->page_count &&
+                (current_block != frontier->tail_block ||
+                 page_header.next_block !=
+                    II42_ACTIVE_L0_NO_NEXT_BLOCK))
+            {
+                result = II42_ERR_FORMAT;
+            }
+            if (result == II42_OK &&
+                page_index + 1 < frontier->page_count &&
+                page_header.next_block ==
+                    II42_ACTIVE_L0_NO_NEXT_BLOCK)
+            {
+                result = II42_ERR_FORMAT;
+            }
+            if (result == II42_OK)
+            {
+                current_block = page_header.next_block;
+            }
+            UnlockReleaseBuffer(buffer);
+            buffer = InvalidBuffer;
+            if (result != II42_OK)
+            {
+                break;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        if (BufferIsValid(buffer))
+        {
+            UnlockReleaseBuffer(buffer);
+        }
+        pfree(visited_blocks);
+    }
+    PG_END_TRY();
+    return result;
+}
+
+void
+ii42_segment_reachability_inventory_init(
+    ii42_segment_reachability_inventory *inventory
+)
+{
+    if (inventory != NULL)
+    {
+        memset(inventory, 0, sizeof(*inventory));
+        ii42_block_range_inventory_init(&inventory->blocks);
+    }
+}
+
+void
+ii42_segment_reachability_inventory_free(
+    ii42_segment_reachability_inventory *inventory
+)
+{
+    if (inventory == NULL)
+    {
+        return;
+    }
+    ii42_block_range_inventory_free(&inventory->blocks);
+    memset(inventory, 0, sizeof(*inventory));
+}
+
+void
+ii42_segment_pages_inventory_reachable(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_reachability_inventory *inventory_out
+)
+{
+    ii42_segment_reachability_inventory inventory;
+    ii42_segment_reachability_context context;
+    ii42_term_cow_page_loader_context term_loader;
+    ii42_document_cow_page_loader_context document_loader;
+    BlockNumber physical_blocks;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        inventory_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 reachability inventory")));
+    }
+    physical_blocks = RelationGetNumberOfBlocks(index_relation);
+    if (physical_blocks < root->published_block_high_watermark)
+    {
+        ereport(ERROR, (errmsg("ii42 segment relation is truncated")));
+    }
+    status = ii42_segment_read_root_validate(root);
+    if (status == II42_OK)
+    {
+        status = ii42_segment_manifest_validate_published(
+            manifest,
+            &root->manifest,
+            root->published_block_high_watermark
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "reachability root",
+            status
+        );
+    }
+
+    ii42_segment_reachability_inventory_init(&inventory);
+    context.blocks = &inventory.blocks;
+    context.published_block_high_watermark =
+        root->published_block_high_watermark;
+    PG_TRY();
+    {
+        status = ii42_block_range_inventory_add(
+            &inventory.blocks,
+            0,
+            1
+        );
+        if (status == II42_OK)
+        {
+            status = ii42_segment_pages_inventory_add_object_ref(
+                &context,
+                &root->manifest
+            );
+        }
+        if (status == II42_OK)
+        {
+            const ii42_segment_object_ref *refs[5] = {
+                &manifest->query_contract,
+                &manifest->term_directory,
+                &manifest->neutral_fold,
+                &manifest->impact_fold,
+                &manifest->document_directory
+            };
+
+            for (size_t ref_index = 0; ref_index < 5; ref_index++)
+            {
+                status = ii42_segment_pages_inventory_add_object_ref(
+                    &context,
+                    refs[ref_index]
+                );
+                if (status != II42_OK)
+                {
+                    break;
+                }
+            }
+        }
+        for (uint32 segment_index = 0;
+             status == II42_OK &&
+             segment_index < manifest->segment_count;
+             segment_index++)
+        {
+            ii42_segment_object_ref payload_ref;
+
+            status = ii42_segment_descriptor_payload_ref(
+                manifest,
+                &manifest->segments[segment_index],
+                &payload_ref
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_segment_pages_inventory_add_object_ref(
+                    &context,
+                    &payload_ref
+                );
+            }
+        }
+        if (status == II42_OK &&
+            (manifest->flags &
+             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0)
+        {
+            status = ii42_segment_pages_open_term_cow(
+                index_relation,
+                &manifest->term_directory,
+                root->published_block_high_watermark,
+                manifest->manifest_id,
+                &term_loader
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_term_cow_visit_external(
+                    &term_loader.root_object.ref,
+                    manifest->vocab_size,
+                    ii42_segment_pages_load_term_cow_object,
+                    &term_loader,
+                    ii42_segment_pages_inventory_term_object,
+                    &context
+                );
+            }
+        }
+        if (status == II42_OK && manifest->document_slot_count > 0)
+        {
+            status = ii42_segment_pages_open_document_cow(
+                index_relation,
+                &manifest->document_directory,
+                root->published_block_high_watermark,
+                manifest->manifest_id,
+                &document_loader
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_document_cow_visit_external(
+                    &document_loader.root_object.ref,
+                    manifest->document_slot_count,
+                    ii42_segment_pages_load_document_cow_object,
+                    &document_loader,
+                    ii42_segment_pages_inventory_document_object,
+                    &context
+                );
+            }
+        }
+        if (status == II42_OK)
+        {
+            status = ii42_segment_pages_inventory_l0_frontier(
+                index_relation,
+                root,
+                &root->pending_l0,
+                &inventory.blocks
+            );
+        }
+        if (status == II42_OK)
+        {
+            status = ii42_segment_pages_inventory_l0_frontier(
+                index_relation,
+                root,
+                &root->active_l0,
+                &inventory.blocks
+            );
+        }
+        if (status == II42_OK)
+        {
+            status = ii42_block_range_inventory_finalize(
+                &inventory.blocks,
+                root->published_block_high_watermark
+            );
+        }
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "reachability closure",
+                status
+            );
+        }
+        inventory.physical_block_count = physical_blocks;
+        inventory.trailing_unpublished_block_count =
+            physical_blocks - root->published_block_high_watermark;
+        *inventory_out = inventory;
+        memset(&inventory, 0, sizeof(inventory));
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_reachability_inventory_free(&inventory);
+    }
+    PG_END_TRY();
 }
 
 static void

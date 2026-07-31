@@ -1,0 +1,54 @@
+#ifndef II42_BLOCK_RANGES_H
+#define II42_BLOCK_RANGES_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ii42_core.h"
+
+typedef struct ii42_block_range
+{
+    uint32_t start_block;
+    uint32_t block_count;
+} ii42_block_range;
+
+typedef struct ii42_block_range_inventory
+{
+    ii42_block_range *ranges;
+    size_t range_count;
+    size_t range_capacity;
+    size_t observed_range_count;
+    uint64_t reachable_block_count;
+    uint64_t interior_unreachable_block_count;
+    uint32_t highest_reachable_block_exclusive;
+    uint32_t published_block_high_watermark;
+    bool finalized;
+} ii42_block_range_inventory;
+
+void ii42_block_range_inventory_init(
+    ii42_block_range_inventory *inventory
+);
+
+void ii42_block_range_inventory_free(
+    ii42_block_range_inventory *inventory
+);
+
+ii42_status ii42_block_range_inventory_add(
+    ii42_block_range_inventory *inventory,
+    uint32_t start_block,
+    uint32_t block_count
+);
+
+/*
+ * Sort, deduplicate, and merge the exact live ranges below one checked root
+ * high-water mark. Exact duplicate references are legal; partial overlap is
+ * corruption because two distinct immutable objects may not own the same
+ * physical page.
+ */
+ii42_status ii42_block_range_inventory_finalize(
+    ii42_block_range_inventory *inventory,
+    uint32_t published_block_high_watermark
+);
+
+#endif

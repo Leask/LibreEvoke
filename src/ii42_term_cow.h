@@ -128,6 +128,11 @@ typedef ii42_status (*ii42_term_cow_object_loader)(
     ii42_term_cow_object *object_out
 );
 
+typedef ii42_status (*ii42_term_cow_object_visitor)(
+    void *context,
+    const ii42_term_cow_object *object
+);
+
 void ii42_term_cow_tree_init(ii42_term_cow_tree *tree);
 void ii42_term_cow_tree_free(ii42_term_cow_tree *tree);
 
@@ -200,6 +205,20 @@ ii42_status ii42_term_cow_validate_external(
     uint32_t vocab_size,
     ii42_term_cow_object_loader loader,
     void *loader_context
+);
+
+/*
+ * Validate the complete external tree and visit every reachable immutable
+ * object exactly once. The callback runs only after the object's checked
+ * radix subtree has been accepted.
+ */
+ii42_status ii42_term_cow_visit_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_object_visitor visitor,
+    void *visitor_context
 );
 
 /*

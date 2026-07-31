@@ -111,6 +111,11 @@ typedef ii42_status (*ii42_document_cow_object_loader)(
     ii42_document_cow_object *object_out
 );
 
+typedef ii42_status (*ii42_document_cow_object_visitor)(
+    void *context,
+    const ii42_document_cow_object *object
+);
+
 void ii42_document_cow_tree_init(ii42_document_cow_tree *tree);
 void ii42_document_cow_tree_free(ii42_document_cow_tree *tree);
 
@@ -194,6 +199,15 @@ ii42_status ii42_document_cow_validate_external(
     uint64_t document_slot_count,
     ii42_document_cow_object_loader loader,
     void *loader_context
+);
+
+ii42_status ii42_document_cow_visit_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_object_visitor visitor,
+    void *visitor_context
 );
 
 ii42_status ii42_document_cow_find_actionable_external(

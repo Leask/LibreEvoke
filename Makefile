@@ -78,6 +78,7 @@ OBJS = \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
     src/ii42_semantic.o \
+    src/ii42_block_ranges.o \
     src/ii42_core.o \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \

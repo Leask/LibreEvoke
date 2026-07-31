@@ -1857,6 +1857,8 @@ typedef struct ii42_term_cow_external_walk
     void *loader_context;
     ii42_term_cow_leaf_visitor leaf_visitor;
     void *leaf_context;
+    ii42_term_cow_object_visitor object_visitor;
+    void *object_context;
 } ii42_term_cow_external_walk;
 
 static bool
@@ -1989,7 +1991,6 @@ ii42_term_cow_external_walk_ref(
             }
         }
         *max_extent_count_out = max_extent_count;
-        return II42_OK;
     }
     else
     {
@@ -2017,10 +2018,18 @@ ii42_term_cow_external_walk_ref(
             ii42_term_cow_leaf_max_extent_count(leaf);
         if (walk->leaf_visitor != NULL)
         {
-            return walk->leaf_visitor(walk->leaf_context, leaf);
+            status = walk->leaf_visitor(walk->leaf_context, leaf);
+            if (status != II42_OK)
+            {
+                return status;
+            }
         }
-        return II42_OK;
     }
+    if (walk->object_visitor != NULL)
+    {
+        return walk->object_visitor(walk->object_context, &object);
+    }
+    return II42_OK;
 }
 
 static ii42_status
@@ -2030,7 +2039,9 @@ ii42_term_cow_walk_external(
     ii42_term_cow_object_loader loader,
     void *loader_context,
     ii42_term_cow_leaf_visitor leaf_visitor,
-    void *leaf_context
+    void *leaf_context,
+    ii42_term_cow_object_visitor object_visitor,
+    void *object_context
 )
 {
     ii42_term_cow_external_walk walk;
@@ -2062,6 +2073,8 @@ ii42_term_cow_walk_external(
     walk.loader_context = loader_context;
     walk.leaf_visitor = leaf_visitor;
     walk.leaf_context = leaf_context;
+    walk.object_visitor = object_visitor;
+    walk.object_context = object_context;
     status = ii42_term_cow_external_walk_ref(
         &walk,
         root,
@@ -2088,7 +2101,35 @@ ii42_term_cow_validate_external(
         loader,
         loader_context,
         NULL,
+        NULL,
+        NULL,
         NULL
+    );
+}
+
+ii42_status
+ii42_term_cow_visit_external(
+    const ii42_term_cow_ref *root,
+    uint32_t vocab_size,
+    ii42_term_cow_object_loader loader,
+    void *loader_context,
+    ii42_term_cow_object_visitor visitor,
+    void *visitor_context
+)
+{
+    if (visitor == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    return ii42_term_cow_walk_external(
+        root,
+        vocab_size,
+        loader,
+        loader_context,
+        NULL,
+        NULL,
+        visitor,
+        visitor_context
     );
 }
 
@@ -2400,7 +2441,9 @@ ii42_term_cow_materialize_external(
         loader,
         loader_context,
         ii42_term_cow_materialize_leaf,
-        &materialize
+        &materialize,
+        NULL,
+        NULL
     );
     if (status != II42_OK)
     {

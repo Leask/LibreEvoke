@@ -87,6 +87,7 @@ endif()
 add_library(
     ii42_core
     STATIC
+    src/ii42_block_ranges.c
     src/ii42_core.c
     src/ii42_document_cow.c
     src/ii42_posting_heat.c

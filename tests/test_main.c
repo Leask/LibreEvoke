@@ -1,3 +1,4 @@
+#include "ii42_block_ranges.h"
 #include "ii42_core.h"
 #include "ii42_document_cow.h"
 #include "ii42_posting_heat.h"
@@ -371,6 +372,92 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
     manifest->segments[1].payload_bytes = 8192;
     manifest->segments[1].payload_owner_manifest_id =
         manifest->manifest_id;
+}
+
+static void
+test_block_range_inventory_classifies_physical_debt(void)
+{
+    ii42_block_range_inventory inventory;
+
+    ii42_block_range_inventory_init(&inventory);
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        8,
+        2
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        0,
+        1
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        1,
+        2
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        1,
+        2
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        8,
+        2
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        3,
+        2
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_finalize(
+        &inventory,
+        12
+    ));
+    ASSERT_TRUE(inventory.observed_range_count == 6);
+    ASSERT_TRUE(inventory.range_count == 2);
+    ASSERT_TRUE(inventory.ranges[0].start_block == 0);
+    ASSERT_TRUE(inventory.ranges[0].block_count == 5);
+    ASSERT_TRUE(inventory.ranges[1].start_block == 8);
+    ASSERT_TRUE(inventory.ranges[1].block_count == 2);
+    ASSERT_TRUE(inventory.reachable_block_count == 7);
+    ASSERT_TRUE(inventory.interior_unreachable_block_count == 5);
+    ASSERT_TRUE(inventory.highest_reachable_block_exclusive == 10);
+    ii42_block_range_inventory_free(&inventory);
+
+    ii42_block_range_inventory_init(&inventory);
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        0,
+        4
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        2,
+        4
+    ));
+    ASSERT_TRUE(ii42_block_range_inventory_finalize(
+        &inventory,
+        8
+    ) == II42_ERR_FORMAT);
+    ii42_block_range_inventory_free(&inventory);
+
+    ii42_block_range_inventory_init(&inventory);
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        0,
+        1
+    ));
+    ASSERT_STATUS_OK(ii42_block_range_inventory_add(
+        &inventory,
+        9,
+        2
+    ));
+    ASSERT_TRUE(ii42_block_range_inventory_finalize(
+        &inventory,
+        10
+    ) == II42_ERR_RANGE);
+    ii42_block_range_inventory_free(&inventory);
 }
 
 static void
@@ -4643,6 +4730,41 @@ typedef struct term_cow_composite_store
     term_cow_fake_store patch;
 } term_cow_composite_store;
 
+typedef struct cow_visit_counts
+{
+    uint32_t object_count;
+    uint32_t node_count;
+    uint32_t leaf_count;
+} cow_visit_counts;
+
+static ii42_status
+count_term_cow_object(
+    void *context,
+    const ii42_term_cow_object *object
+)
+{
+    cow_visit_counts *counts = context;
+
+    if (counts == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    counts->object_count++;
+    if (object->ref.kind == II42_TERM_COW_OBJECT_NODE)
+    {
+        counts->node_count++;
+    }
+    else if (object->ref.kind == II42_TERM_COW_OBJECT_LEAF)
+    {
+        counts->leaf_count++;
+    }
+    else
+    {
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
 #define TERM_COW_TEST_MAX_LAYERS 4
 
 typedef struct term_cow_layered_store
@@ -5212,6 +5334,7 @@ test_term_cow_external_append_patch(void)
     ii42_term_cow_record pressure_record;
     bool found_pressure = false;
     bool has_capacity = false;
+    cow_visit_counts visit_counts = {0};
     uint32_t *materialized_frequencies = NULL;
     uint32_t next_block = 500;
 
@@ -5343,6 +5466,25 @@ test_term_cow_external_append_patch(void)
         load_term_cow_composite_object,
         &composite_store
     ));
+    composite_store.ancestor.load_count = 0;
+    composite_store.patch.load_count = 0;
+    ASSERT_STATUS_OK(ii42_term_cow_visit_external(
+        &patch.root,
+        next_manifest.vocab_size,
+        load_term_cow_composite_object,
+        &composite_store,
+        count_term_cow_object,
+        &visit_counts
+    ));
+    ASSERT_TRUE(
+        visit_counts.object_count ==
+        composite_store.ancestor.load_count +
+            composite_store.patch.load_count
+    );
+    ASSERT_TRUE(visit_counts.node_count > 0);
+    ASSERT_TRUE(visit_counts.leaf_count > 0);
+    ASSERT_TRUE(composite_store.ancestor.load_count > 0);
+    ASSERT_TRUE(composite_store.patch.load_count > 0);
     composite_store.ancestor.load_count = 0;
     composite_store.patch.load_count = 0;
     ASSERT_STATUS_OK(ii42_term_cow_find_extent_pressure_external(
@@ -6528,6 +6670,34 @@ typedef struct document_cow_composite_store
 } document_cow_composite_store;
 
 static ii42_status
+count_document_cow_object(
+    void *context,
+    const ii42_document_cow_object *object
+)
+{
+    cow_visit_counts *counts = context;
+
+    if (counts == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    counts->object_count++;
+    if (object->ref.kind == II42_DOCUMENT_COW_OBJECT_NODE)
+    {
+        counts->node_count++;
+    }
+    else if (object->ref.kind == II42_DOCUMENT_COW_OBJECT_LEAF)
+    {
+        counts->leaf_count++;
+    }
+    else
+    {
+        return II42_ERR_FORMAT;
+    }
+    return II42_OK;
+}
+
+static ii42_status
 load_document_cow_fake_object(
     void *context,
     const ii42_document_cow_ref *ref,
@@ -6782,6 +6952,7 @@ test_document_cow_pending_frontier_and_patch(void)
     size_t size = 0;
     uint32_t next_block = 10;
     bool actionable = false;
+    cow_visit_counts visit_counts = {0};
 
     ii42_document_cow_tree_init(&ancestor);
     ii42_document_cow_tree_init(&patch);
@@ -7025,6 +7196,23 @@ test_document_cow_pending_frontier_and_patch(void)
         load_document_cow_composite_object,
         &composite
     ));
+    composite.ancestor.load_count = 0;
+    composite.patch.load_count = 0;
+    ASSERT_STATUS_OK(ii42_document_cow_visit_external(
+        &patch.root,
+        patch.document_slot_count,
+        load_document_cow_composite_object,
+        &composite,
+        count_document_cow_object,
+        &visit_counts
+    ));
+    ASSERT_TRUE(
+        visit_counts.object_count ==
+        composite.ancestor.load_count + composite.patch.load_count
+    );
+    ASSERT_TRUE(visit_counts.node_count > 0);
+    ASSERT_TRUE(visit_counts.leaf_count > 0);
+    ASSERT_TRUE(composite.patch.load_count > 0);
 
     ASSERT_STATUS_OK(ii42_document_cow_lookup_external(
         &patch.root,
@@ -10746,6 +10934,7 @@ test_text_tokenize_text_with_diacritic_folding(void)
 int
 main(void)
 {
+    test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();
     test_l0_record_and_frame_roundtrip();

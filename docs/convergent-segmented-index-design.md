@@ -1469,6 +1469,22 @@ unreachable trailing range. Because active-L0 and COW object appends may
 interleave, interior orphan pages are reclaimed only by a later WAL-safe
 live-object compaction; the worker accounts and bounds that debt meanwhile.
 
+The current-root inventory is derived rather than persisted as a second
+locator. It starts at the checked metapage root and visits the manifest,
+query contract, immutable payloads, recursive term and document COW objects,
+embedded lexical-catalog and fold references, and every linked active or
+pending L0 page. Exact duplicate immutable references are deduplicated;
+partial physical overlap fails closed. Status exposes physical, reachable,
+interior-unreachable, and trailing-unpublished block counts.
+
+Trailing cleanup uses a nonblocking relation `AccessExclusiveLock` as an
+old-reader fence. After obtaining it, the worker re-reads the metapage and
+root, then truncates only blocks at or above that root's published high-water
+mark. A foreground reader therefore makes cleanup yield rather than wait.
+Interior holes are never reused by this path: safe reuse still requires an
+explicit WAL-safe free-range allocator or bounded live-object compaction with
+the same reader-fence guarantee.
+
 ## Memory Ownership
 
 The index relation and PostgreSQL shared buffers own durable corpus data.

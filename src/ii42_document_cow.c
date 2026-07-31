@@ -1130,6 +1130,8 @@ typedef struct ii42_document_cow_external_walk
     size_t visited_count;
     ii42_document_cow_object_loader loader;
     void *loader_context;
+    ii42_document_cow_object_visitor visitor;
+    void *visitor_context;
 } ii42_document_cow_external_walk;
 
 static bool
@@ -1264,7 +1266,6 @@ ii42_document_cow_external_walk_ref(
                 return status;
             }
         }
-        return II42_OK;
     }
     else
     {
@@ -1296,16 +1297,22 @@ ii42_document_cow_external_walk_ref(
             return II42_ERR_FORMAT;
         }
         walk->next_document_slot += expected_records;
-        return II42_OK;
     }
+    if (walk->visitor != NULL)
+    {
+        return walk->visitor(walk->visitor_context, &object);
+    }
+    return II42_OK;
 }
 
-ii42_status
-ii42_document_cow_validate_external(
+static ii42_status
+ii42_document_cow_walk_external(
     const ii42_document_cow_ref *root,
     uint64_t document_slot_count,
     ii42_document_cow_object_loader loader,
-    void *loader_context
+    void *loader_context,
+    ii42_document_cow_object_visitor visitor,
+    void *visitor_context
 )
 {
     ii42_document_cow_external_walk walk;
@@ -1337,6 +1344,8 @@ ii42_document_cow_validate_external(
         1 + leaf_count * (II42_DOCUMENT_COW_RADIX_LEVELS + 1);
     walk.loader = loader;
     walk.loader_context = loader_context;
+    walk.visitor = visitor;
+    walk.visitor_context = visitor_context;
     status = ii42_document_cow_external_walk_ref(
         &walk,
         root,
@@ -1351,6 +1360,48 @@ ii42_document_cow_validate_external(
     }
     free(walk.visited);
     return status;
+}
+
+ii42_status
+ii42_document_cow_validate_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context
+)
+{
+    return ii42_document_cow_walk_external(
+        root,
+        document_slot_count,
+        loader,
+        loader_context,
+        NULL,
+        NULL
+    );
+}
+
+ii42_status
+ii42_document_cow_visit_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_object_visitor visitor,
+    void *visitor_context
+)
+{
+    if (visitor == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    return ii42_document_cow_walk_external(
+        root,
+        document_slot_count,
+        loader,
+        loader_context,
+        visitor,
+        visitor_context
+    );
 }
 
 static ii42_status
