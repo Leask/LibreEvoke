@@ -44249,7 +44249,6 @@ ii42_am_convergent_semantic_live_input(
 {
     Datum values[INDEX_MAX_KEYS];
     bool isnull[INDEX_MAX_KEYS];
-    ItemPointerData expected_tid;
     ItemPointerData fetch_tid;
     ExprContext *expr_context;
     char *input_text;
@@ -44261,11 +44260,10 @@ ii42_am_convergent_semantic_live_input(
     *input_text_out = NULL;
     ExecClearTuple(slot);
     ItemPointerSet(
-        &expected_tid,
+        &fetch_tid,
         document->version.heap_block,
         document->version.heap_offset
     );
-    fetch_tid = expected_tid;
     found = table_index_fetch_tuple(
         index_fetch,
         &fetch_tid,
@@ -44275,9 +44273,7 @@ ii42_am_convergent_semantic_live_input(
         &all_dead
     );
     table_index_fetch_reset(index_fetch);
-    if (!found ||
-        !ItemPointerIsValid(&slot->tts_tid) ||
-        !ItemPointerEquals(&slot->tts_tid, &expected_tid))
+    if (!found)
     {
         return false;
     }

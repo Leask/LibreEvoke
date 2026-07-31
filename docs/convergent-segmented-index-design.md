@@ -956,11 +956,12 @@ from aborted records is reclaimable but never query-visible.
 The shared runtime worker:
 
 1. discovers pending work from a durable bounded frontier;
-2. validates the current live tuple/version and input fingerprint;
+2. validates the current PostgreSQL-visible tuple chain and input fingerprint;
 3. encodes a bounded batch;
-4. appends semantic completion or bounded quarantine state;
-5. leaves publication to the normal L0 rotation and COW seal lifecycle;
-6. schedules, but does not require, physical compaction.
+4. revalidates the visible tuple chain and fingerprint after inference;
+5. appends semantic completion or bounded quarantine state;
+6. leaves publication to the normal L0 rotation and COW seal lifecycle;
+7. schedules, but does not require, physical compaction.
 
 Query inference remains the highest runtime priority. Semantic completion is
 next. Compaction never consumes the model.
@@ -990,6 +991,15 @@ slot, fingerprint, PostgreSQL visibility, and monotonic sequence. A stale
 completion whose fingerprint no longer matches its target cannot affect
 search. An empty semantic output and a quarantined poison row remain
 representable even though neither has posting values.
+
+A valid HOT successor is not a stale semantic input. If PostgreSQL follows the
+indexed root TID to a visible HOT-chain member and the indexed input fingerprint
+is unchanged, the staged completion remains valid for that posting owner.
+Conversely, an indexed update or delete that removes or changes the fingerprint
+causes publication to append an empty terminal transition for the replaced
+owner and discard the stale model output. This drains immutable semantic debt
+without inventing a second owner or forcing unchanged HOT rows back through the
+model.
 
 Compaction preserves one version owner. If a selected range contains both the
 owner and its final transition, it may materialize the final state into the
