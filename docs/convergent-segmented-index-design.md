@@ -1001,6 +1001,13 @@ owner and discard the stale model output. This drains immutable semantic debt
 without inventing a second owner or forcing unchanged HOT rows back through the
 model.
 
+Completion and quarantine appends remain ordinary transaction-owned L0
+records. If PostgreSQL crashes after the record bytes are appended but before
+the maintenance transaction commits, recovery keeps the prior semantic debt
+authoritative and ignores the aborted transition. A later worker retry may
+encode and publish the same immutable owner exactly once through normal MVCC
+visibility; no separate completion journal or repair scan is required.
+
 Compaction preserves one version owner. If a selected range contains both the
 owner and its final transition, it may materialize the final state into the
 replacement owner and discard the redundant event. If the owner is outside

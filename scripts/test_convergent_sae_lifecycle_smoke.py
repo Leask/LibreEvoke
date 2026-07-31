@@ -35,6 +35,7 @@ UPDATE_TEXT = 'updated semantic lifecycle maintenance query'
 RACE_SOURCE_TEXT = 'semantic completion stale source version'
 RACE_REPLACEMENT_TEXT = 'semantic completion current replacement version'
 HOT_SOURCE_TEXT = 'semantic completion valid hot successor'
+CRASH_SOURCE_TEXT = 'semantic completion crash recovery source'
 
 
 def parse_args() -> argparse.Namespace:
@@ -178,6 +179,20 @@ def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
             '-w',
         ],
         check=False,
+    )
+
+
+def crash_cluster(pg_ctl: Path, data_dir: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            'stop',
+            '-m',
+            'immediate',
+            '-w',
+        ],
     )
 
 
@@ -443,6 +458,44 @@ def maintain_during_publish_pause(
     finally:
         if thread.is_alive():
             thread.join(timeout=12.0)
+
+
+def start_maintenance_during_post_append_pause(
+    maintenance: psycopg.Connection[Any],
+    observer: psycopg.Connection[Any],
+) -> tuple[
+    threading.Thread,
+    dict[str, Any],
+    dict[str, Any],
+]:
+    with maintenance.cursor() as cursor:
+        cursor.execute('SELECT pg_backend_pid()')
+        backend_pid = int(cursor.fetchone()[0])
+    maintenance.commit()
+    result: dict[str, Any] = {}
+
+    def run_maintenance() -> None:
+        try:
+            with maintenance.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_semantic_post_append_pause_ms = '10000'"
+                )
+            maintenance.commit()
+            result['result'] = maintain_once(maintenance)
+        except Exception as error:
+            try:
+                maintenance.rollback()
+            except Exception:
+                pass
+            result['error'] = repr(error)
+
+    thread = threading.Thread(
+        target=run_maintenance,
+        daemon=True,
+    )
+    thread.start()
+    pause = wait_for_extension_pause(observer, backend_pid)
+    return thread, result, pause
 
 
 def wait_for_background_convergence(
@@ -815,6 +868,95 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['semantic_completion_accepts_valid_hot_successor'] = True
 
+        crash_maintenance = acquire_maintenance_lock(socket_dir, port)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'UPDATE convergent_sae.docs '
+                'SET body = %s WHERE id = 4',
+                (CRASH_SOURCE_TEXT,),
+            )
+        crash_prepare = [
+            maintain_once(crash_maintenance),
+            maintain_once(crash_maintenance),
+        ]
+        crash_pending_status = fetch_status(connection)
+        crash_delta = crash_pending_status['generation']['delta']
+        crash_completion = semantic_completion(crash_pending_status)
+        if not (
+            int(crash_delta['active']['records']) == 0
+            and int(crash_delta['pending']['records']) == 0
+            and int(crash_completion['sealed_pending']) == 1
+            and crash_completion['pending_exact'] is True
+        ):
+            raise AssertionError(
+                'crash source did not reach sealed semantic debt: '
+                f'{crash_prepare}, {crash_pending_status}'
+            )
+        crash_immediate_hits = fetch_hits(connection, CRASH_SOURCE_TEXT)
+        crash_immediate_score = score_for_id(crash_immediate_hits, 4)
+        (
+            crash_thread,
+            crash_thread_result,
+            crash_pause,
+        ) = start_maintenance_during_post_append_pause(
+            crash_maintenance,
+            connection,
+        )
+        crash_cluster(pg_ctl, data_dir)
+        started = False
+        crash_thread.join(timeout=12.0)
+        if crash_thread.is_alive():
+            raise AssertionError(
+                'semantic maintenance backend survived immediate stop'
+            )
+        if (
+            crash_thread_result.get('error') is None
+            or crash_thread_result.get('result') is not None
+        ):
+            raise AssertionError(
+                'semantic maintenance committed before immediate stop: '
+                f'{crash_thread_result}'
+            )
+        crash_maintenance.close()
+        connection.close()
+        connection = None
+
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        crash_restarted_status = fetch_status(connection)
+        crash_restarted_completion = semantic_completion(
+            crash_restarted_status
+        )
+        if not (
+            int(crash_restarted_completion['sealed_pending']) == 1
+            and crash_restarted_completion['pending_exact'] is True
+            and crash_restarted_completion['converged'] is False
+        ):
+            raise AssertionError(
+                'uncommitted semantic completion survived crash: '
+                f'{crash_restarted_status}, {crash_thread_result}'
+            )
+        crash_phases, crash_status = maintain_until_converged(
+            connection,
+            expected_docs=None,
+        )
+        crash_complete_hits = fetch_hits(connection, CRASH_SOURCE_TEXT)
+        crash_complete_score = score_for_id(crash_complete_hits, 4)
+        if math.isclose(
+            crash_immediate_score,
+            crash_complete_score,
+            rel_tol=1e-6,
+            abs_tol=1e-6,
+        ):
+            raise AssertionError(
+                'crash retry did not publish semantic completion: '
+                f'{crash_immediate_score}'
+            )
+        gates[
+            'semantic_completion_recovers_after_uncommitted_crash'
+        ] = True
+
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -952,6 +1094,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'hot_status': hot_status,
             'hot_immediate_hits': hot_immediate_hits,
             'hot_complete_hits': hot_complete_hits,
+            'crash_prepare': crash_prepare,
+            'crash_pending_status': crash_pending_status,
+            'crash_pause': crash_pause,
+            'crash_thread_result': crash_thread_result,
+            'crash_restarted_status': crash_restarted_status,
+            'crash_maintenance': crash_phases,
+            'crash_status': crash_status,
+            'crash_immediate_hits': crash_immediate_hits,
+            'crash_complete_hits': crash_complete_hits,
             'update_pending_status': update_pending_status,
             'update_immediate_hits': update_immediate_hits,
             'update_complete_hits': update_complete_hits,

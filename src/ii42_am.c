@@ -44746,6 +44746,10 @@ ii42_am_complete_convergent_semantic(
             }
             PopActiveSnapshot();
             cleanup->snapshot_pushed = false;
+            ii42_am_test_pause_ms(
+                "ii42.test_semantic_post_append_pause_ms",
+                "ii42 semantic post-append publication"
+            );
             acted = acted ||
                 result_out->completed > 0 ||
                 result_out->quarantined > 0;
