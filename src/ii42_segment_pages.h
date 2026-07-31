@@ -53,6 +53,11 @@ typedef struct ii42_l0_storage_snapshot
     uint64 payload_bytes;
 } ii42_l0_storage_snapshot;
 
+typedef void (*ii42_segment_document_record_visitor)(
+    void *context,
+    const ii42_document_cow_record *record
+);
+
 void ii42_segment_page_reuse_arena_init(
     ii42_segment_page_reuse_arena *arena
 );
@@ -163,6 +168,18 @@ void ii42_segment_pages_load_document_record(
     const ii42_segment_manifest *manifest,
     uint64 document_slot,
     ii42_document_cow_record *record_out
+);
+
+/*
+ * Visit every immutable document/version record by walking only the
+ * authoritative COW document tree. Posting payload objects are never opened.
+ */
+void ii42_segment_pages_visit_document_records(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_document_record_visitor visitor,
+    void *visitor_context
 );
 
 /*

@@ -45793,6 +45793,84 @@ ii42_am_record_exact_deletes(
     return result;
 }
 
+typedef struct ii42_am_convergent_vacuum_context
+{
+    Relation index_relation;
+    IndexBulkDeleteCallback callback;
+    void *callback_state;
+    const uint32 *l0_retired_slots;
+    size_t l0_retired_slot_count;
+    uint32 recorded;
+} ii42_am_convergent_vacuum_context;
+
+static bool
+ii42_am_convergent_vacuum_slot_is_retired(
+    const ii42_am_convergent_vacuum_context *context,
+    uint32 document_slot
+)
+{
+    if (context == NULL || context->l0_retired_slots == NULL ||
+        context->l0_retired_slot_count == 0)
+    {
+        return false;
+    }
+    return bsearch(
+        &document_slot,
+        context->l0_retired_slots,
+        context->l0_retired_slot_count,
+        sizeof(*context->l0_retired_slots),
+        ii42_am_compare_uint32
+    ) != NULL;
+}
+
+static void
+ii42_am_convergent_vacuum_visit_document(
+    void *context_arg,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_am_convergent_vacuum_context *context = context_arg;
+    const ii42_document_version_record *version;
+    ItemPointerData tid;
+    uint32 document_slot;
+
+    if (context == NULL || record == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 VACUUM document record")));
+    }
+    version = &record->version;
+    if ((version->flags & II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0 ||
+        record->retirement.retirement_sequence != 0)
+    {
+        return;
+    }
+    if (version->document_slot > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 document slot is too large")));
+    }
+    document_slot = (uint32) version->document_slot;
+    if (ii42_am_convergent_vacuum_slot_is_retired(
+            context,
+            document_slot))
+    {
+        return;
+    }
+    ItemPointerSet(&tid, version->heap_block, version->heap_offset);
+    if (!context->callback(&tid, context->callback_state))
+    {
+        return;
+    }
+    ii42_am_append_convergent_l0_retirement(
+        context->index_relation,
+        document_slot,
+        version->document_length
+    );
+    context->recorded = ii42_am_saturating_add_u32(
+        context->recorded,
+        1
+    );
+}
+
 static uint32
 ii42_am_record_convergent_deletes(
     Relation indexRelation,
@@ -45800,17 +45878,23 @@ ii42_am_record_convergent_deletes(
     void *callback_state
 )
 {
-    ii42_segment_storage_snapshot snapshot;
+    ii42_segment_manifest manifest;
+    ii42_l0_storage_snapshot l0_snapshot;
+    ii42_docid_builder l0_retired_slots = {0};
+    ii42_am_delta_xid_state *xid_states = NULL;
+    TransactionId *record_xids = NULL;
+    ii42_am_convergent_vacuum_context context;
     ii42_am_meta_page meta;
     ii42_segment_read_root root;
-    uint32 recorded = 0;
     ii42_status status;
 
     if (callback == NULL)
     {
         return 0;
     }
-    ii42_segment_storage_snapshot_init(&snapshot);
+    ii42_segment_manifest_init(&manifest);
+    ii42_l0_storage_snapshot_init(&l0_snapshot);
+    memset(&context, 0, sizeof(context));
     PG_TRY();
     {
         ii42_am_pin_maintenance_xact(indexRelation);
@@ -45824,45 +45908,163 @@ ii42_am_record_convergent_deletes(
                 (errmsg("invalid ii42 convergent VACUUM root"))
             );
         }
-        ii42_segment_pages_load_sealed_snapshot(
+        ii42_segment_pages_load_maintenance_manifest(
             indexRelation,
             &root,
-            &snapshot
+            &manifest
         );
-        ii42_am_require_segment_runtime_contract(
+        ii42_segment_pages_load_l0_snapshot(
             indexRelation,
-            &snapshot
+            &root,
+            &l0_snapshot
         );
-        (void) ii42_am_attach_l0_overlay(
-            meta.source_type,
-            &snapshot
-        );
-
-        for (uint32 document_slot = 0;
-             document_slot < snapshot.index_metadata.num_docs;
-             document_slot++)
+        if (l0_snapshot.record_count > 0)
         {
-            ItemPointerData *tid = &snapshot.doc_tids[document_slot];
+            record_xids = palloc(
+                sizeof(*record_xids) *
+                    (Size) l0_snapshot.record_count
+            );
+            xid_states = palloc(
+                sizeof(*xid_states) *
+                    (Size) l0_snapshot.record_count
+            );
+            for (uint32 record_index = 0;
+                 record_index < l0_snapshot.record_count;
+                 record_index++)
+            {
+                record_xids[record_index] =
+                    l0_snapshot.records[record_index].view.record_xid;
+            }
+            ii42_am_delta_record_states(
+                record_xids,
+                xid_states,
+                l0_snapshot.record_count
+            );
+            for (uint32 record_index = 0;
+                 record_index < l0_snapshot.record_count;
+                 record_index++)
+            {
+                const ii42_l0_record_view *view =
+                    &l0_snapshot.records[record_index].view;
+                bool included =
+                    xid_states[record_index] ==
+                        II42_AM_DELTA_XID_COMMITTED ||
+                    TransactionIdIsCurrentTransactionId(
+                        view->record_xid
+                    );
 
-            if (!ItemPointerIsValid(tid) ||
-                !callback(tid, callback_state))
+                if (!included || view->kind != II42_L0_RECORD_RETIRE)
+                {
+                    continue;
+                }
+                if (view->document_slot > UINT32_MAX)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 retirement slot is too large"))
+                    );
+                }
+                ii42_am_append_docid(
+                    &l0_retired_slots,
+                    (uint32) view->document_slot
+                );
+            }
+            if (l0_retired_slots.len > 1)
+            {
+                size_t write_index = 1;
+
+                qsort(
+                    l0_retired_slots.doc_ids,
+                    l0_retired_slots.len,
+                    sizeof(*l0_retired_slots.doc_ids),
+                    ii42_am_compare_uint32
+                );
+                for (size_t read_index = 1;
+                     read_index < l0_retired_slots.len;
+                     read_index++)
+                {
+                    if (l0_retired_slots.doc_ids[read_index] ==
+                        l0_retired_slots.doc_ids[write_index - 1])
+                    {
+                        continue;
+                    }
+                    l0_retired_slots.doc_ids[write_index++] =
+                        l0_retired_slots.doc_ids[read_index];
+                }
+                l0_retired_slots.len = write_index;
+            }
+        }
+
+        context.index_relation = indexRelation;
+        context.callback = callback;
+        context.callback_state = callback_state;
+        context.l0_retired_slots = l0_retired_slots.doc_ids;
+        context.l0_retired_slot_count = l0_retired_slots.len;
+
+        ii42_segment_pages_visit_document_records(
+            indexRelation,
+            &root,
+            &manifest,
+            ii42_am_convergent_vacuum_visit_document,
+            &context
+        );
+        for (uint32 record_index = 0;
+             record_index < l0_snapshot.record_count;
+             record_index++)
+        {
+            const ii42_l0_record_view *view =
+                &l0_snapshot.records[record_index].view;
+            ItemPointerData tid;
+            uint32 document_slot;
+            bool included =
+                xid_states[record_index] ==
+                    II42_AM_DELTA_XID_COMMITTED ||
+                TransactionIdIsCurrentTransactionId(view->record_xid);
+
+            if (!included || view->kind != II42_L0_RECORD_UPSERT ||
+                view->document_slot > UINT32_MAX)
+            {
+                continue;
+            }
+            document_slot = (uint32) view->document_slot;
+            if (ii42_am_convergent_vacuum_slot_is_retired(
+                    &context,
+                    document_slot))
+            {
+                continue;
+            }
+            ItemPointerSet(&tid, view->heap_block, view->heap_offset);
+            if (!callback(&tid, callback_state))
             {
                 continue;
             }
             ii42_am_append_convergent_l0_retirement(
                 indexRelation,
-                document_slot,
-                snapshot.index_metadata.doc_lengths[document_slot]
+                view->document_slot,
+                view->document_length
             );
-            recorded = ii42_am_saturating_add_u32(recorded, 1);
+            context.recorded = ii42_am_saturating_add_u32(
+                context.recorded,
+                1
+            );
         }
     }
     PG_FINALLY();
     {
-        ii42_segment_storage_snapshot_free(&snapshot);
+        if (record_xids != NULL)
+        {
+            pfree(record_xids);
+        }
+        if (xid_states != NULL)
+        {
+            pfree(xid_states);
+        }
+        ii42_docid_builder_free(&l0_retired_slots);
+        ii42_l0_storage_snapshot_free(&l0_snapshot);
+        ii42_segment_manifest_free(&manifest);
     }
     PG_END_TRY();
-    return recorded;
+    return context.recorded;
 }
 
 static IndexBulkDeleteResult *

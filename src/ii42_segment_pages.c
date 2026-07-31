@@ -1615,6 +1615,91 @@ ii42_segment_pages_load_document_record(
     }
 }
 
+typedef struct ii42_segment_pages_document_record_visit
+{
+    ii42_segment_document_record_visitor visitor;
+    void *visitor_context;
+} ii42_segment_pages_document_record_visit;
+
+static ii42_status
+ii42_segment_pages_visit_document_object(
+    void *context,
+    const ii42_document_cow_object *object
+)
+{
+    ii42_segment_pages_document_record_visit *visit = context;
+
+    if (visit == NULL || visit->visitor == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (object->ref.kind != II42_DOCUMENT_COW_OBJECT_LEAF)
+    {
+        return II42_OK;
+    }
+    for (uint32 record_index = 0;
+         record_index < object->value.leaf.record_count;
+         record_index++)
+    {
+        visit->visitor(
+            visit->visitor_context,
+            &object->value.leaf.records[record_index]
+        );
+    }
+    return II42_OK;
+}
+
+void
+ii42_segment_pages_visit_document_records(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_segment_document_record_visitor visitor,
+    void *visitor_context
+)
+{
+    ii42_segment_pages_document_record_visit visit;
+    ii42_document_cow_page_loader_context loader;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        visitor == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW document traversal")));
+    }
+    if (manifest->document_slot_count == 0)
+    {
+        return;
+    }
+    visit.visitor = visitor;
+    visit.visitor_context = visitor_context;
+    status = ii42_segment_pages_open_document_cow(
+        index_relation,
+        &manifest->document_directory,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_document_cow_visit_external(
+            &loader.root_object.ref,
+            manifest->document_slot_count,
+            ii42_segment_pages_load_document_cow_object,
+            &loader,
+            ii42_segment_pages_visit_document_object,
+            &visit
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW document traversal",
+            status
+        );
+    }
+}
+
 void
 ii42_segment_pages_load_document_summary(
     Relation index_relation,
