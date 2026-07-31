@@ -250,7 +250,11 @@ distinguish warmup from true index maintenance.
 Standby servers run the same preload-only path. They never rebuild an index
 while in recovery, but when WAL replay makes a newer generation visible, the
 standby can retire its old resident generation and preload the replicated
-current generation into its own shared-memory arena.
+current generation into its own shared-memory arena. Because WAL replay does
+not execute foreground preload-hint hooks, a standby performs a bounded
+catalog-only reconciliation at the greater of five seconds and
+`ii42.preload_timer_interval_ms`; it does not scan source rows or publish
+relation state.
 
 Properties:
 

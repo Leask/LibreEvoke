@@ -631,7 +631,10 @@ but skip durable maintenance while in recovery. In recovery,
 `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
 `ii42_index_maintain_due(...)` are no-op maintenance surfaces; this keeps
 read-only replicas useful for hot shared-holder queries without letting a
-backend or scheduler attempt primary-side rebuild work.
+backend or scheduler attempt primary-side rebuild work. Since replay does not
+emit foreground work hints, the standby reconciles only `auto_preload` catalog
+metadata at the greater of five seconds and the configured preload interval;
+source rows are never scanned and relation pages remain read-only.
 
 Operational notes:
 

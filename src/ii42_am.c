@@ -199,6 +199,7 @@
 #define II42_AM_POSTING_HEAT_RETRY_COOLDOWN_MS UINT64_C(300000)
 #define II42_AM_POSTING_HEAT_BENEFIT_BYTES UINT64_C(65536)
 #define II42_AM_CATALOG_RECONCILE_INTERVAL_MS 300000
+#define II42_AM_STANDBY_PRELOAD_RECONCILE_INTERVAL_MS 5000
 #define II42_AM_WORK_HINT_MAINTENANCE UINT8_C(0x01)
 #define II42_AM_WORK_HINT_PRELOAD UINT8_C(0x02)
 #define II42_AM_SHARED_PRELOAD_MAX_MB 1048576
@@ -1892,6 +1893,7 @@ static void ii42_am_build_replacement(
     IndexInfo *indexInfo,
     ii42_am_rebuild_builder builder,
     bool keep_index_for_streaming,
+    bool convergent_segment_output,
     ii42_am_replacement *replacement_out
 );
 static bool ii42_am_incremental_unified_compaction_eligible(
@@ -12364,6 +12366,7 @@ ii42_am_claim_catalog_reconcile(uint8 flag)
     ii42_am_reconcile_db *entry;
     TimestampTz now;
     TimestampTz completed_at;
+    int reconcile_interval_ms;
 
     if (!ii42_am_shared_preload_available())
     {
@@ -12391,12 +12394,26 @@ ii42_am_claim_catalog_reconcile(uint8 flag)
     completed_at = flag == II42_AM_WORK_HINT_MAINTENANCE
         ? entry->maintenance_completed_at
         : entry->preload_completed_at;
+    reconcile_interval_ms = II42_AM_CATALOG_RECONCILE_INTERVAL_MS;
+    if (flag == II42_AM_WORK_HINT_PRELOAD && RecoveryInProgress())
+    {
+        /*
+         * WAL replay does not execute the foreground reloption hooks that
+         * enqueue preload hints. Poll only the small auto_preload catalog
+         * surface on a bounded standby cadence so a replayed generation does
+         * not remain cold until the ordinary five-minute reconciliation.
+         */
+        reconcile_interval_ms = Max(
+            II42_AM_STANDBY_PRELOAD_RECONCILE_INTERVAL_MS,
+            ii42_am_preload_timer_interval()
+        );
+    }
     if ((entry->requested_flags & flag) == 0 &&
         completed_at != 0 &&
         !TimestampDifferenceExceeds(
             completed_at,
             now,
-            II42_AM_CATALOG_RECONCILE_INTERVAL_MS))
+            reconcile_interval_ms))
     {
         LWLockRelease(ii42_shared_preload_lock);
         return false;
@@ -25313,7 +25330,8 @@ ii42_am_online_maintain_relation(
                 indexRelation,
                 indexInfo,
                 builder,
-                true,
+                !ii42_am_sae_enabled(indexRelation),
+                false,
                 replacement
             );
         }
@@ -39231,6 +39249,7 @@ ii42_am_build_replacement(
     IndexInfo *indexInfo,
     ii42_am_rebuild_builder builder,
     bool keep_index_for_streaming,
+    bool convergent_segment_output,
     ii42_am_replacement *replacement_out
 )
 {
@@ -39494,13 +39513,16 @@ compact_built:
         &build_state,
         &index,
         caller_context,
-        sae_enabled && keep_index_for_streaming
+        sae_enabled &&
+            keep_index_for_streaming &&
+            convergent_segment_output
             ? &segment_source
             : NULL,
         &semantic_file,
         &semantic_bytes_len
     );
-    if (segment_source.lexical_index_valid)
+    if (segment_source.lexical_index_valid &&
+        convergent_segment_output)
     {
         if (semantic_file != NULL)
         {
@@ -39632,11 +39654,12 @@ compact_built:
     }
     else if (sae_enabled && keep_index_for_streaming)
     {
-        if (!segment_source.lexical_index_valid)
+        if (!convergent_segment_output ||
+            !segment_source.lexical_index_valid)
         {
             ereport(
                 ERROR,
-                (errmsg("ii42 semantic segment source is unavailable"))
+                (errmsg("invalid ii42 semantic streaming output"))
             );
         }
         replacement_out->index = segment_source.lexical_index;
@@ -39693,7 +39716,10 @@ ii42_am_build_common(
         indexRelation
     );
     stream_build =
-        builder != II42_AM_REBUILD_BUILDER_STANDARD ||
+        (
+            !ii42_am_sae_enabled(indexRelation) &&
+            builder != II42_AM_REBUILD_BUILDER_STANDARD
+        ) ||
         convergent_segment_build;
     ii42_am_build_replacement(
         heapRelation,
@@ -39701,6 +39727,7 @@ ii42_am_build_common(
         indexInfo,
         builder,
         stream_build,
+        convergent_segment_build,
         &replacement
     );
     cache_epoch = ii42_am_next_cache_epoch(indexRelation);

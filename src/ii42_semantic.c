@@ -18048,6 +18048,11 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
             )
         );
     }
+    /*
+     * Reject an unprivileged test-oracle request before touching semantic
+     * storage. Payload health must not mask the superuser-only boundary.
+     */
+    oracle_enabled = sae_unified_overlay_oracle_enabled();
     dims_array = PG_GETARG_ARRAYTYPE_P(1);
     weights_array = PG_GETARG_ARRAYTYPE_P(2);
     expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(4));
@@ -18089,7 +18094,6 @@ ii42_index_semantic_query_internal(PG_FUNCTION_ARGS)
         {
             ereport(ERROR, (errmsg("unsupported ii42 semantic payload")));
         }
-        oracle_enabled = sae_unified_overlay_oracle_enabled();
         if (oracle_enabled)
         {
             (void) ii42_unified_delta_shared_resolve(
