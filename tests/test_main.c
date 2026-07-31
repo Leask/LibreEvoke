@@ -2927,6 +2927,7 @@ test_semantic_state_segment_and_merge(void)
     ii42_segment_descriptor merged_descriptor = {0};
     ii42_segment_payload payloads[2];
     ii42_segment_payload merged;
+    ii42_segment_payload filtered;
     ii42_segment_payload restored;
     ii42_segment_term_run lexical_run = {
         .term_id = 0,
@@ -2943,6 +2944,7 @@ test_semantic_state_segment_and_merge(void)
     uint32_t lexical_index = 0;
     uint32_t semantic_index = 0;
     uint32_t semantic_document_map = 0;
+    uint32_t excluded_document_id = 0;
     ii42_posting_value lexical_value = {.term_frequency = 1};
     ii42_posting_value semantic_value = {.impact = 0.5f};
     ii42_document_version_record version = {
@@ -2980,6 +2982,7 @@ test_semantic_state_segment_and_merge(void)
     ii42_segment_payload_init(&payloads[0]);
     ii42_segment_payload_init(&payloads[1]);
     ii42_segment_payload_init(&merged);
+    ii42_segment_payload_init(&filtered);
     ii42_segment_payload_init(&restored);
 
     manifest.flags =
@@ -3129,6 +3132,33 @@ test_semantic_state_segment_and_merge(void)
     ASSERT_TRUE(
         merged.semantic_states[0].transition_sequence == 2
     );
+    ASSERT_STATUS_OK(ii42_segment_payload_merge_excluding(
+        &manifest,
+        0,
+        payloads,
+        2,
+        4,
+        &excluded_document_id,
+        1,
+        &filtered
+    ));
+    ASSERT_TRUE(filtered.local_document_count == 0);
+    ASSERT_TRUE(filtered.version_count == 0);
+    ASSERT_TRUE(filtered.semantic_state_count == 0);
+    ASSERT_TRUE(filtered.run_count == 0);
+    ASSERT_TRUE(filtered.posting_count == 0);
+    ASSERT_TRUE(filtered.document_id_map == NULL);
+    merged_descriptor.segment_id = 4;
+    merged_descriptor.min_sequence = 1;
+    merged_descriptor.max_sequence = 2;
+    merged_descriptor.flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_HISTORY_BARRIER;
+    ASSERT_STATUS_OK(ii42_segment_payload_validate(
+        &filtered,
+        &manifest,
+        &merged_descriptor
+    ));
 
     merged_descriptor.segment_id = 3;
     merged_descriptor.min_sequence = 1;
@@ -3156,6 +3186,7 @@ test_semantic_state_segment_and_merge(void)
 
     free(bytes);
     ii42_segment_payload_free(&restored);
+    ii42_segment_payload_free(&filtered);
     ii42_segment_payload_free(&merged);
     ii42_segment_manifest_free(&manifest);
 }

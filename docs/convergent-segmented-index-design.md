@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.47
+Design version: 1.49
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.47: the first workload-convergence and
+Implementation status for version 1.49: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -48,11 +48,61 @@ The native producer now also covers every successfully superseded term,
 document, and lexical-lookup COW object plus every consumed linked-L0 page.
 A no-failure lifecycle gate requires retired hints to equal the complete
 interior-unreachable inventory, not merely remain below it. A fixed-live-set
-UPDATE/VACUUM matrix proves that this evidence is exact, but it also exposes
-the next boundary: foreground L0 and mandatory seal still append rather than
-consume reusable pages, so physical bytes do not yet plateau. CSG-I90 owns the
-reader-fenced handoff into PostgreSQL's reconstructible index FSM; the
-manifest remains the only durable publication authority.
+UPDATE/VACUUM matrix proves that this evidence is exact. The reader-fenced
+CSG-I90 handoff into PostgreSQL's reconstructible index FSM is now native: it
+reduced 48-cycle high-water growth from `40 -> 608` blocks to `40 -> 79`
+without making the FSM durable authority. CSG-I91 then made the COW document
+directory the sole tuple-version metadata authority at query attach and
+removed VACUUM-safe retired postings, versions, retirements, and semantic
+states from only the selected compaction range. Alternating compaction input
+is now bounded at roughly `1,248 / 1,888-1,976` bytes. A selected range that
+contains no remaining posting or metadata event publishes one checked history
+barrier, preserving sequence coverage without retaining dead payload history.
+
+The remaining `76 -> 79` growth occurs exactly at cycles 16, 31, and 46: one
+new document-COW leaf per 16 permanently monotonic tuple-version slots. This
+is not a page-FSM or posting-history defect. CSG-I92 therefore replaces
+permanent slot uniqueness with root-relative safe reuse. A descendant root may
+reuse a retired score slot only after PostgreSQL's removal horizon and after
+every current active, pending, immutable, and semantic reference has been
+evacuated. Old roots continue to bind the prior incarnation. The manifest
+remains the only durable publication authority throughout both page and slot
+reuse.
+
+The CSG-I90 handoff is an ownership transition, not a second free-page
+catalog. A block moves through exactly these states:
+
+1. `manifest-retired`: the current manifest authenticates the unreachable
+   block and no writer may obtain it from the FSM;
+2. `transition-fenced`: optional maintenance has acquired and then may release
+   a nonblocking relation `AccessExclusiveLock`, after draining primary
+   readers and WAL-logging the same relation fence for Hot Standby;
+3. `descendant-removed`: the replacement manifest omits the unconsumed old
+   retirement range and the replacement root is published;
+4. `fsm-free`: the publisher overwrites each handed-off block with a checked
+   recyclable-page marker using a Generic WAL full-page image, then records
+   that block in PostgreSQL's index FSM;
+5. `claimed`: an L0 or COW writer obtains a candidate under the relation
+   extension lock, verifies every marker in the contiguous range, marks the
+   range used in the FSM, and overwrites it with checked object pages.
+
+The relation-level transition fence is intentionally stronger than a
+page-local snapshot horizon. PostgreSQL WAL-logs an `AccessExclusiveLock` on a
+relation and recovery retains that lock through transaction completion, so a
+standby cannot keep an old II-42 reader alive while the same transaction
+publishes the descendant root and recyclable markers. Later claims need no
+new relation fence: every reader admitted after the handoff sees a root that
+cannot reference the marked pages.
+
+FSM contents are hints and may be lost or stale after restart. Consequently a
+writer never trusts an FSM result by itself. Only an exact recyclable marker
+for that physical block is reusable; any other page is marked used and the
+writer falls back to extension. A crash before descendant publication leaves
+the old manifest authoritative. A crash after publication but before marker
+or FSM insertion leaks an unreachable block. A crash after an FSM claim but
+before object publication also leaks safely. None of these cases can make a
+reachable page reusable. Explicit scrub may recover leaked markers later,
+but normal maintenance never scans the corpus to rebuild the FSM.
 
 A focused native 40,000-document matrix gives direct evidence for the
 three-state performance contract. The v2 gate interleaves the convergent index
@@ -725,6 +775,13 @@ Each segment stores a checksummed little-endian payload with:
 - an optional strictly ordered local-to-global document-slot map;
 - immutable tuple-version records and transaction-owned retirements.
 
+Compaction may remove every event from a selected sequence interval after its
+retired document state is authoritative in the COW directory. That interval is
+represented by one empty `history barrier` descriptor and payload. The barrier
+has no lexical, semantic, retirement, document, or slot content; it preserves
+only immutable sequence coverage and remains inside the same manifest and page
+lifecycle. It is not a tombstone index or a second metadata authority.
+
 The logical global term directory is derived from these runs and is
 independently checksummed. Physically it is a persistent paged copy-on-write
 map. A leaf owns a bounded term-id range and stores each term's exact raw
@@ -936,32 +993,52 @@ requires a stable logical document-version slot:
 - CTID reuse cannot revive an old posting;
 - reclamation occurs only after VACUUM and the safe snapshot horizon.
 
-The canonical identity is one monotonic slot per immutable heap tuple version.
-An update never reuses the old slot: it appends a replacement slot and a
-transaction-owned retirement for the old slot. A delete appends only the
-retirement. Records carry the physical TID, mutation sequence, transaction
-identity, document length, semantic state, and indexed-input fingerprint.
-Compaction may move those records but may not renumber their slots.
+The canonical identity is one score slot per immutable heap tuple version
+within a checked published root. A foreground update never immediately reuses
+the old slot: it appends a replacement slot and a transaction-owned retirement
+for the old slot. A delete appends only the retirement. Records carry the
+physical TID, mutation sequence, transaction identity, document length,
+semantic state, and indexed-input fingerprint. Ordinary compaction may move
+those records but may not renumber live slots.
+
+Permanent global uniqueness is neither required nor acceptable for a
+fixed-live-set product. A later descendant root may reuse a numeric score slot
+only when all of these conditions hold:
+
+- PostgreSQL's removal horizon makes the retired tuple version immutable;
+- no active or pending L0 record references the prior incarnation;
+- no immutable posting, fold, retirement, or semantic event in the descendant
+  root references it;
+- the COW document authority records zero current-root residency; and
+- replacement allocation and the new document record publish in one checked
+  root transition.
+
+The slot identity is therefore `(root lineage, slot, owning sequence)`, not the
+integer alone. An old reader retains the old root, COW record, postings, and
+TID for the prior incarnation while a new reader may see the replacement at
+the same numeric slot. A single current root must never expose two
+incarnations of one slot.
 
 Slot reservation precedes transaction outcome, so an aborted insert or update
-can leave a monotonic identity hole. Sealing persists that reservation as a
-strict frozen aborted-hole record with no TID, document length, fingerprint,
-semantic state, or posting. The score workspace keeps its zero-length slot,
-while TID lookup, corpus statistics, candidate generation, and scoring ignore
-it. This permits a later manifest to advance `document_slot_count` without
-reusing an identity or retaining an aborted L0 record forever.
+can leave an identity hole. Sealing persists that reservation as a strict
+frozen aborted-hole record with no TID, document length, fingerprint, semantic
+state, or posting. TID lookup, corpus statistics, candidate generation, and
+scoring ignore it. Once the same zero-residency and removal-horizon conditions
+hold, the hole becomes reusable capacity rather than permanent workspace.
 
 The manifest therefore records both `visible_document_count`, used by global
 BM25 statistics, and `document_slot_count`, used by the score workspace. The
-latter is monotonic until a deliberate full rebuild. Recent retirements remain
-snapshot-aware; only retirements older than the safe horizon may be folded
-away. Attach-time/shared read state may cache retirement metadata, but a query
-must not allocate or scan a corpus-sized validity bitmap.
+latter is a high-water capacity, not a lifetime tuple-version count. It may
+remain nondecreasing between full rebuilds, but safe reuse must bound it by
+peak simultaneously resident versions rather than historical churn. Recent
+retirements remain snapshot-aware; only retirements older than the safe
+horizon may be folded away. Attach-time/shared read state may cache retirement
+metadata, but a query must not allocate or scan a corpus-sized validity bitmap.
 
 ### Document/version COW authority
 
 The manifest owns one persistent copy-on-write document/version directory
-keyed by the monotonic document slot. It is metadata authority, not a second
+keyed by the root-relative document slot. It is metadata authority, not a second
 posting index or a second mutation lifecycle. Foreground writes still append
 exactly one transaction-owned mutation to linked L0; sealing applies the
 committed metadata effects from that same immutable frontier to the directory
@@ -981,8 +1058,9 @@ document-version owner. A transition whose fingerprint does not match the
 owner fails closed before a COW patch is built.
 
 Radix children summarize only facts derivable from their leaves: live-version
-count, unresolved semantic-pending count, and the earliest actionable retry
-deadline. Those checked aggregates let maintenance find one due semantic item
+count, unresolved semantic-pending count, the earliest actionable retry
+deadline, and reusable capacity whose residency has reached zero. Those
+checked aggregates let maintenance find one due semantic item or reusable slot
 by one bounded root-to-leaf descent. It never scans historical posting payloads
 or the complete corpus. A future-dated retry cannot block unrelated pending
 rows because descent ignores children with no currently actionable record.
@@ -1015,7 +1093,7 @@ The manifest stores only corpus-wide scalar statistics:
 Each term-directory leaf stores that term's raw physical document frequency
 before retirement correction. Updating a row changes only leaves for terms in
 the lexical mutation; the manifest never serializes an `O(vocabulary)` DF
-array. Raw document frequency is bounded by monotonic `document_slot_count`,
+array. Raw document frequency is bounded by the manifest's score-slot capacity,
 not by the current visible document count. Query attachment derives exact live
 document frequency by subtracting the bounded immutable and L0 retirement
 intersection for each queried term. The derived live value must not exceed
@@ -1181,7 +1259,7 @@ Sealing adds committed UPSERT term frequencies to raw physical document
 frequencies in the affected term-directory leaves but does not subtract
 committed retirements. Retirement subtraction remains a checked read-side
 correction until compaction consumes the retired posting runs. Consequently,
-raw frequency is validated against the monotonic slot count, while corrected
+raw frequency is validated against score-slot capacity, while corrected
 live frequency is validated against the visible document count.
 
 ## Compaction And Fold

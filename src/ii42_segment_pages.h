@@ -23,6 +23,11 @@ typedef struct ii42_segment_cow_result
     ii42_segment_object_ref manifest;
     uint32 published_block_high_watermark;
     uint32 reused_block_count;
+    ii42_block_range fsm_handoff_ranges[
+        II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES
+    ];
+    uint32 fsm_handoff_range_count;
+    uint32 fsm_handoff_block_count;
 } ii42_segment_cow_result;
 
 typedef struct ii42_segment_page_reuse_arena
@@ -532,6 +537,23 @@ void ii42_segment_pages_write_l0_record_chain(
     const uint8 *record_bytes,
     Size record_size,
     ii42_l0_chain_write_result *result_out
+);
+
+/*
+ * Complete a reader-fenced ownership handoff after the descendant root is
+ * published. Each page receives a checked WAL-logged recyclable marker before
+ * it becomes an index-FSM hint.
+ */
+void ii42_segment_pages_publish_fsm_handoff(
+    Relation index_relation,
+    uint64 owner_manifest_id,
+    const ii42_segment_cow_result *result
+);
+
+/* Diagnostic-only scan of unreachable ranges from a checked inventory. */
+uint64 ii42_segment_pages_count_recyclable_markers(
+    Relation index_relation,
+    const ii42_segment_reachability_inventory *inventory
 );
 
 void ii42_l0_storage_snapshot_init(

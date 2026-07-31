@@ -68,7 +68,8 @@
      II42_SEGMENT_FLAG_SEMANTIC |                                     \
      II42_SEGMENT_FLAG_PENDING |                                      \
      II42_SEGMENT_FLAG_RETIREMENTS |                                  \
-     II42_SEGMENT_FLAG_QUARANTINE)
+     II42_SEGMENT_FLAG_QUARANTINE |                                   \
+     II42_SEGMENT_FLAG_HISTORY_BARRIER)
 
 #define II42_DOCUMENT_VERSION_KNOWN_FLAGS                             \
     (II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING |                    \
@@ -2167,6 +2168,9 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     for (i = 0; i < manifest->segment_count; i++)
     {
         const ii42_segment_descriptor *segment = &manifest->segments[i];
+        bool history_barrier =
+            (segment->flags &
+             II42_SEGMENT_FLAG_HISTORY_BARRIER) != 0;
         uint32_t j;
 
         if (segment->segment_id == 0 ||
@@ -2182,10 +2186,21 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             (segment->semantic_state_count > 0 &&
              (segment->flags & II42_SEGMENT_FLAG_SEMANTIC) == 0) ||
             (segment->flags & ~II42_SEGMENT_KNOWN_FLAGS) != 0 ||
-            (segment->flags &
-             (II42_SEGMENT_FLAG_LEXICAL |
-              II42_SEGMENT_FLAG_SEMANTIC |
-              II42_SEGMENT_FLAG_RETIREMENTS)) == 0 ||
+            ((!history_barrier &&
+              (segment->flags &
+               (II42_SEGMENT_FLAG_LEXICAL |
+                II42_SEGMENT_FLAG_SEMANTIC |
+                II42_SEGMENT_FLAG_RETIREMENTS)) == 0) ||
+             (history_barrier &&
+              (segment->flags !=
+                   (II42_SEGMENT_FLAG_SEALED |
+                    II42_SEGMENT_FLAG_HISTORY_BARRIER) ||
+               segment->posting_count != 0 ||
+               segment->retirement_count != 0 ||
+               segment->document_count != 0 ||
+               segment->total_document_length != 0 ||
+               segment->document_slot_count != 0 ||
+               segment->semantic_state_count != 0))) ||
             (segment->flags & II42_SEGMENT_FLAG_SEALED) == 0 ||
             !ii42_block_range_is_valid(
                 segment->start_block,
@@ -8595,13 +8610,42 @@ ii42_segment_merge_find_document(
     return true;
 }
 
+static bool
+ii42_segment_merge_document_is_excluded(
+    const uint32_t *excluded_document_ids,
+    uint32_t excluded_document_count,
+    uint32_t document_id
+)
+{
+    uint32_t low = 0;
+    uint32_t high = excluded_document_count;
+
+    while (low < high)
+    {
+        uint32_t middle = low + (high - low) / 2;
+
+        if (excluded_document_ids[middle] < document_id)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return low < excluded_document_count &&
+        excluded_document_ids[low] == document_id;
+}
+
 ii42_status
-ii42_segment_payload_merge(
+ii42_segment_payload_merge_excluding(
     const ii42_segment_manifest *manifest,
     uint32_t first_segment_index,
     const ii42_segment_payload *payloads,
     uint32_t payload_count,
     uint64_t merged_segment_id,
+    const uint32_t *excluded_document_ids,
+    uint32_t excluded_document_count,
     ii42_segment_payload *payload_out
 )
 {
@@ -8624,11 +8668,23 @@ ii42_segment_payload_merge(
 
     if (manifest == NULL || payloads == NULL || payload_out == NULL ||
         payload_count < 2 || merged_segment_id == 0 ||
+        (excluded_document_count > 0 &&
+         excluded_document_ids == NULL) ||
         first_segment_index >= manifest->segment_count ||
         payload_count >
             manifest->segment_count - first_segment_index)
     {
         return II42_ERR_INVALID;
+    }
+    for (uint32_t excluded_index = 1;
+         excluded_index < excluded_document_count;
+         excluded_index++)
+    {
+        if (excluded_document_ids[excluded_index - 1] >=
+            excluded_document_ids[excluded_index])
+        {
+            return II42_ERR_INVALID;
+        }
     }
     status = ii42_segment_manifest_validate(manifest);
     if (status != II42_OK)
@@ -8652,26 +8708,107 @@ ii42_segment_payload_merge(
         {
             return status;
         }
-        if (total_posting_count >
-                UINT64_MAX - payload->posting_count ||
-            total_local_document_count >
-                UINT64_MAX - payload->local_document_count ||
-            total_version_count >
-                UINT64_MAX - payload->version_count ||
-            total_retirement_count >
-                UINT64_MAX - payload->retirement_count ||
-            total_semantic_state_count >
-                UINT64_MAX - payload->semantic_state_count ||
-            total_run_count > UINT64_MAX - payload->run_count)
+        if (total_run_count > UINT64_MAX - payload->run_count)
         {
             return II42_ERR_RANGE;
         }
-        total_posting_count += payload->posting_count;
-        total_local_document_count += payload->local_document_count;
-        total_version_count += payload->version_count;
-        total_retirement_count += payload->retirement_count;
-        total_semantic_state_count += payload->semantic_state_count;
         total_run_count += payload->run_count;
+        for (uint32_t local_document_id = 0;
+             local_document_id < payload->local_document_count;
+             local_document_id++)
+        {
+            uint32_t document_id = payload->document_id_map != NULL
+                ? payload->document_id_map[local_document_id]
+                : payload->document_id_base + local_document_id;
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    document_id))
+            {
+                if (total_local_document_count == UINT64_MAX)
+                {
+                    return II42_ERR_RANGE;
+                }
+                total_local_document_count++;
+            }
+        }
+        for (uint32_t version_index = 0;
+             version_index < payload->version_count;
+             version_index++)
+        {
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) payload->versions[
+                        version_index
+                    ].document_slot))
+            {
+                if (total_version_count == UINT64_MAX)
+                {
+                    return II42_ERR_RANGE;
+                }
+                total_version_count++;
+            }
+        }
+        for (uint32_t retirement_index = 0;
+             retirement_index < payload->retirement_count;
+             retirement_index++)
+        {
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) payload->retirements[
+                        retirement_index
+                    ].document_slot))
+            {
+                if (total_retirement_count == UINT64_MAX)
+                {
+                    return II42_ERR_RANGE;
+                }
+                total_retirement_count++;
+            }
+        }
+        for (uint32_t state_index = 0;
+             state_index < payload->semantic_state_count;
+             state_index++)
+        {
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) payload->semantic_states[
+                        state_index
+                    ].document_slot))
+            {
+                if (total_semantic_state_count == UINT64_MAX)
+                {
+                    return II42_ERR_RANGE;
+                }
+                total_semantic_state_count++;
+            }
+        }
+        for (uint64_t posting_index = 0;
+             posting_index < payload->posting_count;
+             posting_index++)
+        {
+            uint32_t local_document_id =
+                payload->indices[posting_index];
+            uint32_t document_id = payload->document_id_map != NULL
+                ? payload->document_id_map[local_document_id]
+                : payload->document_id_base + local_document_id;
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    document_id))
+            {
+                if (total_posting_count == UINT64_MAX)
+                {
+                    return II42_ERR_RANGE;
+                }
+                total_posting_count++;
+            }
+        }
     }
     if (total_posting_count >
             SIZE_MAX / sizeof(*posting_buffer) ||
@@ -8771,40 +8908,62 @@ ii42_segment_payload_merge(
              local_document_id < payload->local_document_count;
              local_document_id++)
         {
-            merged.document_id_map[document_cursor++] =
-                payload->document_id_map != NULL
-                    ? payload->document_id_map[local_document_id]
-                    : payload->document_id_base + local_document_id;
+            uint32_t document_id = payload->document_id_map != NULL
+                ? payload->document_id_map[local_document_id]
+                : payload->document_id_base + local_document_id;
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    document_id))
+            {
+                merged.document_id_map[document_cursor++] = document_id;
+            }
         }
-        if (payload->version_count > 0)
+        for (uint32_t version_index = 0;
+             version_index < payload->version_count;
+             version_index++)
         {
-            memcpy(
-                &merged.versions[version_cursor],
-                payload->versions,
-                (size_t) payload->version_count *
-                    sizeof(*merged.versions)
-            );
-            version_cursor += payload->version_count;
+            const ii42_document_version_record *version =
+                &payload->versions[version_index];
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) version->document_slot))
+            {
+                merged.versions[version_cursor++] = *version;
+            }
         }
-        if (payload->retirement_count > 0)
+        for (uint32_t retirement_index = 0;
+             retirement_index < payload->retirement_count;
+             retirement_index++)
         {
-            memcpy(
-                &merged.retirements[retirement_cursor],
-                payload->retirements,
-                (size_t) payload->retirement_count *
-                    sizeof(*merged.retirements)
-            );
-            retirement_cursor += payload->retirement_count;
+            const ii42_document_retirement_record *retirement =
+                &payload->retirements[retirement_index];
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) retirement->document_slot))
+            {
+                merged.retirements[retirement_cursor++] = *retirement;
+            }
         }
-        if (payload->semantic_state_count > 0)
+        for (uint32_t state_index = 0;
+             state_index < payload->semantic_state_count;
+             state_index++)
         {
-            memcpy(
-                &merged.semantic_states[semantic_state_cursor],
-                payload->semantic_states,
-                (size_t) payload->semantic_state_count *
-                    sizeof(*merged.semantic_states)
-            );
-            semantic_state_cursor += payload->semantic_state_count;
+            const ii42_semantic_state_record *state =
+                &payload->semantic_states[state_index];
+
+            if (!ii42_segment_merge_document_is_excluded(
+                    excluded_document_ids,
+                    excluded_document_count,
+                    (uint32_t) state->document_slot))
+            {
+                merged.semantic_states[semantic_state_cursor++] = *state;
+            }
         }
     }
     if (document_cursor != total_local_document_count ||
@@ -8992,6 +9151,13 @@ ii42_segment_payload_merge(
                         : payload->document_id_base + source_local_id;
                 uint32_t merged_local_id;
 
+                if (ii42_segment_merge_document_is_excluded(
+                        excluded_document_ids,
+                        excluded_document_count,
+                        global_document_id))
+                {
+                    continue;
+                }
                 if (!ii42_segment_merge_find_document(
                         merged.document_id_map,
                         merged.local_document_count,
@@ -9011,8 +9177,7 @@ ii42_segment_payload_merge(
         }
         if (posting_cursor == run_start)
         {
-            status = II42_ERR_FORMAT;
-            goto cleanup;
+            continue;
         }
         qsort(
             &posting_buffer[run_start],
@@ -9061,6 +9226,28 @@ cleanup:
     free(posting_buffer);
     ii42_segment_payload_free(&merged);
     return status;
+}
+
+ii42_status
+ii42_segment_payload_merge(
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32_t payload_count,
+    uint64_t merged_segment_id,
+    ii42_segment_payload *payload_out
+)
+{
+    return ii42_segment_payload_merge_excluding(
+        manifest,
+        first_segment_index,
+        payloads,
+        payload_count,
+        merged_segment_id,
+        NULL,
+        0,
+        payload_out
+    );
 }
 
 static ii42_status
@@ -9897,31 +10084,19 @@ ii42_segment_payload_global_document_id(
 }
 
 ii42_status
-ii42_segment_index_metadata_build(
+ii42_segment_index_metadata_build_base(
     const ii42_segment_query_contract *contract,
     const ii42_segment_manifest *manifest,
     const uint32_t *doc_frequencies,
-    const ii42_segment_payload *payloads,
-    size_t payload_count,
     ii42_index *index_out
 )
 {
-    enum
-    {
-        II42_SLOT_MISSING = 0,
-        II42_SLOT_LIVE = 1,
-        II42_SLOT_ABORTED_HOLE = 2
-    };
     ii42_index index;
-    uint8_t *slot_states = NULL;
     size_t bytes;
-    size_t payload_index;
     ii42_status status;
 
     if (contract == NULL || manifest == NULL || index_out == NULL ||
-        (manifest->vocab_size > 0 && doc_frequencies == NULL) ||
-        payload_count != manifest->segment_count ||
-        (payload_count > 0 && payloads == NULL))
+        (manifest->vocab_size > 0 && doc_frequencies == NULL))
     {
         return II42_ERR_INVALID;
     }
@@ -9957,11 +10132,7 @@ ii42_segment_index_metadata_build(
             index.num_docs,
             sizeof(*index.doc_lengths)
         );
-        slot_states = calloc(
-            index.num_docs,
-            sizeof(*slot_states)
-        );
-        if (index.doc_lengths == NULL || slot_states == NULL)
+        if (index.doc_lengths == NULL)
         {
             status = II42_ERR_NOMEM;
             goto fail;
@@ -9995,13 +10166,42 @@ ii42_segment_index_metadata_build(
         goto fail;
     }
 
+    ii42_index_free(index_out);
+    *index_out = index;
+    return II42_OK;
+
+fail:
+    ii42_index_free(&index);
+    return status;
+}
+
+ii42_status
+ii42_segment_payload_document_references_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    const uint8_t *available_document_slots,
+    size_t document_slot_count
+)
+{
+    size_t payload_index;
+    ii42_status status;
+
+    if (manifest == NULL ||
+        payload_count != manifest->segment_count ||
+        (payload_count > 0 && payloads == NULL) ||
+        document_slot_count != manifest->document_slot_count ||
+        (document_slot_count > 0 &&
+         available_document_slots == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
     for (payload_index = 0;
          payload_index < payload_count;
          payload_index++)
     {
         const ii42_segment_payload *payload =
             &payloads[payload_index];
-        size_t version_index;
 
         status = ii42_segment_payload_validate(
             payload,
@@ -10010,38 +10210,7 @@ ii42_segment_index_metadata_build(
         );
         if (status != II42_OK)
         {
-            goto fail;
-        }
-        for (version_index = 0;
-             version_index < payload->version_count;
-             version_index++)
-        {
-            const ii42_document_version_record *version =
-                &payload->versions[version_index];
-            uint32_t document_id = (uint32_t) version->document_slot;
-
-            if (slot_states[document_id] != II42_SLOT_MISSING)
-            {
-                status = II42_ERR_FORMAT;
-                goto fail;
-            }
-            slot_states[document_id] =
-                (version->flags &
-                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0
-                ? II42_SLOT_ABORTED_HOLE
-                : II42_SLOT_LIVE;
-            index.doc_lengths[document_id] = version->document_length;
-        }
-    }
-
-    for (payload_index = 0;
-         payload_index < index.num_docs;
-         payload_index++)
-    {
-        if (slot_states[payload_index] == II42_SLOT_MISSING)
-        {
-            status = II42_ERR_FORMAT;
-            goto fail;
+            return status;
         }
     }
 
@@ -10063,12 +10232,120 @@ ii42_segment_index_metadata_build(
                     payload->indices[posting_index]
                 );
 
-            if (slot_states[document_id] != II42_SLOT_LIVE)
+            if (available_document_slots[document_id] != 1)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_index_metadata_build(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    const uint32_t *doc_frequencies,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    ii42_index *index_out
+)
+{
+    enum
+    {
+        II42_SLOT_MISSING = 0,
+        II42_SLOT_LIVE = 1,
+        II42_SLOT_ABORTED_HOLE = 2
+    };
+    ii42_index index;
+    uint8_t *slot_states = NULL;
+    size_t payload_index;
+    ii42_status status;
+
+    if (contract == NULL || manifest == NULL || index_out == NULL ||
+        payload_count != manifest->segment_count ||
+        (payload_count > 0 && payloads == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_index_init(&index);
+    status = ii42_segment_index_metadata_build_base(
+        contract,
+        manifest,
+        doc_frequencies,
+        &index
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (index.num_docs > 0)
+    {
+        slot_states = calloc(index.num_docs, sizeof(*slot_states));
+        if (slot_states == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto fail;
+        }
+    }
+
+    for (payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_payload *payload =
+            &payloads[payload_index];
+
+        status = ii42_segment_payload_validate(
+            payload,
+            manifest,
+            &manifest->segments[payload_index]
+        );
+        if (status != II42_OK)
+        {
+            goto fail;
+        }
+        for (size_t version_index = 0;
+             version_index < payload->version_count;
+             version_index++)
+        {
+            const ii42_document_version_record *version =
+                &payload->versions[version_index];
+            uint32_t document_id = (uint32_t) version->document_slot;
+
+            if (slot_states[document_id] != II42_SLOT_MISSING)
             {
                 status = II42_ERR_FORMAT;
                 goto fail;
             }
+            slot_states[document_id] =
+                (version->flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0
+                ? II42_SLOT_ABORTED_HOLE
+                : II42_SLOT_LIVE;
+            index.doc_lengths[document_id] = version->document_length;
         }
+    }
+    for (payload_index = 0;
+         payload_index < index.num_docs;
+         payload_index++)
+    {
+        if (slot_states[payload_index] == II42_SLOT_MISSING)
+        {
+            status = II42_ERR_FORMAT;
+            goto fail;
+        }
+    }
+    status = ii42_segment_payload_document_references_validate(
+        manifest,
+        payloads,
+        payload_count,
+        slot_states,
+        index.num_docs
+    );
+    if (status != II42_OK)
+    {
+        goto fail;
     }
 
     free(slot_states);

@@ -1052,6 +1052,7 @@ def exercise_reader_fenced_page_reuse(
         or not 0 < final_primary['retired_hint_ranges'] <= 64
         or not 0 < final_primary['retired_hint_blocks']
         or final_primary['retired_hint_blocks']
+        + final_primary['recyclable_marker_blocks']
         != final_primary['interior_unreachable_blocks']
         or len(positive_result_ids(final_hits)) != 8
         or final_primary['trailing_unpublished_blocks'] != 0
@@ -1118,7 +1119,7 @@ def exercise_fixed_live_set_churn(
     maintenance: list[str] = []
     compactions: list[dict[str, str]] = []
     try:
-        for cycle in range(24):
+        for cycle in range(48):
             row_id = cycle % 4 + 1
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -1161,7 +1162,18 @@ def exercise_fixed_live_set_churn(
                 )
 
             v2_hits = fetch_ids_by_tid(connection, v2_index, [1, 2])
-            v3_hits = fetch_ids_by_tid(connection, v3_index, [1, 2])
+            try:
+                v3_hits = fetch_ids_by_tid(
+                    connection,
+                    v3_index,
+                    [1, 2],
+                )
+            except psycopg.Error as exc:
+                raise AssertionError(
+                    'fixed-live-set generation failed to attach: '
+                    f'cycle={cycle}, status={status}, '
+                    f'maintenance={maintenance[-8:]}'
+                ) from exc
             assert_rows_close(
                 v2_hits,
                 v3_hits,
@@ -1184,6 +1196,9 @@ def exercise_fixed_live_set_churn(
                     'retired_hint_ranges': primary[
                         'retired_hint_ranges'
                     ],
+                    'recyclable_marker_blocks': primary[
+                        'recyclable_marker_blocks'
+                    ],
                     'segment_count': primary['segment_count'],
                 }
             )
@@ -1198,6 +1213,161 @@ def exercise_fixed_live_set_churn(
         'final_status': fetch_status(connection, v3_index),
         'final_v2_hits': fetch_ids_by_tid(connection, v2_index, [1, 2]),
         'final_v3_hits': fetch_ids_by_tid(connection, v3_index, [1, 2]),
+    }
+
+
+def exercise_history_barrier_compaction(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    table_name = 'parity.history_barrier_docs'
+    v2_index = 'parity.history_barrier_v2_idx'
+    v3_index = 'parity.history_barrier_v3_idx'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.history_barrier_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.history_barrier_docs VALUES '
+            '(1, ARRAY[1, 11])'
+        )
+        cursor.execute(
+            'CREATE INDEX history_barrier_v2_idx '
+            'ON parity.history_barrier_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX history_barrier_v3_idx '
+            'ON parity.history_barrier_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    maintenance: list[str] = []
+    compaction: dict[str, str] | None = None
+    try:
+        for row_id in range(2, 5):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.history_barrier_docs '
+                    'VALUES (%s, ARRAY[1, %s])',
+                    (row_id, row_id + 10),
+                )
+            for _ in range(16):
+                result = try_maintain(connection, v3_index)
+                maintenance.append(result)
+                fields = maintenance_result_fields(result)
+                if (
+                    fields.get('mode') == 'segment_seal'
+                    and fields.get('maintained') == 'true'
+                ):
+                    break
+                if fields.get('maintained') == 'true':
+                    continue
+                if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                    continue
+                raise AssertionError(
+                    'history-barrier setup stopped before sealing: '
+                    f'{maintenance[-16:]}'
+                )
+            else:
+                raise AssertionError(
+                    'history-barrier setup did not seal row '
+                    f'{row_id}: {maintenance[-16:]}'
+                )
+
+        with connection.cursor() as cursor:
+            cursor.execute('DELETE FROM parity.history_barrier_docs')
+            cursor.execute('VACUUM parity.history_barrier_docs')
+
+        for _ in range(64):
+            result = try_maintain(connection, v3_index)
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if (
+                fields.get('mode') == 'segment_compaction'
+                and fields.get('maintained') == 'true'
+                and int(fields.get('reclaimed_documents', '0')) > 0
+            ):
+                compaction = fields
+                break
+            if fields.get('maintained') == 'true':
+                continue
+            if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                continue
+        if compaction is None:
+            raise AssertionError(
+                'history-barrier compaction did not reclaim an empty '
+                f'range: {maintenance[-32:]}'
+            )
+
+        empty_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        empty_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
+        empty_status = fetch_status(connection, v3_index)
+        assert_rows_close(
+            empty_v2_hits,
+            empty_v3_hits,
+            label='history-barrier empty result',
+        )
+        if empty_v3_hits or empty_status['query_ready'] is not True:
+            raise AssertionError(
+                'history-barrier replacement is not query ready: '
+                f'status={empty_status}, hits={empty_v3_hits}'
+            )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO parity.history_barrier_docs VALUES '
+                '(5, ARRAY[1, 15])'
+            )
+        active_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        active_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
+        assert_rows_close(
+            active_v2_hits,
+            active_v3_hits,
+            label='history-barrier active L0 insert',
+        )
+        for _ in range(32):
+            result = try_maintain(connection, v3_index)
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            status = fetch_status(connection, v3_index)
+            delta = status['generation']['delta']
+            if (
+                delta['active']['records'] == 0
+                and delta['pending']['records'] == 0
+                and fields.get('maintained') != 'true'
+                and fields.get('reason') not in {'lock_busy', 'xid_horizon'}
+            ):
+                break
+        else:
+            raise AssertionError(
+                'history-barrier post-insert maintenance did not '
+                f'converge: {maintenance[-32:]}'
+            )
+        converged_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        converged_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
+        assert_rows_close(
+            converged_v2_hits,
+            converged_v3_hits,
+            label='history-barrier converged insert',
+        )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
+
+    return {
+        'maintenance': maintenance,
+        'compaction': compaction,
+        'empty_status': empty_status,
+        'empty_hits': empty_v3_hits,
+        'active_hits': active_v3_hits,
+        'converged_hits': converged_v3_hits,
+        'final_status': fetch_status(connection, v3_index),
     }
 
 
@@ -3550,6 +3720,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         gates['fold_conflict_converges_through_fold_forward'] = True
         evidence['fold_forward_compaction'] = fold_forward_compaction
+        history_barrier = exercise_history_barrier_compaction(connection)
+        gates['empty_compaction_history_barrier_is_query_ready'] = True
+        evidence['history_barrier_compaction'] = history_barrier
 
         connection.close()
         connection = None
@@ -3563,6 +3736,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             folded_surfaces,
             restarted_surfaces,
             label='v3 restart',
+        )
+        restarted_history_barrier_hits = fetch_ids_by_tid(
+            connection,
+            'parity.history_barrier_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            history_barrier['converged_hits'],
+            restarted_history_barrier_hits,
+            label='history-barrier restart',
+        )
+        gates['restart_preserves_history_barrier_replacement'] = True
+        evidence['restarted_history_barrier_hits'] = (
+            restarted_history_barrier_hits
         )
         gates['restart_preserves_v3_surfaces'] = True
         restarted_tail_status = fetch_status(

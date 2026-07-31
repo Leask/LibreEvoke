@@ -31084,6 +31084,7 @@ ii42_am_convergent_generation_status_datum(
     uint64 object_bytes;
     uint64 payload_bytes;
     uint64 retired_hint_blocks = 0;
+    uint64 recyclable_marker_blocks = 0;
     uint64 delta_records;
     uint64 delta_bytes;
     uint64 delta_pages;
@@ -31169,6 +31170,11 @@ ii42_am_convergent_generation_status_datum(
             &manifest,
             &reachability
         );
+        recyclable_marker_blocks =
+            ii42_segment_pages_count_recyclable_markers(
+                indexRelation,
+                &reachability
+            );
         delta_records =
             (uint64) root.active_l0.record_count +
             (uint64) root.pending_l0.record_count;
@@ -31293,6 +31299,7 @@ ii42_am_convergent_generation_status_datum(
             "\"trailing_unpublished_blocks\":%u,"
             "\"retired_hint_ranges\":%u,"
             "\"retired_hint_blocks\":" UINT64_FORMAT ","
+            "\"recyclable_marker_blocks\":" UINT64_FORMAT ","
             "\"reachable_ranges\":%zu,"
             "\"observed_references\":%zu,"
             "\"tid_bytes\":0,\"identity\":\"segment_versions\","
@@ -31357,6 +31364,7 @@ ii42_am_convergent_generation_status_datum(
             reachability.trailing_unpublished_block_count,
             manifest.retired_range_count,
             retired_hint_blocks,
+            recyclable_marker_blocks,
             reachability.blocks.range_count,
             reachability.blocks.observed_range_count,
             payload_bytes,
@@ -35978,6 +35986,11 @@ ii42_am_publish_cow_manifest(
                 (void) GenericXLogFinish(xlog_state);
             }
             UnlockReleaseBuffer(meta_buffer);
+            ii42_segment_pages_publish_fsm_handoff(
+                index_relation,
+                next_manifest->manifest_id,
+                cow_result
+            );
             published = true;
         }
     }
@@ -36173,6 +36186,7 @@ typedef struct ii42_am_segment_compaction_plan
     uint32 fold_conflict_term_id;
     uint64 fold_conflict_coverage_sequence;
     uint32 reused_block_count;
+    uint32 reclaimed_document_count;
 } ii42_am_segment_compaction_plan;
 
 typedef struct ii42_am_segment_compaction_cleanup
@@ -36182,6 +36196,8 @@ typedef struct ii42_am_segment_compaction_cleanup
     ii42_segment_payload *input_payloads;
     uint32 input_payload_count;
     ii42_segment_payload replacement_payload;
+    uint32 *excluded_document_ids;
+    uint32 excluded_document_count;
 } ii42_am_segment_compaction_cleanup;
 
 static void
@@ -36208,10 +36224,139 @@ ii42_am_segment_compaction_cleanup_free(
         cleanup->input_payloads,
         cleanup->input_payload_count
     );
+    if (cleanup->excluded_document_ids != NULL)
+    {
+        pfree(cleanup->excluded_document_ids);
+    }
     ii42_segment_payload_free(&cleanup->replacement_payload);
     ii42_segment_manifest_free(&cleanup->next_manifest);
     ii42_segment_manifest_free(&cleanup->old_manifest);
     memset(cleanup, 0, sizeof(*cleanup));
+}
+
+static void
+ii42_am_segment_compaction_collect_excluded_documents(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    uint32 payload_count,
+    ii42_am_segment_compaction_cleanup *cleanup
+)
+{
+    uint64 candidate_count = 0;
+    uint32 candidate_cursor = 0;
+    uint32 unique_count = 0;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        payloads == NULL || payload_count == 0 || cleanup == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 compaction retirement filter"))
+        );
+    }
+    for (uint32 payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        if (candidate_count >
+            UINT64_MAX - payloads[payload_index].local_document_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 compaction document count overflow"))
+            );
+        }
+        candidate_count += payloads[payload_index].local_document_count;
+    }
+    if (candidate_count == 0)
+    {
+        return;
+    }
+    if (candidate_count > UINT32_MAX ||
+        candidate_count > MaxAllocSize / sizeof(uint32))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 compaction document set is too large"))
+        );
+    }
+    cleanup->excluded_document_ids = palloc(
+        (Size) candidate_count * sizeof(uint32)
+    );
+    for (uint32 payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        const ii42_segment_payload *payload = &payloads[payload_index];
+
+        for (uint32 local_document_id = 0;
+             local_document_id < payload->local_document_count;
+             local_document_id++)
+        {
+            cleanup->excluded_document_ids[candidate_cursor++] =
+                payload->document_id_map != NULL
+                    ? payload->document_id_map[local_document_id]
+                    : payload->document_id_base + local_document_id;
+        }
+    }
+    if (candidate_cursor != candidate_count)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 compaction document set changed"))
+        );
+    }
+    qsort(
+        cleanup->excluded_document_ids,
+        candidate_cursor,
+        sizeof(*cleanup->excluded_document_ids),
+        ii42_am_compare_uint32
+    );
+    for (uint32 read_index = 0;
+         read_index < candidate_cursor;
+         read_index++)
+    {
+        uint32 document_id =
+            cleanup->excluded_document_ids[read_index];
+        ii42_document_cow_record record;
+
+        if (read_index > 0 &&
+            cleanup->excluded_document_ids[read_index - 1] ==
+                document_id)
+        {
+            continue;
+        }
+        ii42_segment_pages_load_document_record(
+            index_relation,
+            root,
+            manifest,
+            document_id,
+            &record
+        );
+        if (record.retirement.retirement_sequence == 0)
+        {
+            continue;
+        }
+        if (record.retirement.document_slot != document_id ||
+            record.retirement.record_xid != 0 ||
+            record.retirement.flags !=
+                II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID)
+        {
+            ereport(
+                ERROR,
+                (errmsg("unsafe ii42 compaction retirement record"))
+            );
+        }
+        cleanup->excluded_document_ids[unique_count++] = document_id;
+    }
+    cleanup->excluded_document_count = unique_count;
+    if (unique_count == 0)
+    {
+        pfree(cleanup->excluded_document_ids);
+        cleanup->excluded_document_ids = NULL;
+    }
 }
 
 typedef enum ii42_am_term_structural_fold_outcome
@@ -38442,17 +38587,25 @@ ii42_am_segment_compaction_build_manifest(
         const ii42_segment_descriptor *descriptor =
             &old_manifest->segments[segment_index];
 
-        if (selected_document_length >
-            UINT64_MAX - descriptor->total_document_length)
+        descriptor_flags |=
+            descriptor->flags & II42_SEGMENT_FLAG_QUARANTINE;
+    }
+    for (uint32 version_index = 0;
+         version_index < cleanup->replacement_payload.version_count;
+         version_index++)
+    {
+        uint32 document_length = cleanup->replacement_payload.versions[
+            version_index
+        ].document_length;
+
+        if (selected_document_length > UINT64_MAX - document_length)
         {
             ereport(
                 ERROR,
                 (errmsg("ii42 compaction document length overflow"))
             );
         }
-        selected_document_length += descriptor->total_document_length;
-        descriptor_flags |=
-            descriptor->flags & II42_SEGMENT_FLAG_QUARANTINE;
+        selected_document_length += document_length;
     }
     for (uint32 run_index = 0;
          run_index < cleanup->replacement_payload.run_count;
@@ -38477,6 +38630,15 @@ ii42_am_segment_compaction_build_manifest(
     if (cleanup->replacement_payload.semantic_state_count > 0)
     {
         descriptor_flags |= II42_SEGMENT_FLAG_SEMANTIC;
+    }
+    if ((descriptor_flags &
+         (II42_SEGMENT_FLAG_LEXICAL |
+          II42_SEGMENT_FLAG_SEMANTIC |
+          II42_SEGMENT_FLAG_RETIREMENTS)) == 0)
+    {
+        descriptor_flags =
+            II42_SEGMENT_FLAG_SEALED |
+            II42_SEGMENT_FLAG_HISTORY_BARRIER;
     }
 
     replacement_descriptor =
@@ -38598,12 +38760,22 @@ ii42_am_try_compact_segments(
             {
                 selected_payloads =
                     &cleanup->input_payloads[payload_offset];
-                status = ii42_segment_payload_merge(
+                ii42_am_segment_compaction_collect_excluded_documents(
+                    index_relation,
+                    &build_root,
+                    &cleanup->old_manifest,
+                    selected_payloads,
+                    plan.segment_count,
+                    cleanup
+                );
+                status = ii42_segment_payload_merge_excluding(
                     &cleanup->old_manifest,
                     plan.first_segment_index,
                     selected_payloads,
                     plan.segment_count,
                     build_root.next_segment_id,
+                    cleanup->excluded_document_ids,
+                    cleanup->excluded_document_count,
                     &cleanup->replacement_payload
                 );
                 if (status != II42_OK)
@@ -38613,6 +38785,8 @@ ii42_am_try_compact_segments(
                         status
                     );
                 }
+                plan.reclaimed_document_count =
+                    cleanup->excluded_document_count;
                 ii42_am_segment_compaction_build_manifest(
                     &build_root,
                     &plan,
@@ -62302,13 +62476,14 @@ ii42_am_try_maintain_index_oid(
                     "reason=%s, mode=segment_compaction, "
                     "pending_blocked=true, first_segment=%u, "
                     "segment_count=%u, input_bytes=" UINT64_FORMAT ", "
-                    "reused_blocks=%u)",
+                    "reused_blocks=%u, reclaimed_documents=%u)",
                     maintained ? "true" : "false",
                     compaction_reason,
                     compaction_plan.first_segment_index,
                     compaction_plan.segment_count,
                     compaction_plan.input_bytes,
-                    compaction_plan.reused_block_count
+                    compaction_plan.reused_block_count,
+                    compaction_plan.reclaimed_document_count
                 ));
                 use_online = true;
                 goto maintenance_selected;
@@ -62481,13 +62656,14 @@ ii42_am_try_maintain_index_oid(
                         "reason=%s, mode=segment_compaction, "
                         "pending_blocked=false, first_segment=%u, "
                         "segment_count=%u, input_bytes=" UINT64_FORMAT ", "
-                        "reused_blocks=%u)",
+                        "reused_blocks=%u, reclaimed_documents=%u)",
                         maintained ? "true" : "false",
                         compaction_reason,
                         compaction_plan.first_segment_index,
                         compaction_plan.segment_count,
                         compaction_plan.input_bytes,
-                        compaction_plan.reused_block_count
+                        compaction_plan.reused_block_count,
+                        compaction_plan.reclaimed_document_count
                     ));
                     use_online = true;
                     goto maintenance_selected;

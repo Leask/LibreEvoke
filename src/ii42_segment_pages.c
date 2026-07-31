@@ -6,6 +6,7 @@
 #include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
+#include "storage/indexfsm.h"
 #include "storage/lmgr.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
@@ -17,6 +18,28 @@
 #include "ii42_segment_pages.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
+
+#define II42_RECYCLABLE_PAGE_MAGIC UINT64_C(0x4949343246524545)
+#define II42_RECYCLABLE_PAGE_VERSION UINT32_C(1)
+
+typedef struct ii42_recyclable_page_marker
+{
+    uint64 magic;
+    uint64 owner_manifest_id;
+    uint32 block_number;
+    uint32 version;
+    uint64 checksum;
+} ii42_recyclable_page_marker;
+
+StaticAssertDecl(
+    sizeof(ii42_recyclable_page_marker) == 32,
+    "ii42 recyclable page marker must remain fixed-width"
+);
+
+static void ii42_segment_pages_report_codec_error(
+    const char *object_name,
+    ii42_status status
+);
 
 static Size
 ii42_segment_page_content_bytes(void)
@@ -69,6 +92,336 @@ ii42_segment_mark_buffer_dirty_with_wal(
     {
         (void) log_newpage_buffer(buffer, false);
     }
+}
+
+static void
+ii42_segment_recyclable_marker_init(
+    ii42_recyclable_page_marker *marker,
+    BlockNumber block_number,
+    uint64 owner_manifest_id
+)
+{
+    memset(marker, 0, sizeof(*marker));
+    marker->magic = II42_RECYCLABLE_PAGE_MAGIC;
+    marker->owner_manifest_id = owner_manifest_id;
+    marker->block_number = block_number;
+    marker->version = II42_RECYCLABLE_PAGE_VERSION;
+    marker->checksum = ii42_segment_blob_checksum(
+        (const uint8 *) marker,
+        offsetof(ii42_recyclable_page_marker, checksum)
+    );
+}
+
+static bool
+ii42_segment_recyclable_marker_matches(
+    Page page,
+    BlockNumber block_number
+)
+{
+    ii42_recyclable_page_marker marker;
+    PageHeader page_header;
+    Size content_end;
+
+    if (page == NULL || PageIsNew(page))
+    {
+        return false;
+    }
+    page_header = (PageHeader) page;
+    content_end = MAXALIGN(SizeOfPageHeaderData) + sizeof(marker);
+    if (page_header->pd_lower != content_end)
+    {
+        return false;
+    }
+    memcpy(&marker, PageGetContents(page), sizeof(marker));
+    return marker.magic == II42_RECYCLABLE_PAGE_MAGIC &&
+        marker.owner_manifest_id != 0 &&
+        marker.block_number == block_number &&
+        marker.version == II42_RECYCLABLE_PAGE_VERSION &&
+        marker.checksum == ii42_segment_blob_checksum(
+            (const uint8 *) &marker,
+            offsetof(ii42_recyclable_page_marker, checksum)
+        );
+}
+
+static bool
+ii42_segment_recyclable_block_matches(
+    Relation index_relation,
+    BlockNumber block_number
+)
+{
+    Buffer buffer;
+    bool matches;
+
+    if (block_number == 0 ||
+        block_number >= RelationGetNumberOfBlocks(index_relation))
+    {
+        return false;
+    }
+    buffer = ReadBufferExtended(
+        index_relation,
+        MAIN_FORKNUM,
+        block_number,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    matches = ii42_segment_recyclable_marker_matches(
+        BufferGetPage(buffer),
+        block_number
+    );
+    UnlockReleaseBuffer(buffer);
+    return matches;
+}
+
+/* Caller serializes every II-42 FSM claim with the extension lock. */
+static bool
+ii42_segment_claim_fsm_range(
+    Relation index_relation,
+    uint32 page_count,
+    BlockNumber *start_block_out
+)
+{
+    BlockNumber first_block;
+    BlockNumber left_block;
+    BlockNumber right_block;
+    BlockNumber relation_blocks;
+    uint64 run_count;
+
+    if (index_relation == NULL || page_count == 0 ||
+        start_block_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 FSM range claim")));
+    }
+    relation_blocks = RelationGetNumberOfBlocks(index_relation);
+    first_block = GetFreeIndexPage(index_relation);
+    if (first_block == InvalidBlockNumber)
+    {
+        return false;
+    }
+    if (first_block == 0 || first_block >= relation_blocks ||
+        !ii42_segment_recyclable_block_matches(
+            index_relation,
+            first_block))
+    {
+        RecordUsedIndexPage(index_relation, first_block);
+        return false;
+    }
+
+    left_block = first_block;
+    while (left_block > 1 &&
+           (uint64) first_block - left_block + 1 < page_count &&
+           ii42_segment_recyclable_block_matches(
+               index_relation,
+               left_block - 1))
+    {
+        left_block--;
+    }
+    right_block = first_block;
+    run_count = (uint64) right_block - left_block + 1;
+    while (run_count < page_count &&
+           right_block + 1 < relation_blocks &&
+           ii42_segment_recyclable_block_matches(
+               index_relation,
+               right_block + 1))
+    {
+        right_block++;
+        run_count++;
+    }
+    if (run_count < page_count)
+    {
+        RecordFreeIndexPage(index_relation, first_block);
+        return false;
+    }
+
+    for (uint32 offset = 0; offset < page_count; offset++)
+    {
+        RecordUsedIndexPage(index_relation, left_block + offset);
+    }
+    *start_block_out = left_block;
+    return true;
+}
+
+void
+ii42_segment_pages_publish_fsm_handoff(
+    Relation index_relation,
+    uint64 owner_manifest_id,
+    const ii42_segment_cow_result *result
+)
+{
+    BlockNumber relation_blocks;
+    uint64 block_count = 0;
+    volatile bool extension_locked = false;
+
+    if (index_relation == NULL || owner_manifest_id == 0 || result == NULL ||
+        result->fsm_handoff_range_count >
+            II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 FSM handoff")));
+    }
+    if (result->fsm_handoff_range_count == 0)
+    {
+        if (result->fsm_handoff_block_count != 0)
+        {
+            ereport(ERROR, (errmsg("invalid empty ii42 FSM handoff")));
+        }
+        return;
+    }
+
+    relation_blocks = RelationGetNumberOfBlocks(index_relation);
+    for (uint32 range_index = 0;
+         range_index < result->fsm_handoff_range_count;
+         range_index++)
+    {
+        const ii42_block_range *range =
+            &result->fsm_handoff_ranges[range_index];
+
+        if (range->start_block == 0 || range->block_count == 0 ||
+            (uint64) range->start_block + range->block_count >
+                relation_blocks ||
+            (range_index > 0 &&
+             (uint64) result->fsm_handoff_ranges[
+                 range_index - 1
+             ].start_block +
+                 result->fsm_handoff_ranges[
+                     range_index - 1
+                 ].block_count >= range->start_block) ||
+            UINT64_MAX - block_count < range->block_count)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 FSM handoff range")));
+        }
+        block_count += range->block_count;
+    }
+    if (block_count != result->fsm_handoff_block_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 FSM handoff block count")));
+    }
+
+    PG_TRY();
+    {
+        LockRelationForExtension(index_relation, ExclusiveLock);
+        extension_locked = true;
+        for (uint32 range_index = 0;
+             range_index < result->fsm_handoff_range_count;
+             range_index++)
+        {
+            const ii42_block_range *range =
+                &result->fsm_handoff_ranges[range_index];
+
+            for (uint32 offset = 0; offset < range->block_count; offset++)
+            {
+                BlockNumber block_number = range->start_block + offset;
+                ii42_recyclable_page_marker marker;
+                Buffer buffer = ReadBufferExtended(
+                    index_relation,
+                    MAIN_FORKNUM,
+                    block_number,
+                    RBM_NORMAL,
+                    NULL
+                );
+                GenericXLogState *xlog_state;
+                Page page;
+
+                LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+                xlog_state = GenericXLogStart(index_relation);
+                page = GenericXLogRegisterBuffer(
+                    xlog_state,
+                    buffer,
+                    GENERIC_XLOG_FULL_IMAGE
+                );
+                PageInit(page, BLCKSZ, 0);
+                ii42_segment_recyclable_marker_init(
+                    &marker,
+                    block_number,
+                    owner_manifest_id
+                );
+                memcpy(PageGetContents(page), &marker, sizeof(marker));
+                ii42_segment_set_page_content_size(page, sizeof(marker));
+                (void) GenericXLogFinish(xlog_state);
+                UnlockReleaseBuffer(buffer);
+            }
+        }
+
+        /* Expose no page until every marker is WAL-logged. */
+        for (uint32 range_index = 0;
+             range_index < result->fsm_handoff_range_count;
+             range_index++)
+        {
+            const ii42_block_range *range =
+                &result->fsm_handoff_ranges[range_index];
+
+            for (uint32 offset = 0; offset < range->block_count; offset++)
+            {
+                RecordFreeIndexPage(
+                    index_relation,
+                    range->start_block + offset
+                );
+            }
+        }
+        IndexFreeSpaceMapVacuum(index_relation);
+    }
+    PG_FINALLY();
+    {
+        if (extension_locked)
+        {
+            UnlockRelationForExtension(index_relation, ExclusiveLock);
+        }
+    }
+    PG_END_TRY();
+}
+
+uint64
+ii42_segment_pages_count_recyclable_markers(
+    Relation index_relation,
+    const ii42_segment_reachability_inventory *inventory
+)
+{
+    ii42_block_range_allocator unreachable;
+    uint64 marker_count = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || inventory == NULL ||
+        !inventory->blocks.finalized)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 recyclable marker scan")));
+    }
+    ii42_block_range_allocator_init(&unreachable);
+    status = ii42_block_range_allocator_build(
+        &inventory->blocks,
+        &unreachable
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "recyclable marker inventory",
+            status
+        );
+    }
+    PG_TRY();
+    {
+        for (size_t range_index = 0;
+             range_index < unreachable.range_count;
+             range_index++)
+        {
+            const ii42_block_range *range =
+                &unreachable.ranges[range_index];
+
+            for (uint32 offset = 0; offset < range->block_count; offset++)
+            {
+                if (ii42_segment_recyclable_block_matches(
+                        index_relation,
+                        range->start_block + offset))
+                {
+                    marker_count++;
+                }
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_block_range_allocator_free(&unreachable);
+    }
+    PG_END_TRY();
+    return marker_count;
 }
 
 static void
@@ -204,6 +557,7 @@ ii42_segment_pages_write_internal(
     Size consumed = 0;
     volatile bool extension_locked = false;
     bool reuse_range = false;
+    uint32 reuse_high_watermark = 0;
     ii42_status status;
 
     if (index_relation == NULL || object_bytes == NULL ||
@@ -277,19 +631,38 @@ ii42_segment_pages_write_internal(
                     page_count,
                     &ref.start_block
                 );
+            if (reuse_range)
+            {
+                reuse_high_watermark =
+                    reuse_arena->source_high_watermark;
+            }
         }
         if (!reuse_range)
         {
             LockRelationForExtension(index_relation, ExclusiveLock);
             extension_locked = true;
-            ref.start_block = RelationGetNumberOfBlocks(index_relation);
+            reuse_range = ii42_segment_claim_fsm_range(
+                index_relation,
+                page_count,
+                &ref.start_block
+            );
+            if (reuse_range)
+            {
+                reuse_high_watermark =
+                    RelationGetNumberOfBlocks(index_relation);
+            }
+            else
+            {
+                ref.start_block =
+                    RelationGetNumberOfBlocks(index_relation);
+            }
         }
         if (ref.start_block == 0 ||
             (uint64) ref.start_block + page_count > InvalidBlockNumber ||
             (reuse_range &&
              ((uint64) ref.start_block + page_count >
-                  reuse_arena->source_high_watermark ||
-              reuse_arena->source_high_watermark >
+                  reuse_high_watermark ||
+              reuse_high_watermark >
                   RelationGetNumberOfBlocks(index_relation))))
         {
             ereport(ERROR, (errmsg("ii42 segment page range is invalid")));
@@ -460,6 +833,7 @@ ii42_segment_pages_write_l0_record_chain(
     uint64 record_checksum;
     uint64 page_count;
     volatile bool extension_locked = false;
+    bool reuse_range = false;
 
     if (index_relation == NULL || segment_id == 0 || sequence == 0 ||
         record_bytes == NULL || record_size < II42_L0_RECORD_HEADER_SIZE ||
@@ -501,9 +875,20 @@ ii42_segment_pages_write_l0_record_chain(
 
         LockRelationForExtension(index_relation, ExclusiveLock);
         extension_locked = true;
-        start_block = RelationGetNumberOfBlocks(index_relation);
+        reuse_range = ii42_segment_claim_fsm_range(
+            index_relation,
+            (uint32) page_count,
+            &start_block
+        );
+        if (!reuse_range)
+        {
+            start_block = RelationGetNumberOfBlocks(index_relation);
+        }
         if (start_block == 0 ||
-            (uint64) start_block + page_count > InvalidBlockNumber)
+            (uint64) start_block + page_count > InvalidBlockNumber ||
+            (reuse_range &&
+             (uint64) start_block + page_count >
+                 RelationGetNumberOfBlocks(index_relation)))
         {
             ereport(ERROR, (errmsg("ii42 L0 page range is invalid")));
         }
@@ -520,6 +905,7 @@ ii42_segment_pages_write_l0_record_chain(
             uint8 frame_bytes[II42_L0_FRAME_HEADER_SIZE];
             Buffer buffer;
             BlockNumber block_number;
+            GenericXLogState *xlog_state = NULL;
             Page page;
             uint8 *page_content;
             Size fragment_size = Min(
@@ -530,15 +916,40 @@ ii42_segment_pages_write_l0_record_chain(
                 II42_L0_FRAME_HEADER_SIZE + fragment_size;
             ii42_status status;
 
-            buffer = ExtendBufferedRel(
-                BMR_REL(index_relation),
-                MAIN_FORKNUM,
-                NULL,
-                EB_LOCK_FIRST | EB_SKIP_EXTENSION_LOCK
-            );
+            if (reuse_range)
+            {
+                buffer = ReadBufferExtended(
+                    index_relation,
+                    MAIN_FORKNUM,
+                    start_block + page_index,
+                    RBM_NORMAL,
+                    NULL
+                );
+                LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+                xlog_state = GenericXLogStart(index_relation);
+                page = GenericXLogRegisterBuffer(
+                    xlog_state,
+                    buffer,
+                    GENERIC_XLOG_FULL_IMAGE
+                );
+            }
+            else
+            {
+                buffer = ExtendBufferedRel(
+                    BMR_REL(index_relation),
+                    MAIN_FORKNUM,
+                    NULL,
+                    EB_LOCK_FIRST | EB_SKIP_EXTENSION_LOCK
+                );
+                page = BufferGetPage(buffer);
+            }
             block_number = BufferGetBlockNumber(buffer);
             if (block_number != start_block + page_index)
             {
+                if (xlog_state != NULL)
+                {
+                    GenericXLogAbort(xlog_state);
+                }
                 UnlockReleaseBuffer(buffer);
                 ereport(
                     ERROR,
@@ -568,6 +979,10 @@ ii42_segment_pages_write_l0_record_chain(
             );
             if (status != II42_OK)
             {
+                if (xlog_state != NULL)
+                {
+                    GenericXLogAbort(xlog_state);
+                }
                 UnlockReleaseBuffer(buffer);
                 ereport(
                     ERROR,
@@ -581,7 +996,6 @@ ii42_segment_pages_write_l0_record_chain(
                 );
             }
 
-            page = BufferGetPage(buffer);
             PageInit(page, BLCKSZ, 0);
             page_content = (uint8 *) PageGetContents(page);
             memcpy(
@@ -619,6 +1033,10 @@ ii42_segment_pages_write_l0_record_chain(
             );
             if (status != II42_OK)
             {
+                if (xlog_state != NULL)
+                {
+                    GenericXLogAbort(xlog_state);
+                }
                 UnlockReleaseBuffer(buffer);
                 ereport(
                     ERROR,
@@ -635,12 +1053,19 @@ ii42_segment_pages_write_l0_record_chain(
                 page,
                 II42_ACTIVE_L0_PAGE_HEADER_SIZE + used_bytes
             );
-            START_CRIT_SECTION();
-            ii42_segment_mark_buffer_dirty_with_wal(
-                index_relation,
-                buffer
-            );
-            END_CRIT_SECTION();
+            if (xlog_state != NULL)
+            {
+                (void) GenericXLogFinish(xlog_state);
+            }
+            else
+            {
+                START_CRIT_SECTION();
+                ii42_segment_mark_buffer_dirty_with_wal(
+                    index_relation,
+                    buffer
+                );
+                END_CRIT_SECTION();
+            }
             UnlockReleaseBuffer(buffer);
             consumed += fragment_size;
         }
@@ -873,50 +1298,6 @@ ii42_segment_storage_snapshot_free(
 }
 
 static void
-ii42_segment_pages_build_tid_map(
-    ii42_segment_storage_snapshot *snapshot
-)
-{
-    uint32 segment_index;
-
-    if (snapshot->manifest.document_slot_count == 0)
-    {
-        return;
-    }
-    snapshot->doc_tids = palloc0(
-        (Size) snapshot->manifest.document_slot_count *
-        sizeof(*snapshot->doc_tids)
-    );
-    for (segment_index = 0;
-         segment_index < snapshot->manifest.segment_count;
-         segment_index++)
-    {
-        const ii42_segment_payload *payload =
-            &snapshot->payloads[segment_index];
-        uint64 version_index;
-
-        for (version_index = 0;
-             version_index < payload->version_count;
-             version_index++)
-        {
-            const ii42_document_version_record *version =
-                &payload->versions[version_index];
-
-            if ((version->flags &
-                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0)
-            {
-                continue;
-            }
-            ItemPointerSet(
-                &snapshot->doc_tids[version->document_slot],
-                version->heap_block,
-                version->heap_offset
-            );
-        }
-    }
-}
-
-static void
 ii42_segment_pages_report_codec_error(
     const char *object_name,
     ii42_status status
@@ -944,91 +1325,191 @@ static void ii42_segment_pages_load_term_folds(
     ii42_segment_storage_snapshot *snapshot
 );
 
+typedef struct ii42_segment_document_metadata_build
+{
+    ii42_segment_storage_snapshot *snapshot;
+    uint8 *available_document_slots;
+    uint64 next_document_slot;
+    uint64 visible_document_count;
+    uint64 total_document_length;
+    size_t retired_capacity;
+    ii42_status status;
+} ii42_segment_document_metadata_build;
+
 static void
-ii42_segment_pages_apply_frozen_retirements(
+ii42_segment_pages_collect_document_metadata(
+    void *context,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_segment_document_metadata_build *build = context;
+    ii42_segment_storage_snapshot *snapshot;
+    const ii42_document_version_record *version;
+    uint32 document_id;
+    bool aborted;
+    bool retired;
+
+    if (build == NULL || record == NULL || build->status != II42_OK)
+    {
+        return;
+    }
+    snapshot = build->snapshot;
+    version = &record->version;
+    if (snapshot == NULL ||
+        version->document_slot != build->next_document_slot ||
+        version->document_slot >= snapshot->index_metadata.num_docs)
+    {
+        build->status = II42_ERR_FORMAT;
+        return;
+    }
+    document_id = (uint32) version->document_slot;
+    build->next_document_slot++;
+    aborted = (version->flags &
+               II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0;
+    retired = record->retirement.retirement_sequence != 0;
+    snapshot->index_metadata.doc_lengths[document_id] =
+        version->document_length;
+    if (aborted)
+    {
+        build->available_document_slots[document_id] = 2;
+        return;
+    }
+    build->available_document_slots[document_id] = 1;
+    if (retired)
+    {
+        uint32 *resized;
+        size_t next_capacity;
+
+        if (snapshot->retired_document_count ==
+            build->retired_capacity)
+        {
+            next_capacity = build->retired_capacity == 0
+                ? 16
+                : build->retired_capacity * 2;
+            if (next_capacity < build->retired_capacity ||
+                next_capacity > snapshot->index_metadata.num_docs)
+            {
+                next_capacity = snapshot->index_metadata.num_docs;
+            }
+            if (next_capacity <= build->retired_capacity ||
+                next_capacity > SIZE_MAX / sizeof(*resized))
+            {
+                build->status = II42_ERR_RANGE;
+                return;
+            }
+            resized = realloc(
+                snapshot->retired_document_ids,
+                next_capacity * sizeof(*resized)
+            );
+            if (resized == NULL)
+            {
+                build->status = II42_ERR_NOMEM;
+                return;
+            }
+            snapshot->retired_document_ids = resized;
+            build->retired_capacity = next_capacity;
+        }
+        snapshot->retired_document_ids[
+            snapshot->retired_document_count++
+        ] = document_id;
+        return;
+    }
+    if (UINT64_MAX - build->total_document_length <
+        version->document_length)
+    {
+        build->status = II42_ERR_RANGE;
+        return;
+    }
+    ItemPointerSet(
+        &snapshot->doc_tids[document_id],
+        version->heap_block,
+        version->heap_offset
+    );
+    build->visible_document_count++;
+    build->total_document_length += version->document_length;
+}
+
+static void
+ii42_segment_pages_build_document_metadata(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
     ii42_segment_storage_snapshot *snapshot
 )
 {
-    uint32 *retired_document_ids = NULL;
-    size_t retired_document_count = 0;
-    uint64 visible_document_count = 0;
-    uint64 total_document_length = 0;
-    uint32 document_id;
-    ii42_status status;
+    ii42_segment_document_metadata_build build;
 
-    status = ii42_segment_frozen_retirement_ids_build(
-        &snapshot->manifest,
-        snapshot->payloads,
-        snapshot->manifest.segment_count,
-        &retired_document_ids,
-        &retired_document_count
-    );
-    if (status != II42_OK)
+    memset(&build, 0, sizeof(build));
+    build.snapshot = snapshot;
+    build.status = II42_OK;
+    if (snapshot->index_metadata.num_docs > 0)
     {
-        ii42_segment_pages_report_codec_error(
-            "frozen retirement set",
-            status
+        snapshot->doc_tids = palloc0(
+            (Size) snapshot->index_metadata.num_docs *
+            sizeof(*snapshot->doc_tids)
+        );
+        build.available_document_slots = palloc0(
+            (Size) snapshot->index_metadata.num_docs *
+            sizeof(*build.available_document_slots)
+        );
+        ii42_segment_pages_visit_document_records(
+            index_relation,
+            root,
+            &snapshot->manifest,
+            ii42_segment_pages_collect_document_metadata,
+            &build
         );
     }
-
-    for (document_id = 0;
-         document_id < snapshot->index_metadata.num_docs;
-         document_id++)
+    if (build.status == II42_OK &&
+        (build.next_document_slot !=
+             snapshot->index_metadata.num_docs ||
+         build.visible_document_count !=
+             snapshot->manifest.visible_document_count ||
+         build.total_document_length !=
+             snapshot->manifest.total_document_length))
     {
-        if (!ItemPointerIsValid(&snapshot->doc_tids[document_id]))
-        {
-            continue;
-        }
-        if (UINT64_MAX - total_document_length <
-            snapshot->index_metadata.doc_lengths[document_id])
-        {
-            free(retired_document_ids);
-            ii42_segment_pages_report_codec_error(
-                "frozen retirement statistics",
-                II42_ERR_RANGE
-            );
-        }
-        visible_document_count++;
-        total_document_length +=
-            snapshot->index_metadata.doc_lengths[document_id];
+        build.status = II42_ERR_FORMAT;
     }
-    for (document_id = 0;
-         document_id < retired_document_count;
-         document_id++)
+    if (build.status == II42_OK)
     {
-        uint32 retired_id = retired_document_ids[document_id];
-        uint32 document_length =
-            snapshot->index_metadata.doc_lengths[retired_id];
-
-        if (!ItemPointerIsValid(&snapshot->doc_tids[retired_id]) ||
-            visible_document_count == 0 ||
-            total_document_length < document_length)
-        {
-            free(retired_document_ids);
-            ii42_segment_pages_report_codec_error(
-                "frozen retirement target",
-                II42_ERR_FORMAT
+        build.status =
+            ii42_segment_payload_document_references_validate(
+                &snapshot->manifest,
+                snapshot->payloads,
+                snapshot->manifest.segment_count,
+                build.available_document_slots,
+                snapshot->index_metadata.num_docs
             );
-        }
-        ItemPointerSetInvalid(&snapshot->doc_tids[retired_id]);
-        visible_document_count--;
-        total_document_length -= document_length;
     }
-    if (visible_document_count !=
-            snapshot->manifest.visible_document_count ||
-        total_document_length !=
-            snapshot->manifest.total_document_length)
+    if (build.available_document_slots != NULL)
     {
-        free(retired_document_ids);
+        pfree(build.available_document_slots);
+    }
+    if (build.status != II42_OK)
+    {
         ii42_segment_pages_report_codec_error(
-            "frozen retirement statistics",
-            II42_ERR_FORMAT
+            "COW document metadata",
+            build.status
         );
     }
+    if (snapshot->retired_document_count == 0)
+    {
+        free(snapshot->retired_document_ids);
+        snapshot->retired_document_ids = NULL;
+    }
+    else if (snapshot->retired_document_count <
+             build.retired_capacity)
+    {
+        uint32 *resized = realloc(
+            snapshot->retired_document_ids,
+            (size_t) snapshot->retired_document_count *
+                sizeof(*resized)
+        );
 
-    snapshot->retired_document_ids = retired_document_ids;
-    snapshot->retired_document_count =
-        (uint32) retired_document_count;
+        if (resized != NULL)
+        {
+            snapshot->retired_document_ids = resized;
+        }
+    }
 }
 
 static void
@@ -1089,6 +1570,7 @@ ii42_segment_pages_prepare_retired_ranges(
     const ii42_lexicon_cow_tree *lexicon_patch,
     const ii42_l0_storage_snapshot *retired_l0,
     const ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result,
     ii42_segment_manifest *next_manifest
 )
 {
@@ -1097,7 +1579,7 @@ ii42_segment_pages_prepare_retired_ranges(
     size_t carried_range_count;
     ii42_status status;
 
-    if (build_root == NULL || old_manifest == NULL ||
+    if (build_root == NULL || old_manifest == NULL || result == NULL ||
         next_manifest == NULL ||
         first_retired_segment > old_manifest->segment_count ||
         retired_segment_count >
@@ -1111,8 +1593,32 @@ ii42_segment_pages_prepare_retired_ranges(
     if (reuse_arena != NULL && reuse_arena->reader_fenced &&
         reuse_arena->allocator.initialized)
     {
-        carried_ranges = reuse_arena->allocator.ranges;
-        carried_range_count = reuse_arena->allocator.range_count;
+        uint64 handoff_blocks = 0;
+
+        if (reuse_arena->allocator.range_count >
+            II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES)
+        {
+            ereport(ERROR, (errmsg("ii42 FSM handoff range overflow")));
+        }
+        for (size_t index = 0;
+             index < reuse_arena->allocator.range_count;
+             index++)
+        {
+            const ii42_block_range *range =
+                &reuse_arena->allocator.ranges[index];
+
+            if (UINT32_MAX - handoff_blocks < range->block_count)
+            {
+                ereport(ERROR, (errmsg("ii42 FSM handoff is too large")));
+            }
+            result->fsm_handoff_ranges[index] = *range;
+            handoff_blocks += range->block_count;
+        }
+        result->fsm_handoff_range_count =
+            (uint32) reuse_arena->allocator.range_count;
+        result->fsm_handoff_block_count = (uint32) handoff_blocks;
+        carried_ranges = NULL;
+        carried_range_count = 0;
     }
     else
     {
@@ -5203,12 +5709,10 @@ ii42_segment_pages_load_sealed_snapshot(
         );
         ii42_segment_pages_load_payloads(index_relation, snapshot);
         ii42_segment_pages_validate_block_contract(snapshot);
-        status = ii42_segment_index_metadata_build(
+        status = ii42_segment_index_metadata_build_base(
             &snapshot->query_contract,
             &snapshot->manifest,
             doc_frequencies,
-            snapshot->payloads,
-            snapshot->manifest.segment_count,
             &snapshot->index_metadata
         );
         if (status != II42_OK)
@@ -5218,8 +5722,11 @@ ii42_segment_pages_load_sealed_snapshot(
                 status
             );
         }
-        ii42_segment_pages_build_tid_map(snapshot);
-        ii42_segment_pages_apply_frozen_retirements(snapshot);
+        ii42_segment_pages_build_document_metadata(
+            index_relation,
+            root,
+            snapshot
+        );
         if (snapshot->term_fold_plans == NULL)
         {
             status = ii42_segment_read_view_build(
@@ -6902,6 +7409,7 @@ ii42_segment_pages_write_cow_append(
             lexical_term_count > 0 ? &cleanup->lexicon_cow_tree : NULL,
             retired_l0,
             reuse_arena,
+            &result,
             next_manifest
         );
         ii42_segment_pages_write_manifest(
@@ -7263,6 +7771,7 @@ ii42_segment_pages_write_cow_replace(
             NULL,
             NULL,
             reuse_arena,
+            &result,
             next_manifest
         );
         ii42_segment_pages_write_manifest(
@@ -7615,6 +8124,7 @@ ii42_segment_pages_write_cow_term_fold(
             NULL,
             NULL,
             reuse_arena,
+            &result,
             next_manifest
         );
         ii42_segment_pages_write_manifest(

@@ -41,6 +41,7 @@
 #define II42_SEGMENT_FLAG_PENDING UINT32_C(0x0010)
 #define II42_SEGMENT_FLAG_RETIREMENTS UINT32_C(0x0020)
 #define II42_SEGMENT_FLAG_QUARANTINE UINT32_C(0x0040)
+#define II42_SEGMENT_FLAG_HISTORY_BARRIER UINT32_C(0x0080)
 
 #define II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING UINT16_C(0x0001)
 #define II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE UINT16_C(0x0002)
@@ -1022,6 +1023,22 @@ ii42_status ii42_segment_payload_merge(
     ii42_segment_payload *payload_out
 );
 
+/*
+ * Merge one bounded descriptor range while omitting document slots whose
+ * retirement is already authoritative and snapshot-safe. The exclusion set
+ * must be strictly increasing.
+ */
+ii42_status ii42_segment_payload_merge_excluding(
+    const ii42_segment_manifest *manifest,
+    uint32_t first_segment_index,
+    const ii42_segment_payload *payloads,
+    uint32_t payload_count,
+    uint64_t merged_segment_id,
+    const uint32_t *excluded_document_ids,
+    uint32_t excluded_document_count,
+    ii42_segment_payload *payload_out
+);
+
 ii42_status ii42_segment_payload_serialized_size(
     const ii42_segment_payload *payload,
     const ii42_segment_manifest *manifest,
@@ -1065,6 +1082,26 @@ void ii42_segment_payload_as_view(
  * view. Posting arrays remain owned by payloads; index_out contains no
  * duplicate posting matrix.
  */
+ii42_status ii42_segment_index_metadata_build_base(
+    const ii42_segment_query_contract *contract,
+    const ii42_segment_manifest *manifest,
+    const uint32_t *doc_frequencies,
+    ii42_index *index_out
+);
+
+/*
+ * Validate that every immutable posting references an authoritative document
+ * version. available_document_slots uses 1 for a materialized version and any
+ * other value for an unavailable or aborted slot.
+ */
+ii42_status ii42_segment_payload_document_references_validate(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    const uint8_t *available_document_slots,
+    size_t document_slot_count
+);
+
 ii42_status ii42_segment_index_metadata_build(
     const ii42_segment_query_contract *contract,
     const ii42_segment_manifest *manifest,
