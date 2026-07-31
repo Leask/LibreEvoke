@@ -4080,6 +4080,113 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 raise AssertionError(
                     'committed prepared transaction was not searchable'
                 )
+
+            old_snapshot_connection = connect(socket_dir, port)
+            old_snapshot_connection.autocommit = False
+            try:
+                with old_snapshot_connection.cursor() as cursor:
+                    cursor.execute(
+                        'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+                    )
+                    cursor.execute('SELECT count(*) FROM parity.docs_v3')
+                    cursor.fetchone()
+                with observer_connection.cursor() as cursor:
+                    cursor.execute(
+                        'INSERT INTO parity.docs_v3 VALUES '
+                        "(24, 'ii42oldsnapshotmarker')"
+                    )
+                old_snapshot_hits = fetch_search(
+                    old_snapshot_connection,
+                    'parity.docs_v3_idx',
+                    'ii42oldsnapshotmarker',
+                )
+                observer_snapshot_hits = fetch_search(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    'ii42oldsnapshotmarker',
+                )
+                snapshot_rotation = maintenance_result_fields(
+                    try_maintain(
+                        observer_connection,
+                        'parity.docs_v3_idx',
+                    )
+                )
+                snapshot_deferred = maintenance_result_fields(
+                    try_maintain(
+                        observer_connection,
+                        'parity.docs_v3_idx',
+                    )
+                )
+                deferred_snapshot_status = fetch_status(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                )
+                old_snapshot_checks = {
+                    'old_reader_hides_new_tid': (
+                        len(positive_result_ids(old_snapshot_hits)) == 0
+                    ),
+                    'new_reader_sees_committed_tid': (
+                        len(
+                            positive_result_ids(observer_snapshot_hits)
+                        )
+                        == 1
+                    ),
+                    'worker_rotates_committed_frontier': (
+                        snapshot_rotation.get('maintained') == 'true'
+                        and snapshot_rotation.get('mode')
+                        == 'segment_rotation'
+                    ),
+                    'seal_waits_for_safe_xid_horizon': (
+                        snapshot_deferred.get('maintained') == 'false'
+                        and snapshot_deferred.get('reason')
+                        == 'xid_horizon'
+                        and deferred_snapshot_status['generation']['delta'][
+                            'pending'
+                        ]['records'] > 0
+                    ),
+                }
+                if not all(old_snapshot_checks.values()):
+                    raise AssertionError(
+                        'old-snapshot seal fence failed: '
+                        f'{old_snapshot_checks}, '
+                        f'rotation={snapshot_rotation}, '
+                        f'deferred={snapshot_deferred}, '
+                        f'status={deferred_snapshot_status}'
+                    )
+                old_snapshot_connection.commit()
+                snapshot_seal = maintenance_result_fields(
+                    try_maintain(
+                        observer_connection,
+                        'parity.docs_v3_idx',
+                    )
+                )
+                converged_snapshot_status = fetch_status(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                )
+                old_snapshot_checks[
+                    'seal_resumes_after_old_reader'
+                ] = (
+                    snapshot_seal.get('maintained') == 'true'
+                    and snapshot_seal.get('mode') == 'segment_seal'
+                    and converged_snapshot_status['generation']['delta'][
+                        'pending'
+                    ]['records'] == 0
+                )
+                if not old_snapshot_checks[
+                    'seal_resumes_after_old_reader'
+                ]:
+                    raise AssertionError(
+                        'safe-horizon seal did not resume: '
+                        f'{snapshot_seal}, {converged_snapshot_status}'
+                    )
+                with observer_connection.cursor() as cursor:
+                    cursor.execute(
+                        'INSERT INTO parity.docs_v3 VALUES '
+                        "(25, 'ii42rotationseed')"
+                    )
+            finally:
+                old_snapshot_connection.close()
         finally:
             transaction_connection.close()
             observer_connection.close()
@@ -4821,6 +4928,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{restarted_extent_status}'
             )
         gates['v3_l0_transaction_boundaries_are_exact'] = True
+        gates['v3_seal_respects_old_snapshot_horizon'] = all(
+            old_snapshot_checks.values()
+        )
         gates['v3_repeat_vacuum_is_idempotent'] = True
         gates['v3_l0_rotation_keeps_reads_and_writes_live'] = True
         gates['v3_selective_compaction_is_exact'] = True
@@ -4839,6 +4949,13 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         evidence['second_vacuum_status'] = second_vacuum_status
         evidence['transaction_status'] = transaction_status
+        evidence['old_snapshot_checks'] = old_snapshot_checks
+        evidence['old_snapshot_deferred_status'] = (
+            deferred_snapshot_status
+        )
+        evidence['old_snapshot_converged_status'] = (
+            converged_snapshot_status
+        )
         evidence['rotation_status'] = rotation_status
         evidence['restarted_rotation_status'] = (
             restarted_rotation_status
