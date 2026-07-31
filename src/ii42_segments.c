@@ -6275,9 +6275,9 @@ ii42_segment_payload_attach_semantic(
     {
         return II42_ERR_INVALID;
     }
-    if (state_count == 0)
+    if (posting_count == 0 && state_count == 0)
     {
-        return posting_count == 0 ? II42_OK : II42_ERR_FORMAT;
+        return II42_OK;
     }
     if (posting_count >
             SIZE_MAX / sizeof(*sorted_postings) ||
@@ -6285,18 +6285,25 @@ ii42_segment_payload_attach_semantic(
     {
         return II42_ERR_RANGE;
     }
-    sorted_states = malloc(state_count * sizeof(*sorted_states));
-    if (sorted_states == NULL)
+    if (state_count > 0)
     {
-        return II42_ERR_NOMEM;
+        sorted_states = malloc(state_count * sizeof(*sorted_states));
+        if (sorted_states == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(
+            sorted_states,
+            states,
+            state_count * sizeof(*sorted_states)
+        );
+        qsort(
+            sorted_states,
+            state_count,
+            sizeof(*sorted_states),
+            ii42_compare_semantic_state
+        );
     }
-    memcpy(sorted_states, states, state_count * sizeof(*sorted_states));
-    qsort(
-        sorted_states,
-        state_count,
-        sizeof(*sorted_states),
-        ii42_compare_semantic_state
-    );
     for (size_t state_index = 0;
          state_index < state_count;
          state_index++)
@@ -6439,6 +6446,9 @@ ii42_segment_payload_attach_semantic(
     {
         uint32_t state_low = 0;
         uint32_t state_high = (uint32_t) state_count;
+        uint32_t version_low = 0;
+        uint32_t version_high = payload->version_count;
+        bool complete = false;
 
         while (state_low < state_high)
         {
@@ -6457,11 +6467,41 @@ ii42_segment_payload_attach_semantic(
                 state_high = middle;
             }
         }
-        if (state_low >= state_count ||
-            sorted_states[state_low].document_slot !=
-                sorted_postings[posting_index].document_slot ||
+        if (state_low < state_count &&
+            sorted_states[state_low].document_slot ==
+                sorted_postings[posting_index].document_slot &&
             (sorted_states[state_low].flags &
-             II42_SEMANTIC_STATE_FLAG_COMPLETE) == 0)
+             II42_SEMANTIC_STATE_FLAG_COMPLETE) != 0)
+        {
+            complete = true;
+        }
+        while (!complete && version_low < version_high)
+        {
+            uint32_t middle =
+                version_low + (version_high - version_low) / 2;
+            uint64_t candidate =
+                payload->versions[middle].document_slot;
+
+            if (candidate <
+                sorted_postings[posting_index].document_slot)
+            {
+                version_low = middle + 1;
+            }
+            else
+            {
+                version_high = middle;
+            }
+        }
+        if (!complete &&
+            version_low < payload->version_count &&
+            payload->versions[version_low].document_slot ==
+                sorted_postings[posting_index].document_slot &&
+            (payload->versions[version_low].flags &
+             II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE) != 0)
+        {
+            complete = true;
+        }
+        if (!complete)
         {
             status = II42_ERR_FORMAT;
             goto cleanup;

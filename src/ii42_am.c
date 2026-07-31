@@ -128,6 +128,7 @@
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER 12
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
 #define II42_AM_DML_BATCH_MAX_ROWS 256
+#define II42_AM_SEMANTIC_QUERY_RESULT_COLS 22
 #define II42_AM_DML_BATCH_MAX_BYTES (8 * 1024 * 1024)
 #define II42_AM_SEMANTIC_FRONTIER_MAGIC UINT32_C(0x46533249)
 #define II42_AM_SEMANTIC_FRONTIER_VERSION UINT16_C(1)
@@ -422,6 +423,9 @@ typedef struct ii42_am_semantic_builder
     uint32 *doc_starts;
     size_t doc_starts_len;
     size_t doc_starts_cap;
+    uint8 *semantic_input_fingerprints;
+    size_t semantic_input_fingerprint_len;
+    size_t semantic_input_fingerprint_cap;
     BufFile *doc_pairs;
     BufFile *lexical_pairs;
     uint32 *lexical_starts;
@@ -449,6 +453,25 @@ typedef struct ii42_am_semantic_builder
     char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 } ii42_am_semantic_builder;
+
+typedef struct ii42_am_semantic_segment_source
+{
+    ii42_index lexical_index;
+    bool lexical_index_valid;
+    ii42_segment_semantic_posting *postings;
+    size_t posting_count;
+    uint8 *input_fingerprints;
+    size_t input_fingerprint_count;
+} ii42_am_semantic_segment_source;
+
+typedef struct ii42_am_sae_lexical_mapper
+{
+    MemoryContext context;
+    RelFileLocator locator;
+    Oid index_oid;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    ii42_am_semantic_builder contract;
+} ii42_am_sae_lexical_mapper;
 
 typedef struct ii42_am_options
 {
@@ -740,6 +763,11 @@ typedef struct ii42_am_replacement
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     ii42_index index;
     bool index_valid;
+    bool segment_sae;
+    ii42_segment_semantic_posting *segment_semantic_postings;
+    size_t segment_semantic_posting_count;
+    uint8 *segment_semantic_input_fingerprints;
+    size_t segment_semantic_input_fingerprint_count;
     double heap_tuples;
     double index_tuples;
 } ii42_am_replacement;
@@ -1558,6 +1586,7 @@ Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
 Datum ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
+Datum ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
@@ -1798,6 +1827,9 @@ static void ii42_am_semantic_input_fingerprint(
     const char *input_text,
     uint8 fingerprint_out[II42_UNIFIED_DELTA_FINGERPRINT_BYTES]
 );
+static bool ii42_am_document_fingerprint_is_zero(
+    const uint8 *fingerprint
+);
 static int ii42_am_index_natts(Relation indexRelation);
 static bool ii42_am_rebuild_memory_budget_choose(
     bool semantic_streaming,
@@ -1874,6 +1906,9 @@ static bool ii42_am_complete_pending_semantic(
 static bool ii42_am_complete_convergent_semantic(
     Relation indexRelation,
     ii42_am_semantic_completion_result *result_out
+);
+static bool ii42_am_rotate_convergent_active_l0(
+    Relation indexRelation
 );
 static bool ii42_am_rotate_convergent_semantic_transitions(
     Relation indexRelation
@@ -2230,6 +2265,7 @@ static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_shared_preload_gucs_initialized = false;
 static char *ii42_semantic_model_path = NULL;
+static ii42_am_sae_lexical_mapper *ii42_am_sae_lexical_mapper_cache = NULL;
 static bool ii42_am_maintenance_worker_counted_active = false;
 static bool ii42_am_maintenance_worker_launch_reserved = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
@@ -9535,6 +9571,14 @@ ii42_am_replacement_free(ii42_am_replacement *replacement)
     {
         BufFileClose(replacement->semantic_file);
     }
+    if (replacement->segment_semantic_postings != NULL)
+    {
+        pfree(replacement->segment_semantic_postings);
+    }
+    if (replacement->segment_semantic_input_fingerprints != NULL)
+    {
+        pfree(replacement->segment_semantic_input_fingerprints);
+    }
     if (replacement->index_valid)
     {
         ii42_index_free(&replacement->index);
@@ -15326,6 +15370,61 @@ ii42_am_semantic_reserve_doc_starts(
 }
 
 static void
+ii42_am_semantic_reserve_input_fingerprints(
+    ii42_am_semantic_builder *builder,
+    size_t required
+)
+{
+    size_t new_cap;
+    size_t bytes;
+
+    if (required <= builder->semantic_input_fingerprint_cap)
+    {
+        return;
+    }
+    new_cap = builder->semantic_input_fingerprint_cap == 0
+        ? 64
+        : builder->semantic_input_fingerprint_cap;
+    while (new_cap < required)
+    {
+        if (new_cap > MaxAllocSize / 2)
+        {
+            ereport(
+                ERROR,
+                (errmsg("semantic fingerprint map is too large"))
+            );
+        }
+        new_cap *= 2;
+    }
+    if (!ii42_am_checked_mul_size(
+            new_cap,
+            II42_DOCUMENT_FINGERPRINT_BYTES,
+            &bytes) ||
+        bytes > MaxAllocSize)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic fingerprint map is too large"))
+        );
+    }
+    if (builder->semantic_input_fingerprints == NULL)
+    {
+        builder->semantic_input_fingerprints = MemoryContextAlloc(
+            builder->memory_context,
+            bytes
+        );
+    }
+    else
+    {
+        builder->semantic_input_fingerprints = repalloc(
+            builder->semantic_input_fingerprints,
+            bytes
+        );
+    }
+    builder->semantic_input_fingerprint_cap = new_cap;
+}
+
+static void
 ii42_am_semantic_builder_load_contract(
     ii42_am_semantic_builder *builder,
     const char *schema_name
@@ -15546,6 +15645,164 @@ ii42_am_semantic_builder_require_current_contract(
             )
         );
     }
+}
+
+static const ii42_am_sae_lexical_mapper *
+ii42_am_get_sae_lexical_mapper(Relation indexRelation)
+{
+    ii42_am_sae_lexical_mapper *candidate = NULL;
+    MemoryContext candidate_context = NULL;
+    MemoryContext old_context;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    char *schema_name = NULL;
+    volatile bool spi_connected = false;
+    bool manifest_initialized = false;
+    int ret;
+
+    ii42_am_runtime_signature(indexRelation, runtime_signature);
+    if (ii42_am_sae_lexical_mapper_cache != NULL &&
+        ii42_am_sae_lexical_mapper_cache->index_oid ==
+            RelationGetRelid(indexRelation) &&
+        RelFileLocatorEquals(
+            ii42_am_sae_lexical_mapper_cache->locator,
+            indexRelation->rd_locator) &&
+        strcmp(
+            ii42_am_sae_lexical_mapper_cache->runtime_signature,
+            runtime_signature) == 0)
+    {
+        return ii42_am_sae_lexical_mapper_cache;
+    }
+
+    candidate_context = AllocSetContextCreate(
+        TopMemoryContext,
+        "ii42 SAE lexical mapper",
+        ALLOCSET_START_SMALL_SIZES
+    );
+    old_context = MemoryContextSwitchTo(candidate_context);
+    candidate = palloc0(sizeof(*candidate));
+    candidate->context = candidate_context;
+    candidate->locator = indexRelation->rd_locator;
+    candidate->index_oid = RelationGetRelid(indexRelation);
+    strlcpy(
+        candidate->runtime_signature,
+        runtime_signature,
+        sizeof(candidate->runtime_signature)
+    );
+    candidate->contract.memory_context = candidate_context;
+    candidate->contract.index_relation = indexRelation;
+    candidate->contract.index_oid = RelationGetRelid(indexRelation);
+    MemoryContextSwitchTo(old_context);
+    ii42_segment_manifest_init(&manifest);
+    manifest_initialized = true;
+
+    PG_TRY();
+    {
+        ii42_am_meta_page meta;
+
+        ret = SPI_connect();
+        if (ret != SPI_OK_CONNECT)
+        {
+            ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+        }
+        spi_connected = true;
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+        {
+            char *schema_name_value = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+
+            if (schema_name_value == NULL)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 extension schema could not be resolved"))
+                );
+            }
+            old_context = MemoryContextSwitchTo(candidate_context);
+            schema_name = pstrdup(schema_name_value);
+            MemoryContextSwitchTo(old_context);
+        }
+        SPI_freetuptable(SPI_tuptable);
+        ii42_am_semantic_builder_load_contract(
+            &candidate->contract,
+            schema_name
+        );
+        ii42_am_semantic_builder_require_current_contract(
+            &candidate->contract,
+            "lexical L0 admission"
+        );
+        SPI_finish();
+        spi_connected = false;
+
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("invalid ii42 convergent SAE read root"))
+            );
+        }
+        ii42_segment_pages_load_sealed_manifest(
+            indexRelation,
+            &root,
+            &manifest
+        );
+        if ((manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
+            candidate->contract.lexical_dims <= 0 ||
+            candidate->contract.total_dims <=
+                candidate->contract.lexical_dims ||
+            manifest.vocab_size !=
+                (uint32) candidate->contract.total_dims)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 SAE lexical mapper does not match the index"))
+            );
+        }
+    }
+    PG_CATCH();
+    {
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        if (manifest_initialized)
+        {
+            ii42_segment_manifest_free(&manifest);
+        }
+        MemoryContextDelete(candidate_context);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_segment_manifest_free(&manifest);
+
+    if (ii42_am_sae_lexical_mapper_cache != NULL)
+    {
+        MemoryContextDelete(
+            ii42_am_sae_lexical_mapper_cache->context
+        );
+    }
+    ii42_am_sae_lexical_mapper_cache = candidate;
+    return candidate;
 }
 
 static void
@@ -16161,6 +16418,18 @@ ii42_am_semantic_builder_append(
         values,
         isnull
     );
+    ii42_am_semantic_reserve_input_fingerprints(
+        builder,
+        builder->semantic_input_fingerprint_len + 1
+    );
+    ii42_am_semantic_input_fingerprint(
+        input,
+        &builder->semantic_input_fingerprints[
+            builder->semantic_input_fingerprint_len *
+            II42_DOCUMENT_FINGERPRINT_BYTES
+        ]
+    );
+    builder->semantic_input_fingerprint_len++;
     if (input == NULL)
     {
         ii42_am_semantic_builder_submit_pending(builder);
@@ -16246,6 +16515,68 @@ ii42_am_semantic_lexical_pair_read(
     *atom_id_out = pair.atom_id;
     *term_frequency_out = pair.term_frequency;
     return true;
+}
+
+typedef struct ii42_am_semantic_lexical_index_reader
+{
+    BufFile *file;
+    const uint32 *starts;
+    uint32 doc_count;
+    uint32 doc_ord;
+    uint32 pair_cursor;
+    uint32 pair_count;
+} ii42_am_semantic_lexical_index_reader;
+
+static ii42_status
+ii42_am_semantic_lexical_index_read(
+    void *context,
+    ii42_term_entry *entry_out
+)
+{
+    ii42_am_semantic_lexical_index_reader *reader = context;
+    ii42_am_lexical_pair pair;
+
+    if (reader == NULL || entry_out == NULL ||
+        reader->file == NULL || reader->starts == NULL ||
+        reader->pair_cursor >= reader->pair_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    while (reader->doc_ord < reader->doc_count &&
+           reader->pair_cursor >=
+               reader->starts[reader->doc_ord + 1])
+    {
+        reader->doc_ord++;
+    }
+    if (reader->doc_ord >= reader->doc_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    BufFileReadExact(reader->file, &pair, sizeof(pair));
+    if (pair.term_frequency == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    entry_out->token_id = pair.atom_id;
+    entry_out->doc_id = reader->doc_ord;
+    entry_out->tf = pair.term_frequency;
+    reader->pair_cursor++;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_am_semantic_lexical_index_rewind(void *context)
+{
+    ii42_am_semantic_lexical_index_reader *reader = context;
+
+    if (reader == NULL || reader->file == NULL ||
+        BufFileSeek(reader->file, 0, 0, SEEK_SET) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    reader->doc_ord = 0;
+    reader->pair_cursor = 0;
+    return II42_OK;
 }
 
 static bool
@@ -17566,10 +17897,186 @@ ii42_am_semantic_auxiliary_files_close(
 }
 
 static void
+ii42_am_semantic_build_segment_source(
+    ii42_am_semantic_builder *builder,
+    const ii42_index *source_lexical_index,
+    uint32 doc_count,
+    MemoryContext output_context,
+    ii42_am_semantic_segment_source *source_out
+)
+{
+    ii42_am_semantic_lexical_index_reader reader;
+    ii42_am_semantic_segment_source source;
+    ii42_status status;
+    size_t fingerprint_bytes = 0;
+    size_t semantic_count;
+    size_t semantic_cursor = 0;
+    MemoryContext old_context;
+
+    if (builder == NULL || source_lexical_index == NULL ||
+        source_out == NULL ||
+        builder->semantic_input_fingerprint_len != doc_count ||
+        builder->pair_len < builder->lexical_pair_count)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic segment source is incomplete"))
+        );
+    }
+    memset(&source, 0, sizeof(source));
+    ii42_index_init(&source.lexical_index);
+    memset(&reader, 0, sizeof(reader));
+    reader.file = builder->lexical_pairs;
+    reader.starts = builder->lexical_starts;
+    reader.doc_count = doc_count;
+    reader.pair_count = builder->lexical_pair_count;
+    status = ii42_am_semantic_lexical_index_rewind(&reader);
+    if (status == II42_OK)
+    {
+        status = ii42_build_index_from_term_entry_reader(
+            builder->lexical_pair_count,
+            ii42_am_semantic_lexical_index_read,
+            ii42_am_semantic_lexical_index_rewind,
+            &reader,
+            source_lexical_index->doc_lengths,
+            doc_count,
+            (uint32) builder->total_dims,
+            &source_lexical_index->params,
+            false,
+            false,
+            0,
+            NULL,
+            &source.lexical_index
+        );
+    }
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("failed to build ii42 atom-space lexical index"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+    source.lexical_index_valid = true;
+
+    semantic_count =
+        builder->pair_len - builder->lexical_pair_count;
+    if (!ii42_am_checked_mul_size(
+            doc_count,
+            II42_DOCUMENT_FINGERPRINT_BYTES,
+            &fingerprint_bytes))
+    {
+        ii42_index_free(&source.lexical_index);
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic fingerprint map is too large"))
+        );
+    }
+    old_context = MemoryContextSwitchTo(output_context);
+    if (semantic_count > 0)
+    {
+        source.postings = palloc(
+            semantic_count * sizeof(*source.postings)
+        );
+    }
+    if (fingerprint_bytes > 0)
+    {
+        source.input_fingerprints = palloc(fingerprint_bytes);
+        memcpy(
+            source.input_fingerprints,
+            builder->semantic_input_fingerprints,
+            fingerprint_bytes
+        );
+    }
+    MemoryContextSwitchTo(old_context);
+
+    ii42_am_semantic_file_rewind(
+        builder->doc_pairs,
+        "unified document pairs"
+    );
+    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
+    {
+        uint32 lexical_length =
+            builder->lexical_starts[doc_ord + 1] -
+            builder->lexical_starts[doc_ord];
+        uint32 unified_length =
+            builder->doc_starts[doc_ord + 1] -
+            builder->doc_starts[doc_ord];
+
+        if (unified_length < lexical_length)
+        {
+            ii42_index_free(&source.lexical_index);
+            ereport(
+                ERROR,
+                (errmsg("ii42 unified semantic row is invalid"))
+            );
+        }
+        for (uint32 offset = 0; offset < unified_length; offset++)
+        {
+            ii42_am_semantic_pair pair;
+
+            BufFileReadExact(
+                builder->doc_pairs,
+                &pair,
+                sizeof(pair)
+            );
+            if (offset < lexical_length)
+            {
+                if (pair.atom_id >= (uint32) builder->lexical_dims)
+                {
+                    ii42_index_free(&source.lexical_index);
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 lexical atom row is invalid"))
+                    );
+                }
+                continue;
+            }
+            if (pair.atom_id < (uint32) builder->lexical_dims ||
+                pair.atom_id >= (uint32) builder->total_dims ||
+                !isfinite(pair.impact) || pair.impact <= 0.0f ||
+                semantic_cursor >= semantic_count)
+            {
+                ii42_index_free(&source.lexical_index);
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic atom row is invalid"))
+                );
+            }
+            source.postings[semantic_cursor].term_id = pair.atom_id;
+            source.postings[semantic_cursor].document_slot = doc_ord;
+            source.postings[semantic_cursor].impact = pair.impact;
+            semantic_cursor++;
+        }
+    }
+    ii42_am_semantic_file_rewind(
+        builder->doc_pairs,
+        "unified document pairs"
+    );
+    if (semantic_cursor != semantic_count)
+    {
+        ii42_index_free(&source.lexical_index);
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic posting count diverged"))
+        );
+    }
+    source.posting_count = semantic_count;
+    source.input_fingerprint_count = doc_count;
+    *source_out = source;
+}
+
+static void
 ii42_am_semantic_builder_finish(
     ii42_am_build_state *build_state,
     const ii42_index *lexical_index,
     MemoryContext output_context,
+    ii42_am_semantic_segment_source *segment_source_out,
     BufFile **file_out,
     size_t *bytes_len_out
 )
@@ -17640,6 +18147,16 @@ ii42_am_semantic_builder_finish(
         doc_count,
         &auxiliary
     );
+    if (segment_source_out != NULL)
+    {
+        ii42_am_semantic_build_segment_source(
+            builder,
+            lexical_index,
+            doc_count,
+            output_context,
+            segment_source_out
+        );
+    }
     for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
     {
         if (UINT64_MAX - total_doc_length <
@@ -19723,6 +20240,7 @@ ii42_am_append_convergent_l0_upsert(
         else if (ii42_am_source_type_is_textlike(source_type))
         {
             size_t index;
+            size_t mapped_len = 0;
 
             ii42_text_options_init(&text_options);
             if (ii42_am_source_type_is_scalar_text(source_type))
@@ -19760,42 +20278,128 @@ ii42_am_append_convergent_l0_upsert(
             {
                 ereport(ERROR, (errmsg("ii42 L0 document is too large")));
             }
-            if (text_doc.len > 1)
+            if (sae_enabled)
             {
-                qsort(
-                    (void *) text_doc.tokens,
-                    text_doc.len,
-                    sizeof(*text_doc.tokens),
-                    ii42_am_cmp_l0_text_atom
-                );
-            }
-            if (text_doc.len > 0)
-            {
-                atoms = palloc0(sizeof(*atoms) * text_doc.len);
-            }
-            for (index = 0; index < text_doc.len;)
-            {
-                const char *term = text_doc.tokens[index];
-                size_t term_len = strlen(term);
-                uint32 term_frequency = 1;
+                const ii42_am_sae_lexical_mapper *mapper =
+                    ii42_am_get_sae_lexical_mapper(indexRelation);
 
-                if (term_len == 0 || term_len > UINT32_MAX)
+                if (text_doc.len > 0)
                 {
-                    ereport(ERROR, (errmsg("invalid ii42 L0 text term")));
+                    numeric_ids = palloc(
+                        sizeof(*numeric_ids) * text_doc.len
+                    );
                 }
-                index++;
-                while (index < text_doc.len &&
-                       strcmp(text_doc.tokens[index], term) == 0)
+                for (index = 0; index < text_doc.len; index++)
                 {
-                    term_frequency++;
+                    uint32 atom_id;
+
+                    if (!ii42_p2_lookup_lexical_atom_id(
+                            mapper->contract.lexical_vocabulary_path,
+                            mapper->contract.calibration_path,
+                            mapper->contract.checkout_signature,
+                            mapper->contract.lexical_dims,
+                            mapper->contract.total_dims,
+                            text_doc.tokens[index],
+                            &atom_id))
+                    {
+                        continue;
+                    }
+                    if (atom_id >=
+                        (uint32) mapper->contract.lexical_dims)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("ii42 lexical atom id is out of range"))
+                        );
+                    }
+                    numeric_ids[mapped_len++] = atom_id;
+                }
+                if (mapped_len > 1)
+                {
+                    qsort(
+                        numeric_ids,
+                        mapped_len,
+                        sizeof(*numeric_ids),
+                        ii42_am_cmp_uint32_asc
+                    );
+                }
+                if (mapped_len > 0)
+                {
+                    atoms = palloc0(
+                        sizeof(*atoms) * mapped_len
+                    );
+                }
+                for (index = 0; index < mapped_len;)
+                {
+                    uint32 term_id = numeric_ids[index];
+                    uint32 term_frequency = 1;
+
                     index++;
+                    while (index < mapped_len &&
+                           numeric_ids[index] == term_id)
+                    {
+                        if (term_frequency == UINT32_MAX)
+                        {
+                            ereport(
+                                ERROR,
+                                (errmsg(
+                                    "ii42 lexical term frequency overflow"
+                                ))
+                            );
+                        }
+                        term_frequency++;
+                        index++;
+                    }
+                    atoms[atom_count].term_id = term_id;
+                    atoms[atom_count].term_frequency = term_frequency;
+                    atom_count++;
                 }
-                atoms[atom_count].term_frequency = term_frequency;
-                atoms[atom_count].term_bytes = (const uint8 *) term;
-                atoms[atom_count].term_bytes_len = (uint32) term_len;
-                atom_count++;
+                record.term_encoding = II42_L0_TERM_ENCODING_NUMERIC;
             }
-            record.term_encoding = II42_L0_TERM_ENCODING_UTF8;
+            else
+            {
+                if (text_doc.len > 1)
+                {
+                    qsort(
+                        (void *) text_doc.tokens,
+                        text_doc.len,
+                        sizeof(*text_doc.tokens),
+                        ii42_am_cmp_l0_text_atom
+                    );
+                }
+                if (text_doc.len > 0)
+                {
+                    atoms = palloc0(
+                        sizeof(*atoms) * text_doc.len
+                    );
+                }
+                for (index = 0; index < text_doc.len;)
+                {
+                    const char *term = text_doc.tokens[index];
+                    size_t term_len = strlen(term);
+                    uint32 term_frequency = 1;
+
+                    if (term_len == 0 || term_len > UINT32_MAX)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("invalid ii42 L0 text term"))
+                        );
+                    }
+                    index++;
+                    while (index < text_doc.len &&
+                           strcmp(text_doc.tokens[index], term) == 0)
+                    {
+                        term_frequency++;
+                        index++;
+                    }
+                    atoms[atom_count].term_frequency = term_frequency;
+                    atoms[atom_count].term_bytes = (const uint8 *) term;
+                    atoms[atom_count].term_bytes_len = (uint32) term_len;
+                    atom_count++;
+                }
+                record.term_encoding = II42_L0_TERM_ENCODING_UTF8;
+            }
             record.document_length = (uint32) text_doc.len;
         }
         else
@@ -21803,6 +22407,19 @@ ii42_am_publish_replacement_segments(
     if (replacement == NULL || !replacement->index_valid ||
         replacement->index.num_docs != replacement->num_docs ||
         (replacement->num_docs > 0 && replacement->doc_tids == NULL) ||
+        (replacement->segment_sae &&
+         replacement->segment_semantic_input_fingerprint_count !=
+             replacement->num_docs) ||
+        (replacement->segment_sae &&
+         replacement->num_docs > 0 &&
+         replacement->segment_semantic_input_fingerprints == NULL) ||
+        (replacement->segment_semantic_posting_count > 0 &&
+         replacement->segment_semantic_postings == NULL) ||
+        (!replacement->segment_sae &&
+         (replacement->segment_semantic_postings != NULL ||
+          replacement->segment_semantic_posting_count != 0 ||
+          replacement->segment_semantic_input_fingerprints != NULL ||
+          replacement->segment_semantic_input_fingerprint_count != 0)) ||
         replacement->semantic_bytes != NULL ||
         replacement->semantic_file != NULL ||
         replacement->semantic_bytes_len != 0 ||
@@ -21833,6 +22450,10 @@ ii42_am_publish_replacement_segments(
         manifest->visible_document_count = replacement->num_docs;
         manifest->document_slot_count = replacement->num_docs;
         manifest->vocab_size = index->vocab_size;
+        if (replacement->segment_sae)
+        {
+            manifest->flags |= II42_SEGMENT_MANIFEST_FLAG_SAE;
+        }
         ii42_am_runtime_contract_hash(
             indexRelation,
             manifest->contract_hash
@@ -21853,6 +22474,30 @@ ii42_am_publish_replacement_segments(
                 (size_t) manifest->vocab_size *
                     sizeof(*manifest->doc_frequencies)
             );
+            for (size_t posting_index = 0;
+                 posting_index <
+                     replacement->segment_semantic_posting_count;
+                 posting_index++)
+            {
+                const ii42_segment_semantic_posting *posting =
+                    &replacement->segment_semantic_postings[
+                        posting_index
+                    ];
+
+                if (posting->term_id >= manifest->vocab_size ||
+                    posting->document_slot >= replacement->num_docs ||
+                    manifest->doc_frequencies[posting->term_id] ==
+                        UINT32_MAX)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg(
+                            "invalid ii42 replacement semantic posting"
+                        ))
+                    );
+                }
+                manifest->doc_frequencies[posting->term_id]++;
+            }
         }
         if (replacement->num_docs > 0)
         {
@@ -21888,6 +22533,50 @@ ii42_am_publish_replacement_segments(
                 version->heap_offset = ItemPointerGetOffsetNumber(tid);
                 version->document_length = index->doc_lengths[document_index];
                 version->flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+                if (replacement->segment_sae)
+                {
+                    version->flags |=
+                        II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+                    memcpy(
+                        version->semantic_input_fingerprint,
+                        &replacement->
+                            segment_semantic_input_fingerprints[
+                                document_index *
+                                II42_DOCUMENT_FINGERPRINT_BYTES
+                            ],
+                        sizeof(
+                            version->semantic_input_fingerprint
+                        )
+                    );
+                    if (ii42_am_document_fingerprint_is_zero(
+                            version->semantic_input_fingerprint))
+                    {
+                        ereport(
+                            ERROR,
+                            (
+                                errmsg(
+                                    "invalid ii42 semantic input "
+                                    "fingerprint"
+                                ),
+                                errdetail(
+                                    "Document slot %zu has an all-zero "
+                                    "fingerprint.",
+                                    document_index
+                                )
+                            )
+                        );
+                    }
+                }
+                if (UINT64_MAX - total_document_length <
+                    version->document_length)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg(
+                            "ii42 replacement document length overflow"
+                        ))
+                    );
+                }
                 total_document_length += version->document_length;
             }
 
@@ -21895,13 +22584,16 @@ ii42_am_publish_replacement_segments(
             segment->segment_id = segment_id;
             segment->min_sequence = 1;
             segment->max_sequence = replacement->num_docs;
-            segment->posting_count = index->data_len;
             segment->document_count = replacement->num_docs;
             segment->total_document_length = total_document_length;
             segment->document_slot_count = replacement->num_docs;
             segment->flags =
                 II42_SEGMENT_FLAG_SEALED |
                 II42_SEGMENT_FLAG_LEXICAL;
+            if (replacement->segment_sae)
+            {
+                segment->flags |= II42_SEGMENT_FLAG_SEMANTIC;
+            }
             status = ii42_segment_payload_build_lexical(
                 index,
                 segment_id,
@@ -21923,6 +22615,36 @@ ii42_am_publish_replacement_segments(
                     )
                 );
             }
+            if (replacement->segment_semantic_posting_count > 0)
+            {
+                status = ii42_segment_payload_attach_semantic(
+                    &cleanup->payload,
+                    replacement->segment_semantic_postings,
+                    replacement->segment_semantic_posting_count,
+                    NULL,
+                    0
+                );
+                if (status != II42_OK)
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "failed to attach ii42 semantic postings"
+                            ),
+                            errdetail(
+                                "Validation failed: %s.",
+                                ii42_strerror(status)
+                            )
+                        )
+                    );
+                }
+            }
+            segment->posting_count = cleanup->payload.posting_count;
+            segment->document_slot_count =
+                cleanup->payload.local_document_count;
+            segment->semantic_state_count =
+                cleanup->payload.semantic_state_count;
         }
         manifest->total_document_length = total_document_length;
         status = ii42_segment_query_contract_build(
@@ -26098,6 +26820,7 @@ ii42_am_build_incremental_unified_replacement(
             &COMPACTION_BUILD_STATE,
             &COMPACTION_LEXICAL_INDEX,
             caller_context,
+            NULL,
             &COMPACTION_SEMANTIC_FILE,
             &semantic_bytes_len
         );
@@ -29602,11 +30325,26 @@ ii42_am_convergent_generation_status_datum(
     uint64 delta_records;
     uint64 delta_bytes;
     uint64 delta_pages;
+    uint64 authoritative_live_documents;
+    uint64 semantic_pending;
+    uint64 sealed_semantic_pending;
+    int64 semantic_earliest_retry_after;
     uint32 delta_start_block;
+    bool requested_sae;
+    bool manifest_sae;
+    bool semantic_completion_enabled;
+    bool semantic_actionable;
+    bool semantic_pending_exact;
+    bool semantic_converged;
     bool contract_matches;
     bool l0_query_supported;
+    bool document_summary_matches;
     bool layout_matches;
     bool generation_valid;
+    const char *requested_mode;
+    const char *physical_mode;
+    const char *primary_role;
+    const char *posting_role;
     const char *health_reason;
     StringInfoData json;
     Datum result = (Datum) 0;
@@ -29674,12 +30412,42 @@ ii42_am_convergent_generation_status_datum(
         delta_start_block = root.active_l0.head_block != 0
             ? root.active_l0.head_block
             : root.pending_l0.head_block;
+        ii42_segment_pages_load_document_summary(
+            indexRelation,
+            &root,
+            &manifest,
+            &authoritative_live_documents,
+            &sealed_semantic_pending,
+            &semantic_earliest_retry_after
+        );
+        semantic_pending = ii42_am_segment_object_bytes_add(
+            sealed_semantic_pending,
+            debt.upserts
+        );
+        requested_sae = ii42_am_sae_enabled(indexRelation);
+        manifest_sae =
+            (manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
+        semantic_completion_enabled = requested_sae &&
+            ii42_am_eventual_policy_enabled(indexRelation);
+        semantic_actionable = sealed_semantic_pending > 0 &&
+            semantic_earliest_retry_after <= GetCurrentTimestamp();
+        semantic_pending_exact = delta_records == 0;
+        semantic_converged =
+            semantic_pending == 0 && delta_records == 0;
+        requested_mode = requested_sae ? "bm25s_sae" : "bm25s";
+        physical_mode = manifest_sae ? "bm25s_sae" : "bm25s";
+        primary_role = manifest_sae ? "unified_posting" : "bm25s";
+        posting_role = manifest_sae ? "unified_posting" : "none";
         l0_query_supported = true;
-        layout_matches = !ii42_am_sae_enabled(indexRelation);
+        document_summary_matches =
+            authoritative_live_documents ==
+                manifest.visible_document_count;
+        layout_matches = requested_sae == manifest_sae;
         generation_valid =
             !health.corrupt &&
             layout_matches &&
             l0_query_supported &&
+            document_summary_matches &&
             manifest.visible_document_count == meta->num_docs;
         if (health.corrupt)
         {
@@ -29692,6 +30460,10 @@ ii42_am_convergent_generation_status_datum(
         else if (!l0_query_supported)
         {
             health_reason = "linked_l0_not_attached";
+        }
+        else if (!document_summary_matches)
+        {
+            health_reason = "document_authority_mismatch";
         }
         else if (manifest.visible_document_count != meta->num_docs)
         {
@@ -29711,14 +30483,14 @@ ii42_am_convergent_generation_status_datum(
             "\"contract_signature\":\"%s\","
             "\"runtime_contract_matches\":%s,"
             "\"health\":\"%s\",\"health_reason\":\"%s\","
-            "\"layout\":{\"requested\":\"bm25s\","
-            "\"physical\":\"bm25s\",\"storage\":"
+            "\"layout\":{\"requested\":\"%s\","
+            "\"physical\":\"%s\",\"storage\":"
             "\"convergent_segments\",\"matches\":%s},"
             "\"docs\":" UINT64_FORMAT ","
             "\"docs_scope\":\"sealed_generation\","
             "\"sealed_docs\":" UINT64_FORMAT ","
             "\"rebuilds\":" UINT64_FORMAT ","
-            "\"primary\":{\"role\":\"bm25s\","
+            "\"primary\":{\"role\":\"%s\","
             "\"storage\":\"convergent_segments\","
             "\"fragmented\":true,\"start_block\":0,\"pages\":0,"
             "\"manifest_start_block\":%u,\"manifest_pages\":%u,"
@@ -29727,10 +30499,11 @@ ii42_am_convergent_generation_status_datum(
             "\"payload_bytes\":" UINT64_FORMAT ","
             "\"bytes\":" UINT64_FORMAT ","
             "\"segment_count\":%u},"
-            "\"posting\":{\"role\":\"none\",\"present\":false,"
-            "\"valid\":false,\"active\":false,\"reason\":\"absent\","
-            "\"record_count\":0,\"bytes\":0,\"pages\":0,"
-            "\"start_block\":0,\"signature\":\"\"},"
+            "\"posting\":{\"role\":\"%s\",\"present\":%s,"
+            "\"valid\":%s,\"active\":%s,\"reason\":\"%s\","
+            "\"record_count\":" UINT64_FORMAT ","
+            "\"bytes\":" UINT64_FORMAT ",\"pages\":0,"
+            "\"start_block\":0,\"signature\":\"%s\"},"
             "\"delta\":{\"records\":" UINT64_FORMAT ","
             "\"bytes\":" UINT64_FORMAT ",\"upserts\":%u,"
             "\"retirements\":%u,\"pages\":" UINT64_FORMAT ","
@@ -29739,8 +30512,11 @@ ii42_am_convergent_generation_status_datum(
             "\"records\":%u,\"bytes\":" UINT64_FORMAT ",\"pages\":%u},"
             "\"pending\":{\"segment_id\":" UINT64_FORMAT ","
             "\"records\":%u,\"bytes\":" UINT64_FORMAT ",\"pages\":%u},"
-            "\"semantic_completion\":{\"enabled\":false,"
-            "\"pending\":0,\"converged\":true}}}",
+            "\"semantic_completion\":{\"enabled\":%s,"
+            "\"pending\":" UINT64_FORMAT ","
+            "\"sealed_pending\":" UINT64_FORMAT ","
+            "\"unsealed_upserts\":%u,\"pending_exact\":%s,"
+            "\"actionable\":%s,\"converged\":%s}}}",
             indexRelation->rd_locator.relNumber,
             meta->cache_epoch,
             root.root_id,
@@ -29751,16 +30527,29 @@ ii42_am_convergent_generation_status_datum(
             contract_matches ? "true" : "false",
             health.status,
             health_reason,
+            requested_mode,
+            physical_mode,
             layout_matches ? "true" : "false",
             manifest.visible_document_count,
             manifest.visible_document_count,
             meta->rebuild_count,
+            primary_role,
             root.manifest.start_block,
             root.manifest.page_count,
             root.published_block_high_watermark,
             payload_bytes,
             object_bytes,
             manifest.segment_count,
+            posting_role,
+            manifest_sae ? "true" : "false",
+            manifest_sae && generation_valid ? "true" : "false",
+            manifest_sae && generation_valid ? "true" : "false",
+            manifest_sae
+                ? (generation_valid ? "ok" : health_reason)
+                : "absent",
+            manifest_sae ? manifest.visible_document_count : 0,
+            manifest_sae ? payload_bytes : 0,
+            manifest_sae ? contract_signature : "",
             delta_records,
             delta_bytes,
             debt.upserts,
@@ -29774,7 +30563,14 @@ ii42_am_convergent_generation_status_datum(
             root.pending_l0.segment_id,
             root.pending_l0.record_count,
             root.pending_l0.payload_bytes,
-            root.pending_l0.page_count
+            root.pending_l0.page_count,
+            semantic_completion_enabled ? "true" : "false",
+            semantic_pending,
+            sealed_semantic_pending,
+            debt.upserts,
+            semantic_pending_exact ? "true" : "false",
+            semantic_actionable ? "true" : "false",
+            semantic_converged ? "true" : "false"
         );
         result = DirectFunctionCall1(
             jsonb_in,
@@ -32223,7 +33019,10 @@ ii42_am_attach_l0_overlay(
     uint32 retired_document_count = 0;
     bool have_previous_upsert_slot = false;
     bool snapshot_sensitive = false;
-    bool numeric_source = source_type == INT4ARRAYOID;
+    bool numeric_source =
+        source_type == INT4ARRAYOID ||
+        (snapshot->manifest.flags &
+         II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
 
     if (l0->record_count == 0)
     {
@@ -33147,7 +33946,7 @@ ii42_am_pending_seal_build(
     size_t semantic_atom_cursor = 0;
     size_t semantic_state_cursor = 0;
     size_t retirement_cursor = 0;
-    bool numeric_source = source_type == INT4ARRAYOID;
+    bool numeric_source;
     bool semantic_manifest;
     ii42_status status;
 
@@ -33158,13 +33957,15 @@ ii42_am_pending_seal_build(
     {
         ereport(ERROR, (errmsg("invalid ii42 pending seal build")));
     }
+    semantic_manifest =
+        (old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
+    numeric_source =
+        source_type == INT4ARRAYOID || semantic_manifest;
     if (!numeric_source &&
         !ii42_am_source_type_is_textlike(source_type))
     {
         ereport(ERROR, (errmsg("unsupported ii42 pending L0 source")));
     }
-    semantic_manifest =
-        (old_manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
 
     ii42_am_pending_seal_clone_contract_index(
         &cleanup->old_contract,
@@ -33638,40 +34439,52 @@ ii42_am_pending_seal_build(
         dictionary = NULL;
     }
 
-    status = ii42_build_index_from_term_entries(
-        cleanup->entries,
-        total_atom_count,
-        cleanup->document_lengths,
-        (uint32) upsert_count,
-        cleanup->metadata_index.vocab_size,
-        &cleanup->metadata_index.params,
-        cleanup->metadata_index.has_empty_token,
-        cleanup->metadata_index.has_empty_token,
-        cleanup->metadata_index.empty_token_id,
-        (const char *const *) cleanup->metadata_index.vocab,
-        &cleanup->local_index
-    );
-    if (status != II42_OK)
+    if (upsert_count > 0)
     {
-        ii42_am_segment_maintenance_codec_error(
-            "build the lexical segment",
-            status
+        status = ii42_build_index_from_term_entries(
+            cleanup->entries,
+            total_atom_count,
+            cleanup->document_lengths,
+            (uint32) upsert_count,
+            cleanup->metadata_index.vocab_size,
+            &cleanup->metadata_index.params,
+            cleanup->metadata_index.has_empty_token,
+            cleanup->metadata_index.has_empty_token,
+            cleanup->metadata_index.empty_token_id,
+            (const char *const *) cleanup->metadata_index.vocab,
+            &cleanup->local_index
         );
+        if (status != II42_OK)
+        {
+            ii42_am_segment_maintenance_codec_error(
+                "build the lexical segment",
+                status
+            );
+        }
+        status = ii42_segment_payload_build_lexical(
+            &cleanup->local_index,
+            build_root->pending_l0.segment_id,
+            (uint32) old_manifest->document_slot_count,
+            cleanup->versions,
+            (size_t) upsert_count,
+            &cleanup->payload
+        );
+        if (status != II42_OK)
+        {
+            ii42_am_segment_maintenance_codec_error(
+                "build the segment payload",
+                status
+            );
+        }
     }
-    status = ii42_segment_payload_build_lexical(
-        &cleanup->local_index,
-        build_root->pending_l0.segment_id,
-        (uint32) old_manifest->document_slot_count,
-        cleanup->versions,
-        (size_t) upsert_count,
-        &cleanup->payload
-    );
-    if (status != II42_OK)
+    else
     {
-        ii42_am_segment_maintenance_codec_error(
-            "build the segment payload",
-            status
-        );
+        cleanup->payload.segment_id =
+            build_root->pending_l0.segment_id;
+        cleanup->payload.vocab_size =
+            cleanup->metadata_index.vocab_size;
+        cleanup->payload.document_id_base =
+            (uint32) old_manifest->document_slot_count;
     }
     status = ii42_segment_payload_attach_semantic(
         &cleanup->payload,
@@ -35912,6 +36725,49 @@ ii42_am_get_cached_segment_index(
 }
 
 static ii42_am_cache_entry *
+ii42_am_get_cached_sae_segment_index(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+
+    if (!ii42_am_sae_enabled(indexRelation))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic query requires sae = true"))
+        );
+    }
+
+    /*
+     * A trigger can query its own transaction before aminsertcleanup. The
+     * convergent path normally appends immediately, while this also preserves
+     * read-your-writes for any queued transition from the legacy callback.
+     */
+    ii42_am_flush_pending_sae_mutations(
+        RelationGetRelid(indexRelation)
+    );
+    ii42_am_read_meta(indexRelation, &meta);
+    if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                errmsg(
+                    "ii42 native semantic query requires convergent "
+                    "segment storage"
+                )
+            )
+        );
+    }
+
+    return ii42_am_get_cached_segment_index(
+        indexRelation,
+        ii42_am_source_type(indexRelation),
+        &meta
+    );
+}
+
+static ii42_am_cache_entry *
 ii42_am_get_cached_index_internal(
     Relation indexRelation,
     Oid expected_source_type,
@@ -37089,6 +37945,7 @@ ii42_am_build_replacement(
     size_t index_bytes_len = 0;
     BufFile *semantic_file = NULL;
     size_t semantic_bytes_len = 0;
+    ii42_am_semantic_segment_source segment_source;
     double heap_tuples;
     ItemPointerData *replacement_tids = NULL;
     MemoryContext caller_context;
@@ -37097,6 +37954,8 @@ ii42_am_build_replacement(
     ii42_init_reloptions();
     memset(replacement_out, 0, sizeof(*replacement_out));
     memset(&build_state, 0, sizeof(build_state));
+    memset(&segment_source, 0, sizeof(segment_source));
+    ii42_index_init(&segment_source.lexical_index);
     caller_context = CurrentMemoryContext;
     build_context = AllocSetContextCreate(
         caller_context,
@@ -37335,9 +38194,21 @@ compact_built:
         &build_state,
         &index,
         caller_context,
+        sae_enabled && keep_index_for_streaming
+            ? &segment_source
+            : NULL,
         &semantic_file,
         &semantic_bytes_len
     );
+    if (segment_source.lexical_index_valid)
+    {
+        if (semantic_file != NULL)
+        {
+            BufFileClose(semantic_file);
+            semantic_file = NULL;
+        }
+        semantic_bytes_len = 0;
+    }
 
     if (!sae_enabled && keep_index_for_streaming)
     {
@@ -37348,6 +38219,18 @@ compact_built:
             if (semantic_file != NULL)
             {
                 BufFileClose(semantic_file);
+            }
+            if (segment_source.lexical_index_valid)
+            {
+                ii42_index_free(&segment_source.lexical_index);
+            }
+            if (segment_source.postings != NULL)
+            {
+                pfree(segment_source.postings);
+            }
+            if (segment_source.input_fingerprints != NULL)
+            {
+                pfree(segment_source.input_fingerprints);
             }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
@@ -37392,6 +38275,18 @@ compact_built:
             {
                 BufFileClose(semantic_file);
             }
+            if (segment_source.lexical_index_valid)
+            {
+                ii42_index_free(&segment_source.lexical_index);
+            }
+            if (segment_source.postings != NULL)
+            {
+                pfree(segment_source.postings);
+            }
+            if (segment_source.input_fingerprints != NULL)
+            {
+                pfree(segment_source.input_fingerprints);
+            }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
             ii42_am_release_unused_malloc();
@@ -37435,6 +38330,31 @@ compact_built:
         replacement_out->index_valid = true;
         ii42_index_init(&index);
     }
+    else if (sae_enabled && keep_index_for_streaming)
+    {
+        if (!segment_source.lexical_index_valid)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic segment source is unavailable"))
+            );
+        }
+        replacement_out->index = segment_source.lexical_index;
+        replacement_out->index_valid = true;
+        replacement_out->segment_sae = true;
+        replacement_out->segment_semantic_postings =
+            segment_source.postings;
+        replacement_out->segment_semantic_posting_count =
+            segment_source.posting_count;
+        replacement_out->segment_semantic_input_fingerprints =
+            segment_source.input_fingerprints;
+        replacement_out->segment_semantic_input_fingerprint_count =
+            segment_source.input_fingerprint_count;
+        ii42_index_init(&segment_source.lexical_index);
+        segment_source.lexical_index_valid = false;
+        segment_source.postings = NULL;
+        segment_source.input_fingerprints = NULL;
+    }
     replacement_out->heap_tuples = heap_tuples;
     replacement_out->index_tuples = build_state.index_tuples;
     build_state.tids.tids = NULL;
@@ -37467,7 +38387,6 @@ ii42_am_build_common(
 
     ii42_am_validate_relation_policy(indexRelation);
     convergent_segment_build =
-        !ii42_am_sae_enabled(indexRelation) &&
         ii42_am_test_convergent_segment_build_enabled();
     builder = ii42_am_choose_explicit_build_builder(
         heapRelation,
@@ -41369,6 +42288,61 @@ ii42_am_convergent_semantic_live_input(
 }
 
 static bool
+ii42_am_rotate_convergent_active_l0(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    volatile bool append_locked = false;
+    bool rotated = false;
+    ii42_status status;
+
+    if (indexRelation == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 active L0 rotation request")));
+    }
+
+    ii42_am_pin_maintenance_xact(indexRelation);
+    ii42_am_lock_append(indexRelation);
+    append_locked = true;
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 maintenance L0 root")));
+        }
+        if (root.pending_l0.segment_id == 0 &&
+            root.active_l0.record_count > 0)
+        {
+            ii42_am_l0_rotate_active_locked(
+                indexRelation,
+                &meta,
+                &root
+            );
+            rotated = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        if (append_locked)
+        {
+            ii42_am_unlock_append(indexRelation);
+        }
+    }
+    PG_END_TRY();
+
+    if (rotated)
+    {
+        ii42_unified_local_delta_cache_invalidate(
+            RelationGetRelid(indexRelation)
+        );
+    }
+    return rotated;
+}
+
+static bool
 ii42_am_rotate_convergent_semantic_transitions(
     Relation indexRelation
 )
@@ -43809,6 +44783,37 @@ ii42_am_scores_from_ids(
         query_ids,
         query_len,
         weight_mask,
+        scores_out
+    );
+}
+
+static ii42_status
+ii42_am_scores_from_weighted_ids(
+    const ii42_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    float **scores_out
+)
+{
+    const ii42_segment_storage_snapshot *snapshot;
+
+    if (entry == NULL || entry->generation.segment_snapshot == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    snapshot = entry->generation.segment_snapshot;
+    return ii42_scores_from_weighted_ids_mixed_retired(
+        &snapshot->index_metadata,
+        &snapshot->corpus_stats,
+        snapshot->read_view.terms,
+        snapshot->read_view.vocab_size,
+        snapshot->retired_document_ids,
+        snapshot->retired_document_count,
+        query_ids,
+        query_weights,
+        query_len,
+        NULL,
         scores_out
     );
 }
@@ -47697,6 +48702,140 @@ ii42_am_prepare_search_state(
                     state_out
                 );
             }
+        }
+    }
+    PG_CATCH();
+    {
+        ii42_am_search_prepare_cleanup_release(cleanup, true);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_am_search_prepare_cleanup_release(cleanup, false);
+}
+
+static void
+ii42_am_prepare_weighted_segment_search_state(
+    ii42_am_cache_entry *entry,
+    Relation heapRelation,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t requested_k,
+    ii42_search_state *state_out
+)
+{
+    ii42_am_search_prepare_cleanup *cleanup;
+    float *scores = NULL;
+    size_t rank_k;
+    ii42_status status;
+
+    memset(state_out, 0, sizeof(*state_out));
+    if (entry == NULL || entry->generation.segment_snapshot == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent semantic cache entry is missing"))
+        );
+    }
+    if (requested_k == 0 ||
+        entry->generation.index.num_docs == 0)
+    {
+        return;
+    }
+
+    cleanup = palloc0(sizeof(*cleanup));
+    cleanup->entry = entry;
+    cleanup->state = state_out;
+    PG_TRY();
+    {
+        status = ii42_am_scores_from_weighted_ids(
+            entry,
+            query_ids,
+            query_weights,
+            query_len,
+            &scores
+        );
+        cleanup->native[0] = scores;
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "failed to score native semantic query: %s",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+
+        rank_k = Min(
+            (size_t) entry->generation.index.num_docs,
+            Max(requested_k, (size_t) 1)
+        );
+        status = ii42_topk(
+            scores,
+            entry->generation.index.num_docs,
+            rank_k,
+            true,
+            &cleanup->ranked
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "failed to compute native semantic top-k: %s",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+
+        ii42_am_visibility_begin(
+            heapRelation,
+            &cleanup->visibility
+        );
+        ii42_am_collect_visible_hits(
+            entry->generation.doc_tids,
+            &cleanup->ranked,
+            requested_k,
+            &cleanup->visibility,
+            state_out
+        );
+        if (state_out->topk.len < requested_k &&
+            rank_k < entry->generation.index.num_docs)
+        {
+            ii42_topk_result_free(&cleanup->ranked);
+            status = ii42_topk(
+                scores,
+                entry->generation.index.num_docs,
+                entry->generation.index.num_docs,
+                true,
+                &cleanup->ranked
+            );
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to expand native semantic top-k: %s",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+
+            ii42_am_search_state_reset(state_out);
+            ii42_am_collect_visible_hits(
+                entry->generation.doc_tids,
+                &cleanup->ranked,
+                requested_k,
+                &cleanup->visibility,
+                state_out
+            );
         }
     }
     PG_CATCH();
@@ -57859,11 +58998,30 @@ ii42_am_try_maintain_index_oid(
         if (ii42_am_meta_uses_convergent_segment_storage(&initial_meta))
         {
             const char *seal_reason = NULL;
-            ii42_am_pending_seal_outcome seal_outcome =
-                ii42_am_try_seal_pending_l0(
-                    indexRelation,
-                    &seal_reason
+            ii42_am_pending_seal_outcome seal_outcome;
+
+            /*
+             * Foreground writers only append to the query-visible active L0.
+             * A bounded maintenance pass freezes that frontier before the
+             * existing XID-safe seal path consumes it in a later transaction.
+             */
+            if (ii42_am_rotate_convergent_active_l0(indexRelation))
+            {
+                ii42_am_work_hint_mark(
+                    index_oid,
+                    II42_AM_WORK_HINT_MAINTENANCE
                 );
+                result = cstring_to_text(
+                    "ii42_maintenance_result(maintained=true, "
+                    "reason=active_l0_rotated, mode=segment_rotation)"
+                );
+                use_online = true;
+                goto maintenance_selected;
+            }
+            seal_outcome = ii42_am_try_seal_pending_l0(
+                indexRelation,
+                &seal_reason
+            );
 
             if (seal_outcome ==
                 II42_AM_PENDING_SEAL_COMPACTION_REQUIRED)
@@ -58754,14 +59912,19 @@ ii42_am_get_background_due_candidate(
                         (errmsg("invalid ii42 maintenance segment root"))
                     );
                 }
-                due = root.pending_l0.segment_id != 0;
+                due = root.pending_l0.segment_id != 0 ||
+                    root.active_l0.record_count > 0;
                 if (due)
                 {
                     candidate_out->index_oid = index_oid;
                     candidate_out->debt_records =
-                        root.pending_l0.record_count;
+                        (uint64) root.pending_l0.record_count +
+                        (uint64) root.active_l0.record_count;
                     candidate_out->debt_bytes =
-                        root.pending_l0.payload_bytes;
+                        ii42_am_segment_object_bytes_add(
+                            root.pending_l0.payload_bytes,
+                            root.active_l0.payload_bytes
+                        );
                     candidate_out->auto_preload_priority =
                         ii42_am_auto_preload_priority(indexRelation);
                     candidate_out->stale =
@@ -58771,7 +59934,8 @@ ii42_am_get_background_due_candidate(
                      * outrank ordinary fold/preload work even when its byte
                      * count is small.
                      */
-                    candidate_out->urgent = true;
+                    candidate_out->urgent =
+                        root.pending_l0.segment_id != 0;
                 }
                 goto maintenance_candidate_done;
             }
@@ -60458,6 +61622,473 @@ typedef struct ii42_am_direct_search_cleanup
     float *field_weights;
     bool state_transferred;
 } ii42_am_direct_search_cleanup;
+
+typedef struct ii42_am_native_semantic_query_cleanup
+{
+    Relation index_relation;
+    Relation heap_relation;
+    ii42_am_cache_entry *entry;
+    ii42_search_state state;
+    uint32_t *query_ids;
+    float *query_weights;
+} ii42_am_native_semantic_query_cleanup;
+
+static void
+ii42_am_native_semantic_query_cleanup_free(
+    ii42_am_native_semantic_query_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    ii42_am_search_state_reset(&cleanup->state);
+    if (cleanup->query_ids != NULL)
+    {
+        pfree(cleanup->query_ids);
+        cleanup->query_ids = NULL;
+    }
+    if (cleanup->query_weights != NULL)
+    {
+        pfree(cleanup->query_weights);
+        cleanup->query_weights = NULL;
+    }
+    if (cleanup->heap_relation != NULL)
+    {
+        table_close(cleanup->heap_relation, AccessShareLock);
+        cleanup->heap_relation = NULL;
+    }
+    if (cleanup->entry != NULL)
+    {
+        ii42_am_cache_maybe_shrink_workspace(cleanup->entry);
+        ii42_am_cache_release_lease(cleanup->entry);
+        cleanup->entry = NULL;
+    }
+    if (cleanup->index_relation != NULL)
+    {
+        index_close(cleanup->index_relation, AccessShareLock);
+        cleanup->index_relation = NULL;
+    }
+}
+
+static void
+ii42_am_read_weighted_query_arrays(
+    ArrayType *ids_array,
+    ArrayType *weights_array,
+    uint32_t **query_ids_out,
+    float **query_weights_out,
+    size_t *query_len_out
+)
+{
+    Datum *id_datums = NULL;
+    Datum *weight_datums = NULL;
+    bool *id_nulls = NULL;
+    bool *weight_nulls = NULL;
+    int id_count = 0;
+    int weight_count = 0;
+    uint32_t *query_ids = NULL;
+    float *query_weights = NULL;
+    int i;
+
+    *query_ids_out = NULL;
+    *query_weights_out = NULL;
+    *query_len_out = 0;
+    if (ARR_NDIM(ids_array) != 1 || ARR_NDIM(weights_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (errmsg("query atom and weight arrays must be one-dimensional"))
+        );
+    }
+    deconstruct_array(
+        ids_array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &id_datums,
+        &id_nulls,
+        &id_count
+    );
+    deconstruct_array(
+        weights_array,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &weight_datums,
+        &weight_nulls,
+        &weight_count
+    );
+    if (id_count != weight_count)
+    {
+        ereport(
+            ERROR,
+            (errmsg("query atom and weight array lengths must match"))
+        );
+    }
+    if (id_count > 0)
+    {
+        query_ids = palloc(sizeof(*query_ids) * (size_t) id_count);
+        query_weights = palloc(
+            sizeof(*query_weights) * (size_t) id_count
+        );
+    }
+    for (i = 0; i < id_count; i++)
+    {
+        int32 atom_id;
+        float weight;
+
+        if ((id_nulls != NULL && id_nulls[i]) ||
+            (weight_nulls != NULL && weight_nulls[i]))
+        {
+            ereport(
+                ERROR,
+                (errmsg("query atom and weight arrays must not contain nulls"))
+            );
+        }
+        atom_id = DatumGetInt32(id_datums[i]);
+        weight = DatumGetFloat4(weight_datums[i]);
+        if (atom_id < 0)
+        {
+            ereport(ERROR, (errmsg("query atom ids must be non-negative")));
+        }
+        if (!isfinite((double) weight))
+        {
+            ereport(ERROR, (errmsg("query atom weights must be finite")));
+        }
+        query_ids[i] = (uint32_t) atom_id;
+        query_weights[i] = weight;
+    }
+
+    if (id_datums != NULL)
+    {
+        pfree(id_datums);
+    }
+    if (id_nulls != NULL)
+    {
+        pfree(id_nulls);
+    }
+    if (weight_datums != NULL)
+    {
+        pfree(weight_datums);
+    }
+    if (weight_nulls != NULL)
+    {
+        pfree(weight_nulls);
+    }
+    *query_ids_out = query_ids;
+    *query_weights_out = query_weights;
+    *query_len_out = (size_t) id_count;
+}
+
+static uint64
+ii42_am_u64_saturating_add(uint64 left, uint64 right)
+{
+    if (UINT64_MAX - left < right)
+    {
+        return UINT64_MAX;
+    }
+    return left + right;
+}
+
+static int64
+ii42_am_trace_i64(uint64 value)
+{
+    return value > (uint64) PG_INT64_MAX
+        ? PG_INT64_MAX
+        : (int64) value;
+}
+
+static void
+ii42_am_native_semantic_trace(
+    const ii42_segment_storage_snapshot *snapshot,
+    const uint32_t *query_ids,
+    size_t query_len,
+    uint32 *selected_terms_out,
+    uint64 *entry_visits_out,
+    uint64 *decoded_postings_out,
+    uint64 *memory_bytes_out
+)
+{
+    uint64 selected_terms = 0;
+    uint64 entry_visits = 0;
+    uint64 decoded_postings = 0;
+    uint64 memory_bytes = 0;
+    uint32 i;
+    size_t query_index;
+
+    for (query_index = 0; query_index < query_len; query_index++)
+    {
+        const ii42_term_extent_list *term;
+        size_t extent_index;
+
+        if (query_ids[query_index] >= snapshot->read_view.vocab_size)
+        {
+            continue;
+        }
+        selected_terms++;
+        term = &snapshot->read_view.terms[query_ids[query_index]];
+        entry_visits = ii42_am_u64_saturating_add(
+            entry_visits,
+            (uint64) term->len
+        );
+        for (extent_index = 0; extent_index < term->len; extent_index++)
+        {
+            decoded_postings = ii42_am_u64_saturating_add(
+                decoded_postings,
+                term->extents[extent_index].len
+            );
+        }
+    }
+    for (i = 0; i < snapshot->manifest.segment_count; i++)
+    {
+        memory_bytes = ii42_am_u64_saturating_add(
+            memory_bytes,
+            snapshot->manifest.segments[i].payload_bytes
+        );
+    }
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->l0_snapshot.payload_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->root.manifest.object_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->manifest.query_contract.object_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->manifest.term_directory.object_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->manifest.neutral_fold.object_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->manifest.impact_fold.object_bytes
+    );
+    memory_bytes = ii42_am_u64_saturating_add(
+        memory_bytes,
+        snapshot->manifest.document_directory.object_bytes
+    );
+
+    *selected_terms_out = selected_terms > UINT32_MAX
+        ? UINT32_MAX
+        : (uint32) selected_terms;
+    *entry_visits_out = entry_visits;
+    *decoded_postings_out = decoded_postings;
+    *memory_bytes_out = memory_bytes;
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_semantic_query_native_internal);
+Datum
+ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
+{
+    ii42_am_native_semantic_query_cleanup *cleanup;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    Oid index_oid;
+    int32 top_k;
+    char *expected_signature;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    size_t query_len = 0;
+    uint32 selected_terms = 0;
+    uint64 entry_visits = 0;
+    uint64 decoded_postings = 0;
+    uint64 memory_bytes = 0;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
+        PG_ARGISNULL(3) || PG_ARGISNULL(4))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "index, query atoms, query weights, k, and generation "
+                    "signature are required"
+                )
+            )
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo) ||
+        (rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+    if (tupdesc->natts != II42_AM_SEMANTIC_QUERY_RESULT_COLS)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 native semantic result contract"))
+        );
+    }
+
+    top_k = PG_GETARG_INT32(3);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(
+        rsinfo->econtext->ecxt_per_query_memory
+    );
+    cleanup = palloc0(sizeof(*cleanup));
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    PG_TRY();
+    {
+        ii42_am_meta_page meta;
+        const ii42_segment_storage_snapshot *snapshot;
+        uint64 candidate_docs;
+        size_t rank;
+
+        ii42_init_reloptions();
+        index_oid = PG_GETARG_OID(0);
+        cleanup->index_relation = index_open(index_oid, AccessShareLock);
+        ii42_am_require_index_relation(cleanup->index_relation);
+        ii42_am_require_index_read(cleanup->index_relation);
+        ii42_am_read_meta(cleanup->index_relation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg(
+                        "ii42 native semantic query requires convergent "
+                        "segment storage"
+                    )
+                )
+            );
+        }
+        ii42_am_runtime_signature_for_generation(
+            cleanup->index_relation,
+            &meta,
+            runtime_signature
+        );
+        expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(4));
+        if (!ii42_am_semantic_signature_valid(expected_signature) ||
+            strcmp(expected_signature, runtime_signature) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("ii42 semantic query generation changed"),
+                    errdetail(
+                        "The query encoder signature does not match the "
+                        "active index generation."
+                    ),
+                    errhint("Encode the query again and retry.")
+                )
+            );
+        }
+        ii42_am_read_weighted_query_arrays(
+            PG_GETARG_ARRAYTYPE_P(1),
+            PG_GETARG_ARRAYTYPE_P(2),
+            &cleanup->query_ids,
+            &cleanup->query_weights,
+            &query_len
+        );
+        cleanup->entry = ii42_am_get_cached_sae_segment_index(
+            cleanup->index_relation
+        );
+        cleanup->heap_relation = table_open(
+            cleanup->index_relation->rd_index->indrelid,
+            AccessShareLock
+        );
+        ii42_am_prepare_weighted_segment_search_state(
+            cleanup->entry,
+            cleanup->heap_relation,
+            cleanup->query_ids,
+            cleanup->query_weights,
+            query_len,
+            (size_t) top_k,
+            &cleanup->state
+        );
+
+        snapshot = cleanup->entry->generation.segment_snapshot;
+        candidate_docs = snapshot->manifest.visible_document_count;
+        if (candidate_docs > (uint64) INT_MAX ||
+            query_len > (size_t) INT_MAX)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 native semantic trace exceeds SQL int4 limits"))
+            );
+        }
+        ii42_am_native_semantic_trace(
+            snapshot,
+            cleanup->query_ids,
+            query_len,
+            &selected_terms,
+            &entry_visits,
+            &decoded_postings,
+            &memory_bytes
+        );
+        for (rank = 0; rank < cleanup->state.topk.len; rank++)
+        {
+            Datum values[II42_AM_SEMANTIC_QUERY_RESULT_COLS];
+            bool nulls[II42_AM_SEMANTIC_QUERY_RESULT_COLS] = {false};
+
+            values[0] = Int32GetDatum((int32) rank + 1);
+            values[1] = ItemPointerGetDatum(&cleanup->state.tids[rank]);
+            values[2] = Int32GetDatum(
+                (int32) cleanup->state.topk.doc_ids[rank]
+            );
+            values[3] = Float8GetDatum(
+                (double) cleanup->state.topk.scores[rank]
+            );
+            values[4] = Int32GetDatum((int32) selected_terms);
+            values[5] = Int32GetDatum((int32) candidate_docs);
+            values[6] = Int32GetDatum((int32) candidate_docs);
+            values[7] = Int64GetDatum(ii42_am_trace_i64(entry_visits));
+            values[8] = Int64GetDatum(
+                ii42_am_trace_i64(decoded_postings)
+            );
+            values[9] = Int64GetDatum(
+                ii42_am_trace_i64(decoded_postings)
+            );
+            values[10] = Int64GetDatum(0);
+            values[11] = Int64GetDatum(0);
+            values[12] = Int64GetDatum(0);
+            values[13] = Int64GetDatum(0);
+            values[14] = Int64GetDatum(ii42_am_trace_i64(memory_bytes));
+            values[15] = Int64GetDatum(0);
+            values[16] = Int64GetDatum(0);
+            values[17] = Int64GetDatum(0);
+            values[18] = Int64GetDatum(0);
+            values[19] = Int64GetDatum(0);
+            values[20] = Int64GetDatum(0);
+            values[21] = Int64GetDatum(0);
+            tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_am_native_semantic_query_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
 
 static void
 ii42_am_direct_search_cleanup_free(

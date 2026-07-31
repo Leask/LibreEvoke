@@ -3076,6 +3076,7 @@ ii42_accumulate_neutral_posting(
     double idf,
     double nonoccurrence,
     double average_doc_length,
+    double query_weight,
     ii42_tfc_cache *tfc_cache,
     float *scores
 )
@@ -3093,7 +3094,7 @@ ii42_accumulate_neutral_posting(
     {
         score -= nonoccurrence;
     }
-    scores[doc_id] += (float) score;
+    scores[doc_id] += (float) (query_weight * score);
 }
 
 static inline ii42_status
@@ -3103,6 +3104,7 @@ ii42_accumulate_neutral_extent(
     double idf,
     double nonoccurrence,
     double average_doc_length,
+    double query_weight,
     ii42_tfc_cache *tfc_cache,
     float *scores
 )
@@ -3140,6 +3142,7 @@ ii42_accumulate_neutral_extent(
                     idf,
                     nonoccurrence,
                     average_doc_length,
+                    query_weight,
                     tfc_cache,
                     scores
                 );
@@ -3162,6 +3165,7 @@ ii42_accumulate_neutral_extent(
                     idf,
                     nonoccurrence,
                     average_doc_length,
+                    query_weight,
                     tfc_cache,
                     scores
                 );
@@ -3185,6 +3189,7 @@ ii42_accumulate_neutral_extent(
                 idf,
                 nonoccurrence,
                 average_doc_length,
+                query_weight,
                 tfc_cache,
                 scores
             );
@@ -3207,6 +3212,7 @@ ii42_accumulate_neutral_extent(
                 idf,
                 nonoccurrence,
                 average_doc_length,
+                query_weight,
                 tfc_cache,
                 scores
             );
@@ -3376,6 +3382,7 @@ ii42_scores_from_ids_neutral(
                 idf,
                 nonocc,
                 avg_doc_len,
+                1.0,
                 &tfc_cache,
                 scores
             );
@@ -3402,6 +3409,7 @@ ii42_scores_from_ids_neutral(
                     idf,
                     nonocc,
                     avg_doc_len,
+                    1.0,
                     &tfc_cache,
                     scores
                 );
@@ -3466,6 +3474,7 @@ static ii42_status
 ii42_accumulate_impact_extent(
     const ii42_index *index,
     const ii42_posting_extent *extent,
+    float query_weight,
     float *scores
 )
 {
@@ -3489,7 +3498,7 @@ ii42_accumulate_impact_extent(
             uint32_t document_id =
                 extent->document_id_base + extent->indices[i];
 
-            scores[document_id] += extent->data[i];
+            scores[document_id] += query_weight * extent->data[i];
         }
     }
     else if (extent->document_id_map == NULL)
@@ -3499,7 +3508,8 @@ ii42_accumulate_impact_extent(
             uint32_t document_id =
                 extent->document_id_base + extent->indices[i];
 
-            scores[document_id] += extent->values[i].impact;
+            scores[document_id] +=
+                query_weight * extent->values[i].impact;
         }
     }
     else if (extent->data != NULL)
@@ -3509,7 +3519,7 @@ ii42_accumulate_impact_extent(
             uint32_t document_id =
                 extent->document_id_map[extent->indices[i]];
 
-            scores[document_id] += extent->data[i];
+            scores[document_id] += query_weight * extent->data[i];
         }
     }
     else
@@ -3519,7 +3529,8 @@ ii42_accumulate_impact_extent(
             uint32_t document_id =
                 extent->document_id_map[extent->indices[i]];
 
-            scores[document_id] += extent->values[i].impact;
+            scores[document_id] +=
+                query_weight * extent->values[i].impact;
         }
     }
     return II42_OK;
@@ -3596,7 +3607,7 @@ ii42_retired_document_ids_validate(
 }
 
 ii42_status
-ii42_scores_from_ids_mixed_retired(
+ii42_scores_from_weighted_ids_mixed_retired(
     const ii42_index *index,
     const ii42_corpus_stats *stats,
     const ii42_term_extent_list *term_extents,
@@ -3604,6 +3615,7 @@ ii42_scores_from_ids_mixed_retired(
     const uint32_t *retired_document_ids,
     size_t retired_document_count,
     const uint32_t *query_ids,
+    const float *query_weights,
     size_t query_len,
     const float *weight_mask,
     float **scores_out
@@ -3611,6 +3623,7 @@ ii42_scores_from_ids_mixed_retired(
 {
     float *scores = NULL;
     uint32_t *filtered_ids = NULL;
+    float *filtered_weights = NULL;
     size_t filtered_len = 0;
     size_t bytes;
     size_t i;
@@ -3682,11 +3695,39 @@ ii42_scores_from_ids_mixed_retired(
             free(scores);
             return II42_ERR_NOMEM;
         }
+        if (!ii42_checked_mul_size(
+                query_len,
+                sizeof(*filtered_weights),
+                &bytes))
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_RANGE;
+        }
+        filtered_weights = malloc(bytes);
+        if (filtered_weights == NULL)
+        {
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_NOMEM;
+        }
         for (i = 0; i < query_len; i++)
         {
+            float query_weight =
+                query_weights == NULL ? 1.0f : query_weights[i];
+
+            if (!isfinite(query_weight))
+            {
+                free(filtered_weights);
+                free(filtered_ids);
+                free(scores);
+                return II42_ERR_INVALID;
+            }
             if (query_ids[i] < index->vocab_size)
             {
-                filtered_ids[filtered_len++] = query_ids[i];
+                filtered_ids[filtered_len] = query_ids[i];
+                filtered_weights[filtered_len] = query_weight;
+                filtered_len++;
             }
         }
     }
@@ -3696,15 +3737,30 @@ ii42_scores_from_ids_mixed_retired(
             filtered_ids,
             sizeof(*filtered_ids)
         );
+        float *resized_weights;
 
         if (resized == NULL)
         {
+            free(filtered_weights);
             free(filtered_ids);
             free(scores);
             return II42_ERR_NOMEM;
         }
         filtered_ids = resized;
+        resized_weights = realloc(
+            filtered_weights,
+            sizeof(*filtered_weights)
+        );
+        if (resized_weights == NULL)
+        {
+            free(filtered_weights);
+            free(filtered_ids);
+            free(scores);
+            return II42_ERR_NOMEM;
+        }
+        filtered_weights = resized_weights;
         filtered_ids[0] = index->empty_token_id;
+        filtered_weights[0] = 1.0f;
         filtered_len = 1;
     }
 
@@ -3716,6 +3772,7 @@ ii42_scores_from_ids_mixed_retired(
     for (i = 0; i < filtered_len; i++)
     {
         uint32_t token_id = filtered_ids[i];
+        float query_weight = filtered_weights[i];
         const ii42_term_extent_list *list = &term_extents[token_id];
         uint32_t df = stats->doc_frequencies[token_id];
         uint32_t retired_df = 0;
@@ -3728,6 +3785,7 @@ ii42_scores_from_ids_mixed_retired(
         if (list->len > 0 && list->extents == NULL)
         {
             free(filtered_ids);
+            free(filtered_weights);
             free(scores);
             return II42_ERR_INVALID;
         }
@@ -3753,6 +3811,7 @@ ii42_scores_from_ids_mixed_retired(
                 if (UINT32_MAX - retired_df < extent_retired)
                 {
                     free(filtered_ids);
+                    free(filtered_weights);
                     free(scores);
                     return II42_ERR_RANGE;
                 }
@@ -3762,6 +3821,7 @@ ii42_scores_from_ids_mixed_retired(
         if (retired_df > df)
         {
             free(filtered_ids);
+            free(filtered_weights);
             free(scores);
             return II42_ERR_FORMAT;
         }
@@ -3769,6 +3829,7 @@ ii42_scores_from_ids_mixed_retired(
         if ((uint64_t) df > stats->document_count)
         {
             free(filtered_ids);
+            free(filtered_weights);
             free(scores);
             return II42_ERR_FORMAT;
         }
@@ -3816,6 +3877,7 @@ ii42_scores_from_ids_mixed_retired(
                     idf,
                     nonocc,
                     avg_doc_len,
+                    (double) query_weight,
                     &tfc_cache,
                     scores
                 );
@@ -3827,6 +3889,7 @@ ii42_scores_from_ids_mixed_retired(
                 status = ii42_accumulate_impact_extent(
                     index,
                     extent,
+                    query_weight,
                     scores
                 );
             }
@@ -3838,6 +3901,7 @@ ii42_scores_from_ids_mixed_retired(
                     if (df == 0)
                     {
                         free(filtered_ids);
+                        free(filtered_weights);
                         free(scores);
                         return II42_ERR_FORMAT;
                     }
@@ -3864,6 +3928,7 @@ ii42_scores_from_ids_mixed_retired(
                 status = ii42_accumulate_impact_extent(
                     index,
                     extent,
+                    query_weight,
                     scores
                 );
                 lexical_seen = true;
@@ -3871,12 +3936,14 @@ ii42_scores_from_ids_mixed_retired(
             else
             {
                 free(filtered_ids);
+                free(filtered_weights);
                 free(scores);
                 return II42_ERR_FORMAT;
             }
             if (status != II42_OK)
             {
                 free(filtered_ids);
+                free(filtered_weights);
                 free(scores);
                 return status;
             }
@@ -3884,7 +3951,7 @@ ii42_scores_from_ids_mixed_retired(
         if (lexical_seen &&
             ii42_method_requires_nonoccurrence(index->params.method))
         {
-            nonoccurrence_sum += nonocc;
+            nonoccurrence_sum += (double) query_weight * nonocc;
         }
     }
 
@@ -3903,8 +3970,38 @@ ii42_scores_from_ids_mixed_retired(
     }
 
     free(filtered_ids);
+    free(filtered_weights);
     *scores_out = scores;
     return II42_OK;
+}
+
+ii42_status
+ii42_scores_from_ids_mixed_retired(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+)
+{
+    return ii42_scores_from_weighted_ids_mixed_retired(
+        index,
+        stats,
+        term_extents,
+        num_term_extent_lists,
+        retired_document_ids,
+        retired_document_count,
+        query_ids,
+        NULL,
+        query_len,
+        weight_mask,
+        scores_out
+    );
 }
 
 ii42_status

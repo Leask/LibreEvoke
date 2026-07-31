@@ -129,6 +129,20 @@ void ii42_segment_pages_load_document_record(
 );
 
 /*
+ * Read the exact root summaries without traversing document leaves. These
+ * counters are part of the checksummed COW authority and therefore describe
+ * the same manifest snapshot used by queries and maintenance.
+ */
+void ii42_segment_pages_load_document_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 *live_document_count_out,
+    uint64 *semantic_pending_count_out,
+    int64 *earliest_retry_after_out
+);
+
+/*
  * Find one due semantic item from subtree summaries without scanning slots.
  */
 bool ii42_segment_pages_find_actionable_document(

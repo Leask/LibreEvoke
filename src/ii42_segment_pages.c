@@ -1428,6 +1428,56 @@ ii42_segment_pages_load_document_record(
     }
 }
 
+void
+ii42_segment_pages_load_document_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 *live_document_count_out,
+    uint64 *semantic_pending_count_out,
+    int64 *earliest_retry_after_out
+)
+{
+    ii42_document_cow_page_loader_context loader;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        live_document_count_out == NULL ||
+        semantic_pending_count_out == NULL ||
+        earliest_retry_after_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW document summary")));
+    }
+    *live_document_count_out = 0;
+    *semantic_pending_count_out = 0;
+    *earliest_retry_after_out = INT64_MAX;
+    if (manifest->document_slot_count == 0)
+    {
+        return;
+    }
+
+    status = ii42_segment_pages_open_document_cow(
+        index_relation,
+        &manifest->document_directory,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW document summary",
+            status
+        );
+    }
+    *live_document_count_out =
+        loader.root_object.ref.live_document_count;
+    *semantic_pending_count_out =
+        loader.root_object.ref.semantic_pending_count;
+    *earliest_retry_after_out =
+        loader.root_object.ref.earliest_retry_after;
+}
+
 bool
 ii42_segment_pages_find_actionable_document(
     Relation index_relation,

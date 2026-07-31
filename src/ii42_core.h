@@ -289,6 +289,20 @@ ii42_status ii42_scores_from_ids_mixed_retired(
     float **scores_out
 );
 
+ii42_status ii42_scores_from_weighted_ids_mixed_retired(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    const float *weight_mask,
+    float **scores_out
+);
+
 ii42_status ii42_topk(
     const float *scores,
     size_t num_scores,

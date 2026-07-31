@@ -2891,6 +2891,11 @@ test_attach_semantic_postings_to_lexical_payload(void)
         {.term_id = 2, .document_slot = 1, .impact = 0.4f},
         {.term_id = 1, .document_slot = 1, .impact = 0.8f}
     };
+    ii42_segment_semantic_posting initial_posting = {
+        .term_id = 1,
+        .document_slot = 4,
+        .impact = 0.6f
+    };
     ii42_semantic_state_record states[2] = {
         {
             .document_slot = 3,
@@ -2923,8 +2928,13 @@ test_attach_semantic_postings_to_lexical_payload(void)
     ii42_index index;
     ii42_segment_manifest manifest;
     ii42_segment_descriptor descriptor = {0};
+    ii42_segment_descriptor retirement_descriptor = {0};
+    ii42_segment_descriptor semantic_descriptor = {0};
     ii42_segment_payload payload;
     ii42_segment_payload quarantine_payload;
+    ii42_segment_payload initial_payload;
+    ii42_segment_payload retirement_payload;
+    ii42_segment_payload semantic_only_payload;
 
     memset(
         version.semantic_input_fingerprint,
@@ -2950,6 +2960,9 @@ test_attach_semantic_postings_to_lexical_payload(void)
     ii42_segment_manifest_init(&manifest);
     ii42_segment_payload_init(&payload);
     ii42_segment_payload_init(&quarantine_payload);
+    ii42_segment_payload_init(&initial_payload);
+    ii42_segment_payload_init(&retirement_payload);
+    ii42_segment_payload_init(&semantic_only_payload);
     ASSERT_STATUS_OK(ii42_build_index_from_ids(
         &document,
         1,
@@ -2965,6 +2978,30 @@ test_attach_semantic_postings_to_lexical_payload(void)
         1,
         &payload
     ));
+    version.flags =
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+        II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        12,
+        4,
+        &version,
+        1,
+        &initial_payload
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &initial_payload,
+        &initial_posting,
+        1,
+        NULL,
+        0
+    ));
+    ASSERT_TRUE(initial_payload.semantic_state_count == 0);
+    ASSERT_TRUE(initial_payload.run_count == 3);
+    ASSERT_TRUE(initial_payload.posting_count == 3);
+    version.flags =
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+        II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING;
     ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
         &payload,
         postings,
@@ -3058,6 +3095,72 @@ test_attach_semantic_postings_to_lexical_payload(void)
     ASSERT_TRUE(quarantine_payload.posting_count == 0);
     ASSERT_TRUE(quarantine_payload.semantic_state_count == 1);
 
+    semantic_only_payload.segment_id = 13;
+    semantic_only_payload.vocab_size = index.vocab_size;
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &semantic_only_payload,
+        postings,
+        2,
+        &states[1],
+        1
+    ));
+    ASSERT_TRUE(semantic_only_payload.local_document_count == 1);
+    ASSERT_TRUE(semantic_only_payload.document_id_map[0] == 1);
+    ASSERT_TRUE(semantic_only_payload.version_count == 0);
+    ASSERT_TRUE(semantic_only_payload.semantic_state_count == 1);
+    semantic_descriptor.segment_id = 13;
+    semantic_descriptor.min_sequence = 2;
+    semantic_descriptor.max_sequence = 2;
+    semantic_descriptor.posting_count =
+        semantic_only_payload.posting_count;
+    semantic_descriptor.semantic_state_count = 1;
+    semantic_descriptor.document_slot_count = 1;
+    semantic_descriptor.flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_SEMANTIC;
+    ASSERT_STATUS_OK(ii42_segment_payload_validate(
+        &semantic_only_payload,
+        &manifest,
+        &semantic_descriptor
+    ));
+
+    retirement_payload.segment_id = 14;
+    retirement_payload.vocab_size = index.vocab_size;
+    retirement_payload.document_id_base = 5;
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &retirement_payload,
+        NULL,
+        0,
+        NULL,
+        0
+    ));
+    ASSERT_TRUE(retirement_payload.document_id_map == NULL);
+    ASSERT_TRUE(retirement_payload.flags == 0);
+    retirement_payload.retirements = calloc(
+        1,
+        sizeof(*retirement_payload.retirements)
+    );
+    ASSERT_TRUE(retirement_payload.retirements != NULL);
+    retirement_payload.retirement_count = 1;
+    retirement_payload.retirements[0].document_slot = 2;
+    retirement_payload.retirements[0].retirement_sequence = 3;
+    retirement_payload.retirements[0].document_length = 2;
+    retirement_payload.retirements[0].flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+    retirement_descriptor.segment_id = 14;
+    retirement_descriptor.min_sequence = 3;
+    retirement_descriptor.max_sequence = 3;
+    retirement_descriptor.retirement_count = 1;
+    retirement_descriptor.first_document_slot = 5;
+    retirement_descriptor.flags =
+        II42_SEGMENT_FLAG_SEALED |
+        II42_SEGMENT_FLAG_RETIREMENTS;
+    ASSERT_STATUS_OK(ii42_segment_payload_validate(
+        &retirement_payload,
+        &manifest,
+        &retirement_descriptor
+    ));
+
     ASSERT_TRUE(ii42_segment_payload_attach_semantic(
         &quarantine_payload,
         postings,
@@ -3066,6 +3169,9 @@ test_attach_semantic_postings_to_lexical_payload(void)
         0
     ) == II42_ERR_INVALID);
 
+    ii42_segment_payload_free(&initial_payload);
+    ii42_segment_payload_free(&semantic_only_payload);
+    ii42_segment_payload_free(&retirement_payload);
     ii42_segment_payload_free(&quarantine_payload);
     ii42_segment_payload_free(&payload);
     ii42_segment_manifest_free(&manifest);
@@ -6534,6 +6640,22 @@ initialize_document_cow_record(
 }
 
 static void
+initialize_complete_document_cow_record(
+    ii42_document_cow_record *record,
+    uint64_t document_slot
+)
+{
+    initialize_document_cow_record(record, document_slot, false);
+    record->version.flags |=
+        II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+    memset(
+        record->version.semantic_input_fingerprint,
+        (int) document_slot + 1,
+        II42_DOCUMENT_FINGERPRINT_BYTES
+    );
+}
+
+static void
 complete_document_cow_record(
     ii42_document_cow_record *record,
     uint64_t transition_sequence
@@ -6953,6 +7075,45 @@ test_document_cow_partial_leaf_append_and_transition_guards(void)
 }
 
 static void
+test_document_cow_initial_semantic_completion(void)
+{
+    ii42_document_cow_record records[3];
+    ii42_document_cow_record found;
+    ii42_document_cow_tree tree;
+
+    ii42_document_cow_tree_init(&tree);
+    for (uint64_t slot = 0; slot < 3; slot++)
+    {
+        initialize_complete_document_cow_record(
+            &records[slot],
+            slot
+        );
+    }
+    records[0].version.heap_block = 0;
+
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        records,
+        3,
+        1,
+        &tree
+    ));
+    ASSERT_TRUE(tree.root.live_document_count == 3);
+    ASSERT_TRUE(tree.root.semantic_pending_count == 0);
+    ASSERT_STATUS_OK(ii42_document_cow_tree_lookup(
+        &tree,
+        0,
+        &found
+    ));
+    ASSERT_TRUE(
+        (found.version.flags &
+         II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE) != 0
+    );
+    ASSERT_TRUE(found.semantic_state.transition_sequence == 0);
+
+    ii42_document_cow_tree_free(&tree);
+}
+
+static void
 test_mixed_extent_scoring_combines_lexical_and_semantic(void)
 {
     uint32_t doc0[] = {0, 0, 1};
@@ -6960,6 +7121,9 @@ test_mixed_extent_scoring_combines_lexical_and_semantic(void)
     uint32_t doc2[] = {0, 2, 2};
     uint32_t doc3[] = {3};
     uint32_t query[] = {0};
+    uint32_t weighted_query[] = {0, 0};
+    float query_weights[] = {0.5f, 1.5f};
+    float invalid_weights[] = {NAN, 1.0f};
     uint32_t semantic_doc_ids[] = {1, 3};
     float semantic_impacts[] = {0.25f, -0.10f};
     ii42_doc_ids docs[] = {
@@ -6981,6 +7145,7 @@ test_mixed_extent_scoring_combines_lexical_and_semantic(void)
     ii42_term_extent_list terms[4];
     float *expected_scores = NULL;
     float *mixed_scores = NULL;
+    float *weighted_scores = NULL;
     uint64_t start;
     uint64_t end;
     uint32_t doc_id;
@@ -7043,6 +7208,42 @@ test_mixed_extent_scoring_combines_lexical_and_semantic(void)
         &mixed_scores
     ));
     assert_float_array(mixed_scores, expected_scores, index.num_docs);
+    ASSERT_STATUS_OK(ii42_scores_from_weighted_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        NULL,
+        0,
+        weighted_query,
+        query_weights,
+        2,
+        NULL,
+        &weighted_scores
+    ));
+    for (doc_id = 0; doc_id < index.num_docs; doc_id++)
+    {
+        assert_float_close(
+            weighted_scores[doc_id],
+            2.0f * mixed_scores[doc_id]
+        );
+    }
+    free(weighted_scores);
+    weighted_scores = NULL;
+    ASSERT_TRUE(ii42_scores_from_weighted_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        index.vocab_size,
+        NULL,
+        0,
+        weighted_query,
+        invalid_weights,
+        2,
+        NULL,
+        &weighted_scores
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(weighted_scores == NULL);
 
     free(mixed_scores);
     mixed_scores = NULL;
@@ -9627,6 +9828,7 @@ main(void)
     test_term_cow_tree_incremental_append();
     test_document_cow_pending_frontier_and_patch();
     test_document_cow_partial_leaf_append_and_transition_guards();
+    test_document_cow_initial_semantic_completion();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();
     test_retired_mixed_scoring_matches_live_rebuild();

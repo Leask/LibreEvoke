@@ -67,6 +67,7 @@ MODEL_MANIFEST_ENTRYPOINTS = (
     REPO_ROOT / 'scripts/compile_p2_b1125_query.py',
     REPO_ROOT / 'scripts/create_p2_runtime_variant.py',
     REPO_ROOT / 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_convergent_sae_lifecycle_smoke.py',
     REPO_ROOT / 'scripts/test_empty_unlogged_lifecycle_smoke.py',
     REPO_ROOT / 'scripts/test_model_lifecycle_medium_perf.py',
     REPO_ROOT / 'scripts/test_onnxruntime_provider_matrix.py',
@@ -436,7 +437,11 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(',
+        'REVOKE EXECUTE ON FUNCTION '
+        'ii42_index_semantic_query_native_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
+        "THEN 'ii42_index_semantic_query_native_internal'",
+        "ELSE 'ii42_index_semantic_query_internal'",
         'LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE',
         'PERFORM ii42_index_options(index_name);',
     )
@@ -904,7 +909,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_xact_callback('
     )
     callback_end = source.find(
-        '\nstatic bool\nii42_am_meta_uses_segmented_storage(',
+        '\nstatic bool\nii42_am_meta_uses_generation_delta_storage(',
         callback_start,
     )
     if callback_start < 0 or callback_end < 0:

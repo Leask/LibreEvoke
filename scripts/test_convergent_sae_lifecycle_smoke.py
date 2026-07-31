@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+from ii42_test_support import (
+    create_short_socket_root,
+    extension_control_root,
+)
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
+INITIAL_ROWS = (
+    (1, 'database semantic retrieval baseline'),
+    (2, 'lexical indexing and semantic search companion'),
+    (3, 'obsolete archival semantic document'),
+)
+INSERT_TEXT = 'new database maintenance indexing document'
+UPDATE_TEXT = 'updated semantic lifecycle maintenance query'
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Validate convergent SAE lexical-first CRUD and worker '
+            'completion in isolated PostgreSQL 18.'
+        ),
+    )
+    parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
+    parser.add_argument('--extension-libdir', type=Path, required=True)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        required=True,
+        help=(
+            'PostgreSQL share root containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
+    parser.add_argument('--model-path', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
+    return parser.parse_args()
+
+
+def run(
+    command: list[str],
+    *,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        command,
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result
+
+
+def load_manifest(model_path: Path) -> dict[str, Any]:
+    manifest_path = model_path / 'manifest.json'
+    if not manifest_path.is_file():
+        raise FileNotFoundError(
+            f'model manifest does not exist: {manifest_path}'
+        )
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if (
+        manifest.get('schema_version') != 1
+        or manifest.get('api_version') != 'ii42_model_v1'
+        or manifest.get('runtime_abi')
+        != 'ii42_p2_unified_text_atoms_v2'
+    ):
+        raise ValueError('model is not a current II-42 model contract')
+    return manifest
+
+
+def reserve_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(('127.0.0.1', 0))
+        return int(listener.getsockname()[1])
+
+
+def pg_config_value(pg_bin: Path, option: str) -> Path:
+    result = run([str(pg_bin / 'pg_config'), option])
+    return Path(result.stdout.strip()).resolve()
+
+
+def quote_config(value: Path) -> str:
+    return str(value).replace("'", "''")
+
+
+def sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def configure_cluster(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    *,
+    extension_libdir: Path,
+    system_libdir: Path,
+    extension_control_dir: Path,
+    system_sharedir: Path,
+) -> None:
+    config = data_dir / 'postgresql.conf'
+    with config.open('a', encoding='utf-8') as handle:
+        handle.write("\nshared_preload_libraries = 'ii42'\n")
+        handle.write("ii42.shared_generation_cache_size = '256MB'\n")
+        handle.write(
+            "ii42.maintenance_timer_interval_ms = '3600000ms'\n"
+        )
+        handle.write("listen_addresses = ''\n")
+        handle.write(
+            f"unix_socket_directories = '{quote_config(socket_dir)}'\n"
+        )
+        handle.write(f'port = {port}\n')
+        handle.write('max_worker_processes = 16\n')
+        handle.write(
+            "dynamic_library_path = '"
+            f'{quote_config(extension_libdir)}:'
+            f"{quote_config(system_libdir)}'\n"
+        )
+        handle.write(
+            "extension_control_path = '"
+            f'{quote_config(extension_control_dir)}:'
+            f"{quote_config(system_sharedir)}'\n"
+        )
+
+
+def start_cluster(pg_ctl: Path, data_dir: Path, log_path: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            '-l',
+            str(log_path),
+            'start',
+            '-w',
+        ]
+    )
+
+
+def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
+    run(
+        [
+            str(pg_ctl),
+            '-D',
+            str(data_dir),
+            'stop',
+            '-m',
+            'fast',
+            '-w',
+        ],
+        check=False,
+    )
+
+
+def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
+    return psycopg.connect(
+        dbname='postgres',
+        user='postgres',
+        host=str(socket_dir),
+        port=port,
+        autocommit=True,
+    )
+
+
+def acquire_maintenance_lock(
+    socket_dir: Path,
+    port: int,
+) -> psycopg.Connection[Any]:
+    connection = connect(socket_dir, port)
+    connection.autocommit = False
+    deadline = time.monotonic() + 5.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_try_maintenance_lock('
+                "'convergent_sae.docs_idx'::regclass)"
+            )
+            row = cursor.fetchone()
+        if row is not None and row[0] is True:
+            connection.commit()
+            return connection
+        if time.monotonic() >= deadline:
+            connection.close()
+            raise AssertionError('could not acquire maintenance test gate')
+        time.sleep(0.01)
+
+
+def release_maintenance_lock(
+    connection: psycopg.Connection[Any],
+) -> None:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_maintenance_unlock('
+                "'convergent_sae.docs_idx'::regclass)"
+            )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def fetch_status(
+    connection: psycopg.Connection[Any],
+    index_name: str = 'convergent_sae.docs_idx',
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(f'invalid status for {index_name}')
+    return row[0]
+
+
+def fetch_hits(
+    connection: psycopg.Connection[Any],
+    query: str,
+    *,
+    limit: int = 100,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_sae.docs_idx'::regclass,
+                %s,
+                %s
+            ) AS hit
+            JOIN convergent_sae.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (query, limit),
+        )
+        return [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+
+
+def score_for_id(
+    rows: list[tuple[int, float]],
+    document_id: int,
+) -> float:
+    for row_id, score in rows:
+        if row_id == document_id:
+            if not math.isfinite(score):
+                raise AssertionError(
+                    f'non-finite score for document {document_id}: {score}'
+                )
+            return score
+    raise AssertionError(
+        f'document {document_id} is absent from search rows: {rows}'
+    )
+
+
+def semantic_completion(status: dict[str, Any]) -> dict[str, Any]:
+    completion = status['generation']['delta']['semantic_completion']
+    if not isinstance(completion, dict):
+        raise AssertionError(
+            f'invalid semantic completion status: {completion}'
+        )
+    return completion
+
+
+def is_converged(status: dict[str, Any]) -> bool:
+    delta = status['generation']['delta']
+    completion = semantic_completion(status)
+    return (
+        status['query_ready'] is True
+        and status['generation']['valid'] is True
+        and completion['converged'] is True
+        and completion['pending_exact'] is True
+        and int(completion['pending']) == 0
+        and int(delta['records']) == 0
+        and int(delta['active']['records']) == 0
+        and int(delta['pending']['records']) == 0
+    )
+
+
+def maintain_until_converged(
+    connection: psycopg.Connection[Any],
+    *,
+    expected_docs: int | None,
+    max_rounds: int = 24,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    phases: list[dict[str, Any]] = []
+    for _ in range(max_rounds):
+        status = fetch_status(connection)
+        if (
+            is_converged(status)
+            and (
+                expected_docs is None
+                or int(status['generation']['docs']) == expected_docs
+            )
+        ):
+            return phases, status
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT ii42_index_maintain("
+                "'convergent_sae.docs_idx'::regclass)"
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('maintenance returned no result')
+        phases.append(
+            {
+                'result': str(row[0]),
+                'status': fetch_status(connection),
+            }
+        )
+        time.sleep(0.01)
+
+    raise AssertionError(
+        'convergent SAE maintenance did not drain after '
+        f'{max_rounds} rounds: {phases}'
+    )
+
+
+def assert_initial_status(status: dict[str, Any]) -> None:
+    generation = status['generation']
+    completion = semantic_completion(status)
+    if not (
+        status['index_type'] == 'bm25s_sae'
+        and status['sae_enabled'] is True
+        and generation['layout']['storage'] == 'convergent_segments'
+        and generation['valid'] is True
+        and generation['docs'] == len(INITIAL_ROWS)
+        and generation['primary']['segment_count'] == 1
+        and completion['enabled'] is True
+        and is_converged(status)
+    ):
+        raise AssertionError(f'invalid initial SAE v3 status: {status}')
+
+
+def assert_pending_lexical_status(status: dict[str, Any]) -> None:
+    delta = status['generation']['delta']
+    completion = semantic_completion(status)
+    if not (
+        status['query_ready'] is True
+        and int(delta['records']) > 0
+        and int(delta['upserts']) > 0
+        and int(completion['unsealed_upserts']) > 0
+        and int(completion['pending']) > 0
+        and completion['pending_exact'] is False
+        and completion['converged'] is False
+    ):
+        raise AssertionError(
+            f'lexical-first semantic debt is not visible: {status}'
+        )
+
+
+def setup(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE EXTENSION ii42')
+        cursor.execute('CREATE SCHEMA convergent_sae')
+        cursor.execute(
+            'CREATE TABLE convergent_sae.docs ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO convergent_sae.docs VALUES (%s, %s)',
+            INITIAL_ROWS,
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX docs_idx ON convergent_sae.docs '
+            'USING ii42 (body) WITH ('
+            'sae = true, '
+            f'model_path = {sql_literal(str(model_path))}, '
+            'consistency = eventual, '
+            'auto_rebuild_threshold = 1000'
+            ')'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+
+def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
+    extension_libdir = args.extension_libdir.expanduser().resolve()
+    extension_control_dir = extension_control_root(
+        args.extension_control_dir
+    )
+    model_path = args.model_path.expanduser().resolve()
+    manifest = load_manifest(model_path)
+    extension_libraries = [
+        extension_libdir / name for name in ('ii42.so', 'ii42.dylib')
+    ]
+    if not any(path.is_file() for path in extension_libraries):
+        raise FileNotFoundError(
+            f'ii42 library is missing from {extension_libdir}'
+        )
+
+    initdb = args.pg_bin / 'initdb'
+    pg_ctl = args.pg_bin / 'pg_ctl'
+    system_libdir = pg_config_value(args.pg_bin, '--pkglibdir')
+    system_sharedir = pg_config_value(args.pg_bin, '--sharedir')
+    root = create_short_socket_root('ii42-v3-sae-')
+    data_dir = root / 'data'
+    socket_dir = root / 's'
+    log_path = root / 'postgres.log'
+    port = reserve_port()
+    socket_dir.mkdir()
+    started = False
+    connection: psycopg.Connection[Any] | None = None
+    maintenance_guard: psycopg.Connection[Any] | None = None
+    gates: dict[str, bool] = {}
+    evidence: dict[str, Any] = {}
+
+    try:
+        run(
+            [
+                str(initdb),
+                '-D',
+                str(data_dir),
+                '-A',
+                'trust',
+                '-U',
+                'postgres',
+            ]
+        )
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+        setup(connection, model_path)
+
+        initial_status = fetch_status(connection)
+        assert_initial_status(initial_status)
+        gates['fresh_v3_sae_build_is_complete'] = True
+
+        maintenance_guard = acquire_maintenance_lock(socket_dir, port)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO convergent_sae.docs VALUES (4, %s)',
+                (INSERT_TEXT,),
+            )
+        insert_pending_status = fetch_status(connection)
+        assert_pending_lexical_status(insert_pending_status)
+        insert_immediate_hits = fetch_hits(connection, INSERT_TEXT)
+        insert_immediate_score = score_for_id(insert_immediate_hits, 4)
+        gates['insert_is_lexically_visible_before_inference'] = True
+        release_maintenance_lock(maintenance_guard)
+        maintenance_guard = None
+
+        insert_phases, insert_status = maintain_until_converged(
+            connection,
+            expected_docs=4,
+        )
+        insert_complete_hits = fetch_hits(connection, INSERT_TEXT)
+        insert_complete_score = score_for_id(insert_complete_hits, 4)
+        if math.isclose(
+            insert_immediate_score,
+            insert_complete_score,
+            rel_tol=1e-6,
+            abs_tol=1e-6,
+        ):
+            raise AssertionError(
+                'semantic completion did not change the inserted document '
+                f'score: {insert_immediate_score}'
+            )
+        gates['insert_semantics_converge_in_worker'] = True
+
+        maintenance_guard = acquire_maintenance_lock(socket_dir, port)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ctid::text FROM convergent_sae.docs WHERE id = 4'
+            )
+            old_tid = str(cursor.fetchone()[0])
+            cursor.execute(
+                'UPDATE convergent_sae.docs SET body = %s WHERE id = 4',
+                (UPDATE_TEXT,),
+            )
+            cursor.execute(
+                'SELECT ctid::text FROM convergent_sae.docs WHERE id = 4'
+            )
+            new_tid = str(cursor.fetchone()[0])
+        if old_tid == new_tid:
+            raise AssertionError('indexed UPDATE did not create a new TID')
+
+        update_pending_status = fetch_status(connection)
+        assert_pending_lexical_status(update_pending_status)
+        update_immediate_hits = fetch_hits(connection, UPDATE_TEXT)
+        score_for_id(update_immediate_hits, 4)
+        gates['update_replaces_tid_and_is_immediately_visible'] = True
+        release_maintenance_lock(maintenance_guard)
+        maintenance_guard = None
+
+        update_phases, update_status = maintain_until_converged(
+            connection,
+            expected_docs=None,
+        )
+        update_complete_hits = fetch_hits(connection, UPDATE_TEXT)
+        score_for_id(update_complete_hits, 4)
+        gates['updated_version_semantics_converge'] = True
+
+        maintenance_guard = acquire_maintenance_lock(socket_dir, port)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'DELETE FROM convergent_sae.docs WHERE id = 3'
+            )
+        delete_immediate_hits = fetch_hits(
+            connection,
+            'obsolete archival semantic document',
+        )
+        if any(row_id == 3 for row_id, _score in delete_immediate_hits):
+            raise AssertionError(
+                'deleted document remained visible before VACUUM'
+            )
+        gates['delete_is_hidden_by_mvcc_immediately'] = True
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'VACUUM (INDEX_CLEANUP ON) convergent_sae.docs'
+            )
+        delete_pending_status = fetch_status(connection)
+        if int(delete_pending_status['generation']['delta']['records']) == 0:
+            raise AssertionError(
+                'VACUUM did not publish retirement debt: '
+                f'{delete_pending_status}'
+            )
+        release_maintenance_lock(maintenance_guard)
+        maintenance_guard = None
+        delete_phases, delete_status = maintain_until_converged(
+            connection,
+            expected_docs=3,
+        )
+        if int(delete_status['generation']['sealed_docs']) != 3:
+            raise AssertionError(
+                f'retirement did not converge to 3 docs: {delete_status}'
+            )
+        gates['vacuum_retirements_converge_without_rebuild'] = True
+
+        before_restart_hits = fetch_hits(connection, UPDATE_TEXT)
+        connection.close()
+        connection = None
+        stop_cluster(pg_ctl, data_dir)
+        started = False
+        start_cluster(pg_ctl, data_dir, log_path)
+        started = True
+        connection = connect(socket_dir, port)
+
+        restarted_status = fetch_status(connection)
+        restarted_hits = fetch_hits(connection, UPDATE_TEXT)
+        if not is_converged(restarted_status):
+            raise AssertionError(
+                f'restarted index is not converged: {restarted_status}'
+            )
+        if int(restarted_status['generation']['docs']) != 3:
+            raise AssertionError(
+                f'restarted index has wrong live count: {restarted_status}'
+            )
+        if len(before_restart_hits) != len(restarted_hits):
+            raise AssertionError(
+                'restart changed hit count: '
+                f'{before_restart_hits} != {restarted_hits}'
+            )
+        for before, after in zip(before_restart_hits, restarted_hits):
+            if (
+                before[0] != after[0]
+                or not math.isclose(
+                    before[1],
+                    after[1],
+                    rel_tol=1e-6,
+                    abs_tol=1e-6,
+                )
+            ):
+                raise AssertionError(
+                    'restart changed rows or scores: '
+                    f'{before_restart_hits} != {restarted_hits}'
+                )
+        gates['cold_restart_preserves_converged_rows_and_scores'] = True
+
+        evidence = {
+            'initial_status': initial_status,
+            'insert_pending_status': insert_pending_status,
+            'insert_immediate_hits': insert_immediate_hits,
+            'insert_complete_hits': insert_complete_hits,
+            'insert_maintenance': insert_phases,
+            'insert_status': insert_status,
+            'update_pending_status': update_pending_status,
+            'update_immediate_hits': update_immediate_hits,
+            'update_complete_hits': update_complete_hits,
+            'update_maintenance': update_phases,
+            'update_status': update_status,
+            'old_tid': old_tid,
+            'new_tid': new_tid,
+            'delete_pending_status': delete_pending_status,
+            'delete_maintenance': delete_phases,
+            'delete_status': delete_status,
+            'restarted_status': restarted_status,
+            'restarted_hits': restarted_hits,
+        }
+    except Exception:
+        if log_path.is_file():
+            print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+        raise
+    finally:
+        if maintenance_guard is not None:
+            release_maintenance_lock(maintenance_guard)
+        if connection is not None:
+            connection.close()
+        if started:
+            stop_cluster(pg_ctl, data_dir)
+        shutil.rmtree(root, ignore_errors=True)
+
+    return {
+        'api_version': 'ii42_index_v1',
+        'route': 'convergent SAE lexical-first lifecycle',
+        'model_path': str(model_path),
+        'model_id': manifest['model_id'],
+        'runtime_abi': manifest['runtime_abi'],
+        'gates': gates,
+        'passed_gates': sum(gates.values()),
+        'total_gates': len(gates),
+        'all_gates_passed': all(gates.values()),
+        'evidence': evidence,
+    }
+
+
+def main() -> None:
+    args = parse_args()
+    report = run_smoke(args)
+    rendered = json.dumps(report, indent=2, sort_keys=True) + '\n'
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(rendered, encoding='utf-8')
+    print(rendered, end='')
+    if not report['all_gates_passed']:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

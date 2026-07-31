@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.26
+Design version: 1.28
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -165,6 +165,20 @@ dynamic learned-sparse tier remains slower than a static optimized index.
 II-42 therefore stores safe extent/block upper-bound ingredients, uses them
 for one global pruning loop, and keeps the fresh fragmented tier bounded. It
 does not treat dynamic blocks alone as the final quiescent read shape.
+
+[Faster Learned Sparse Retrieval with Block-Max Pruning](https://arxiv.org/abs/2405.01117)
+shows that learned-sparse score distributions benefit from range/block
+upper-bound processing designed for that representation rather than from
+blindly reusing a lexical WAND layout. II-42 transfers the safe-pruning
+principle, not the paper's complete hybrid forward-index implementation.
+Every sealed lexical-neutral, semantic-impact, and specialized-impact block
+therefore carries a conservative bound appropriate to its scoring kind. The
+query executor combines those bounds in one global candidate schedule and one
+top-k; it must not run one pruning loop or result heap per segment. Bounds may
+be loose while a tail is fresh, but they may never underestimate a possible
+score. Optional fold admission accounts for the candidate work caused by loose
+bounds, so repeated expensive tails become read-optimization candidates
+without making a query perform synchronous maintenance.
 
 Asadi, Lin, and Busch's
 [Dynamic Memory Allocation Policies for Postings in Real-Time Twitter Search](https://arxiv.org/abs/1302.5302)
@@ -1029,6 +1043,15 @@ its term-local coverage sequence. The watermark prevents gaps and duplicate
 scoring. The fold is a reconstructible persistent projection inside the same
 relation and manifest, not a second authority.
 
+Physical bundling may use decayed posting-key co-access statistics to place a
+small set of independently selected hot terms or atoms in one immutable
+object. This is a locality optimization, not a query cache: every key retains
+its own coverage watermark, validity, block bounds, and COW directory
+reference. A later update may advance or invalidate one key without rebuilding
+the other keys in that bundle, and no query string, candidate set, rank list,
+or top-k result becomes persistent index state. This keeps the FIII locality
+benefit while avoiding query-specific authority or a second lifecycle.
+
 There are two admission modes:
 
 - structural admission is triggered by a hard extent/fanout or retirement
@@ -1134,6 +1157,61 @@ The implementation keeps three layers with deliberately different durability:
 A "fold" always means layer 2. A cache hit always means layer 3. Calling a
 durable fragment a delta, or calling a volatile warmed page a fold, would
 recreate ambiguous lifecycle authority and is forbidden.
+
+### Folded-prefix and exact-tail operating model
+
+The normal steady state is not "base plus temporary delta" and does not require
+an eventual complete-corpus fold. For each posting key, the COW directory
+selects one exact logical stream:
+
+```text
+read_plan(key, snapshot)
+    = inherited_neutral_fold(key, coverage)
+    + ordered_visible_extents(key, after=coverage)
+    - visible_retirements(key, snapshot)
+```
+
+The first component is a persistent, checksummed, term- or atom-local compiled
+prefix. The second contains active L0, immutable pending L0, later sealed
+segments, and later semantic transitions. Both are first-class parts of the
+same index. The word `tail` describes their position after the fold watermark;
+it does not make them temporary, approximate, or a second lifecycle.
+
+This model gives the two required operating points:
+
+- during writes, lexical mutations are immediately searchable through the
+  exact tail, while conservative block bounds and the hard extent limit bound
+  temporary read amplification;
+- after a quiet interval, the worker advances folds for posting keys whose
+  measured query cost repays the rewrite, optionally specializes current-epoch
+  lexical impacts, and warms selected immutable blocks. Repeated hot queries
+  then use the same contiguous scorer shape as a static index.
+
+Heat identifies reusable posting keys, never query-result rows. It may be
+derived from complete queries, but the durable projection is still a
+term/atom fold shared by every query that uses that key. This prevents
+correctness, MVCC visibility, or ranking from depending on query-log retention
+or cache residency.
+
+The heat model may additionally count adjacent-key transitions and repeated
+co-access so the fold builder can colocate a bounded group of keys. Admission
+still occurs per key from measured fragment cost and rewrite benefit. A large
+or unstable query cannot force every key it mentions into one rewrite, and a
+bundle is publishable only when each included key independently satisfies its
+coverage and exactness proof.
+
+Global BM25 dependencies are not allowed to become eventual. Visible document
+count, total field length, live document frequency, and retirement correction
+remain exact for the pinned root. Only their read-optimized projection and
+cache residency may lag. Otherwise an "eventual fold" could change scores
+rather than merely change latency.
+
+Semantic document inference is likewise excluded from the foreground and query
+fallback paths. A lexical mutation is visible first and records one exact
+semantic-pending fingerprint. Worker completion appends semantic impacts as
+later events for that same document version. Those events enter the exact tail
+and may be folded later; they do not invalidate an inherited lexical or
+semantic prefix and do not require re-encoding unchanged documents.
 
 ### Working-set convergence
 

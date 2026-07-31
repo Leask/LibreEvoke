@@ -4729,6 +4729,49 @@ COMMENT ON FUNCTION ii42_index_semantic_query_internal(
 ) IS
 'Internal scorer over the unified posting payload, pinned to the generation signature used to encode the query.';
 
+CREATE FUNCTION ii42_index_semantic_query_native_internal(
+    index_name regclass,
+    query_atoms int4[],
+    query_weights real[],
+    k int4,
+    expected_generation_signature text
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8,
+    overlay_full_scan_calls int8,
+    overlay_base_docs_scanned int8,
+    overlay_delta_docs_scanned int8,
+    delta_cache_builds int8,
+    delta_cache_hits int8,
+    delta_cache_misses int8,
+    delta_cache_decoded_postings int8
+)
+AS 'MODULE_PATHNAME', 'ii42_index_semantic_query_native_internal'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
+    regclass,
+    int4[],
+    real[],
+    int4,
+    text
+) IS
+'Internal scorer over one convergent mixed-extent posting snapshot, pinned to the runtime signature used to encode the query.';
+
 CREATE FUNCTION ii42_search_semantic_internal(
     index_name regclass,
     query_text text,
@@ -4767,6 +4810,8 @@ DECLARE
     query_weights real[];
     expected_generation_signature text;
     source_table regclass;
+    generation jsonb;
+    semantic_executor text;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 semantic query k must be positive';
@@ -4797,6 +4842,12 @@ BEGIN
         RAISE EXCEPTION 'ii42 indexed relation could not be resolved for %',
             index_name;
     END IF;
+    generation := ii42_index_generation_status_internal(index_name);
+    semantic_executor := CASE
+        WHEN generation #>> '{primary,storage}' = 'convergent_segments'
+            THEN 'ii42_index_semantic_query_native_internal'
+        ELSE 'ii42_index_semantic_query_internal'
+    END;
 
     RETURN QUERY EXECUTE format(
         'SELECT '
@@ -4810,10 +4861,11 @@ BEGIN
         || 'q.overlay_delta_docs_scanned, q.delta_cache_builds, '
         || 'q.delta_cache_hits, q.delta_cache_misses, '
         || 'q.delta_cache_decoded_postings '
-        || 'FROM ii42_index_semantic_query_internal('
+        || 'FROM %I('
         || '$1, $2, $3, $4, $5) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
+        semantic_executor,
         source_table
     ) USING
         index_name,
@@ -4832,8 +4884,10 @@ COMMENT ON FUNCTION ii42_search_semantic_internal(
 $ii42_comment$
 Internal model-backed executor for ii42_search. Encoding, unified posting payload,
 document ordinals, and physical TIDs all come from the active ii42 index
-generation. Joining the source relation by ctid filters rows deleted since the
-last eventual rebuild without a separate identity or overlay lifecycle.
+generation. Convergent storage uses the native mixed-extent scorer; legacy
+storage keeps the generation payload scorer. Joining the source relation by ctid
+filters rows deleted since the last eventual rebuild without a separate identity
+or overlay lifecycle.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_status(index_name regclass)
@@ -5439,6 +5493,9 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
     regclass, text[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(
+    regclass, int4[], real[], int4, text
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
     regclass, int4[], real[], int4, text
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
