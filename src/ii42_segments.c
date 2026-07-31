@@ -6,10 +6,10 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 416U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 472U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 120U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
-#define II42_SEGMENT_CHECKSUM_OFFSET 408U
+#define II42_SEGMENT_CHECKSUM_OFFSET 464U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
 #define II42_QUERY_CONTRACT_VERSION UINT16_C(3)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
@@ -58,7 +58,8 @@
      II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |                        \
      II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |                         \
      II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY |                  \
-     II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY)
+     II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY |                  \
+     II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP)
 
 #define II42_SEGMENT_KNOWN_FLAGS                                       \
     (II42_SEGMENT_FLAG_SEALED |                                       \
@@ -1940,6 +1941,7 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 {
     bool has_cow_term_directory;
     bool has_flat_term_directory;
+    bool has_lexicon_lookup;
     uint32_t i;
 
     if (manifest == NULL)
@@ -1968,6 +1970,9 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     has_cow_term_directory =
         (manifest->flags &
          II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0;
+    has_lexicon_lookup =
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) != 0;
     if ((has_flat_term_directory && has_cow_term_directory) ||
         (has_cow_term_directory &&
          manifest->doc_frequencies != NULL) ||
@@ -2013,6 +2018,23 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
           ii42_segment_object_ref_validate(
               &manifest->document_directory,
               UINT32_MAX) != II42_OK)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if ((has_lexicon_lookup &&
+         (manifest->vocab_size == 0 ||
+          manifest->lexicon_hash_seed == 0 ||
+          manifest->lexicon_lookup.object_kind !=
+              II42_SEGMENT_OBJECT_LEXICON_LOOKUP ||
+          manifest->lexicon_lookup.owner_manifest_id >
+              manifest->manifest_id ||
+          ii42_segment_object_ref_validate(
+              &manifest->lexicon_lookup,
+              UINT32_MAX) != II42_OK)) ||
+        (!has_lexicon_lookup &&
+         (manifest->lexicon_hash_seed != 0 ||
+          !ii42_segment_object_ref_is_absent(
+              &manifest->lexicon_lookup))))
     {
         return II42_ERR_FORMAT;
     }
@@ -2089,7 +2111,22 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             &manifest->document_directory) ||
         ii42_segment_object_refs_overlap(
             &manifest->impact_fold,
-            &manifest->document_directory))
+            &manifest->document_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->lexicon_lookup) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->term_directory,
+            &manifest->lexicon_lookup) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->neutral_fold,
+            &manifest->lexicon_lookup) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->impact_fold,
+            &manifest->lexicon_lookup) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->document_directory,
+            &manifest->lexicon_lookup))
     {
         return II42_ERR_FORMAT;
     }
@@ -2164,7 +2201,12 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
                 segment->start_block,
                 segment->block_count,
                 manifest->document_directory.start_block,
-                manifest->document_directory.page_count))
+                manifest->document_directory.page_count) ||
+            ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->lexicon_lookup.start_block,
+                manifest->lexicon_lookup.page_count))
         {
             return II42_ERR_FORMAT;
         }
@@ -2232,7 +2274,7 @@ ii42_segment_manifest_validate_published(
     uint32_t published_block_high_watermark
 )
 {
-    const ii42_segment_object_ref *owned_refs[5];
+    const ii42_segment_object_ref *owned_refs[6];
     ii42_status status;
     uint32_t i;
 
@@ -2262,7 +2304,8 @@ ii42_segment_manifest_validate_published(
     owned_refs[2] = &manifest->neutral_fold;
     owned_refs[3] = &manifest->impact_fold;
     owned_refs[4] = &manifest->document_directory;
-    for (i = 0; i < 5; i++)
+    owned_refs[5] = &manifest->lexicon_lookup;
+    for (i = 0; i < 6; i++)
     {
         if (ii42_segment_object_ref_is_absent(owned_refs[i]))
         {
@@ -2305,7 +2348,7 @@ ii42_segment_manifest_validate_published(
         {
             return II42_ERR_FORMAT;
         }
-        for (owned_index = 0; owned_index < 5; owned_index++)
+        for (owned_index = 0; owned_index < 6; owned_index++)
         {
             if (!ii42_segment_object_ref_is_absent(
                     owned_refs[owned_index]) &&
@@ -2490,6 +2533,8 @@ ii42_segment_manifest_serialize(
         bytes + 360,
         &manifest->document_directory
     );
+    ii42_serialize_object_ref(bytes + 408, &manifest->lexicon_lookup);
+    ii42_write_u64_le(bytes + 456, manifest->lexicon_hash_seed);
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -2731,7 +2776,8 @@ ii42_segment_manifest_deserialize(
         ii42_read_u32_le(bytes + 156) != 0 ||
         ii42_read_u32_le(bytes + 204) != 0 ||
         ii42_read_u32_le(bytes + 252) != 0 ||
-        ii42_read_u32_le(bytes + 364) != 0)
+        ii42_read_u32_le(bytes + 364) != 0 ||
+        ii42_read_u32_le(bytes + 412) != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -2786,6 +2832,11 @@ ii42_segment_manifest_deserialize(
         bytes + 360,
         &manifest.document_directory
     );
+    ii42_deserialize_object_ref(
+        bytes + 408,
+        &manifest.lexicon_lookup
+    );
+    manifest.lexicon_hash_seed = ii42_read_u64_le(bytes + 456);
     memcpy(
         manifest.contract_hash,
         bytes + 328,

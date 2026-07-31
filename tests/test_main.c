@@ -262,7 +262,8 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
         II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |
         II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |
-        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY |
+        II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
     manifest->manifest_id = 9;
     manifest->parent_manifest_id = 8;
     manifest->max_sequence = 120;
@@ -315,6 +316,15 @@ initialize_test_segment_manifest(ii42_segment_manifest *manifest)
         manifest->manifest_id,
         105
     );
+    initialize_test_object_ref(
+        &manifest->lexicon_lookup,
+        II42_SEGMENT_OBJECT_LEXICON_LOOKUP,
+        58,
+        1,
+        manifest->manifest_id,
+        106
+    );
+    manifest->lexicon_hash_seed = UINT64_C(0x42C0FFEE12345678);
     manifest->segment_count = 2;
     manifest->segments = calloc(
         manifest->segment_count,
@@ -1289,7 +1299,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 416);
+    ASSERT_TRUE(size > 472);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -1323,6 +1333,13 @@ test_segment_manifest_roundtrip_and_validation(void)
     ASSERT_TRUE(
         restored.document_directory.object_checksum ==
         manifest.document_directory.object_checksum
+    );
+    ASSERT_TRUE(
+        restored.lexicon_lookup.object_checksum ==
+        manifest.lexicon_lookup.object_checksum
+    );
+    ASSERT_TRUE(
+        restored.lexicon_hash_seed == manifest.lexicon_hash_seed
     );
     assert_uint32_array(
         restored.doc_frequencies,
@@ -1411,6 +1428,30 @@ test_segment_manifest_roundtrip_and_validation(void)
         ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
     );
     manifest.document_directory.start_block = 56;
+    manifest.lexicon_lookup.owner_manifest_id =
+        manifest.parent_manifest_id;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    manifest.lexicon_lookup.owner_manifest_id = manifest.manifest_id + 1;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.lexicon_lookup.owner_manifest_id = manifest.manifest_id;
+    manifest.lexicon_hash_seed = 0;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.lexicon_hash_seed = UINT64_C(0x42C0FFEE12345678);
+    manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
+    manifest.lexicon_lookup.start_block =
+        manifest.segments[0].start_block;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT
+    );
+    manifest.lexicon_lookup.start_block = 58;
     manifest.parent_manifest_id = manifest.manifest_id;
     ASSERT_TRUE(ii42_segment_manifest_validate(&manifest) == II42_ERR_FORMAT);
     manifest.parent_manifest_id = 8;
@@ -1458,7 +1499,7 @@ test_cow_segment_manifest_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(
         size ==
-        416 +
+        472 +
         (size_t) manifest.segment_count * 120
     );
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(

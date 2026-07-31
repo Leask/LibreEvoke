@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.41
+Design version: 1.42
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.41: the first workload-convergence and
+Implementation status for version 1.42: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -774,12 +774,18 @@ proved cold-restart lookup, full recursive closure, a bounded external suffix
 patch, simultaneous old/new-root readability, and fail-closed payload/ref
 corruption after the original in-memory trees were freed.
 
-The next slice adds the seed/root to the manifest and writes these objects
-through the native relation-page allocator, reachability inventory, and root
-publication transaction. Native publication and cold-seal cutover are not yet
-claimed. This sequencing separates representation and restart correctness
-from PostgreSQL publication and prevents another cache-only workaround from
-becoming accidental authority.
+Manifest v10 now persists the lookup root and immutable hash seed under an
+explicit flag. The canonical codec, object-kind/owner checks, page-range
+overlap checks, published-high-watermark closure, and manifest checksum all
+cover the new root. An absent lookup requires both a zero seed and an absent
+ref, while a present lookup requires a nonzero vocabulary and seed; malformed
+metadata therefore cannot silently enable a fallback scan.
+
+The next slice writes these objects through the native relation-page allocator,
+reachability inventory, and root publication transaction. Native publication
+and cold-seal cutover are not yet claimed. This sequencing separates
+representation and restart correctness from PostgreSQL publication and
+prevents another cache-only workaround from becoming accidental authority.
 
 The current flat `term_offsets + extents` object is a transitional
 representation oracle. Retaining it as the publication authority would make
