@@ -5,13 +5,16 @@ Date: 2026-07-31
 ## Scope
 
 This focused local diagnostic measures the same public
-`ii42_query_ids(...)` top-100 query in three exact representations:
+`ii42_query_ids(...)` top-100 query in five exact representations:
 
 1. a one-segment static rebuild;
 2. the same 40,000-document corpus represented by one base plus two sealed
    immutable segments;
 3. the fragmented index after a query-heat-admitted, term-local COW workload
-   fold.
+   neutral fold;
+4. the convergent index after an epoch-bound impact specialization;
+5. the legacy contiguous materialized-impact generation used as the frozen
+   peak-performance control.
 
 It tests the product contract that committed updates may temporarily add
 bounded query work, while an unchanged hot working set converges back to the
@@ -53,6 +56,8 @@ Raw results:
 - [run 1](../data/diagnostics/convergent-query-states-2026-07-31/run-1.json)
 - [run 2](../data/diagnostics/convergent-query-states-2026-07-31/run-2.json)
 - [run 3](../data/diagnostics/convergent-query-states-2026-07-31/run-3.json)
+- [impact closure, 40k](../data/diagnostics/convergent-query-states-2026-07-31/run-v3-impact-40k.json)
+- [impact closure, 250k](../data/diagnostics/convergent-query-states-2026-07-31/run-v3-impact-250k.json)
 
 ## Exactness And Maintenance
 
@@ -98,6 +103,41 @@ the concurrent static repeatability interval. Tail percentiles remain noisy
 on this shared local host, but the static-normalized fold improved p50 in
 all three runs and recovered a median `2.9%` QPS over the fragmented state.
 
+## Materialized-Impact Peak Closure
+
+The final gate compares the selected impact-specialized COW surface directly
+with a legacy materialized-impact index built over the same heap. Each trial
+interleaves control and treatment queries. The gate requires exact ids and
+scores, mean/p50/p95 no worse than `1.05x`, p99 no worse than `1.10x`, and QPS
+at least `0.95x`.
+
+| Corpus | Visible segments before fold | Mean | p50 | p95 | p99 | QPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 40k | 3 | `0.976x` | `0.978x` | `0.973x` | `0.980x` | `1.024x` |
+| 250k | 5 | `0.977x` | `0.968x` | `1.007x` | `0.991x` | `1.023x` |
+
+Every ratio is impact-specialized divided by materialized control, except QPS
+where values above one are faster. Both runs returned the same 100 ids with
+maximum absolute score difference `0.0`. At 250k, median-trial mean latency
+was `0.682 ms` for the impact-specialized read image versus `0.698 ms` for the
+legacy materialized generation.
+
+The five observed segments in the 250k run are valid. The two logical delta
+batches crossed the bounded byte-pressure frontier and were split into four
+immutable segments. The benchmark therefore validates that the observed
+physical fanout is at least the logical minimum and requires workload
+telemetry to cover every actual segment; it does not assume one segment per
+batch.
+
+The strict fast path is deliberately narrow. It is selected only when every
+queried in-range term resolves to lexical-impact extents under the exact
+positive-IDF contract, both linked-L0 frontiers are empty, and the impact
+statistics epoch is current. Neutral, semantic, mixed, weighted, stale, or
+unsupported shapes use the existing exact global scorer. A separate 44-gate
+native lifecycle run proved that INSERT and RETIRE immediately disable the
+read image; bounded COW maintenance rebuilds it; retired slots remain excluded;
+and cache clear plus immediate-stop restart preserve exact rows and scores.
+
 ## Product Interpretation
 
 This evidence supports the convergent design:
@@ -108,13 +148,16 @@ This evidence supports the convergent design:
   proves that the rewrite is worthwhile;
 - fold is a performance-only COW publication, never a second index or a
   correctness dependency;
+- impact specialization is a disposable, epoch-bound read image over the same
+  term authority, not another lifecycle or index;
 - cold terms remain bounded fragmented instead of forcing a complete corpus
   fold;
 - eventual SAE inference remains a separate mandatory worker stage ahead of
   optional workload optimization.
 
-The benchmark does not close the release performance gate. Remaining
-qualification work includes active-L0/fold-plus-tail timing, cold-to-hot
-transition cost, mixed query distributions, concurrent writes, CPU and I/O
-accounting, larger corpora, SAE-enabled query states, and the fixed
+This closes the focused converged-hot-path no-regression gate against the
+legacy materialized-impact control. It does not close the complete release
+qualification matrix. Remaining work includes active-L0/fold-plus-tail timing,
+cold-to-hot transition cost, mixed query distributions, concurrent writes,
+CPU and I/O accounting, SAE-enabled query states, and the fixed
 qualification-host static matrix.

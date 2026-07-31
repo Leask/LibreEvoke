@@ -491,7 +491,9 @@ cancel, and retry are idempotent.
     it immediately with a linked-L0 INSERT, retained exact neutral-plus-L0
     v2/v3 rows and scores, sealed two descendants, folded and promoted the
     changed prefix, then rebuilt the impact image at the new statistics epoch.
-    Cache clear and immediate-stop crash recovery retained exact selection.
+    A VACUUM retirement then invalidated the image, converged to a new
+    retirement-aware image, and remained exact after cache clear and
+    immediate-stop crash recovery.
 - [x] Inherit eligible neutral folds across descendant manifest publication;
   ordinary writes must become post-coverage tail events, not global
   invalidations.
@@ -584,11 +586,17 @@ cancel, and retry are idempotent.
     p95 to a median `1.042x` static, and returned folded p50/QPS to
     `1.003x`/`1.000x` paired static. Cold distributions, CPU/I/O, SAE, and
     qualification-host scale remain open.
-- [ ] Exercise the three-state performance contract: freshly committed
+- [x] Exercise the three-state performance contract: freshly committed
   fold-plus-tail, structurally converged bounded extents, and
   workload-converged folded/specialized hot paths. Require exact rows and
-  scores in all states and baseline peak performance after quiescent hot-set
-  convergence.
+    scores in all states and baseline peak performance after quiescent hot-set
+    convergence.
+  - The paired local matrix covers static, fragmented, neutral-folded,
+    impact-specialized, and legacy materialized-impact controls. At 40k and
+    250k documents, every top-100 id and score matched exactly. Impact versus
+    materialized mean/p50/p95/p99/QPS ratios were
+    `0.976/0.978/0.973/0.980/1.024` and
+    `0.977/0.968/1.007/0.991/1.023`; every blocking gate passed.
 
 Acceptance: writes immediately invalidate only stale specialization; the
 neutral/fragmented path remains correct. A quiescent index returns to the
@@ -666,7 +674,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch or remain selected after an unsealed lexical L0 changes live BM25 statistics. | Publication now revalidates the exact manifest and both linked-L0 frontiers. Selection requires complete effective major/minor coverage, matching statistics epoch, and empty active/pending L0. Any mismatch immediately uses the exact neutral fallback; native INSERT, seal, fold, promotion, cache-clear, and crash-restart gates pass. | Resolved |
 | CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Segment count and per-term extents are hard-bounded; COW term leaves update only changed paths, while geometric compaction and folds prevent mutation-count growth. | Resolved |
 | CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Runtime and shared-cache identity now bind the checked read root, manifest, linked-L0 frontiers, storage version, and contract rather than legacy base/delta ranges. | Resolved |
-| CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
+| CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | A strictly eligible lexical-impact read image now uses the materialized sparse hot loop over the same COW authority. Neutral, semantic, mixed, weighted, stale, and active-L0 shapes fall back to the exact global scorer. Paired 40k and 250k matrices match every id/score and meet all latency/QPS gates; the 44-gate lifecycle covers retirement, invalidation, rebuild, cache clear, and restart. | Resolved |
 | CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
 | CSG-I12 | P0 | The first manifest draft equated live BM25 document count with stable score-workspace slots, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` and monotonic `document_slot_count`; add append-only version records next. | Resolved |
 | CSG-I13 | P0 | Reusing a logical-document slot across UPDATE would make old and replacement postings accumulate before snapshot-aware retirement. | Allocate one immutable slot per heap tuple version; UPDATE appends a replacement slot and retires the prior slot. | Resolved |
@@ -890,4 +898,5 @@ Add one row for every closed phase or issue.
 | 2026-07-31 | CSG-I86 geometric worker closure | `/tmp/ii42-dual-fold-write-amplification-smoke.json`, core tests, PG18 PGXS build, `py_compile`, and `git diff --check` | All 38 native gates passed. A one-posting tail left the 240-byte minor unchanged; 328 new posting bytes then carried it to 568 bytes. The 568-byte minor qualified against a 592-byte major, and zero-extent promotion produced one 936-byte major. Every intermediate state matched v2 rows/scores, survived restart, and retained the existing 32-rotation geometric segment-convergence proof. Publication read back the checked fold before its root switch. |
 | 2026-07-31 | CSG-I86 converged performance gate | `scripts/benchmark_convergent_query_states.py` and `docs/performance/data/diagnostics/convergent-query-states-2026-07-31/run-v2-dual-fold.json` | The v2 40,000-document paired matrix made converged performance blocking. Static and folded top-100 ids/scores were identical. Folded/static mean, p50, p95, p99, and QPS ratios were `0.987x`, `0.980x`, `0.958x`, `1.019x`, and `1.013x`; all declared equivalence gates passed. |
 | 2026-07-31 | Dual-fold SAE lifecycle regression | `/tmp/ii42-dual-fold-convergent-sae-smoke.json` from `scripts/test_convergent_sae_lifecycle_smoke.py` | All eight real-model gates passed on the same staged binary. Lexical-first INSERT/UPDATE, asynchronous semantic completion, DELETE MVCC, VACUUM retirement convergence, and cold-restart score identity remained intact. |
-| 2026-07-31 | CSG-I7 epoch-bound impact specialization | `/tmp/ii42-impact-native-smoke-v5.json`, core tests, PG18 PGXS build, `py_compile`, and `git diff --check` | All 43 native gates passed. Root 36 selected an exact impact image at coverage 89/epoch 15; one active L0 immediately disabled it while preserving v2/v3 parity. Two sealed changes advanced the manifest to epoch 17, where the stale image remained unselected until bounded neutral fold, promotion, and impact COW actions reached coverage 91. Cache clear and immediate-stop recovery restored the same selected root 43 image. |
+| 2026-07-31 | CSG-I7 epoch-bound impact specialization | `/tmp/ii42-impact-fastpath-native-smoke-v2.json`, core tests, PG18 PGXS build, `py_compile`, and `git diff --check` | All 44 native gates passed. Root 36 selected an exact impact image at coverage 89/epoch 15; active L0 immediately disabled it. Bounded neutral fold, promotion, and impact COW actions rebuilt coverage 91 at epoch 17. VACUUM retirement disabled it again; sealed retirement advanced epoch 18 and rebuilt an eligible image with one retired slot. Cache clear and immediate-stop recovery retained exact TIDs/scores and the same selected root 46 image. |
+| 2026-07-31 | CSG-I10 materialized-impact peak closure | `scripts/benchmark_convergent_query_states.py`, `run-v3-impact-40k.json`, and `run-v3-impact-250k.json` | Both committed-source paired matrices passed every exactness and performance gate. Impact-specialized versus legacy materialized mean/p50/p95/p99/QPS ratios were `0.976/0.978/0.973/0.980/1.024` at 40k and `0.977/0.968/1.007/0.991/1.023` at 250k. Maximum score difference was `0.0`; the 250k run covered five actual segments created by bounded byte pressure. |
