@@ -941,10 +941,38 @@ def exercise_reader_fenced_page_reuse(
             f'page-reuse setup did not seal row {row_id}: {maintenance}'
         )
 
+    def compact_until_published(
+    ) -> tuple[list[str], dict[str, str]]:
+        maintenance: list[str] = []
+
+        for _ in range(16):
+            result = try_maintain(connection, index_name)
+            maintenance.append(result)
+            fields = maintenance_result_fields(result)
+            if (
+                fields.get('mode') == 'segment_compaction'
+                and fields.get('maintained') == 'true'
+            ):
+                return maintenance, fields
+            if fields.get('maintained') == 'true':
+                continue
+            if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                continue
+            raise AssertionError(
+                'page-reuse setup stopped before compaction: '
+                f'{maintenance}'
+            )
+        raise AssertionError(
+            f'page-reuse setup did not compact: {maintenance}'
+        )
+
     append_row(2)
     first_maintenance, first_seal = rotate_and_seal(2)
     first_status = fetch_status(connection, index_name)
     append_row(3)
+    second_maintenance, second_seal = rotate_and_seal(3)
+    append_row(4)
+    third_maintenance, third_seal = rotate_and_seal(4)
 
     reader = psycopg.connect(connection.info.dsn, autocommit=False)
     reader_pid = reader.info.backend_pid
@@ -970,15 +998,19 @@ def exercise_reader_fenced_page_reuse(
                 f'{reader_locks}'
             )
 
-        second_maintenance, second_seal = rotate_and_seal(3)
-        second_status = fetch_status(connection, index_name)
+        reader_compaction_maintenance, reader_compaction = (
+            compact_until_published()
+        )
+        reader_compaction_status = fetch_status(connection, index_name)
         if (
             int(second_seal.get('reused_blocks', '-1')) != 0
+            or int(third_seal.get('reused_blocks', '-1')) != 0
+            or int(reader_compaction.get('reused_blocks', '-1')) != 0
             or first_status['generation']['primary'][
                 'interior_unreachable_blocks'
             ]
             <= 0
-            or second_status['generation']['primary'][
+            or reader_compaction_status['generation']['primary'][
                 'interior_unreachable_blocks'
             ]
             <= 0
@@ -986,21 +1018,29 @@ def exercise_reader_fenced_page_reuse(
             raise AssertionError(
                 'page reuse crossed an old-reader fence: '
                 f'first={first_seal}, second={second_seal}, '
+                f'third={third_seal}, '
+                f'compaction={reader_compaction}, '
                 f'first_status={first_status}, '
-                f'second_status={second_status}'
+                f'compaction_status={reader_compaction_status}'
             )
     finally:
         reader.rollback()
         reader.close()
 
-    append_row(4)
-    third_maintenance, third_seal = rotate_and_seal(4)
+    post_reader_maintenance: list[list[str]] = []
+    for row_id in range(5, 9):
+        append_row(row_id)
+        maintenance, _ = rotate_and_seal(row_id)
+        post_reader_maintenance.append(maintenance)
+    final_compaction_maintenance, final_compaction = (
+        compact_until_published()
+    )
     final_status = fetch_status(connection, index_name)
     final_primary = final_status['generation']['primary']
     final_hits = fetch_ids(connection, index_name, [1])
     if (
-        int(third_seal.get('reused_blocks', '0')) <= 0
-        or len(positive_result_ids(final_hits)) != 4
+        int(final_compaction.get('reused_blocks', '0')) <= 0
+        or len(positive_result_ids(final_hits)) != 8
         or final_primary['trailing_unpublished_blocks'] != 0
         or final_primary['reachable_blocks']
         + final_primary['interior_unreachable_blocks']
@@ -1008,7 +1048,7 @@ def exercise_reader_fenced_page_reuse(
     ):
         raise AssertionError(
             'reader-fenced page reuse did not converge exactly: '
-            f'third={third_seal}, status={final_status}, '
+            f'compaction={final_compaction}, status={final_status}, '
             f'hits={final_hits}'
         )
     return {
@@ -1019,9 +1059,14 @@ def exercise_reader_fenced_page_reuse(
         'first_status': first_status,
         'second_maintenance': second_maintenance,
         'second_seal': second_seal,
-        'second_status': second_status,
         'third_maintenance': third_maintenance,
         'third_seal': third_seal,
+        'reader_compaction_maintenance': reader_compaction_maintenance,
+        'reader_compaction': reader_compaction,
+        'reader_compaction_status': reader_compaction_status,
+        'post_reader_maintenance': post_reader_maintenance,
+        'final_compaction_maintenance': final_compaction_maintenance,
+        'final_compaction': final_compaction,
         'final_status': final_status,
         'final_hits': final_hits,
     }

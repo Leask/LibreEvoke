@@ -9475,34 +9475,6 @@ ii42_am_vocab_map_init(ii42_am_vocab_map *map)
 }
 
 static void
-ii42_am_vocab_map_reserve(ii42_am_vocab_map *map, size_t expected_size)
-{
-    size_t capacity = 8;
-
-    if (map == NULL)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 vocabulary map")));
-    }
-    while (expected_size > capacity - capacity / 3)
-    {
-        if (capacity > SIZE_MAX / 2)
-        {
-            ereport(ERROR, (errmsg("ii42 vocabulary is too large")));
-        }
-        capacity *= 2;
-    }
-    if (map->slots == NULL)
-    {
-        map->capacity = capacity;
-        map->slots = palloc0(sizeof(*map->slots) * map->capacity);
-    }
-    else if (capacity > map->capacity)
-    {
-        ii42_am_vocab_map_rehash(map, capacity);
-    }
-}
-
-static void
 ii42_am_vocab_map_rehash(
     ii42_am_vocab_map *map,
     size_t new_capacity
@@ -9554,82 +9526,6 @@ ii42_am_vocab_map_prepare_insert(ii42_am_vocab_map *map)
         }
         ii42_am_vocab_map_rehash(map, map->capacity * 2);
     }
-}
-
-static bool
-ii42_am_vocab_map_find_bytes(
-    const ii42_am_vocab_map *map,
-    const uint8 *bytes,
-    size_t length,
-    uint32 *value_out
-)
-{
-    size_t idx;
-    size_t mask;
-
-    if (map == NULL || bytes == NULL ||
-        map->slots == NULL || map->capacity == 0)
-    {
-        return false;
-    }
-    mask = map->capacity - 1;
-    idx = (size_t) ii42_am_hash_buffer(bytes, length) & mask;
-    while (map->slots[idx].used)
-    {
-        const char *key = map->slots[idx].key;
-
-        if (strlen(key) == length &&
-            memcmp(key, bytes, length) == 0)
-        {
-            if (value_out != NULL)
-            {
-                *value_out = map->slots[idx].value;
-            }
-            return true;
-        }
-        idx = (idx + 1) & mask;
-    }
-    return false;
-}
-
-static void
-ii42_am_vocab_map_put_exact(
-    ii42_am_vocab_map *map,
-    char *token,
-    uint32 value,
-    bool copy_token
-)
-{
-    size_t idx;
-    size_t mask;
-
-    if (map == NULL || token == NULL)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 vocabulary entry")));
-    }
-    ii42_am_vocab_map_prepare_insert(map);
-    mask = map->capacity - 1;
-    idx = (size_t) ii42_am_hash_bytes(token) & mask;
-    while (map->slots[idx].used)
-    {
-        if (strcmp(map->slots[idx].key, token) == 0)
-        {
-            if (map->slots[idx].value != value)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("duplicate ii42 vocabulary term"))
-                );
-            }
-            return;
-        }
-        idx = (idx + 1) & mask;
-    }
-    map->slots[idx].key = copy_token ? pstrdup(token) : token;
-    map->slots[idx].value = value;
-    map->slots[idx].used = true;
-    map->slots[idx].owns_key = copy_token;
-    map->size++;
 }
 
 static uint32_t
@@ -33755,67 +33651,66 @@ ii42_am_l0_build_text_dictionary(
 }
 
 static ii42_am_l0_term_key *
-ii42_am_l0_build_new_text_dictionary(
-    const ii42_am_vocab_map *existing_terms,
+ii42_am_l0_build_changed_text_dictionary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
     const ii42_l0_lexical_atom *atoms,
     size_t atom_count,
-    uint32 old_vocab_size,
     char ***new_terms_out,
-    uint32 *new_term_count_out
+    uint32 *new_term_count_out,
+    size_t *dictionary_len_out
 )
 {
     ii42_am_l0_term_key *keys;
-    char **new_terms;
-    size_t unknown_count = 0;
+    char **new_terms = NULL;
     size_t unique_count = 0;
+    uint32 new_term_count = 0;
 
-    if (existing_terms == NULL || new_terms_out == NULL ||
-        new_term_count_out == NULL ||
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        new_terms_out == NULL || new_term_count_out == NULL ||
+        dictionary_len_out == NULL ||
         (atom_count > 0 && atoms == NULL))
     {
         ereport(ERROR, (errmsg("invalid ii42 text term admission")));
     }
     *new_terms_out = NULL;
     *new_term_count_out = 0;
+    *dictionary_len_out = 0;
     if (atom_count == 0)
     {
         return NULL;
     }
-    keys = palloc(sizeof(*keys) * atom_count);
+    if (manifest->vocab_size > 0 &&
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) == 0)
+    {
+        ereport(ERROR, (errmsg("missing ii42 lexical lookup")));
+    }
+    keys = palloc0(sizeof(*keys) * atom_count);
     for (size_t atom_index = 0; atom_index < atom_count; atom_index++)
     {
         const ii42_l0_lexical_atom *atom = &atoms[atom_index];
 
-        if (memchr(atom->term_bytes, '\0', atom->term_bytes_len) != NULL)
+        if (atom->term_bytes_len == 0 ||
+            memchr(atom->term_bytes, '\0', atom->term_bytes_len) != NULL)
         {
             ereport(ERROR, (errmsg("invalid ii42 text term bytes")));
         }
-        if (ii42_am_vocab_map_find_bytes(
-                existing_terms,
-                atom->term_bytes,
-                atom->term_bytes_len,
-                NULL))
-        {
-            continue;
-        }
-        keys[unknown_count].bytes = atom->term_bytes;
-        keys[unknown_count].bytes_len = atom->term_bytes_len;
-        keys[unknown_count].fixed_id = false;
-        unknown_count++;
-    }
-    if (unknown_count == 0)
-    {
-        pfree(keys);
-        return NULL;
+        keys[atom_index].bytes = atom->term_bytes;
+        keys[atom_index].bytes_len = atom->term_bytes_len;
     }
     qsort(
         keys,
-        unknown_count,
+        atom_count,
         sizeof(*keys),
         ii42_am_cmp_l0_term_key
     );
-    for (size_t key_index = 0; key_index < unknown_count; key_index++)
+    for (size_t key_index = 0; key_index < atom_count; key_index++)
     {
+        uint32 term_id = 0;
+        bool found = false;
+
         if (key_index > 0 &&
             ii42_am_l0_term_key_equal(
                 &keys[key_index - 1],
@@ -33823,26 +33718,70 @@ ii42_am_l0_build_new_text_dictionary(
         {
             continue;
         }
-        if ((uint64) old_vocab_size + unique_count >= UINT32_MAX)
-        {
-            ereport(ERROR, (errmsg("ii42 L0 vocabulary is too large")));
-        }
         keys[unique_count] = keys[key_index];
-        keys[unique_count].term_id =
-            old_vocab_size + (uint32) unique_count;
+        if (manifest->vocab_size > 0)
+        {
+            found = ii42_segment_pages_lookup_lexicon(
+                index_relation,
+                root,
+                manifest,
+                keys[unique_count].bytes,
+                keys[unique_count].bytes_len,
+                &term_id
+            );
+        }
+        if (found)
+        {
+            if (term_id >= manifest->vocab_size)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 lexical term id")));
+            }
+            keys[unique_count].term_id = term_id;
+            keys[unique_count].fixed_id = true;
+        }
+        else
+        {
+            if ((uint64) manifest->vocab_size +
+                    new_term_count >= UINT32_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 L0 vocabulary is too large"))
+                );
+            }
+            keys[unique_count].term_id =
+                manifest->vocab_size + new_term_count;
+            keys[unique_count].fixed_id = false;
+            new_term_count++;
+        }
         unique_count++;
     }
-    new_terms = palloc0(sizeof(*new_terms) * unique_count);
+    if (new_term_count > 0)
+    {
+        new_terms = palloc0(sizeof(*new_terms) * new_term_count);
+    }
     for (size_t key_index = 0; key_index < unique_count; key_index++)
     {
         const ii42_am_l0_term_key *key = &keys[key_index];
+        uint32 suffix_index;
 
-        new_terms[key_index] = palloc((Size) key->bytes_len + 1);
-        memcpy(new_terms[key_index], key->bytes, key->bytes_len);
-        new_terms[key_index][key->bytes_len] = '\0';
+        if (key->fixed_id)
+        {
+            continue;
+        }
+        suffix_index = key->term_id - manifest->vocab_size;
+        new_terms[suffix_index] =
+            palloc((Size) key->bytes_len + 1);
+        memcpy(
+            new_terms[suffix_index],
+            key->bytes,
+            key->bytes_len
+        );
+        new_terms[suffix_index][key->bytes_len] = '\0';
     }
     *new_terms_out = new_terms;
-    *new_term_count_out = (uint32) unique_count;
+    *new_term_count_out = new_term_count;
+    *dictionary_len_out = unique_count;
     return keys;
 }
 
@@ -34858,7 +34797,6 @@ typedef struct ii42_am_pending_seal_cleanup
     ii42_segment_manifest next_manifest;
     ii42_segment_query_contract old_contract;
     ii42_segment_payload payload;
-    ii42_am_vocab_map existing_terms;
     ii42_am_delta_xid_state *xid_states;
     ii42_l0_lexical_atom *atoms;
     uint32 *atom_document_ids;
@@ -34911,7 +34849,6 @@ ii42_am_pending_seal_cleanup_free(
     {
         pfree(cleanup->entries);
     }
-    ii42_am_vocab_map_free(&cleanup->existing_terms);
     if (cleanup->new_terms != NULL)
     {
         for (uint32 term_index = 0;
@@ -35207,6 +35144,7 @@ ii42_am_prepare_convergent_reuse_arena(
 
 static void
 ii42_am_pending_seal_build(
+    Relation index_relation,
     Oid source_type,
     const ii42_segment_read_root *build_root,
     ii42_am_pending_seal_cleanup *cleanup
@@ -35217,7 +35155,8 @@ ii42_am_pending_seal_build(
         &cleanup->old_manifest;
     ii42_segment_manifest *next_manifest = &cleanup->next_manifest;
     ii42_segment_descriptor *descriptor;
-    ii42_am_l0_term_key *new_dictionary = NULL;
+    ii42_am_l0_term_key *changed_dictionary = NULL;
+    size_t changed_dictionary_len = 0;
     uint64 total_atom_count = 0;
     uint64 total_semantic_atom_count = 0;
     uint64 committed_document_count = 0;
@@ -35237,7 +35176,7 @@ ii42_am_pending_seal_build(
     bool semantic_manifest;
     ii42_status status;
 
-    if (build_root == NULL || cleanup == NULL ||
+    if (index_relation == NULL || build_root == NULL || cleanup == NULL ||
         pending->record_count == 0 ||
         build_root->pending_l0.segment_id == 0 ||
         old_manifest->document_slot_count > UINT32_MAX)
@@ -35685,54 +35624,26 @@ ii42_am_pending_seal_build(
     }
     else
     {
-        size_t expected_terms;
-
-        if (cleanup->old_contract.vocab == NULL ||
+        if ((cleanup->old_contract.flags &
+             II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0 ||
             cleanup->old_contract.vocab_size !=
-                old_manifest->vocab_size ||
-            (size_t) old_manifest->vocab_size >
-                SIZE_MAX - (size_t) total_atom_count)
+                old_manifest->vocab_size)
         {
             ereport(ERROR, (errmsg("invalid ii42 text query contract")));
         }
-        expected_terms = (size_t) old_manifest->vocab_size +
-            (size_t) total_atom_count;
-        ii42_am_vocab_map_reserve(
-            &cleanup->existing_terms,
-            expected_terms
-        );
-        for (uint32 term_id = 0;
-             term_id < old_manifest->vocab_size;
-             term_id++)
-        {
-            ii42_am_vocab_map_put_exact(
-                &cleanup->existing_terms,
-                cleanup->old_contract.vocab[term_id],
-                term_id,
-                false
-            );
-        }
-        new_dictionary = ii42_am_l0_build_new_text_dictionary(
-            &cleanup->existing_terms,
+        changed_dictionary =
+            ii42_am_l0_build_changed_text_dictionary(
+            index_relation,
+            build_root,
+            old_manifest,
             cleanup->atoms,
             (size_t) total_atom_count,
-            old_manifest->vocab_size,
             &cleanup->new_terms,
-            &cleanup->new_term_count
+            &cleanup->new_term_count,
+            &changed_dictionary_len
         );
         cleanup->next_vocab_size = old_manifest->vocab_size +
             cleanup->new_term_count;
-        for (uint32 term_index = 0;
-             term_index < cleanup->new_term_count;
-             term_index++)
-        {
-            ii42_am_vocab_map_put_exact(
-                &cleanup->existing_terms,
-                cleanup->new_terms[term_index],
-                old_manifest->vocab_size + term_index,
-                false
-            );
-        }
     }
     for (size_t atom_index = 0;
          atom_index < (size_t) total_atom_count;
@@ -35740,14 +35651,14 @@ ii42_am_pending_seal_build(
     {
         uint32 term_id = cleanup->atoms[atom_index].term_id;
 
-        if (!numeric_source &&
-            !ii42_am_vocab_map_find_bytes(
-                &cleanup->existing_terms,
-                cleanup->atoms[atom_index].term_bytes,
-                cleanup->atoms[atom_index].term_bytes_len,
-                &term_id))
+        if (!numeric_source)
         {
-            ereport(ERROR, (errmsg("ii42 L0 term dictionary mismatch")));
+            term_id = ii42_am_l0_term_dictionary_find(
+                changed_dictionary,
+                changed_dictionary_len,
+                cleanup->atoms[atom_index].term_bytes,
+                cleanup->atoms[atom_index].term_bytes_len
+            );
         }
 
         cleanup->entries[atom_index].token_id = term_id;
@@ -35756,10 +35667,10 @@ ii42_am_pending_seal_build(
         cleanup->entries[atom_index].tf =
             cleanup->atoms[atom_index].term_frequency;
     }
-    if (new_dictionary != NULL)
+    if (changed_dictionary != NULL)
     {
-        pfree(new_dictionary);
-        new_dictionary = NULL;
+        pfree(changed_dictionary);
+        changed_dictionary = NULL;
     }
 
     if (upsert_count > 0)
@@ -36089,10 +36000,8 @@ ii42_am_try_seal_pending_l0(
     ii42_am_meta_page build_meta;
     ii42_segment_read_root build_root;
     ii42_segment_cow_result cow_result;
-    ii42_segment_page_reuse_arena reuse_arena;
     ii42_am_pending_seal_outcome outcome =
         II42_AM_PENDING_SEAL_NONE;
-    bool reuse_prepared = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -36103,7 +36012,6 @@ ii42_am_try_seal_pending_l0(
     *reason_out = "no_pending";
     *reused_block_count_out = 0;
     memset(&cow_result, 0, sizeof(cow_result));
-    ii42_segment_page_reuse_arena_init(&reuse_arena);
     cleanup = palloc0(sizeof(*cleanup));
     ii42_am_pending_seal_cleanup_init(cleanup);
 
@@ -36135,16 +36043,6 @@ ii42_am_try_seal_pending_l0(
                 &cleanup->old_manifest,
                 &cleanup->old_contract
             );
-            if ((cleanup->old_contract.flags &
-                 II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0)
-            {
-                ii42_segment_pages_load_query_vocabulary(
-                    index_relation,
-                    &build_root,
-                    &cleanup->old_manifest,
-                    &cleanup->old_contract
-                );
-            }
             ii42_segment_pages_load_pending_l0_snapshot(
                 index_relation,
                 &build_root,
@@ -36174,6 +36072,7 @@ ii42_am_try_seal_pending_l0(
                 else
                 {
                     ii42_am_pending_seal_build(
+                        index_relation,
                         build_meta.source_type,
                         &build_root,
                         cleanup
@@ -36190,13 +36089,6 @@ ii42_am_try_seal_pending_l0(
                     }
                     else
                     {
-                        reuse_prepared =
-                            ii42_am_prepare_convergent_reuse_arena(
-                                index_relation,
-                                &build_root,
-                                &cleanup->old_manifest,
-                                &reuse_arena
-                            );
                         ii42_segment_pages_write_cow_append(
                             index_relation,
                             &build_root,
@@ -36205,7 +36097,7 @@ ii42_am_try_seal_pending_l0(
                             (const char *const *) cleanup->new_terms,
                             cleanup->new_term_count,
                             &cleanup->payload,
-                            reuse_prepared ? &reuse_arena : NULL,
+                            NULL,
                             &cow_result
                         );
                         *reused_block_count_out =
@@ -36235,7 +36127,6 @@ ii42_am_try_seal_pending_l0(
     }
     PG_FINALLY();
     {
-        ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_pending_seal_cleanup_free(cleanup);
         pfree(cleanup);
     }

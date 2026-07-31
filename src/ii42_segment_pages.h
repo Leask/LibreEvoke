@@ -339,8 +339,9 @@ void ii42_segment_pages_load_query_contract(
 );
 
 /*
- * Attach the immutable lexical catalogs needed by text maintenance. This is a
- * cold O(vocabulary) accelerator build, not a publication operation.
+ * Attach the complete immutable lexical vocabulary needed by a text query
+ * snapshot. Bounded maintenance resolves changed terms through the manifest
+ * lexical lookup instead of calling this vocabulary-sized read path.
  */
 void ii42_segment_pages_load_query_vocabulary(
     Relation index_relation,

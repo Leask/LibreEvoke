@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.43
+Design version: 1.44
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.43: the first workload-convergence and
+Implementation status for version 1.44: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -65,10 +65,12 @@ directly from sparse `(term_id, local_document_id, tf)` entries. It sorts only
 those entries, emits only touched term runs, and passes only an unseen lexical
 suffix to the catalog COW writer. It no longer clones a complete query
 contract, constructs a global-vocabulary `ii42_index`, or allocates complete
-DF/IDF/offset arrays merely to publish one pending frontier. The cold text
-worker still reconstructs the checked text-to-term-id map from the catalog;
-that remaining reverse-lookup cost is tracked separately and is not hidden by
-the bounded payload claim.
+DF/IDF/offset arrays merely to publish one pending frontier. The worker
+deduplicates only terms in the pending frontier, resolves each unique key
+through the manifest-owned lexical lookup, and path-copies only new suffix
+paths. Mandatory seal is append-only: it never derives the global page
+reachability complement merely to reclaim storage. Exact reader-fenced page
+reuse remains an optional compaction/fold responsibility.
 
 The lexical-lookup COW tree is now a manifest-owned native structure. It uses
 a 64-way hash trie whose leaves are packed, checksummed buckets rather than one
@@ -79,9 +81,10 @@ publish the initial closure, suffix admission path-copies only affected
 buckets and shared ancestors, and no-term append, compaction, and term fold
 reuse the immutable root. Recursive reachability includes every child page,
 so restart, reader fencing, reclamation, and REINDEX remain inside the one
-manifest lifecycle. The worker has not yet replaced its cold catalog
-reverse-map with bounded lookup calls; that measured vocabulary-shaped CPU
-cost remains the next cutover gate.
+manifest lifecycle. The cold worker now uses this bounded lookup directly.
+With two changed terms, seal medians at 2,000, 20,000, and 100,000 existing
+terms are `1.29 ms`, `1.51 ms`, and `1.93 ms`; the former catalog reconstruction
+path measured `9.2 ms`, `86.7 ms`, and `452.9 ms`.
 
 ## Product Goal
 
@@ -729,20 +732,11 @@ deterministic append-only id suffix, and are handed directly to the lexical
 catalog writer. Existing catalog bytes and the stable scorer/model contract
 are never cloned for this publication.
 
-This removes persistent `O(vocabulary)` write amplification. It does not by
-itself remove the cold worker's `O(vocabulary)` CPU cost when constructing a
-text-to-term-id hash table. That reverse-lookup optimization is separate from
-the durable catalog authority: it may add a reconstructible accelerator or a
-checked COW text-key map, but it must not create another lifecycle or make
-query correctness depend on volatile cache state.
-
-The cold-seal benchmark makes this remaining cost a blocking design issue, not
-an assumed optimization. With two changed terms, isolated PG18 seals measured
-about `9 ms` at 2,000 terms, `87 ms` at 20,000 terms, and `453 ms` at 100,000
-terms. Payload work is fixed while time grows with the unchanged vocabulary.
-Reusing a backend-local query cache cannot solve this because automatic
-maintenance workers are bounded one-shot processes. Rebuilding an exact
-shared-generation image would only move the same generation-wide work.
+This removes persistent and transient `O(vocabulary)` work from mandatory
+seal. Query attachment may still construct a disposable complete vocabulary,
+but maintenance never uses that path to resolve changed terms. Query cache
+state is therefore neither publication authority nor a prerequisite for
+bounded writes.
 
 Text manifests therefore own one checksummed copy-on-write lexical lookup
 accelerator. It maps normalized term bytes to stable term ids, is updated in
@@ -784,11 +778,21 @@ cover the new root. An absent lookup requires both a zero seed and an absent
 ref, while a present lookup requires a nonzero vocabulary and seed; malformed
 metadata therefore cannot silently enable a fallback scan.
 
-The next slice writes these objects through the native relation-page allocator,
-reachability inventory, and root publication transaction. Native publication
-and cold-seal cutover are not yet claimed. This sequencing separates
-representation and restart correctness from PostgreSQL publication and
-prevents another cache-only workaround from becoming accidental authority.
+Native relation-page publication writes the lookup closure bottom-up, validates
+it recursively, and switches the manifest root atomically. Fresh build, suffix
+path-copy, no-new-term append, compaction, fold, restart, and REINDEX all retain
+one lookup lineage. The pending-seal worker issues one bounded lookup per
+unique changed term and fails closed on missing or mismatched lookup metadata.
+
+The original fixed-change benchmark isolated a second source of global work:
+preparing the reader-fenced reuse arena recursively inventories every current
+term, document, payload, catalog, fold, and lookup object. Keeping that step in
+mandatory seal produced medians of `5.93 ms`, `64.81 ms`, and `272.93 ms` at
+2,000, 20,000, and 100,000 terms even after bounded lexical lookup. Omitting
+only that optional reclamation step produced `1.29 ms`, `1.51 ms`, and
+`1.93 ms`. Mandatory seal is therefore always append-only. Compaction and fold
+may pay for exact reader-fenced reuse when their own benefit justifies the
+maintenance work; failure to reclaim never delays lexical publication.
 
 The current flat `term_offsets + extents` object is a transitional
 representation oracle. Retaining it as the publication authority would make
@@ -1748,7 +1752,8 @@ root, then truncates only blocks at or above that root's published high-water
 mark. A foreground reader therefore makes cleanup yield rather than wait.
 
 Interior reuse uses the same nonblocking fence but remains separate from tail
-truncation:
+truncation and from mandatory L0 sealing. It is attempted only by optional or
+already-rewriting compaction/fold work:
 
 1. under the per-index maintenance publication lock, derive the complete
    checked reachability inventory for the build root;
@@ -1819,7 +1824,10 @@ repeat count as the current baseline.
 - no foreground operation performs segment compaction or full fold.
 - ordinary seal writes only changed posting payloads and bounded
   catalog/directory COW pages; it does not serialize the complete vocabulary
-  or complete extent directory.
+  or complete extent directory;
+- ordinary seal does not inventory global page reachability or reclaim
+  interior pages. Reclamation is deferred to compaction/fold or explicit
+  maintenance.
 
 ### Dynamic query surface
 
