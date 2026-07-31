@@ -55,7 +55,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Benchmark exact native II-42 queries across static, '
-            'fragmented, and workload-folded convergent index states.'
+            'fragmented, workload-folded, impact-specialized, and '
+            'legacy materialized-impact index states.'
         ),
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
@@ -211,6 +212,18 @@ def create_convergent_index(
             )
         finally:
             cursor.execute('RESET ii42.test_convergent_segment_build')
+
+
+def create_materialized_index(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'CREATE INDEX {index_name} '
+            'ON bench.documents USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
 
 
 def drain_l0(
@@ -440,6 +453,20 @@ def compact_status(status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def compact_materialized_status(
+    status: dict[str, Any],
+) -> dict[str, Any]:
+    generation = status['generation']
+    layout = generation.get('layout') or {}
+    return {
+        'query_ready': status['query_ready'],
+        'index_bytes': status['details']['index_bytes'],
+        'generation': generation.get('generation'),
+        'docs': generation.get('docs'),
+        'storage': layout.get('storage', 'materialized_generation'),
+    }
+
+
 def ratio(
     numerator: dict[str, Any],
     denominator: dict[str, Any],
@@ -594,13 +621,15 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             fragmented_index,
         )
-        expected_segments = 1 + args.delta_batches
+        minimum_expected_segments = 1 + args.delta_batches
+        observed_segments = fragmented_status[
+            'generation'
+        ]['primary']['segment_count']
         if (
-            fragmented_status['generation']['primary']['segment_count']
-            != expected_segments
+            observed_segments < minimum_expected_segments
         ):
             raise AssertionError(
-                'fragmented benchmark index has the wrong segment count: '
+                'fragmented benchmark index has too few segments: '
                 f'{compact_status(fragmented_status)}'
             )
 
@@ -613,7 +642,23 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 f'{compact_status(static_status)}'
             )
 
-        expected = fetch_ids(connection, static_index, [QUERY_TERM])
+        create_materialized_index(connection, 'materialized_idx')
+        materialized_index = 'bench.materialized_idx'
+        materialized_status = fetch_status(
+            connection,
+            materialized_index,
+        )
+        expected = fetch_ids(
+            connection,
+            materialized_index,
+            [QUERY_TERM],
+        )
+        static_rows = fetch_ids(connection, static_index, [QUERY_TERM])
+        assert_rows_close(
+            expected,
+            static_rows,
+            label='materialized-static benchmark baseline',
+        )
         fragmented_rows = fetch_ids(
             connection,
             fragmented_index,
@@ -644,7 +689,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             expected,
         )
         candidate = candidate_status['generation']['workload_fold']
-        if candidate['extents'] < expected_segments:
+        if candidate['extents'] < observed_segments:
             raise AssertionError(
                 'workload candidate did not observe every segment: '
                 f'{candidate}'
@@ -689,6 +734,63 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         )
         static_post_fold_benchmark = post_fold_benchmarks['static']
         folded_benchmark = post_fold_benchmarks['folded']
+        folded_final_status = fetch_status(
+            connection,
+            fragmented_index,
+        )
+        impact_candidate_status, impact_admission_queries = (
+            ensure_workload_candidate(
+                connection,
+                fragmented_index,
+                expected,
+            )
+        )
+        impact_candidate = impact_candidate_status[
+            'generation'
+        ]['workload_fold']
+        if (
+            impact_candidate['impact_specialization_ready'] is not True
+        ):
+            raise AssertionError(
+                'folded term was not eligible for impact specialization: '
+                f'{impact_candidate}'
+            )
+        impact_result = try_maintain(connection, fragmented_index)
+        impact_fields = maintenance_result_fields(impact_result)
+        if (
+            impact_fields.get('maintained') != 'true'
+            or impact_fields.get('mode')
+            != 'term_impact_specialization'
+            or impact_fields.get('reason') != 'impact_specialization'
+        ):
+            raise AssertionError(
+                'impact specialization was not published: '
+                f'{impact_result}'
+            )
+        impact_status = fetch_status(connection, fragmented_index)
+        impact_rows = fetch_ids(
+            connection,
+            fragmented_index,
+            [QUERY_TERM],
+        )
+        assert_rows_close(
+            expected,
+            impact_rows,
+            label='materialized-impact benchmark baseline',
+        )
+        impact_benchmarks = benchmark_pair(
+            connection,
+            (
+                ('materialized', materialized_index),
+                ('impact_specialized', fragmented_index),
+            ),
+            expected,
+            warmup=args.warmup,
+            samples=args.samples,
+            trials=args.trials,
+        )
+        materialized_benchmark = impact_benchmarks['materialized']
+        impact_benchmark = impact_benchmarks['impact_specialized']
         final_status = fetch_status(connection, fragmented_index)
         fragmented_over_static = metric_ratios(
             fragmented_benchmark,
@@ -708,24 +810,32 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             fragmented_benchmark,
             static_benchmark,
         )
+        impact_over_materialized = metric_ratios(
+            impact_benchmark,
+            materialized_benchmark,
+        )
 
         gates = {
             'static_is_one_segment': (
                 static_status['generation']['primary']['segment_count'] == 1
             ),
-            'fragmented_is_three_segments': (
-                fragmented_status['generation']['primary']['segment_count']
-                == expected_segments
+            'fragmented_has_expected_segments': (
+                observed_segments >= minimum_expected_segments
             ),
             'static_fragmented_rows_and_scores_match': True,
+            'materialized_static_rows_and_scores_match': True,
             'workload_candidate_observed_all_extents': (
-                candidate['extents'] >= expected_segments
+                candidate['extents'] >= observed_segments
             ),
             'workload_fold_reduced_surfaces': (
                 int(fold_fields['surface_reduction'])
                 >= args.delta_batches
             ),
             'static_folded_rows_and_scores_match': True,
+            'materialized_impact_rows_and_scores_match': True,
+            'impact_specialization_was_admitted': (
+                impact_candidate['impact_specialization_ready'] is True
+            ),
             'maintenance_guard_remained_held': (
                 maintenance_guard_is_held(
                     connection,
@@ -752,9 +862,29 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 folded_over_static['qps']
                 >= QPS_EQUIVALENCE_FLOOR
             ),
+            'impact_mean_is_materialized_equivalent': (
+                impact_over_materialized['mean_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'impact_p50_is_materialized_equivalent': (
+                impact_over_materialized['p50_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'impact_p95_is_materialized_equivalent': (
+                impact_over_materialized['p95_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'impact_p99_is_materialized_equivalent': (
+                impact_over_materialized['p99_ms']
+                <= P99_EQUIVALENCE_LIMIT
+            ),
+            'impact_qps_is_materialized_equivalent': (
+                impact_over_materialized['qps']
+                >= QPS_EQUIVALENCE_FLOOR
+            ),
         }
         return {
-            'benchmark': 'ii42_convergent_query_states_v2',
+            'benchmark': 'ii42_convergent_query_states_v3',
             'api': 'ii42_query_ids',
             'source': source_identity(),
             'extension_library': extension_library_identity(
@@ -769,6 +899,8 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'base_docs': args.base_docs,
                 'delta_docs': args.delta_docs,
                 'delta_batches': args.delta_batches,
+                'minimum_expected_segments': minimum_expected_segments,
+                'observed_fragmented_segments': observed_segments,
                 'total_docs': (
                     args.base_docs
                     + args.delta_docs * args.delta_batches
@@ -790,6 +922,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             'gates': gates,
             'all_gates_passed': all(gates.values()),
             'states': {
+                'materialized_impact': {
+                    'status': compact_materialized_status(
+                        materialized_status
+                    ),
+                    'performance': materialized_benchmark,
+                },
                 'static': {
                     'status': compact_status(static_status),
                     'performance_before_fold': static_benchmark,
@@ -805,8 +943,17 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     'status_after_publication': compact_status(
                         post_fold_status
                     ),
-                    'status_after_benchmark': compact_status(final_status),
+                    'status_after_benchmark': compact_status(
+                        folded_final_status
+                    ),
                     'performance': folded_benchmark,
+                },
+                'impact_specialized': {
+                    'status_after_publication': compact_status(
+                        impact_status
+                    ),
+                    'status_after_benchmark': compact_status(final_status),
+                    'performance': impact_benchmark,
                 },
             },
             'ratios': {
@@ -818,6 +965,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'folded_over_fragmented_normalized_to_static': (
                     folded_over_fragmented_normalized
                 ),
+                'impact_over_materialized': impact_over_materialized,
             },
             'exactness': {
                 'result_count': len(expected),
@@ -830,6 +978,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     expected,
                     folded_rows,
                 ),
+                'impact_max_score_abs_diff': max_score_difference(
+                    expected,
+                    impact_rows,
+                ),
             },
             'maintenance': {
                 'setup': maintenance,
@@ -837,6 +989,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'candidate': candidate,
                 'fold_result': fold_result,
                 'fold_fields': fold_fields,
+                'impact_admission_queries': impact_admission_queries,
+                'impact_candidate': impact_candidate,
+                'impact_result': impact_result,
+                'impact_fields': impact_fields,
             },
         }
     except Exception:

@@ -441,6 +441,20 @@ def fetch_ids(
         return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
 
 
+def fetch_ids_by_tid(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query: list[int],
+) -> list[tuple[str, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ctid::text, score::float8 '
+            'FROM ii42_query_ids(%s::regclass, %s::int4[], 100)',
+            (index_name, query),
+        )
+        return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
+
+
 def fetch_ordered(
     connection: psycopg.Connection[Any],
     table_name: str,
@@ -2148,17 +2162,25 @@ def exercise_impact_specialization(
     guard_released = False
 
     def assert_query_parity(label: str) -> list[tuple[int, float]]:
-        expected = fetch_ids(connection, v2_index_name, [1])
-        actual = fetch_ids(connection, index_name, [1])
-        assert_rows_close(expected, actual, label=label)
-        return actual
+        expected_by_tid = fetch_ids_by_tid(
+            connection,
+            v2_index_name,
+            [1],
+        )
+        actual_by_tid = fetch_ids_by_tid(
+            connection,
+            index_name,
+            [1],
+        )
+        assert_rows_close(expected_by_tid, actual_by_tid, label=label)
+        return fetch_ids(connection, index_name, [1])
 
     def observe_candidate(label: str) -> dict[str, Any]:
-        expected = fetch_ids(connection, v2_index_name, [1])
+        expected = fetch_ids_by_tid(connection, v2_index_name, [1])
         for _ in range(96):
             assert_rows_close(
                 expected,
-                fetch_ids(connection, index_name, [1]),
+                fetch_ids_by_tid(connection, index_name, [1]),
                 label=label,
             )
         candidate = fetch_status(
@@ -2246,6 +2268,7 @@ def exercise_impact_specialization(
         if (
             initial_state['impact'] is not True
             or initial_state['impact_selected'] is not True
+            or initial_state['impact_sparse_eligible'] is not True
             or initial_state['impact_coverage'] != initial_coverage
             or initial_state['impact_statistics_epoch']
             != initial_state['statistics_epoch']
@@ -2268,7 +2291,10 @@ def exercise_impact_specialization(
             index_name,
             1,
         )
-        if cache_cold_state['impact_selected'] is not True:
+        if (
+            cache_cold_state['impact_selected'] is not True
+            or cache_cold_state['impact_sparse_eligible'] is not True
+        ):
             raise AssertionError(
                 'cache clear did not reload the impact specialization: '
                 f'{cache_cold_state}'
@@ -2296,6 +2322,7 @@ def exercise_impact_specialization(
         if (
             invalidated_state['impact'] is not True
             or invalidated_state['impact_selected'] is not False
+            or invalidated_state['impact_sparse_eligible'] is not False
             or invalidated_state['active_l0_records'] == 0
         ):
             raise AssertionError(
@@ -2325,6 +2352,7 @@ def exercise_impact_specialization(
         if (
             stale_state['impact'] is not True
             or stale_state['impact_selected'] is not False
+            or stale_state['impact_sparse_eligible'] is not False
             or stale_state['active_l0_records'] != 0
             or stale_state['pending_l0_records'] != 0
         ):
@@ -2343,6 +2371,7 @@ def exercise_impact_specialization(
         )
         if (
             rebuilt_state['impact_selected'] is not True
+            or rebuilt_state['impact_sparse_eligible'] is not True
             or rebuilt_state['impact_coverage'] != rebuilt_coverage
             or rebuilt_state['impact_statistics_epoch']
             != rebuilt_state['statistics_epoch']
@@ -2353,8 +2382,66 @@ def exercise_impact_specialization(
                 'impact specialization did not rebuild for the new epoch: '
                 f'initial={initial_state}, rebuilt={rebuilt_state}'
             )
-        final_hits = assert_query_parity(
+        rebuilt_hits = assert_query_parity(
             'rebuilt impact specialization',
+        )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            cursor.execute(
+                'DELETE FROM parity.workload_docs WHERE id = 1'
+            )
+            cursor.execute(
+                'VACUUM (INDEX_CLEANUP ON) parity.workload_docs'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        retirement_invalidated_hits = assert_query_parity(
+            'impact specialization retirement invalidation',
+        )
+        retirement_invalidated_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            retirement_invalidated_state['impact'] is not True
+            or retirement_invalidated_state['impact_selected'] is not False
+            or retirement_invalidated_state[
+                'impact_sparse_eligible'
+            ] is not False
+            or retirement_invalidated_state['active_l0_records'] == 0
+        ):
+            raise AssertionError(
+                'retirement did not invalidate the impact read image: '
+                f'{retirement_invalidated_state}'
+            )
+        drain_l0('impact retirement invalidation')
+        retirement_actions, retirement_state = converge_to_impact(
+            'retirement-aware impact specialization',
+        )
+        retirement_coverage = (
+            retirement_state['minor_coverage']
+            if retirement_state['minor']
+            else retirement_state['major_coverage']
+        )
+        if (
+            retirement_state['impact_selected'] is not True
+            or retirement_state['impact_sparse_eligible'] is not True
+            or retirement_state['retired_documents'] < 1
+            or retirement_state['impact_coverage'] != retirement_coverage
+            or retirement_state['impact_statistics_epoch']
+            != retirement_state['statistics_epoch']
+        ):
+            raise AssertionError(
+                'retirement-aware impact specialization was not exact: '
+                f'{retirement_state}'
+            )
+        final_hits = assert_query_parity(
+            'retirement-aware impact specialization',
         )
         final_status = fetch_status(connection, index_name)
     finally:
@@ -2383,6 +2470,11 @@ def exercise_impact_specialization(
         'stale_state': stale_state,
         'rebuild_actions': rebuild_actions,
         'rebuilt_state': rebuilt_state,
+        'rebuilt_hits': rebuilt_hits,
+        'retirement_invalidated_hits': retirement_invalidated_hits,
+        'retirement_invalidated_state': retirement_invalidated_state,
+        'retirement_actions': retirement_actions,
+        'retirement_state': retirement_state,
         'maintenance': maintenance,
         'final_hits': final_hits,
         'final_status': final_status,
@@ -2929,8 +3021,8 @@ def plan_uses_index(
 
 
 def assert_rows_close(
-    left: list[tuple[int, float]],
-    right: list[tuple[int, float]],
+    left: list[tuple[int | str, float]],
+    right: list[tuple[int | str, float]],
     *,
     label: str,
 ) -> None:
@@ -3246,6 +3338,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['l0_invalidates_impact_specialization_immediately'] = True
         gates['maintenance_rebuilds_impact_after_convergence'] = True
         gates['cache_clear_reloads_impact_specialization'] = True
+        gates['retirement_aware_impact_sparse_path_is_exact'] = True
         evidence['impact_specialization'] = impact_specialization
         pending_headroom = exercise_pending_l0_headroom(connection)
         gates['pending_l0_retains_reserved_active_headroom'] = True
@@ -3408,6 +3501,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         if (
             restarted_impact_state['impact_selected'] is not True
+            or restarted_impact_state['impact_sparse_eligible'] is not True
+            or restarted_impact_state['retired_documents'] < 1
             or restarted_impact_state['impact_statistics_epoch']
             != restarted_impact_state['statistics_epoch']
         ):

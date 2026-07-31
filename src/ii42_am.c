@@ -46759,6 +46759,90 @@ ii42_am_can_use_unsigned_sparse_path(
 }
 
 static bool
+ii42_am_segment_term_is_impact_sparse(
+    const ii42_segment_storage_snapshot *snapshot,
+    uint32_t term_id
+)
+{
+    const ii42_term_extent_list *term;
+    size_t extent_index;
+
+    if (snapshot == NULL ||
+        term_id >= snapshot->read_view.vocab_size ||
+        snapshot->read_view.terms == NULL)
+    {
+        return false;
+    }
+    term = &snapshot->read_view.terms[term_id];
+    for (extent_index = 0; extent_index < term->len; extent_index++)
+    {
+        const ii42_posting_extent *extent =
+            &term->extents[extent_index];
+
+        if (extent->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT ||
+            (extent->len > 0 &&
+             extent->data == NULL &&
+             extent->values == NULL))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
+ii42_am_can_use_segment_impact_sparse_path(
+    const ii42_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len
+)
+{
+    const ii42_segment_storage_snapshot *snapshot;
+    bool have_in_range_term = false;
+    size_t query_index;
+
+    if (entry == NULL ||
+        entry->generation.segment_snapshot == NULL ||
+        (query_len > 0 && query_ids == NULL) ||
+        entry->generation.index.nonoccurrence != NULL ||
+        ii42_method_requires_nonoccurrence(
+            entry->generation.index.params.method) ||
+        !ii42_am_sparse_posting_scores_strictly_positive(entry))
+    {
+        return false;
+    }
+    snapshot = entry->generation.segment_snapshot;
+    if (snapshot->read_view.vocab_size !=
+        entry->generation.index.vocab_size)
+    {
+        return false;
+    }
+    for (query_index = 0; query_index < query_len; query_index++)
+    {
+        uint32_t term_id = query_ids[query_index];
+
+        if (term_id >= entry->generation.index.vocab_size)
+        {
+            continue;
+        }
+        have_in_range_term = true;
+        if (!ii42_am_segment_term_is_impact_sparse(snapshot, term_id))
+        {
+            return false;
+        }
+    }
+    if (!have_in_range_term &&
+        entry->generation.index.has_empty_token)
+    {
+        return ii42_am_segment_term_is_impact_sparse(
+            snapshot,
+            entry->generation.index.empty_token_id
+        );
+    }
+    return true;
+}
+
+static bool
 ii42_am_can_use_legacy_sparse_path(
     const ii42_am_cache_entry *entry
 )
@@ -46973,6 +47057,137 @@ ii42_am_unsigned_sparse_add_score(
         ] = doc_id;
     }
     entry->workspace.score_workspace[doc_id] += score;
+}
+
+static size_t
+ii42_am_retired_document_lower_bound(
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    uint32_t document_id
+)
+{
+    size_t low = 0;
+    size_t high = retired_document_count;
+
+    while (low < high)
+    {
+        size_t middle = low + (high - low) / 2;
+
+        if (retired_document_ids[middle] < document_id)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+static inline void
+ii42_am_accumulate_segment_impact_extent(
+    ii42_am_cache_entry *entry,
+    const ii42_segment_storage_snapshot *snapshot,
+    const ii42_posting_extent *extent
+)
+{
+    const uint32_t *retired_document_ids =
+        snapshot->retired_document_ids;
+    size_t retired_document_count =
+        snapshot->retired_document_count;
+    size_t retired_index = 0;
+    uint64_t posting_index;
+
+    /*
+     * Current impact folds use the global document-slot namespace directly.
+     * Keep the converged, no-retirement case as tight as the materialized
+     * sparse loop; retirement and mapped-segment handling remain exact
+     * fallbacks below.
+     */
+    if (retired_document_count == 0 &&
+        extent->document_id_map == NULL)
+    {
+        const uint32_t *indices = extent->indices;
+        uint32_t document_id_base = extent->document_id_base;
+
+        if (extent->data != NULL)
+        {
+            const float *data = extent->data;
+
+            for (posting_index = 0;
+                 posting_index < extent->len;
+                 posting_index++)
+            {
+                ii42_am_unsigned_sparse_add_score(
+                    entry,
+                    document_id_base + indices[posting_index],
+                    data[posting_index]
+                );
+            }
+        }
+        else
+        {
+            const ii42_posting_value *values = extent->values;
+
+            for (posting_index = 0;
+                 posting_index < extent->len;
+                 posting_index++)
+            {
+                ii42_am_unsigned_sparse_add_score(
+                    entry,
+                    document_id_base + indices[posting_index],
+                    values[posting_index].impact
+                );
+            }
+        }
+        return;
+    }
+
+    if (extent->len > 0 && retired_document_count > 0)
+    {
+        uint32_t local_id = extent->indices[0];
+        uint32_t first_document_id =
+            extent->document_id_map == NULL
+                ? extent->document_id_base + local_id
+                : extent->document_id_map[local_id];
+
+        retired_index = ii42_am_retired_document_lower_bound(
+            retired_document_ids,
+            retired_document_count,
+            first_document_id
+        );
+    }
+
+    for (posting_index = 0;
+         posting_index < extent->len;
+         posting_index++)
+    {
+        uint32_t local_id = extent->indices[posting_index];
+        uint32_t document_id =
+            extent->document_id_map == NULL
+                ? extent->document_id_base + local_id
+                : extent->document_id_map[local_id];
+        float impact = extent->data != NULL
+            ? extent->data[posting_index]
+            : extent->values[posting_index].impact;
+
+        while (retired_index < retired_document_count &&
+               retired_document_ids[retired_index] < document_id)
+        {
+            retired_index++;
+        }
+        if (retired_index < retired_document_count &&
+            retired_document_ids[retired_index] == document_id)
+        {
+            continue;
+        }
+        ii42_am_unsigned_sparse_add_score(
+            entry,
+            document_id,
+            impact
+        );
+    }
 }
 
 static void
@@ -48162,6 +48377,8 @@ ii42_am_prepare_search_state_unsigned_sparse(
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
+    const ii42_segment_storage_snapshot *snapshot =
+        entry->generation.segment_snapshot;
     uint32_t *filtered_ids = NULL;
     size_t filtered_len = 0;
     size_t visible = 0;
@@ -48201,19 +48418,45 @@ ii42_am_prepare_search_state_unsigned_sparse(
         for (i = 0; i < filtered_len; i++)
         {
             uint32_t token_id = filtered_ids[i];
-            uint64_t start = entry->generation.index.indptr[token_id];
-            uint64_t end = entry->generation.index.indptr[token_id + 1];
-            uint64_t j;
 
-            for (j = start; j < end; j++)
+            if (snapshot != NULL)
             {
-                uint32_t doc_id = entry->generation.index.indices[j];
+                const ii42_term_extent_list *term =
+                    &snapshot->read_view.terms[token_id];
+                size_t extent_index;
 
-                ii42_am_unsigned_sparse_add_score(
-                    entry,
-                    doc_id,
-                    entry->generation.index.data[j]
-                );
+                for (extent_index = 0;
+                     extent_index < term->len;
+                     extent_index++)
+                {
+                    ii42_am_accumulate_segment_impact_extent(
+                        entry,
+                        snapshot,
+                        &term->extents[extent_index]
+                    );
+                }
+            }
+            else
+            {
+                uint64_t start =
+                    entry->generation.index.indptr[token_id];
+                uint64_t end =
+                    entry->generation.index.indptr[token_id + 1];
+                uint64_t posting_index;
+
+                for (posting_index = start;
+                     posting_index < end;
+                     posting_index++)
+                {
+                    uint32_t doc_id =
+                        entry->generation.index.indices[posting_index];
+
+                    ii42_am_unsigned_sparse_add_score(
+                        entry,
+                        doc_id,
+                        entry->generation.index.data[posting_index]
+                    );
+                }
             }
         }
 
@@ -50911,6 +51154,28 @@ ii42_am_prepare_search_state(
                     state_out
                 );
             }
+        }
+        /*
+         * A selected impact fold is already the terminal hot representation.
+         * Once a mutation makes it stale, this path becomes ineligible and
+         * the generic segmented path resumes workload observation.
+         */
+        else if (entry->generation.segment_snapshot != NULL &&
+                 weight_mask == NULL &&
+                 ii42_am_can_use_segment_impact_sparse_path(
+                     entry,
+                     query_ids,
+                     query_len))
+        {
+            ii42_am_prepare_search_state_unsigned_sparse(
+                entry,
+                heapRelation,
+                query_ids,
+                query_len,
+                NULL,
+                requested_k,
+                state_out
+            );
         }
         else if (entry->generation.segment_snapshot != NULL &&
                  weight_mask == NULL)
@@ -60125,6 +60390,7 @@ ii42_test_term_fold_state(PG_FUNCTION_ARGS)
     StringInfoData json;
     uint64 raw_posting_count = 0;
     bool impact_selected = false;
+    bool impact_sparse_eligible = false;
     Datum result = (Datum) 0;
 
     if (!superuser())
@@ -60194,6 +60460,17 @@ ii42_test_term_fold_state(PG_FUNCTION_ARGS)
             snapshot.term_fold_plans[
                 (uint32) term_id_arg
             ].impact_run_count > 0;
+        impact_sparse_eligible =
+            impact_selected &&
+            snapshot.index_metadata.nonoccurrence == NULL &&
+            !ii42_method_requires_nonoccurrence(
+                snapshot.index_metadata.params.method) &&
+            snapshot.index_metadata.params.idf_method ==
+                II42_METHOD_LUCENE &&
+            ii42_am_segment_term_is_impact_sparse(
+                &snapshot,
+                (uint32) term_id_arg
+            );
         for (uint32 extent_index = 0;
              extent_index < record.extent_count;
              extent_index++)
@@ -60223,6 +60500,8 @@ ii42_test_term_fold_state(PG_FUNCTION_ARGS)
             "\"impact_statistics_epoch\":" UINT64_FORMAT ","
             "\"impact_bytes\":" UINT64_FORMAT ","
             "\"impact_selected\":%s,"
+            "\"impact_sparse_eligible\":%s,"
+            "\"retired_documents\":%u,"
             "\"statistics_epoch\":" UINT64_FORMAT ","
             "\"active_l0_records\":%u,\"pending_l0_records\":%u}",
             record.term_id,
@@ -60249,6 +60528,8 @@ ii42_test_term_fold_state(PG_FUNCTION_ARGS)
             record.impact_statistics_epoch,
             record.impact_fold.object_bytes,
             impact_selected ? "true" : "false",
+            impact_sparse_eligible ? "true" : "false",
+            snapshot.retired_document_count,
             manifest.statistics_epoch,
             root.active_l0.record_count,
             root.pending_l0.record_count
