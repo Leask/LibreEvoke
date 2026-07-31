@@ -1504,6 +1504,9 @@ test_segment_query_contract_roundtrip(void)
     );
     ASSERT_TRUE(contract.vocab_size == index.vocab_size);
     ASSERT_TRUE(contract.params.method == params.method);
+    ASSERT_TRUE(
+        contract.block_shift == II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
     ASSERT_STATUS_OK(ii42_segment_query_contract_serialize(
         &contract,
         &manifest,
@@ -1520,6 +1523,7 @@ test_segment_query_contract_roundtrip(void)
     ));
     ASSERT_TRUE(restored.params.idf_method == params.idf_method);
     ASSERT_TRUE(restored.vocab_size == index.vocab_size);
+    ASSERT_TRUE(restored.block_shift == contract.block_shift);
     ASSERT_TRUE(restored.vocab == NULL);
     {
         ii42_segment_manifest descendant = manifest;
@@ -1973,6 +1977,10 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ASSERT_TRUE(decoded.owner_manifest_id == 50);
     ASSERT_TRUE(decoded.statistics_epoch == 0);
     ASSERT_TRUE(decoded.run_count == 3);
+    ASSERT_TRUE(
+        decoded.block_shift == II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
+    ASSERT_TRUE(decoded.block_count == 3);
     ASSERT_TRUE(decoded.posting_count == 5);
     ASSERT_TRUE(decoded.runs[1].term_id == 2);
     ASSERT_TRUE(
@@ -1980,9 +1988,22 @@ test_term_fold_bundle_roundtrip_and_validation(void)
         II42_POSTING_EXTENT_SEMANTIC_IMPACT
     );
     ASSERT_TRUE(decoded.runs[2].coverage_sequence == 44);
+    ASSERT_TRUE(decoded.runs[0].block_offset == 0);
+    ASSERT_TRUE(decoded.runs[0].block_count == 1);
+    ASSERT_TRUE(decoded.runs[2].block_offset == 2);
+    ASSERT_TRUE(decoded.blocks[0].posting_count == 2);
+    ASSERT_TRUE(decoded.blocks[1].kind ==
+        II42_POSTING_EXTENT_SEMANTIC_IMPACT);
+    assert_float_close(decoded.blocks[1].min_impact, -0.5f);
     ASSERT_TRUE(decoded.document_slots[4] == 8);
     ASSERT_TRUE(decoded.values[0].term_frequency == 2);
     assert_float_close(decoded.values[2].impact, -0.5f);
+    decoded.blocks[0].max_term_frequency++;
+    ASSERT_TRUE(
+        ii42_term_fold_bundle_validate(&decoded) == II42_ERR_FORMAT
+    );
+    decoded.blocks[0].max_term_frequency--;
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_validate(&decoded));
 
     runs[1].coverage_sequence = 42;
     ASSERT_TRUE(
@@ -2293,6 +2314,11 @@ test_aborted_slot_hole_metadata(void)
         &restored
     ));
     ASSERT_TRUE(
+        restored.block_shift == II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
+    ASSERT_TRUE(restored.block_count == restored.run_count);
+    ASSERT_TRUE(restored.runs[0].block_count == 1);
+    ASSERT_TRUE(
         restored.versions[1].flags ==
         (II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
          II42_DOCUMENT_VERSION_FLAG_FROZEN_XID)
@@ -2516,6 +2542,12 @@ test_segment_payload_roundtrip_and_validation(void)
         &manifest.segments[1],
         &restored
     ));
+    ASSERT_TRUE(
+        restored.block_shift == II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
+    ASSERT_TRUE(restored.block_count == restored.run_count);
+    ASSERT_TRUE(restored.runs[1].block_offset == 1);
+    ASSERT_TRUE(restored.runs[1].block_count == 1);
     ASSERT_TRUE(restored.segment_id == payload.segment_id);
     ASSERT_TRUE(restored.flags == payload.flags);
     ASSERT_TRUE(restored.run_count == 2);
@@ -3345,6 +3377,14 @@ test_lexical_index_builds_canonical_segment(void)
         &manifest.segments[0],
         &restored
     ));
+    ASSERT_TRUE(
+        restored.block_shift == II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
+    ASSERT_TRUE(restored.block_count == restored.run_count);
+    ASSERT_TRUE(restored.runs[2].block_offset == 2);
+    ASSERT_TRUE(restored.runs[2].block_count == 1);
+    ASSERT_TRUE(restored.blocks[2].kind ==
+        II42_POSTING_EXTENT_LEXICAL_NEUTRAL);
     ASSERT_STATUS_OK(ii42_segment_index_metadata_build(
         &contract,
         &manifest,
@@ -3384,6 +3424,12 @@ test_lexical_index_builds_canonical_segment(void)
         1,
         &read_view
     ));
+    ASSERT_TRUE(read_view.terms[2].extents[0].blocks != NULL);
+    ASSERT_TRUE(read_view.terms[2].extents[0].block_count == 1);
+    ASSERT_TRUE(
+        read_view.terms[2].extents[0].block_shift ==
+            II42_DEFAULT_POSTING_BLOCK_SHIFT
+    );
 
     memset(&stats, 0, sizeof(stats));
     stats.document_count = manifest.visible_document_count;
@@ -3588,6 +3634,11 @@ test_segment_payload_merge_and_directory_replacement(void)
         payload->runs = resized_runs;
         payload->indices = resized_indices;
         payload->values = resized_values;
+        memset(
+            &payload->runs[old_run_count],
+            0,
+            2 * sizeof(*payload->runs)
+        );
         payload->runs[old_run_count].term_id = 3;
         payload->runs[old_run_count].kind =
             II42_POSTING_EXTENT_SEMANTIC_IMPACT;
@@ -8553,9 +8604,11 @@ test_document_block_bounds_are_conservative(void)
     ii42_index index;
     ii42_corpus_stats stats;
     ii42_posting_extent extent;
+    ii42_posting_block_record *records = NULL;
     ii42_posting_block_bound *bounds = NULL;
     float lexical_impact_bound = 0.0f;
     size_t bound_count = 0;
+    size_t record_count = 0;
     size_t method_index;
     size_t weight_index;
     size_t bound_index;
@@ -8577,6 +8630,33 @@ test_document_block_bounds_are_conservative(void)
     extent.len = 8;
     extent.local_document_count = 12;
     extent.kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    ASSERT_STATUS_OK(ii42_posting_extent_build_block_records(
+        &extent,
+        2,
+        &records,
+        &record_count
+    ));
+    ASSERT_TRUE(record_count == 3);
+    ASSERT_TRUE(records[0].posting_offset == 0);
+    ASSERT_TRUE(records[0].posting_count == 3);
+    ASSERT_TRUE(records[0].min_term_frequency == 1);
+    ASSERT_TRUE(records[0].max_term_frequency == 3);
+    ASSERT_STATUS_OK(ii42_posting_extent_validate_block_records(
+        &extent,
+        2,
+        records,
+        record_count
+    ));
+    records[1].block_id++;
+    ASSERT_TRUE(ii42_posting_extent_validate_block_records(
+        &extent,
+        2,
+        records,
+        record_count
+    ) == II42_ERR_FORMAT);
+    records[1].block_id--;
+    ii42_posting_block_records_free(records);
+    records = NULL;
     ASSERT_STATUS_OK(ii42_posting_extent_build_block_bounds(
         &index,
         &extent,

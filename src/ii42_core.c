@@ -2767,12 +2767,23 @@ ii42_posting_extent_validate_layout(
     const ii42_posting_extent *extent
 )
 {
+    bool has_blocks;
     uint32_t i;
     uint64_t posting_index;
 
     if (!ii42_posting_extent_layout_is_valid(index, extent))
     {
         return II42_ERR_INVALID;
+    }
+    has_blocks = extent->blocks != NULL ||
+        extent->block_count != 0 || extent->block_shift != 0;
+    if (has_blocks &&
+        (extent->blocks == NULL ||
+         extent->block_count == 0 ||
+         extent->block_shift == 0 ||
+         extent->block_shift >= 32))
+    {
+        return II42_ERR_FORMAT;
     }
     for (posting_index = 0; posting_index < extent->len; posting_index++)
     {
@@ -2792,6 +2803,15 @@ ii42_posting_extent_validate_layout(
             }
         }
     }
+    if (has_blocks &&
+        ii42_posting_extent_validate_block_records(
+            extent,
+            extent->block_shift,
+            extent->blocks,
+            extent->block_count) != II42_OK)
+    {
+        return II42_ERR_FORMAT;
+    }
     return II42_OK;
 }
 
@@ -2808,21 +2828,237 @@ ii42_posting_extent_document_id(
         : extent->document_id_map[local_id];
 }
 
-static void
-ii42_posting_block_bound_init(
-    ii42_posting_block_bound *bound,
-    const ii42_posting_extent *extent,
-    uint64_t posting_offset,
-    uint32_t document_id,
-    uint32_t block_id
+static bool
+ii42_posting_block_record_equal(
+    const ii42_posting_block_record *left,
+    const ii42_posting_block_record *right
 )
 {
-    memset(bound, 0, sizeof(*bound));
-    bound->posting_offset = posting_offset;
-    bound->block_id = block_id;
-    bound->first_document_id = document_id;
-    bound->last_document_id = document_id;
-    bound->kind = extent->kind;
+    return left->posting_offset == right->posting_offset &&
+        left->posting_count == right->posting_count &&
+        left->block_id == right->block_id &&
+        left->first_document_id == right->first_document_id &&
+        left->last_document_id == right->last_document_id &&
+        left->min_term_frequency == right->min_term_frequency &&
+        left->max_term_frequency == right->max_term_frequency &&
+        left->min_impact == right->min_impact &&
+        left->max_impact == right->max_impact &&
+        left->kind == right->kind;
+}
+
+ii42_status
+ii42_posting_extent_build_block_records(
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    ii42_posting_block_record **records_out,
+    size_t *record_count_out
+)
+{
+    ii42_posting_block_record *records = NULL;
+    size_t record_count = 0;
+    size_t bytes;
+    uint32_t prior_document_id = 0;
+
+    if (extent == NULL || records_out == NULL ||
+        record_count_out == NULL || block_shift >= 32 ||
+        extent->local_document_count == 0 ||
+        (extent->len > 0 && extent->indices == NULL) ||
+        (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+         extent->term_frequencies == NULL && extent->values == NULL) ||
+        ((extent->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+          extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT) &&
+         extent->data == NULL && extent->values == NULL) ||
+        (extent->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+         extent->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
+         extent->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT))
+    {
+        return II42_ERR_INVALID;
+    }
+    *records_out = NULL;
+    *record_count_out = 0;
+    if (extent->len == 0)
+    {
+        return II42_OK;
+    }
+    if (extent->len > SIZE_MAX ||
+        !ii42_checked_mul_size(
+            (size_t) extent->len,
+            sizeof(*records),
+            &bytes))
+    {
+        return II42_ERR_RANGE;
+    }
+    records = calloc(1, bytes);
+    if (records == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    for (uint64_t posting_index = 0;
+         posting_index < extent->len;
+         posting_index++)
+    {
+        uint32_t local_document_id = extent->indices[posting_index];
+        uint64_t global_document_id;
+        uint32_t document_id;
+        uint32_t block_id;
+        ii42_posting_block_record *record;
+
+        if (local_document_id >= extent->local_document_count)
+        {
+            free(records);
+            return II42_ERR_FORMAT;
+        }
+        global_document_id = extent->document_id_map == NULL
+            ? (uint64_t) extent->document_id_base + local_document_id
+            : extent->document_id_map[local_document_id];
+        if (global_document_id > UINT32_MAX)
+        {
+            free(records);
+            return II42_ERR_RANGE;
+        }
+        document_id = (uint32_t) global_document_id;
+        if (posting_index > 0 && document_id <= prior_document_id)
+        {
+            free(records);
+            return II42_ERR_FORMAT;
+        }
+        block_id = document_id >> block_shift;
+        if (record_count == 0 ||
+            records[record_count - 1].block_id != block_id)
+        {
+            record = &records[record_count++];
+            record->posting_offset = posting_index;
+            record->block_id = block_id;
+            record->first_document_id = document_id;
+            record->last_document_id = document_id;
+            record->kind = extent->kind;
+        }
+        record = &records[record_count - 1];
+        if (record->posting_count == UINT32_MAX)
+        {
+            free(records);
+            return II42_ERR_RANGE;
+        }
+        record->posting_count++;
+        record->last_document_id = document_id;
+        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+        {
+            uint32_t term_frequency =
+                extent->term_frequencies == NULL
+                ? extent->values[posting_index].term_frequency
+                : extent->term_frequencies[posting_index];
+
+            if (term_frequency == 0)
+            {
+                free(records);
+                return II42_ERR_FORMAT;
+            }
+            if (record->posting_count == 1)
+            {
+                record->min_term_frequency = term_frequency;
+                record->max_term_frequency = term_frequency;
+            }
+            else
+            {
+                if (term_frequency < record->min_term_frequency)
+                {
+                    record->min_term_frequency = term_frequency;
+                }
+                if (term_frequency > record->max_term_frequency)
+                {
+                    record->max_term_frequency = term_frequency;
+                }
+            }
+        }
+        else
+        {
+            float impact = extent->data == NULL
+                ? extent->values[posting_index].impact
+                : extent->data[posting_index];
+
+            if (!isfinite(impact))
+            {
+                free(records);
+                return II42_ERR_FORMAT;
+            }
+            if (record->posting_count == 1)
+            {
+                record->min_impact = impact;
+                record->max_impact = impact;
+            }
+            else
+            {
+                if (impact < record->min_impact)
+                {
+                    record->min_impact = impact;
+                }
+                if (impact > record->max_impact)
+                {
+                    record->max_impact = impact;
+                }
+            }
+        }
+        prior_document_id = document_id;
+    }
+
+    *records_out = records;
+    *record_count_out = record_count;
+    return II42_OK;
+}
+
+void
+ii42_posting_block_records_free(ii42_posting_block_record *records)
+{
+    free(records);
+}
+
+ii42_status
+ii42_posting_extent_validate_block_records(
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    const ii42_posting_block_record *records,
+    size_t record_count
+)
+{
+    ii42_posting_block_record *expected = NULL;
+    size_t expected_count = 0;
+    ii42_status status;
+
+    if ((record_count > 0 && records == NULL) ||
+        record_count > UINT32_MAX)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_posting_extent_build_block_records(
+        extent,
+        block_shift,
+        &expected,
+        &expected_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (record_count != expected_count)
+    {
+        free(expected);
+        return II42_ERR_FORMAT;
+    }
+    for (size_t record_index = 0;
+         record_index < record_count;
+         record_index++)
+    {
+        if (!ii42_posting_block_record_equal(
+                &records[record_index],
+                &expected[record_index]))
+        {
+            free(expected);
+            return II42_ERR_FORMAT;
+        }
+    }
+    free(expected);
+    return II42_OK;
 }
 
 ii42_status
@@ -2834,11 +3070,11 @@ ii42_posting_extent_build_block_bounds(
     size_t *bound_count_out
 )
 {
+    ii42_posting_block_record *records = NULL;
     ii42_posting_block_bound *bounds = NULL;
-    size_t bound_count = 0;
+    size_t record_count = 0;
     size_t bytes;
-    uint64_t posting_index;
-    uint32_t prior_document_id = 0;
+    ii42_status status;
 
     if (index == NULL || extent == NULL || bounds_out == NULL ||
         bound_count_out == NULL || block_shift >= 32)
@@ -2868,130 +3104,95 @@ ii42_posting_extent_build_block_bounds(
     {
         return II42_OK;
     }
-    if (extent->len > SIZE_MAX ||
+    status = ii42_posting_extent_build_block_records(
+        extent,
+        block_shift,
+        &records,
+        &record_count
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (record_count >
+            SIZE_MAX / sizeof(*bounds) ||
         !ii42_checked_mul_size(
-            (size_t) extent->len,
+            record_count,
             sizeof(*bounds),
             &bytes))
     {
+        free(records);
         return II42_ERR_RANGE;
     }
     bounds = calloc(1, bytes);
     if (bounds == NULL)
     {
+        free(records);
         return II42_ERR_NOMEM;
     }
 
-    for (posting_index = 0;
-         posting_index < extent->len;
-         posting_index++)
+    for (size_t record_index = 0;
+         record_index < record_count;
+         record_index++)
     {
-        uint32_t document_id = ii42_posting_extent_document_id(
-            extent,
-            posting_index
-        );
-        uint32_t block_id = document_id >> block_shift;
-        ii42_posting_block_bound *bound;
+        const ii42_posting_block_record *record =
+            &records[record_index];
+        ii42_posting_block_bound *bound = &bounds[record_index];
 
-        if (posting_index > 0 && document_id <= prior_document_id)
+        bound->posting_offset = record->posting_offset;
+        bound->posting_count = record->posting_count;
+        bound->block_id = record->block_id;
+        bound->first_document_id = record->first_document_id;
+        bound->last_document_id = record->last_document_id;
+        bound->min_term_frequency = record->min_term_frequency;
+        bound->max_term_frequency = record->max_term_frequency;
+        bound->min_impact = record->min_impact;
+        bound->max_impact = record->max_impact;
+        bound->kind = record->kind;
+        if (record->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
         {
-            free(bounds);
-            return II42_ERR_FORMAT;
-        }
-        if (bound_count == 0 ||
-            bounds[bound_count - 1].block_id != block_id)
-        {
-            ii42_posting_block_bound_init(
-                &bounds[bound_count],
-                extent,
-                posting_index,
-                document_id,
-                block_id
-            );
-            bound_count++;
-        }
-        bound = &bounds[bound_count - 1];
-        if (bound->posting_count == UINT32_MAX)
-        {
-            free(bounds);
-            return II42_ERR_RANGE;
-        }
-        bound->posting_count++;
-        bound->last_document_id = document_id;
+            uint64_t posting_end =
+                record->posting_offset + record->posting_count;
 
-        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
-        {
-            uint32_t term_frequency =
-                extent->term_frequencies == NULL
-                ? extent->values[posting_index].term_frequency
-                : extent->term_frequencies[posting_index];
-            uint32_t document_length = index->doc_lengths[document_id];
+            for (uint64_t posting_index = record->posting_offset;
+                 posting_index < posting_end;
+                 posting_index++)
+            {
+                uint32_t document_id =
+                    ii42_posting_extent_document_id(
+                        extent,
+                        posting_index
+                    );
+                uint32_t document_length =
+                    index->doc_lengths[document_id];
 
-            if (term_frequency == 0)
-            {
-                free(bounds);
-                return II42_ERR_FORMAT;
-            }
-            if (bound->posting_count == 1)
-            {
-                bound->min_term_frequency = term_frequency;
-                bound->max_term_frequency = term_frequency;
-                bound->min_document_length = document_length;
-                bound->max_document_length = document_length;
-            }
-            else
-            {
-                if (term_frequency < bound->min_term_frequency)
-                {
-                    bound->min_term_frequency = term_frequency;
-                }
-                if (term_frequency > bound->max_term_frequency)
-                {
-                    bound->max_term_frequency = term_frequency;
-                }
-                if (document_length < bound->min_document_length)
+                if (posting_index == record->posting_offset)
                 {
                     bound->min_document_length = document_length;
-                }
-                if (document_length > bound->max_document_length)
-                {
                     bound->max_document_length = document_length;
                 }
-            }
-        }
-        else
-        {
-            float impact = extent->data == NULL
-                ? extent->values[posting_index].impact
-                : extent->data[posting_index];
-
-            if (!isfinite(impact))
-            {
-                free(bounds);
-                return II42_ERR_FORMAT;
-            }
-            if (bound->posting_count == 1)
-            {
-                bound->min_impact = impact;
-                bound->max_impact = impact;
-            }
-            else
-            {
-                if (impact < bound->min_impact)
+                else
                 {
-                    bound->min_impact = impact;
-                }
-                if (impact > bound->max_impact)
-                {
-                    bound->max_impact = impact;
+                    if (document_length <
+                        bound->min_document_length)
+                    {
+                        bound->min_document_length =
+                            document_length;
+                    }
+                    if (document_length >
+                        bound->max_document_length)
+                    {
+                        bound->max_document_length =
+                            document_length;
+                    }
                 }
             }
         }
-        prior_document_id = document_id;
     }
 
+    free(records);
     *bounds_out = bounds;
-    *bound_count_out = bound_count;
+    *bound_count_out = record_count;
     return II42_OK;
 }
 

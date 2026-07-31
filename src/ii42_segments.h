@@ -282,6 +282,7 @@ typedef struct ii42_segment_query_contract
     uint32_t vocab_size;
     uint32_t flags;
     uint32_t empty_token_id;
+    uint32_t block_shift;
     char **vocab;
 } ii42_segment_query_contract;
 
@@ -311,6 +312,8 @@ typedef struct ii42_segment_term_run
     ii42_posting_extent_kind kind;
     uint64_t posting_offset;
     uint64_t posting_count;
+    uint64_t block_offset;
+    uint32_t block_count;
 } ii42_segment_term_run;
 
 /*
@@ -325,6 +328,8 @@ typedef struct ii42_term_fold_run
     uint64_t coverage_sequence;
     uint64_t posting_offset;
     uint64_t posting_count;
+    uint64_t block_offset;
+    uint32_t block_count;
 } ii42_term_fold_run;
 
 /*
@@ -338,8 +343,11 @@ typedef struct ii42_term_fold_bundle
     uint64_t owner_manifest_id;
     uint64_t statistics_epoch;
     uint32_t run_count;
+    uint32_t block_shift;
+    uint32_t block_count;
     uint64_t posting_count;
     ii42_term_fold_run *runs;
+    ii42_posting_block_record *blocks;
     uint32_t *document_slots;
     ii42_posting_value *values;
 } ii42_term_fold_bundle;
@@ -410,8 +418,11 @@ typedef struct ii42_segment_payload
     uint32_t document_id_base;
     uint32_t local_document_count;
     uint32_t run_count;
+    uint32_t block_shift;
+    uint32_t block_count;
     uint64_t posting_count;
     ii42_segment_term_run *runs;
+    ii42_posting_block_record *blocks;
     uint32_t *indices;
     ii42_posting_value *values;
     uint32_t *document_id_map;
@@ -429,6 +440,9 @@ typedef struct ii42_segment_payload_view
     uint64_t posting_count;
     const ii42_segment_term_run *runs;
     uint32_t run_count;
+    uint32_t block_shift;
+    uint32_t block_count;
+    const ii42_posting_block_record *blocks;
     const ii42_posting_value *values;
     const float *data;
     const uint32_t *indices;

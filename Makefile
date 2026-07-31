@@ -89,6 +89,9 @@ OBJS = \
     src/ii42_stem.o
 OBJS += src/ii42_text.o
 
+II42_HEADERS := $(wildcard src/*.h)
+$(OBJS): $(II42_HEADERS)
+
 src/ii42_am.o src/ii42_semantic.o: \
     src/ii42_semantic.h \
     src/ii42_runtime_service.h

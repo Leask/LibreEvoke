@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.29
+Design version: 1.30
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -48,6 +48,11 @@ The performance contract has three observable states:
 The transition between these states is monotonic in correctness. A faster
 surface may lag, be evicted, or fail to build, but a committed lexical fact
 cannot disappear and a stale semantic completion cannot become visible.
+Publishing or advancing a fold is therefore a latency-only transition. It
+must preserve the exact posting multiset, score, tie order, and top-k for every
+snapshot that can select the new root. The worker may decline a fold whose
+benefit is uncertain, but it may never publish an approximate fold to recover
+speed.
 
 The product remains:
 
@@ -239,6 +244,21 @@ same principle per posting key: the checked neutral fold is the stable
 manifest-reachable view, while shared-arena and PostgreSQL-buffer residency
 are disposable. New writes append an exact tail instead of invalidating or
 rewriting the stable prefix.
+
+[HotRAP](https://www.usenix.org/conference/atc25/presentation/qiu) adds a
+second useful distinction: hotness can be tracked and acted on at a finer
+granularity than an entire file or level. II-42 applies that idea to posting
+keys rather than key-value records. A bounded decayed heat table may retain or
+promote selected term/atom folds without dragging unrelated cold keys into the
+rewrite. Unlike HotRAP's foreground read-promotion path, II-42 query execution
+only records bounded telemetry. Fold construction and publication remain
+worker-only so a first cold query cannot inherit maintenance latency.
+
+[WiSER](https://www.usenix.org/conference/fast20/presentation/he) shows that
+prefetch and read layout can materially improve an inverted index on a
+storage hierarchy. II-42 borrows only the measured prefetch principle:
+selected fold pages may be warmed before publication, but cache residency is
+not durable authority and never changes ranking.
 
 [Constructing and Analyzing the LSM Compaction Design Space](https://arxiv.org/abs/2202.04522)
 separates compaction into trigger, layout, granularity, and data-movement
@@ -957,19 +977,33 @@ retokenizes unchanged text, or invokes the model.
 
 II-42 has two distinct convergence loops:
 
-1. **Structural convergence** is mandatory. It drains semantic-pending work,
-   seals L0, freezes transaction state, bounds term fanout, applies safe
-   retirements, and reclaims storage. It may use bounded whole-segment
-   compaction or a term-local structural fold when a large segment range
-   cannot be rewritten within one maintenance budget. It protects correctness
-   and worst-case latency.
+1. **Structural convergence** is mandatory. It first keeps lexical L0
+   rotation and sealing inside their hard availability bounds without waiting
+   for model inference. Once the lexical frontier is safe, it completes or
+   quarantines actionable semantic work before starting larger compaction or
+   fold work. It then bounds term fanout, applies safe retirements, and
+   reclaims storage. It may use bounded whole-segment compaction or a
+   term-local structural fold when a large segment range cannot be rewritten
+   within one maintenance budget. It protects correctness and worst-case
+   latency.
 2. **Workload convergence** is optional. It folds fragmented hot-term prefixes
    and may specialize their impacts for one statistics epoch. It recovers peak
    locality but is never needed to answer a query correctly.
 
 The loops share one manifest and one worker scheduler, but not one urgency
 class. Workload convergence may use only residual CPU, I/O, and model-runtime
-headroom after structural work is within its service-level bounds.
+headroom after structural work is within its service-level bounds. The normal
+priority is:
+
+1. rotate or seal a lexical frontier approaching hard write pressure;
+2. complete actionable semantic versions and enforce their freshness SLA;
+3. perform mandatory bounded compaction, retirement, and reclamation;
+4. refine, specialize, or warm optional hot folds.
+
+Inference and immutable I/O may overlap only when they use independently
+budgeted resources. Root publication remains serialized through the same
+manifest transition. Document inference is never moved into foreground
+writes, cold-query repair, or query-time fold admission.
 
 ### Tiered segment compaction
 
@@ -1031,12 +1065,21 @@ one result heap per segment. A segment-local block ordinal would make those
 bounds incomparable and is forbidden.
 
 The first product format stores enough extrema to derive a safe contribution
-for either sign of query weight:
+for either sign of query weight without duplicating document-length metadata
+for every term:
 
-- lexical-neutral blocks store minimum/maximum term frequency and document
-  length;
+- lexical-neutral term blocks store minimum/maximum term frequency;
+- one COW global document-block directory stores conservative
+  minimum/maximum document length for the same stable global block ids;
 - direct semantic and lexical-impact blocks store minimum/maximum impact;
 - every block stores its posting range and first/last global document slot.
+
+The document-block directory is updated only for touched document-slot blocks.
+Its extrema may conservatively include retired or superseded versions until a
+bounded refinement removes them; this can loosen pruning but cannot hide a
+candidate. Active and pending L0 records contribute checked transient extrema
+to the same global block before pruning. Missing, stale, or corrupt bound
+metadata fails closed to exact scanning, never to an underestimated bound.
 
 The block size is a measured format parameter, not copied from the old
 read-only SAE prototype. One-document blocks produced tight bounds there but
@@ -1167,6 +1210,14 @@ contiguous scoring path as a static index without requiring a complete-corpus
 fold. During sustained writes they use the same mathematical input through a
 bounded fold-plus-tail path and may pay only the documented read-amplification
 penalty.
+
+Static-peak recovery is qualified on a frozen observed hot set, not inferred
+from fold count. After semantic debt and mandatory structural debt reach zero,
+the worker advances and warms that set until its score/rank checksum remains
+identical and its warm QPS, median, p95, and p99 do not regress beyond the
+release budget relative to the current static index. Cold unseen keys retain
+the bounded first-hit fragment cost; guaranteeing their static cost would be
+equivalent to a forbidden complete-corpus fold.
 
 ### Three read-shape layers
 

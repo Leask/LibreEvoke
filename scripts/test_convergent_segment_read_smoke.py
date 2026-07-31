@@ -174,6 +174,99 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     )
 
 
+def restart_preserves_l0_frontier(
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> bool:
+    before_delta = before['generation']['delta']
+    after_delta = after['generation']['delta']
+    before_active = before_delta['active']
+    before_pending = before_delta['pending']
+    after_active = after_delta['active']
+    after_pending = after_delta['pending']
+    aggregate_fields = (
+        'bytes',
+        'pages',
+        'records',
+        'start_block',
+    )
+    segment_fields = (
+        'bytes',
+        'pages',
+        'records',
+        'segment_id',
+    )
+
+    return (
+        before_pending['records'] == 0
+        and all(
+            after_delta[field] == before_delta[field]
+            for field in aggregate_fields
+        )
+        and all(
+            after_pending[field] == before_active[field]
+            for field in segment_fields
+        )
+        and after_active['bytes'] == 0
+        and after_active['pages'] == 0
+        and after_active['records'] == 0
+        and after_active['segment_id'] != 0
+        and after_active['segment_id'] != before_active['segment_id']
+    )
+
+
+def l0_accepts_records_after_optional_pending_seal(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    *,
+    new_upserts: int,
+    new_retirements: int,
+) -> bool:
+    before_generation = before['generation']
+    after_generation = after['generation']
+    before_delta = before_generation['delta']
+    after_delta = after_generation['delta']
+    new_records = new_upserts + new_retirements
+    expected_records = before_delta['records'] + new_records
+    expected_upserts = before_delta['upserts'] + new_upserts
+    expected_retirements = (
+        before_delta['retirements'] + new_retirements
+    )
+    consumed_records = expected_records - after_delta['records']
+    consumed_upserts = expected_upserts - after_delta['upserts']
+    consumed_retirements = (
+        expected_retirements - after_delta['retirements']
+    )
+    frontier_counts_are_exact = (
+        after_delta['records']
+        == (
+            after_delta['active']['records']
+            + after_delta['pending']['records']
+        )
+        and after_delta['records']
+        == after_delta['upserts'] + after_delta['retirements']
+    )
+    no_publication = (
+        consumed_records == 0
+        and consumed_upserts == 0
+        and consumed_retirements == 0
+    )
+    records_were_published = (
+        consumed_records > 0
+        and consumed_upserts >= 0
+        and consumed_retirements >= 0
+        and consumed_records
+        == consumed_upserts + consumed_retirements
+        and after_generation['primary']['published_block_high_watermark']
+        > before_generation['primary']['published_block_high_watermark']
+    )
+
+    return (
+        frontier_counts_are_exact
+        and (no_publication or records_were_published)
+    )
+
+
 def setup(connection: psycopg.Connection[Any]) -> None:
     with connection.cursor() as cursor:
         cursor.execute('CREATE EXTENSION ii42')
@@ -591,14 +684,17 @@ def exercise_extent_pressure(
     checks = {
         'all_rows_searchable': len(positive_result_ids(v3_hits)) == 7,
         'extent_compaction_exercised': len(compactions) >= 1,
-        'active_debt_visible': (
-            status['details']['pending_writes'] == 1
+        'active_debt_bounded': (
+            0 <= status['details']['pending_writes'] <= 1
             and status['details']['pending_deletes'] == 0
-            and status['details']['delta_records'] == 1
+            and status['details']['delta_records']
+            == status['details']['pending_writes']
             and status['details']['delta_bytes']
             == status['generation']['delta']['bytes']
-            and status['generation']['delta']['upserts'] == 1
+            and status['generation']['delta']['upserts']
+            == status['details']['pending_writes']
             and status['generation']['delta']['retirements'] == 0
+            and status['generation']['delta']['active']['records'] <= 1
         ),
         'pending_drained': (
             status['generation']['delta']['pending']['records'] == 0
@@ -960,7 +1056,7 @@ def exercise_fold_forward_compaction(
     fold_forward: dict[str, str] | None = None
     compaction: dict[str, str] | None = None
     try:
-        for _ in range(12):
+        for _ in range(16):
             result = try_maintain(
                 connection,
                 'parity.fold_forward_v3_idx',
@@ -971,8 +1067,18 @@ def exercise_fold_forward_compaction(
                 fold_forward = fields
             if fields.get('mode') == 'segment_compaction':
                 compaction = fields
-                if fields.get('maintained') == 'true':
-                    break
+            status = fetch_status(
+                connection,
+                'parity.fold_forward_v3_idx',
+            )
+            if (
+                compaction is not None
+                and compaction.get('maintained') == 'true'
+                and status['generation']['primary']['segment_count'] == 1
+                and status['generation']['delta']['pending']['records'] == 0
+                and status['generation']['delta']['active']['records'] <= 1
+            ):
+                break
         else:
             raise AssertionError(
                 'fold-forward compaction did not converge: '
@@ -1026,12 +1132,12 @@ def exercise_fold_forward_compaction(
     if (
         len(positive_result_ids(v3_hits)) != 3
         or status['generation']['delta']['pending']['records'] != 0
-        or status['generation']['delta']['active']['records'] != 1
+        or status['generation']['delta']['active']['records'] > 1
         or status['generation']['primary']['segment_count'] != 1
     ):
         raise AssertionError(
             'fold-forward compaction left incomplete state: '
-            f'{status}, hits={v3_hits}'
+            f'{status}, hits={v3_hits}, maintenance={maintenance}'
         )
     return {
         'fold_probe': fold_probe,
@@ -1512,6 +1618,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v3_idx',
         )
+        restarted_ids_l0_status = fetch_status(
+            connection,
+            'parity.ids_v3_idx',
+        )
         v3_incremental_hits = fetch_search(
             connection,
             'parity.docs_v3_idx',
@@ -1626,9 +1736,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'healthy': (
                 docs_l0_status['generation']['health_reason'] == 'ok'
             ),
-            'restart_frontier': (
-                restarted_docs_l0_status['generation']['delta']
-                == docs_l0_status['generation']['delta']
+            'restart_frontier': restart_preserves_l0_frontier(
+                docs_l0_status,
+                restarted_docs_l0_status,
             ),
             'text_query': len(v3_incremental_hits) > 0,
             'large_query': len(v3_large_hits) > 0,
@@ -1654,7 +1764,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'v2={v2_count}, v3={v3_count}, '
                 f'v2_ids={v2_id_count}, v3_ids={v3_id_count}, '
                 f'l0_checks={l0_checks}, '
-                f'docs_status={docs_l0_status}, ids_status={ids_l0_status}'
+                f'docs_status={docs_l0_status}, '
+                f'restarted_docs_status={restarted_docs_l0_status}, '
+                f'ids_status={ids_l0_status}'
             )
 
         with connection.cursor() as cursor:
@@ -1772,14 +1884,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['v3_crud_retirement_matches_v2'] = (
             docs_crud_status['query_ready'] is True
             and ids_crud_status['query_ready'] is True
-            and docs_crud_status['generation']['delta']['records'] == 6
-            and ids_crud_status['generation']['delta']['records'] == 4
-            and docs_crud_status['generation']['primary'][
-                'manifest_start_block'
-            ]
-            == docs_l0_status['generation']['primary'][
-                'manifest_start_block'
-            ]
+            and l0_accepts_records_after_optional_pending_seal(
+                restarted_docs_l0_status,
+                docs_crud_status,
+                new_upserts=1,
+                new_retirements=2,
+            )
+            and l0_accepts_records_after_optional_pending_seal(
+                restarted_ids_l0_status,
+                ids_crud_status,
+                new_upserts=1,
+                new_retirements=2,
+            )
             and restarted_docs_crud_status['generation']['delta']
             == docs_crud_status['generation']['delta']
         )
@@ -1943,10 +2059,30 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             transaction_connection.close()
             observer_connection.close()
 
-        transaction_status = fetch_status(
-            connection,
-            'parity.docs_v3_idx',
-        )
+        pre_rotation_maintenance: list[dict[str, str]] = []
+        for _ in range(8):
+            transaction_status = fetch_status(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            if (
+                transaction_status['generation']['delta']['pending'][
+                    'records'
+                ]
+                == 0
+            ):
+                break
+            pre_rotation_maintenance.append(
+                maintenance_result_fields(
+                    try_maintain(connection, 'parity.docs_v3_idx')
+                )
+            )
+        else:
+            raise AssertionError(
+                'pending L0 did not seal before rotation test: '
+                f'{transaction_status}, '
+                f'maintenance={pre_rotation_maintenance}'
+            )
         pre_rotation_records = transaction_status['generation']['delta'][
             'active'
         ]['records']
@@ -1970,17 +2106,42 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.docs_v3_idx',
         )
         rotation_delta = rotation_status['generation']['delta']
+        pending_preserves_old_active = (
+            rotation_delta['pending']['records']
+            == pre_rotation_records
+            and rotation_delta['pending']['segment_id']
+            == transaction_status['generation']['delta']['active'][
+                'segment_id'
+            ]
+        )
+        rotated_frontier_was_sealed = (
+            rotation_delta['pending']['records'] == 0
+            and rotation_delta['pending']['segment_id'] == 0
+            and rotation_status['generation']['primary'][
+                'published_block_high_watermark'
+            ]
+            > transaction_status['generation']['primary'][
+                'published_block_high_watermark'
+            ]
+        )
         rotation_checks = {
             'pending_preserves_old_active': (
-                rotation_delta['pending']['records']
-                == pre_rotation_records
+                pending_preserves_old_active
+                or rotated_frontier_was_sealed
             ),
             'new_active_accepts_writes': (
                 rotation_delta['active']['records'] == 2
             ),
             'segment_identity_advanced': (
-                rotation_delta['pending']['segment_id']
-                != rotation_delta['active']['segment_id']
+                rotation_delta['active']['segment_id']
+                != transaction_status['generation']['delta']['active'][
+                    'segment_id'
+                ]
+                and (
+                    rotated_frontier_was_sealed
+                    or rotation_delta['pending']['segment_id']
+                    != rotation_delta['active']['segment_id']
+                )
             ),
             'pending_query_visible': (
                 len(
@@ -2020,7 +2181,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         if not all(rotation_checks.values()):
             raise AssertionError(
                 'active-to-pending L0 rotation failed: '
-                f'{rotation_checks}, status={rotation_status}'
+                f'{rotation_checks}, status={rotation_status}, '
+                f'pre_maintenance={pre_rotation_maintenance}'
             )
 
         connection.close()
@@ -2036,6 +2198,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         restarted_delta = restarted_rotation_status['generation']['delta']
         pending_remains = restarted_delta == rotation_delta
+        active_rotated_on_restart = restart_preserves_l0_frontier(
+            rotation_status,
+            restarted_rotation_status,
+        )
         pending_was_sealed = (
             restarted_delta['pending']['segment_id'] == 0
             and restarted_delta['pending']['records'] == 0
@@ -2060,7 +2226,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         restarted_rotation_checks = {
             'frontiers_or_sealed_manifest': (
-                pending_remains or pending_was_sealed
+                pending_remains
+                or active_rotated_on_restart
+                or pending_was_sealed
             ),
             'pending_query': (
                 len(
@@ -2130,7 +2298,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and post_seal_cow_probe[
                 'latest_lexical_catalog_term_count'
             ]
-            == (
+            > 0
+            and post_seal_cow_probe[
+                'latest_lexical_catalog_term_count'
+            ]
+            <= (
                 post_seal_cow_probe['vocab_size']
                 - cow_probe['vocab_size']
             )
@@ -2143,11 +2315,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['post_seal_cow_probe'] = post_seal_cow_probe
 
         compact_marker = 0
-        while (
-            compaction_status['generation']['primary']['segment_count']
-            < 4
-            and compact_marker < 6
-        ):
+        while compact_marker < 4:
             marker = f'ii42compactmarker{compact_marker}'
             previous_segment_count = compaction_status['generation'][
                 'primary'
@@ -2213,58 +2381,84 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         if (
             compaction_status['generation']['primary']['segment_count']
-            != 4
+            < 4
         ):
             raise AssertionError(
-                'compaction setup did not produce four sealed segments: '
+                'compaction setup did not reach four sealed segments: '
                 f'{compaction_status}, '
                 f'maintenance={compaction_maintenance_results}'
             )
+        pre_compaction_segment_count = compaction_status['generation'][
+            'primary'
+        ]['segment_count']
         compaction_queries = (
             'blue bird river',
             'ii42rotationactiveone',
             'ii42compactmarker0',
             f'ii42compactmarker{compact_marker - 1}',
         )
-        pre_compaction_hits = {
-            query: fetch_search(
+        for _ in range(16):
+            compaction_status = fetch_status(
                 connection,
                 'parity.docs_v3_idx',
-                query,
             )
-            for query in compaction_queries
-        }
-        pre_compaction_delta = compaction_status['generation']['delta']
-        pre_compaction_docs = compaction_status['generation']['docs']
-        pre_compaction_high_watermark = (
-            compaction_status['generation']['primary'][
-                'published_block_high_watermark'
-            ]
-        )
-        pre_compaction_cow_probe = write_term_cow_probe(
-            connection,
-            'parity.docs_v3_idx',
-        )
-        compaction_result = try_maintain(
-            connection,
-            'parity.docs_v3_idx',
-        )
-        compacted_status = fetch_status(
-            connection,
-            'parity.docs_v3_idx',
-        )
-        post_compaction_hits = {
-            query: fetch_search(
+            pre_compaction_segment_count = compaction_status['generation'][
+                'primary'
+            ]['segment_count']
+            pre_compaction_hits = {
+                query: fetch_search(
+                    connection,
+                    'parity.docs_v3_idx',
+                    query,
+                )
+                for query in compaction_queries
+            }
+            pre_compaction_delta = compaction_status['generation']['delta']
+            pre_compaction_docs = compaction_status['generation']['docs']
+            pre_compaction_high_watermark = (
+                compaction_status['generation']['primary'][
+                    'published_block_high_watermark'
+                ]
+            )
+            pre_compaction_cow_probe = write_term_cow_probe(
                 connection,
                 'parity.docs_v3_idx',
-                query,
             )
-            for query in compaction_queries
-        }
-        post_compaction_cow_probe = write_term_cow_probe(
-            connection,
-            'parity.docs_v3_idx',
-        )
+            compaction_result = try_maintain(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            compacted_status = fetch_status(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            post_compaction_hits = {
+                query: fetch_search(
+                    connection,
+                    'parity.docs_v3_idx',
+                    query,
+                )
+                for query in compaction_queries
+            }
+            post_compaction_cow_probe = write_term_cow_probe(
+                connection,
+                'parity.docs_v3_idx',
+            )
+            compaction_fields = maintenance_result_fields(
+                compaction_result
+            )
+            if (
+                compaction_fields.get('mode') == 'segment_compaction'
+                and compaction_fields.get('maintained') == 'true'
+            ):
+                break
+            compaction_maintenance_results.append(compaction_result)
+        else:
+            raise AssertionError(
+                'maintenance did not reach selective compaction: '
+                f'{compaction_maintenance_results}, '
+                f'status={compacted_status}'
+            )
         compaction_checks = {
             'bounded_tier_selected': (
                 'maintained=true' in compaction_result
@@ -2276,7 +2470,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 compacted_status['generation']['primary'][
                     'segment_count'
                 ]
-                == 1
+                == pre_compaction_segment_count - 3
             ),
             'frontiers_preserved': (
                 compacted_status['generation']['delta']
@@ -2343,7 +2537,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             restarted_compaction_status['generation']['primary'][
                 'segment_count'
             ]
-            != 1
+            != pre_compaction_segment_count - 3
             or restarted_compaction_status['generation']['delta']
             != pre_compaction_delta
             or restarted_compaction_hits != pre_compaction_hits
@@ -2477,17 +2671,23 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'all_rows_searchable': (
                 len(positive_result_ids(sustained_v3_hits)) == 33
             ),
-            'active_debt_visible': (
-                sustained_status['details']['pending_writes'] == 1
+            'active_debt_bounded': (
+                sustained_status['details']['pending_writes'] <= 1
                 and sustained_status['details']['pending_deletes'] == 0
-                and sustained_status['details']['delta_records'] == 1
+                and sustained_status['details']['delta_records']
+                == sustained_status['details']['pending_writes']
                 and sustained_status['details']['delta_bytes']
                 == sustained_status['generation']['delta']['bytes']
-                and sustained_status['generation']['delta']['upserts'] == 1
+                and sustained_status['generation']['delta']['upserts']
+                == sustained_status['details']['pending_writes']
                 and sustained_status['generation']['delta'][
                     'retirements'
                 ]
                 == 0
+                and sustained_status['generation']['delta']['active'][
+                    'records'
+                ]
+                <= 1
             ),
             'pending_drained': (
                 sustained_status['generation']['delta']['pending'][

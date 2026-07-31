@@ -2461,6 +2461,45 @@ ii42_segment_pages_load_query_contract(
 }
 
 static void
+ii42_segment_pages_validate_block_contract(
+    const ii42_segment_storage_snapshot *snapshot
+)
+{
+    uint32 block_shift = snapshot->query_contract.block_shift;
+
+    if (block_shift == 0 || block_shift >= 32)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 posting block contract")));
+    }
+    for (uint32 segment_index = 0;
+         segment_index < snapshot->manifest.segment_count;
+         segment_index++)
+    {
+        if (snapshot->payloads[segment_index].block_shift !=
+            block_shift)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 segment posting block contract mismatch"))
+            );
+        }
+    }
+    for (uint32 bundle_index = 0;
+         bundle_index < snapshot->neutral_fold_bundle_count;
+         bundle_index++)
+    {
+        if (snapshot->neutral_fold_bundles[bundle_index].block_shift !=
+            block_shift)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 fold posting block contract mismatch"))
+            );
+        }
+    }
+}
+
+static void
 ii42_segment_pages_initialize_empty_directory(
     const ii42_segment_manifest *manifest,
     ii42_term_directory *directory
@@ -3447,6 +3486,7 @@ ii42_segment_pages_load_sealed_snapshot(
             snapshot
         );
         ii42_segment_pages_load_payloads(index_relation, snapshot);
+        ii42_segment_pages_validate_block_contract(snapshot);
         status = ii42_segment_index_metadata_build(
             &snapshot->query_contract,
             &snapshot->manifest,

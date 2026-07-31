@@ -11,7 +11,7 @@
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
 #define II42_SEGMENT_CHECKSUM_OFFSET 408U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
-#define II42_QUERY_CONTRACT_VERSION UINT16_C(2)
+#define II42_QUERY_CONTRACT_VERSION UINT16_C(3)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
 #define II42_QUERY_CONTRACT_CHECKSUM_OFFSET 88U
 #define II42_LEXICAL_CATALOG_MAGIC UINT32_C(0x434C4932)
@@ -24,18 +24,19 @@
 #define II42_TERM_EXTENT_DESCRIPTOR_SIZE 24U
 #define II42_TERM_DIRECTORY_CHECKSUM_OFFSET 48U
 #define II42_TERM_FOLD_MAGIC UINT32_C(0x46464932)
-#define II42_TERM_FOLD_VERSION UINT16_C(1)
+#define II42_TERM_FOLD_VERSION UINT16_C(2)
 #define II42_TERM_FOLD_HEADER_SIZE 128U
-#define II42_TERM_FOLD_RUN_SIZE 32U
-#define II42_TERM_FOLD_CHECKSUM_OFFSET 80U
+#define II42_TERM_FOLD_RUN_SIZE 48U
+#define II42_TERM_FOLD_CHECKSUM_OFFSET 96U
 #define II42_SEGMENT_PAYLOAD_MAGIC UINT32_C(0x50534932)
-#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(3)
-#define II42_SEGMENT_PAYLOAD_HEADER_SIZE 144U
-#define II42_SEGMENT_TERM_RUN_SIZE 24U
+#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(4)
+#define II42_SEGMENT_PAYLOAD_HEADER_SIZE 176U
+#define II42_SEGMENT_TERM_RUN_SIZE 40U
+#define II42_POSTING_BLOCK_RECORD_SIZE 48U
 #define II42_DOCUMENT_VERSION_RECORD_SIZE 48U
 #define II42_DOCUMENT_RETIREMENT_RECORD_SIZE 32U
 #define II42_SEMANTIC_STATE_RECORD_SIZE 56U
-#define II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET 136U
+#define II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET 168U
 #define II42_SEGMENT_PAGE_MAGIC UINT32_C(0x47504932)
 #define II42_SEGMENT_PAGE_VERSION UINT16_C(1)
 #define II42_SEGMENT_PAGE_CHECKSUM_OFFSET 56U
@@ -2917,6 +2918,8 @@ ii42_segment_query_contract_validate(
     if ((contract->flags & ~II42_QUERY_CONTRACT_KNOWN_FLAGS) != 0 ||
         contract->vocab_size != manifest->vocab_size ||
         !ii42_params_are_valid(&contract->params) ||
+        contract->block_shift == 0 ||
+        contract->block_shift >= 32 ||
         (has_vocabulary && contract->vocab_size == 0) ||
         (!has_vocabulary && contract->vocab != NULL) ||
         (has_empty_token &&
@@ -2960,6 +2963,7 @@ ii42_segment_query_contract_build(
     ii42_segment_query_contract_init(&contract);
     contract.params = index->params;
     contract.vocab_size = index->vocab_size;
+    contract.block_shift = II42_DEFAULT_POSTING_BLOCK_SHIFT;
     if (index->has_empty_token)
     {
         contract.flags |= II42_QUERY_CONTRACT_FLAG_EMPTY_TOKEN;
@@ -3080,7 +3084,8 @@ ii42_segment_query_contract_serialize(
         ii42_float_bits(contract->params.delta)
     );
     ii42_write_u32_le(bytes + 36, contract->empty_token_id);
-    ii42_write_u64_le(bytes + 40, 0);
+    ii42_write_u32_le(bytes + 40, contract->block_shift);
+    ii42_write_u32_le(bytes + 44, 0);
     ii42_write_u64_le(bytes + 48, 0);
     ii42_write_u64_le(bytes + 56, 0);
     ii42_write_u64_le(bytes + 64, II42_QUERY_CONTRACT_HEADER_SIZE);
@@ -3128,7 +3133,7 @@ ii42_segment_query_contract_deserialize(
         ii42_read_u16_le(bytes + 6) !=
             II42_QUERY_CONTRACT_HEADER_SIZE ||
         ii42_read_u32_le(bytes + 12) != 0 ||
-        ii42_read_u64_le(bytes + 40) != 0 ||
+        ii42_read_u32_le(bytes + 44) != 0 ||
         ii42_read_u64_le(bytes + 48) != 0 ||
         ii42_read_u64_le(bytes + 56) != 0 ||
         ii42_read_u64_le(bytes + 64) !=
@@ -3162,6 +3167,7 @@ ii42_segment_query_contract_deserialize(
         ii42_read_u32_le(bytes + 32)
     );
     contract.empty_token_id = ii42_read_u32_le(bytes + 36);
+    contract.block_shift = ii42_read_u32_le(bytes + 40);
     status = ii42_segment_query_contract_validate(
         &contract,
         manifest
@@ -4966,9 +4972,296 @@ ii42_term_directory_replace_payloads(
     return II42_OK;
 }
 
+typedef struct ii42_persistent_block_directory
+{
+    uint32_t block_shift;
+    uint32_t block_count;
+    ii42_posting_block_record *blocks;
+    uint64_t *run_block_offsets;
+    uint32_t *run_block_counts;
+} ii42_persistent_block_directory;
+
+static void
+ii42_persistent_block_directory_init(
+    ii42_persistent_block_directory *directory
+)
+{
+    memset(directory, 0, sizeof(*directory));
+}
+
+static void
+ii42_persistent_block_directory_free(
+    ii42_persistent_block_directory *directory
+)
+{
+    if (directory == NULL)
+    {
+        return;
+    }
+    free(directory->blocks);
+    free(directory->run_block_offsets);
+    free(directory->run_block_counts);
+    memset(directory, 0, sizeof(*directory));
+}
+
+static ii42_status
+ii42_persistent_block_directory_append(
+    ii42_persistent_block_directory *directory,
+    uint32_t run_index,
+    ii42_posting_block_record *records,
+    size_t record_count
+)
+{
+    ii42_posting_block_record *next_blocks;
+    size_t next_count;
+
+    if (record_count > UINT32_MAX - directory->block_count)
+    {
+        return II42_ERR_RANGE;
+    }
+    directory->run_block_offsets[run_index] =
+        directory->block_count;
+    directory->run_block_counts[run_index] =
+        (uint32_t) record_count;
+    if (record_count == 0)
+    {
+        return II42_OK;
+    }
+    next_count = (size_t) directory->block_count + record_count;
+    if (next_count > SIZE_MAX / sizeof(*next_blocks))
+    {
+        return II42_ERR_RANGE;
+    }
+    next_blocks = realloc(
+        directory->blocks,
+        next_count * sizeof(*next_blocks)
+    );
+    if (next_blocks == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    directory->blocks = next_blocks;
+    memcpy(
+        &directory->blocks[directory->block_count],
+        records,
+        record_count * sizeof(*records)
+    );
+    directory->block_count = (uint32_t) next_count;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_payload_block_directory_build(
+    const ii42_segment_payload *payload,
+    ii42_persistent_block_directory *directory_out
+)
+{
+    ii42_persistent_block_directory directory;
+    uint32_t block_shift;
+    ii42_status status = II42_OK;
+
+    if (payload == NULL || directory_out == NULL ||
+        (payload->run_count > 0 && payload->runs == NULL) ||
+        (payload->posting_count > 0 &&
+         (payload->indices == NULL || payload->values == NULL)))
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_persistent_block_directory_init(&directory);
+    block_shift = payload->block_shift == 0
+        ? II42_DEFAULT_POSTING_BLOCK_SHIFT
+        : payload->block_shift;
+    if (block_shift == 0 || block_shift >= 32)
+    {
+        return II42_ERR_FORMAT;
+    }
+    directory.block_shift = block_shift;
+    if (payload->run_count > 0)
+    {
+        directory.run_block_offsets = calloc(
+            payload->run_count,
+            sizeof(*directory.run_block_offsets)
+        );
+        directory.run_block_counts = calloc(
+            payload->run_count,
+            sizeof(*directory.run_block_counts)
+        );
+        if (directory.run_block_offsets == NULL ||
+            directory.run_block_counts == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto cleanup;
+        }
+    }
+
+    for (uint32_t run_index = 0;
+         run_index < payload->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *run =
+            &payload->runs[run_index];
+        ii42_posting_extent extent;
+        ii42_posting_block_record *records = NULL;
+        size_t record_count = 0;
+
+        if (run->posting_offset > payload->posting_count ||
+            run->posting_count >
+                payload->posting_count - run->posting_offset)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        memset(&extent, 0, sizeof(extent));
+        extent.indices = &payload->indices[run->posting_offset];
+        extent.values = &payload->values[run->posting_offset];
+        extent.document_id_map = payload->document_id_map;
+        extent.len = run->posting_count;
+        extent.document_id_base = payload->document_id_base;
+        extent.local_document_count = payload->local_document_count;
+        extent.kind = run->kind;
+        status = ii42_posting_extent_build_block_records(
+            &extent,
+            block_shift,
+            &records,
+            &record_count
+        );
+        if (status == II42_OK)
+        {
+            status = ii42_persistent_block_directory_append(
+                &directory,
+                run_index,
+                records,
+                record_count
+            );
+        }
+        free(records);
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
+
+    ii42_persistent_block_directory_free(directory_out);
+    *directory_out = directory;
+    return II42_OK;
+
+cleanup:
+    ii42_persistent_block_directory_free(&directory);
+    return status;
+}
+
+static ii42_status
+ii42_term_fold_block_directory_build(
+    const ii42_term_fold_bundle *bundle,
+    ii42_persistent_block_directory *directory_out
+)
+{
+    ii42_persistent_block_directory directory;
+    uint32_t block_shift;
+    ii42_status status = II42_OK;
+
+    if (bundle == NULL || directory_out == NULL ||
+        (bundle->run_count > 0 && bundle->runs == NULL) ||
+        (bundle->posting_count > 0 &&
+         (bundle->document_slots == NULL || bundle->values == NULL)))
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_persistent_block_directory_init(&directory);
+    block_shift = bundle->block_shift == 0
+        ? II42_DEFAULT_POSTING_BLOCK_SHIFT
+        : bundle->block_shift;
+    if (block_shift == 0 || block_shift >= 32)
+    {
+        return II42_ERR_FORMAT;
+    }
+    directory.block_shift = block_shift;
+    if (bundle->run_count > 0)
+    {
+        directory.run_block_offsets = calloc(
+            bundle->run_count,
+            sizeof(*directory.run_block_offsets)
+        );
+        directory.run_block_counts = calloc(
+            bundle->run_count,
+            sizeof(*directory.run_block_counts)
+        );
+        if (directory.run_block_offsets == NULL ||
+            directory.run_block_counts == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto cleanup;
+        }
+    }
+
+    for (uint32_t run_index = 0;
+         run_index < bundle->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run = &bundle->runs[run_index];
+        ii42_posting_extent extent;
+        ii42_posting_block_record *records = NULL;
+        size_t record_count = 0;
+        uint32_t last_document_id;
+
+        if (run->posting_offset > bundle->posting_count ||
+            run->posting_count >
+                bundle->posting_count - run->posting_offset ||
+            run->posting_count == 0)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        last_document_id = bundle->document_slots[
+            run->posting_offset + run->posting_count - 1
+        ];
+        if (last_document_id == UINT32_MAX)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        memset(&extent, 0, sizeof(extent));
+        extent.indices =
+            &bundle->document_slots[run->posting_offset];
+        extent.values = &bundle->values[run->posting_offset];
+        extent.len = run->posting_count;
+        extent.local_document_count = last_document_id + 1;
+        extent.kind = run->kind;
+        status = ii42_posting_extent_build_block_records(
+            &extent,
+            block_shift,
+            &records,
+            &record_count
+        );
+        if (status == II42_OK)
+        {
+            status = ii42_persistent_block_directory_append(
+                &directory,
+                run_index,
+                records,
+                record_count
+            );
+        }
+        free(records);
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
+
+    ii42_persistent_block_directory_free(directory_out);
+    *directory_out = directory;
+    return II42_OK;
+
+cleanup:
+    ii42_persistent_block_directory_free(&directory);
+    return status;
+}
+
 typedef struct ii42_term_fold_layout
 {
     size_t runs_offset;
+    size_t blocks_offset;
     size_t document_slots_offset;
     size_t values_offset;
     size_t total_size;
@@ -4977,12 +5270,14 @@ typedef struct ii42_term_fold_layout
 static ii42_status
 ii42_term_fold_layout_build(
     uint32_t run_count,
+    uint32_t block_count,
     uint64_t posting_count,
     ii42_term_fold_layout *layout_out
 )
 {
     ii42_term_fold_layout layout;
     size_t run_bytes;
+    size_t block_bytes;
     size_t posting_bytes;
 
     if (layout_out == NULL)
@@ -4994,6 +5289,11 @@ ii42_term_fold_layout_build(
             run_count,
             II42_TERM_FOLD_RUN_SIZE,
             &run_bytes
+        ) ||
+        !ii42_checked_mul_size(
+            block_count,
+            II42_POSTING_BLOCK_RECORD_SIZE,
+            &block_bytes
         ) ||
         !ii42_checked_mul_size(
             (size_t) posting_count,
@@ -5008,6 +5308,11 @@ ii42_term_fold_layout_build(
     if (!ii42_checked_add_size(
             layout.runs_offset,
             run_bytes,
+            &layout.blocks_offset
+        ) ||
+        !ii42_checked_add_size(
+            layout.blocks_offset,
+            block_bytes,
             &layout.document_slots_offset
         ) ||
         !ii42_checked_add_size(
@@ -5044,6 +5349,7 @@ ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle)
         return;
     }
     free(bundle->runs);
+    free(bundle->blocks);
     free(bundle->document_slots);
     free(bundle->values);
     memset(bundle, 0, sizeof(*bundle));
@@ -5052,6 +5358,8 @@ ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle)
 ii42_status
 ii42_term_fold_bundle_validate(const ii42_term_fold_bundle *bundle)
 {
+    bool has_blocks;
+    uint64_t block_cursor = 0;
     uint64_t posting_cursor = 0;
 
     if (bundle == NULL)
@@ -5133,9 +5441,147 @@ ii42_term_fold_bundle_validate(const ii42_term_fold_bundle *bundle)
         }
         posting_cursor = posting_end;
     }
-    return posting_cursor == bundle->posting_count
+    if (posting_cursor != bundle->posting_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    has_blocks = bundle->block_shift != 0 ||
+        bundle->block_count != 0 || bundle->blocks != NULL;
+    if (!has_blocks)
+    {
+        for (uint32_t run_index = 0;
+             run_index < bundle->run_count;
+             run_index++)
+        {
+            if (bundle->runs[run_index].block_offset != 0 ||
+                bundle->runs[run_index].block_count != 0)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        return II42_OK;
+    }
+    if (bundle->block_shift == 0 ||
+        bundle->block_shift >= 32 ||
+        bundle->block_count == 0 ||
+        bundle->blocks == NULL)
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (uint32_t run_index = 0;
+         run_index < bundle->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run = &bundle->runs[run_index];
+        ii42_posting_extent extent;
+        uint32_t last_document_id;
+
+        if (run->block_offset != block_cursor ||
+            run->block_count == 0 ||
+            run->block_offset > bundle->block_count ||
+            run->block_count >
+                bundle->block_count - run->block_offset)
+        {
+            return II42_ERR_FORMAT;
+        }
+        last_document_id = bundle->document_slots[
+            run->posting_offset + run->posting_count - 1
+        ];
+        if (last_document_id == UINT32_MAX)
+        {
+            return II42_ERR_FORMAT;
+        }
+        memset(&extent, 0, sizeof(extent));
+        extent.indices =
+            &bundle->document_slots[run->posting_offset];
+        extent.values = &bundle->values[run->posting_offset];
+        extent.len = run->posting_count;
+        extent.local_document_count = last_document_id + 1;
+        extent.kind = run->kind;
+        if (ii42_posting_extent_validate_block_records(
+                &extent,
+                bundle->block_shift,
+                &bundle->blocks[run->block_offset],
+                run->block_count) != II42_OK)
+        {
+            return II42_ERR_FORMAT;
+        }
+        block_cursor += run->block_count;
+    }
+    return block_cursor == bundle->block_count
         ? II42_OK
         : II42_ERR_FORMAT;
+}
+
+static void
+ii42_serialize_posting_block_record(
+    uint8_t *bytes,
+    const ii42_posting_block_record *record
+)
+{
+    uint32_t min_impact_bits;
+    uint32_t max_impact_bits;
+
+    memcpy(
+        &min_impact_bits,
+        &record->min_impact,
+        sizeof(min_impact_bits)
+    );
+    memcpy(
+        &max_impact_bits,
+        &record->max_impact,
+        sizeof(max_impact_bits)
+    );
+    ii42_write_u64_le(bytes + 0, record->posting_offset);
+    ii42_write_u32_le(bytes + 8, record->posting_count);
+    ii42_write_u32_le(bytes + 12, record->block_id);
+    ii42_write_u32_le(bytes + 16, record->first_document_id);
+    ii42_write_u32_le(bytes + 20, record->last_document_id);
+    ii42_write_u32_le(bytes + 24, record->min_term_frequency);
+    ii42_write_u32_le(bytes + 28, record->max_term_frequency);
+    ii42_write_u32_le(bytes + 32, min_impact_bits);
+    ii42_write_u32_le(bytes + 36, max_impact_bits);
+    ii42_write_u32_le(bytes + 40, (uint32_t) record->kind);
+    ii42_write_u32_le(bytes + 44, 0);
+}
+
+static ii42_status
+ii42_deserialize_posting_block_record(
+    const uint8_t *bytes,
+    ii42_posting_block_record *record
+)
+{
+    uint32_t min_impact_bits;
+    uint32_t max_impact_bits;
+
+    if (ii42_read_u32_le(bytes + 44) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    memset(record, 0, sizeof(*record));
+    record->posting_offset = ii42_read_u64_le(bytes + 0);
+    record->posting_count = ii42_read_u32_le(bytes + 8);
+    record->block_id = ii42_read_u32_le(bytes + 12);
+    record->first_document_id = ii42_read_u32_le(bytes + 16);
+    record->last_document_id = ii42_read_u32_le(bytes + 20);
+    record->min_term_frequency = ii42_read_u32_le(bytes + 24);
+    record->max_term_frequency = ii42_read_u32_le(bytes + 28);
+    min_impact_bits = ii42_read_u32_le(bytes + 32);
+    max_impact_bits = ii42_read_u32_le(bytes + 36);
+    memcpy(
+        &record->min_impact,
+        &min_impact_bits,
+        sizeof(record->min_impact)
+    );
+    memcpy(
+        &record->max_impact,
+        &max_impact_bits,
+        sizeof(record->max_impact)
+    );
+    record->kind =
+        (ii42_posting_extent_kind) ii42_read_u32_le(bytes + 40);
+    return II42_OK;
 }
 
 ii42_status
@@ -5146,6 +5592,7 @@ ii42_term_fold_bundle_serialize(
     uint64_t *checksum_out
 )
 {
+    ii42_persistent_block_directory directory;
     ii42_term_fold_layout layout;
     uint8_t *bytes;
     ii42_status status;
@@ -5157,23 +5604,35 @@ ii42_term_fold_bundle_serialize(
     *bytes_out = NULL;
     *size_out = 0;
     *checksum_out = 0;
+    ii42_persistent_block_directory_init(&directory);
     status = ii42_term_fold_bundle_validate(bundle);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_term_fold_block_directory_build(
+        bundle,
+        &directory
+    );
     if (status != II42_OK)
     {
         return status;
     }
     status = ii42_term_fold_layout_build(
         bundle->run_count,
+        directory.block_count,
         bundle->posting_count,
         &layout
     );
     if (status != II42_OK)
     {
+        ii42_persistent_block_directory_free(&directory);
         return status;
     }
     bytes = calloc(layout.total_size, 1);
     if (bytes == NULL)
     {
+        ii42_persistent_block_directory_free(&directory);
         return II42_ERR_NOMEM;
     }
 
@@ -5181,15 +5640,20 @@ ii42_term_fold_bundle_serialize(
     ii42_write_u16_le(bytes + 4, II42_TERM_FOLD_VERSION);
     ii42_write_u16_le(bytes + 6, II42_TERM_FOLD_HEADER_SIZE);
     ii42_write_u16_le(bytes + 8, II42_TERM_FOLD_RUN_SIZE);
+    ii42_write_u16_le(bytes + 10, II42_POSTING_BLOCK_RECORD_SIZE);
     ii42_write_u32_le(bytes + 12, (uint32_t) bundle->object_kind);
     ii42_write_u32_le(bytes + 16, bundle->run_count);
+    ii42_write_u32_le(bytes + 20, directory.block_count);
     ii42_write_u64_le(bytes + 24, bundle->owner_manifest_id);
     ii42_write_u64_le(bytes + 32, bundle->statistics_epoch);
     ii42_write_u64_le(bytes + 40, bundle->posting_count);
     ii42_write_u64_le(bytes + 48, layout.runs_offset);
-    ii42_write_u64_le(bytes + 56, layout.document_slots_offset);
-    ii42_write_u64_le(bytes + 64, layout.values_offset);
-    ii42_write_u64_le(bytes + 72, layout.total_size);
+    ii42_write_u64_le(bytes + 56, layout.blocks_offset);
+    ii42_write_u64_le(bytes + 64, layout.document_slots_offset);
+    ii42_write_u64_le(bytes + 72, layout.values_offset);
+    ii42_write_u64_le(bytes + 80, layout.total_size);
+    ii42_write_u32_le(bytes + 88, directory.block_shift);
+    ii42_write_u32_le(bytes + 92, 0);
 
     for (uint32_t run_index = 0;
          run_index < bundle->run_count;
@@ -5205,6 +5669,15 @@ ii42_term_fold_bundle_serialize(
         ii42_write_u64_le(run_bytes + 8, run->coverage_sequence);
         ii42_write_u64_le(run_bytes + 16, run->posting_offset);
         ii42_write_u64_le(run_bytes + 24, run->posting_count);
+        ii42_write_u64_le(
+            run_bytes + 32,
+            directory.run_block_offsets[run_index]
+        );
+        ii42_write_u32_le(
+            run_bytes + 40,
+            directory.run_block_counts[run_index]
+        );
+        ii42_write_u32_le(run_bytes + 44, 0);
         for (uint64_t posting_index = run->posting_offset;
              posting_index <
                 run->posting_offset + run->posting_count;
@@ -5237,6 +5710,17 @@ ii42_term_fold_bundle_serialize(
             );
         }
     }
+    for (uint32_t block_index = 0;
+         block_index < directory.block_count;
+         block_index++)
+    {
+        ii42_serialize_posting_block_record(
+            bytes + layout.blocks_offset +
+                (size_t) block_index *
+                    II42_POSTING_BLOCK_RECORD_SIZE,
+            &directory.blocks[block_index]
+        );
+    }
 
     ii42_write_u64_le(
         bytes + II42_TERM_FOLD_CHECKSUM_OFFSET,
@@ -5250,6 +5734,7 @@ ii42_term_fold_bundle_serialize(
     *bytes_out = bytes;
     *size_out = layout.total_size;
     *checksum_out = ii42_segment_blob_checksum(bytes, layout.total_size);
+    ii42_persistent_block_directory_free(&directory);
     return II42_OK;
 }
 
@@ -5813,10 +6298,9 @@ ii42_term_fold_bundle_deserialize(
         ii42_read_u16_le(bytes + 4) != II42_TERM_FOLD_VERSION ||
         ii42_read_u16_le(bytes + 6) != II42_TERM_FOLD_HEADER_SIZE ||
         ii42_read_u16_le(bytes + 8) != II42_TERM_FOLD_RUN_SIZE ||
-        ii42_read_u16_le(bytes + 10) != 0 ||
-        ii42_read_u32_le(bytes + 20) != 0 ||
-        ii42_read_u64_le(bytes + 88) != 0 ||
-        ii42_read_u64_le(bytes + 96) != 0 ||
+        ii42_read_u16_le(bytes + 10) !=
+            II42_POSTING_BLOCK_RECORD_SIZE ||
+        ii42_read_u32_le(bytes + 92) != 0 ||
         ii42_read_u64_le(bytes + 104) != 0 ||
         ii42_read_u64_le(bytes + 112) != 0 ||
         ii42_read_u64_le(bytes + 120) != 0)
@@ -5839,13 +6323,18 @@ ii42_term_fold_bundle_deserialize(
     bundle.object_kind =
         (ii42_segment_object_kind) ii42_read_u32_le(bytes + 12);
     bundle.run_count = ii42_read_u32_le(bytes + 16);
+    bundle.block_count = ii42_read_u32_le(bytes + 20);
     bundle.owner_manifest_id = ii42_read_u64_le(bytes + 24);
     bundle.statistics_epoch = ii42_read_u64_le(bytes + 32);
     bundle.posting_count = ii42_read_u64_le(bytes + 40);
+    bundle.block_shift = ii42_read_u32_le(bytes + 88);
     if ((bundle.object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
          bundle.object_kind != II42_SEGMENT_OBJECT_IMPACT_FOLD) ||
         bundle.owner_manifest_id == 0 ||
         bundle.run_count == 0 ||
+        bundle.block_count == 0 ||
+        bundle.block_shift == 0 ||
+        bundle.block_shift >= 32 ||
         bundle.posting_count == 0 ||
         (bundle.object_kind == II42_SEGMENT_OBJECT_NEUTRAL_FOLD &&
          bundle.statistics_epoch != 0) ||
@@ -5856,20 +6345,26 @@ ii42_term_fold_bundle_deserialize(
     }
     status = ii42_term_fold_layout_build(
         bundle.run_count,
+        bundle.block_count,
         bundle.posting_count,
         &layout
     );
     if (status != II42_OK ||
         ii42_read_u64_le(bytes + 48) != layout.runs_offset ||
-        ii42_read_u64_le(bytes + 56) !=
+        ii42_read_u64_le(bytes + 56) != layout.blocks_offset ||
+        ii42_read_u64_le(bytes + 64) !=
             layout.document_slots_offset ||
-        ii42_read_u64_le(bytes + 64) != layout.values_offset ||
-        ii42_read_u64_le(bytes + 72) != layout.total_size ||
+        ii42_read_u64_le(bytes + 72) != layout.values_offset ||
+        ii42_read_u64_le(bytes + 80) != layout.total_size ||
         layout.total_size != size)
     {
         return status == II42_OK ? II42_ERR_FORMAT : status;
     }
     bundle.runs = calloc(bundle.run_count, sizeof(*bundle.runs));
+    bundle.blocks = calloc(
+        bundle.block_count,
+        sizeof(*bundle.blocks)
+    );
     if (bundle.posting_count > SIZE_MAX / sizeof(*bundle.document_slots))
     {
         ii42_term_fold_bundle_free(&bundle);
@@ -5884,6 +6379,7 @@ ii42_term_fold_bundle_deserialize(
         sizeof(*bundle.values)
     );
     if (bundle.runs == NULL ||
+        bundle.blocks == NULL ||
         bundle.document_slots == NULL ||
         bundle.values == NULL)
     {
@@ -5906,9 +6402,15 @@ ii42_term_fold_bundle_deserialize(
         run->coverage_sequence = ii42_read_u64_le(run_bytes + 8);
         run->posting_offset = ii42_read_u64_le(run_bytes + 16);
         run->posting_count = ii42_read_u64_le(run_bytes + 24);
+        run->block_offset = ii42_read_u64_le(run_bytes + 32);
+        run->block_count = ii42_read_u32_le(run_bytes + 40);
         if (run->posting_offset > bundle.posting_count ||
             run->posting_count >
-                bundle.posting_count - run->posting_offset)
+                bundle.posting_count - run->posting_offset ||
+            run->block_offset > bundle.block_count ||
+            run->block_count >
+                bundle.block_count - run->block_offset ||
+            ii42_read_u32_le(run_bytes + 44) != 0)
         {
             ii42_term_fold_bundle_free(&bundle);
             return II42_ERR_FORMAT;
@@ -5944,6 +6446,22 @@ ii42_term_fold_bundle_deserialize(
             }
         }
     }
+    for (uint32_t block_index = 0;
+         block_index < bundle.block_count;
+         block_index++)
+    {
+        status = ii42_deserialize_posting_block_record(
+            bytes + layout.blocks_offset +
+                (size_t) block_index *
+                    II42_POSTING_BLOCK_RECORD_SIZE,
+            &bundle.blocks[block_index]
+        );
+        if (status != II42_OK)
+        {
+            ii42_term_fold_bundle_free(&bundle);
+            return status;
+        }
+    }
     status = ii42_term_fold_bundle_validate(&bundle);
     if (status != II42_OK)
     {
@@ -5958,6 +6476,7 @@ ii42_term_fold_bundle_deserialize(
 typedef struct ii42_segment_payload_layout
 {
     size_t runs_offset;
+    size_t blocks_offset;
     size_t indices_offset;
     size_t values_offset;
     size_t document_map_offset;
@@ -5984,6 +6503,7 @@ ii42_segment_payload_free(ii42_segment_payload *payload)
         return;
     }
     free(payload->runs);
+    free(payload->blocks);
     free(payload->indices);
     free(payload->values);
     free(payload->document_id_map);
@@ -6560,6 +7080,8 @@ ii42_segment_payload_attach_semantic(
             }
             *next_run = *source_run;
             next_run->posting_offset = posting_cursor;
+            next_run->block_offset = 0;
+            next_run->block_count = 0;
             source_end = source_run->posting_offset +
                 source_run->posting_count;
             for (uint64_t source_index =
@@ -6645,12 +7167,16 @@ ii42_segment_payload_attach_semantic(
 
     free(payload->semantic_states);
     free(payload->document_id_map);
+    free(payload->blocks);
     free(payload->values);
     free(payload->indices);
     free(payload->runs);
     payload->semantic_states = sorted_states;
     payload->semantic_state_count = (uint32_t) state_count;
     payload->document_id_map = document_ids;
+    payload->blocks = NULL;
+    payload->block_count = 0;
+    payload->block_shift = 0;
     payload->document_id_base = 0;
     payload->local_document_count = document_count;
     payload->values = next_values;
@@ -6694,6 +7220,9 @@ ii42_segment_payload_as_view(
     view_out->posting_count = payload->posting_count;
     view_out->runs = payload->runs;
     view_out->run_count = payload->run_count;
+    view_out->block_shift = payload->block_shift;
+    view_out->block_count = payload->block_count;
+    view_out->blocks = payload->blocks;
     view_out->values = payload->values;
     view_out->indices = payload->indices;
     view_out->document_id_map = payload->document_id_map;
@@ -6710,7 +7239,9 @@ ii42_segment_payload_validate(
 {
     ii42_segment_payload_view view;
     bool has_aborted_hole = false;
+    bool has_blocks;
     bool has_map;
+    uint64_t block_cursor = 0;
     uint32_t i;
     ii42_status status;
 
@@ -6747,7 +7278,6 @@ ii42_segment_payload_validate(
             return II42_ERR_FORMAT;
         }
     }
-
     ii42_segment_payload_as_view(payload, &view);
     status = ii42_segment_payload_view_validate(
         manifest,
@@ -6762,6 +7292,71 @@ ii42_segment_payload_validate(
     {
         return status;
     }
+    has_blocks = payload->block_shift != 0 ||
+        payload->block_count != 0 || payload->blocks != NULL;
+    if (!has_blocks)
+    {
+        for (i = 0; i < payload->run_count; i++)
+        {
+            if (payload->runs[i].block_offset != 0 ||
+                payload->runs[i].block_count != 0)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    else
+    {
+        if (payload->block_shift == 0 ||
+            payload->block_shift >= 32 ||
+            (payload->block_count == 0) !=
+                (payload->blocks == NULL) ||
+            (payload->block_count == 0 &&
+             (payload->run_count != 0 ||
+              payload->posting_count != 0)))
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (i = 0; i < payload->run_count; i++)
+        {
+            const ii42_segment_term_run *run = &payload->runs[i];
+            ii42_posting_extent extent;
+
+            if (run->block_offset != block_cursor ||
+                run->block_count == 0 ||
+                run->block_offset > payload->block_count ||
+                run->block_count >
+                    payload->block_count - run->block_offset)
+            {
+                return II42_ERR_FORMAT;
+            }
+            memset(&extent, 0, sizeof(extent));
+            extent.indices =
+                &payload->indices[run->posting_offset];
+            extent.values =
+                &payload->values[run->posting_offset];
+            extent.document_id_map = payload->document_id_map;
+            extent.len = run->posting_count;
+            extent.document_id_base = payload->document_id_base;
+            extent.local_document_count =
+                payload->local_document_count;
+            extent.kind = run->kind;
+            if (ii42_posting_extent_validate_block_records(
+                    &extent,
+                    payload->block_shift,
+                    &payload->blocks[run->block_offset],
+                    run->block_count) != II42_OK)
+            {
+                return II42_ERR_FORMAT;
+            }
+            block_cursor += run->block_count;
+        }
+        if (block_cursor != payload->block_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
     status = ii42_semantic_state_records_validate(
         manifest,
         segment,
@@ -7581,11 +8176,13 @@ cleanup:
 static ii42_status
 ii42_segment_payload_layout_build(
     const ii42_segment_payload *payload,
+    uint32_t block_count,
     ii42_segment_payload_layout *layout_out
 )
 {
     ii42_segment_payload_layout layout;
     size_t bytes;
+    size_t block_bytes;
 
     if (payload == NULL || layout_out == NULL)
     {
@@ -7597,9 +8194,17 @@ ii42_segment_payload_layout_build(
             payload->run_count,
             II42_SEGMENT_TERM_RUN_SIZE,
             &bytes) ||
+        !ii42_checked_mul_size(
+            block_count,
+            II42_POSTING_BLOCK_RECORD_SIZE,
+            &block_bytes) ||
         !ii42_checked_add_size(
             layout.runs_offset,
             bytes,
+            &layout.blocks_offset) ||
+        !ii42_checked_add_size(
+            layout.blocks_offset,
+            block_bytes,
             &layout.indices_offset) ||
         !ii42_checked_mul_size(
             (size_t) payload->posting_count,
@@ -7671,6 +8276,7 @@ ii42_segment_payload_serialized_size(
     size_t *size_out
 )
 {
+    ii42_persistent_block_directory directory;
     ii42_segment_payload_layout layout;
     ii42_status status;
 
@@ -7679,17 +8285,31 @@ ii42_segment_payload_serialized_size(
         return II42_ERR_INVALID;
     }
     *size_out = 0;
+    ii42_persistent_block_directory_init(&directory);
     status = ii42_segment_payload_validate(payload, manifest, segment);
     if (status != II42_OK)
     {
         return status;
     }
-    status = ii42_segment_payload_layout_build(payload, &layout);
+    status = ii42_segment_payload_block_directory_build(
+        payload,
+        &directory
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_segment_payload_layout_build(
+            payload,
+            directory.block_count,
+            &layout
+        );
+    }
     if (status != II42_OK)
     {
+        ii42_persistent_block_directory_free(&directory);
         return status;
     }
     *size_out = layout.total_size;
+    ii42_persistent_block_directory_free(&directory);
     return II42_OK;
 }
 
@@ -7759,6 +8379,7 @@ ii42_segment_payload_serialize(
     uint64_t *checksum_out
 )
 {
+    ii42_persistent_block_directory directory;
     ii42_segment_payload_layout layout;
     uint8_t *bytes;
     uint32_t run_index;
@@ -7774,24 +8395,38 @@ ii42_segment_payload_serialize(
     *bytes_out = NULL;
     *size_out = 0;
     *checksum_out = 0;
-    status = ii42_segment_payload_serialized_size(
+    ii42_persistent_block_directory_init(&directory);
+    status = ii42_segment_payload_validate(
         payload,
         manifest,
-        segment,
-        size_out
+        segment
     );
     if (status != II42_OK)
     {
         return status;
     }
-    status = ii42_segment_payload_layout_build(payload, &layout);
+    status = ii42_segment_payload_block_directory_build(
+        payload,
+        &directory
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_segment_payload_layout_build(
+            payload,
+            directory.block_count,
+            &layout
+        );
+    }
     if (status != II42_OK)
     {
+        ii42_persistent_block_directory_free(&directory);
         return status;
     }
+    *size_out = layout.total_size;
     bytes = calloc(layout.total_size, 1);
     if (bytes == NULL)
     {
+        ii42_persistent_block_directory_free(&directory);
         return II42_ERR_NOMEM;
     }
 
@@ -7816,13 +8451,21 @@ ii42_segment_payload_serialize(
     ii42_write_u32_le(bytes + 56, payload->document_id_base);
     ii42_write_u32_le(bytes + 60, payload->semantic_state_count);
     ii42_write_u64_le(bytes + 64, layout.runs_offset);
-    ii42_write_u64_le(bytes + 72, layout.indices_offset);
-    ii42_write_u64_le(bytes + 80, layout.values_offset);
-    ii42_write_u64_le(bytes + 88, layout.document_map_offset);
-    ii42_write_u64_le(bytes + 96, layout.versions_offset);
-    ii42_write_u64_le(bytes + 104, layout.retirements_offset);
-    ii42_write_u64_le(bytes + 112, layout.semantic_states_offset);
-    ii42_write_u64_le(bytes + 120, layout.total_size);
+    ii42_write_u64_le(bytes + 72, layout.blocks_offset);
+    ii42_write_u64_le(bytes + 80, layout.indices_offset);
+    ii42_write_u64_le(bytes + 88, layout.values_offset);
+    ii42_write_u64_le(bytes + 96, layout.document_map_offset);
+    ii42_write_u64_le(bytes + 104, layout.versions_offset);
+    ii42_write_u64_le(bytes + 112, layout.retirements_offset);
+    ii42_write_u64_le(bytes + 120, layout.semantic_states_offset);
+    ii42_write_u64_le(bytes + 128, layout.total_size);
+    ii42_write_u32_le(bytes + 136, directory.block_count);
+    ii42_write_u32_le(bytes + 140, directory.block_shift);
+    ii42_write_u16_le(bytes + 144, II42_POSTING_BLOCK_RECORD_SIZE);
+    ii42_write_u16_le(bytes + 146, 0);
+    ii42_write_u32_le(bytes + 148, 0);
+    ii42_write_u64_le(bytes + 152, 0);
+    ii42_write_u64_le(bytes + 160, 0);
 
     for (run_index = 0; run_index < payload->run_count; run_index++)
     {
@@ -7835,6 +8478,15 @@ ii42_segment_payload_serialize(
         ii42_write_u32_le(destination + 4, (uint32_t) run->kind);
         ii42_write_u64_le(destination + 8, run->posting_offset);
         ii42_write_u64_le(destination + 16, run->posting_count);
+        ii42_write_u64_le(
+            destination + 24,
+            directory.run_block_offsets[run_index]
+        );
+        ii42_write_u32_le(
+            destination + 32,
+            directory.run_block_counts[run_index]
+        );
+        ii42_write_u32_le(destination + 36, 0);
         for (posting_index = run->posting_offset;
              posting_index <
                 run->posting_offset + run->posting_count;
@@ -7860,6 +8512,17 @@ ii42_segment_payload_serialize(
                 bits
             );
         }
+    }
+    for (uint32_t block_index = 0;
+         block_index < directory.block_count;
+         block_index++)
+    {
+        ii42_serialize_posting_block_record(
+            bytes + layout.blocks_offset +
+                (size_t) block_index *
+                    II42_POSTING_BLOCK_RECORD_SIZE,
+            &directory.blocks[block_index]
+        );
     }
     for (posting_index = 0;
          posting_index < payload->posting_count;
@@ -7920,6 +8583,7 @@ ii42_segment_payload_serialize(
     *bytes_out = bytes;
     *size_out = layout.total_size;
     *checksum_out = ii42_segment_blob_checksum(bytes, layout.total_size);
+    ii42_persistent_block_directory_free(&directory);
     return II42_OK;
 }
 
@@ -8012,7 +8676,12 @@ ii42_segment_payload_deserialize(
             II42_DOCUMENT_RETIREMENT_RECORD_SIZE ||
         ii42_read_u16_le(bytes + 14) !=
             II42_SEMANTIC_STATE_RECORD_SIZE ||
-        ii42_read_u64_le(bytes + 128) != 0 ||
+        ii42_read_u16_le(bytes + 144) !=
+            II42_POSTING_BLOCK_RECORD_SIZE ||
+        ii42_read_u16_le(bytes + 146) != 0 ||
+        ii42_read_u32_le(bytes + 148) != 0 ||
+        ii42_read_u64_le(bytes + 152) != 0 ||
+        ii42_read_u64_le(bytes + 160) != 0 ||
         ii42_segment_manifest_validate(manifest) != II42_OK)
     {
         return II42_ERR_FORMAT;
@@ -8044,17 +8713,29 @@ ii42_segment_payload_deserialize(
     payload.retirement_count = ii42_read_u32_le(bytes + 52);
     payload.document_id_base = ii42_read_u32_le(bytes + 56);
     payload.semantic_state_count = ii42_read_u32_le(bytes + 60);
-    status = ii42_segment_payload_layout_build(&payload, &layout);
+    payload.block_count = ii42_read_u32_le(bytes + 136);
+    payload.block_shift = ii42_read_u32_le(bytes + 140);
+    if ((payload.posting_count > 0 && payload.block_count == 0) ||
+        payload.block_shift == 0 || payload.block_shift >= 32)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_segment_payload_layout_build(
+        &payload,
+        payload.block_count,
+        &layout
+    );
     if (status != II42_OK ||
         ii42_read_u64_le(bytes + 64) != layout.runs_offset ||
-        ii42_read_u64_le(bytes + 72) != layout.indices_offset ||
-        ii42_read_u64_le(bytes + 80) != layout.values_offset ||
-        ii42_read_u64_le(bytes + 88) != layout.document_map_offset ||
-        ii42_read_u64_le(bytes + 96) != layout.versions_offset ||
-        ii42_read_u64_le(bytes + 104) != layout.retirements_offset ||
-        ii42_read_u64_le(bytes + 112) !=
+        ii42_read_u64_le(bytes + 72) != layout.blocks_offset ||
+        ii42_read_u64_le(bytes + 80) != layout.indices_offset ||
+        ii42_read_u64_le(bytes + 88) != layout.values_offset ||
+        ii42_read_u64_le(bytes + 96) != layout.document_map_offset ||
+        ii42_read_u64_le(bytes + 104) != layout.versions_offset ||
+        ii42_read_u64_le(bytes + 112) != layout.retirements_offset ||
+        ii42_read_u64_le(bytes + 120) !=
             layout.semantic_states_offset ||
-        ii42_read_u64_le(bytes + 120) != layout.total_size ||
+        ii42_read_u64_le(bytes + 128) != layout.total_size ||
         layout.total_size != size)
     {
         return II42_ERR_FORMAT;
@@ -8063,6 +8744,13 @@ ii42_segment_payload_deserialize(
     if (payload.run_count > 0)
     {
         payload.runs = calloc(payload.run_count, sizeof(*payload.runs));
+    }
+    if (payload.block_count > 0)
+    {
+        payload.blocks = calloc(
+            payload.block_count,
+            sizeof(*payload.blocks)
+        );
     }
     if (payload.posting_count > 0)
     {
@@ -8109,6 +8797,7 @@ ii42_segment_payload_deserialize(
         );
     }
     if ((payload.run_count > 0 && payload.runs == NULL) ||
+        (payload.block_count > 0 && payload.blocks == NULL) ||
         (payload.posting_count > 0 &&
          (payload.indices == NULL || payload.values == NULL)) ||
         (layout.document_map_offset != 0 &&
@@ -8136,6 +8825,31 @@ ii42_segment_payload_deserialize(
             ii42_read_u64_le(source + 8);
         payload.runs[run_index].posting_count =
             ii42_read_u64_le(source + 16);
+        payload.runs[run_index].block_offset =
+            ii42_read_u64_le(source + 24);
+        payload.runs[run_index].block_count =
+            ii42_read_u32_le(source + 32);
+        if (ii42_read_u32_le(source + 36) != 0)
+        {
+            ii42_segment_payload_free(&payload);
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (uint32_t block_index = 0;
+         block_index < payload.block_count;
+         block_index++)
+    {
+        status = ii42_deserialize_posting_block_record(
+            bytes + layout.blocks_offset +
+                (size_t) block_index *
+                    II42_POSTING_BLOCK_RECORD_SIZE,
+            &payload.blocks[block_index]
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_payload_free(&payload);
+            return status;
+        }
     }
     for (posting_index = 0;
          posting_index < payload.posting_count;
@@ -8672,6 +9386,13 @@ ii42_segment_read_view_build(
             extent->values = payload->values == NULL ? NULL :
                 &payload->values[descriptor->posting_offset];
             extent->document_id_map = payload->document_id_map;
+            if (payload->blocks != NULL && run->block_count > 0)
+            {
+                extent->blocks =
+                    &payload->blocks[run->block_offset];
+                extent->block_count = run->block_count;
+                extent->block_shift = payload->block_shift;
+            }
             extent->len = descriptor->posting_count;
             extent->document_id_base = payload->document_id_base;
             extent->local_document_count =
@@ -8748,6 +9469,12 @@ ii42_segment_attach_payload_extent(
     extent->values = payload->values == NULL ? NULL :
         &payload->values[run->posting_offset];
     extent->document_id_map = payload->document_id_map;
+    if (payload->blocks != NULL && run->block_count > 0)
+    {
+        extent->blocks = &payload->blocks[run->block_offset];
+        extent->block_count = run->block_count;
+        extent->block_shift = payload->block_shift;
+    }
     extent->len = run->posting_count;
     extent->document_id_base = payload->document_id_base;
     extent->local_document_count = payload->local_document_count;
@@ -8776,6 +9503,12 @@ ii42_segment_attach_fold_extent(
     memset(extent, 0, sizeof(*extent));
     extent->indices = &bundle->document_slots[run->posting_offset];
     extent->values = &bundle->values[run->posting_offset];
+    if (bundle->blocks != NULL && run->block_count > 0)
+    {
+        extent->blocks = &bundle->blocks[run->block_offset];
+        extent->block_count = run->block_count;
+        extent->block_shift = bundle->block_shift;
+    }
     extent->len = run->posting_count;
     extent->local_document_count = global_index->num_docs;
     extent->kind = run->kind;

@@ -96,6 +96,28 @@ typedef union ii42_posting_value
     uint32_t term_frequency;
 } ii42_posting_value;
 
+#define II42_DEFAULT_POSTING_BLOCK_SHIFT 7U
+
+/*
+ * Persistent, query-independent metadata for one posting slice inside a
+ * stable global document-slot block. Document-length extrema are deliberately
+ * not duplicated per term: the query runtime derives them once from the
+ * global document-block directory.
+ */
+typedef struct ii42_posting_block_record
+{
+    uint64_t posting_offset;
+    uint32_t posting_count;
+    uint32_t block_id;
+    uint32_t first_document_id;
+    uint32_t last_document_id;
+    uint32_t min_term_frequency;
+    uint32_t max_term_frequency;
+    float min_impact;
+    float max_impact;
+    ii42_posting_extent_kind kind;
+} ii42_posting_block_record;
+
 typedef struct ii42_posting_extent
 {
     const float *data;
@@ -103,9 +125,12 @@ typedef struct ii42_posting_extent
     const uint32_t *term_frequencies;
     const ii42_posting_value *values;
     const uint32_t *document_id_map;
+    const ii42_posting_block_record *blocks;
     uint64_t len;
     uint32_t document_id_base;
     uint32_t local_document_count;
+    uint32_t block_count;
+    uint32_t block_shift;
     ii42_posting_extent_kind kind;
 } ii42_posting_extent;
 
@@ -153,6 +178,24 @@ typedef struct ii42_corpus_stats
 ii42_status ii42_posting_extent_validate_layout(
     const ii42_index *index,
     const ii42_posting_extent *extent
+);
+
+ii42_status ii42_posting_extent_build_block_records(
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    ii42_posting_block_record **records_out,
+    size_t *record_count_out
+);
+
+void ii42_posting_block_records_free(
+    ii42_posting_block_record *records
+);
+
+ii42_status ii42_posting_extent_validate_block_records(
+    const ii42_posting_extent *extent,
+    uint32_t block_shift,
+    const ii42_posting_block_record *records,
+    size_t record_count
 );
 
 ii42_status ii42_posting_extent_build_block_bounds(
