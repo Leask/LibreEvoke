@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.39
+Design version: 1.40
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.39: the first workload-convergence and
+Implementation status for version 1.40: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -69,6 +69,16 @@ DF/IDF/offset arrays merely to publish one pending frontier. The cold text
 worker still reconstructs the checked text-to-term-id map from the catalog;
 that remaining reverse-lookup cost is tracked separately and is not hidden by
 the bounded payload claim.
+
+The pure lexical-lookup COW oracle is now implemented. It uses a 64-way hash
+trie whose leaves are packed, checksummed buckets rather than one object per
+term. Exact normalized bytes, not the hash, decide equality. A stable hash
+routes a changed key to one bounded bucket; overflow splits only that bucket
+through additional radix chunks. Suffix admission path-copies the affected
+buckets and shared ancestors while an earlier root remains readable. The
+manifest/page root, physical storage binding, reachability closure, and native
+pending-seal replacement remain implementation work, so the current worker
+still pays the measured cold catalog reconstruction cost.
 
 ## Product Goal
 
@@ -743,10 +753,22 @@ terms and path-copies only affected lookup pages. Numeric-id indexes carry no
 lookup root. Corrupt or mismatched lookup metadata fails closed rather than
 falling back to an ordinary vocabulary scan.
 
-The implementation must first pass a pure core oracle: exact existing/new term
-classification, collision-safe byte equality, unchanged-root readability, and
-allocation proportional to changed terms and tree depth. Only then may the
-lookup root enter the manifest/page format. This sequencing separates
+The lookup representation is a packed 64-way hash trie. Internal nodes contain
+only sorted occupied slots and complete immutable child references. A bucket
+contains full normalized bytes, stable term ids, and their persisted hash;
+hash-prefix collisions therefore remain exact byte comparisons. Buckets target
+4 KiB and may span an immutable page chain for an exceptionally long term or
+full-width hash collision. A split rewrites only the overflowing bucket and
+its radix ancestry. The per-index hash seed and codec identity are immutable
+lineage metadata, persisted with the lookup root and reused by every descendant
+manifest. Catalog order and bytes remain the reconstruction oracle.
+
+The pure core oracle now passes exact existing/new term classification,
+collision-safe byte equality, unchanged-root readability, contiguous stable-id
+validation, changed-path allocation accounting, codec round trip, and checksum
+corruption rejection under ASan/UBSan. The next slice may therefore add the
+lookup root to the manifest/page format, but native publication is not yet
+claimed. This sequencing separates
 representation correctness from PostgreSQL publication and prevents another
 cache-only workaround from becoming accidental authority.
 

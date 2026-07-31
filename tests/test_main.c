@@ -1,6 +1,7 @@
 #include "ii42_block_ranges.h"
 #include "ii42_core.h"
 #include "ii42_document_cow.h"
+#include "ii42_lexicon_cow.h"
 #include "ii42_posting_heat.h"
 #include "ii42_query.h"
 #include "ii42_segments.h"
@@ -11737,6 +11738,283 @@ test_posting_heat_bounded_decay_and_root_stability(void)
 }
 
 static void
+test_lexicon_cow_incremental_suffix(void)
+{
+    enum
+    {
+        base_count = 384,
+        added_count = 3,
+        term_capacity = 72
+    };
+    char base_terms[base_count][term_capacity];
+    char added_terms[added_count][term_capacity];
+    ii42_lexicon_cow_key base_keys[base_count];
+    ii42_lexicon_cow_key added_keys[added_count];
+    ii42_lexicon_cow_tree tree;
+    ii42_lexicon_cow_ref old_root;
+    ii42_lexicon_cow_update_stats stats;
+    ii42_lexicon_cow_object restored = {0};
+    uint8_t *serialized = NULL;
+    size_t serialized_len = 0;
+    size_t old_object_count;
+    uint32_t collision_left = UINT32_MAX;
+    uint32_t collision_right = UINT32_MAX;
+    uint32_t first_by_slot[II42_LEXICON_COW_RADIX_FANOUT];
+
+    memset(first_by_slot, 0xff, sizeof(first_by_slot));
+    ii42_lexicon_cow_tree_init(&tree);
+    for (uint32_t index = 0; index < base_count; index++)
+    {
+        int length = snprintf(
+            base_terms[index],
+            term_capacity,
+            "lexical-term-%04u-with-a-stable-payload",
+            index
+        );
+        uint64_t hash;
+        uint32_t slot;
+
+        ASSERT_TRUE(length > 0 && length < term_capacity);
+        base_keys[index].bytes = (const uint8_t *) base_terms[index];
+        base_keys[index].bytes_len = (uint32_t) length;
+        base_keys[index].term_id = index;
+        hash = ii42_lexicon_cow_hash(
+            base_keys[index].bytes,
+            base_keys[index].bytes_len,
+            UINT64_C(0x5a17)
+        );
+        slot = (uint32_t) hash &
+            (II42_LEXICON_COW_RADIX_FANOUT - 1);
+        if (first_by_slot[slot] == UINT32_MAX)
+        {
+            first_by_slot[slot] = index;
+        }
+        else if (collision_left == UINT32_MAX)
+        {
+            collision_left = first_by_slot[slot];
+            collision_right = index;
+        }
+    }
+    ASSERT_TRUE(collision_left != UINT32_MAX);
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_build(
+        base_keys,
+        base_count,
+        UINT64_C(0x5a17),
+        41,
+        &tree
+    ));
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &tree.root,
+        base_count
+    ));
+    ASSERT_TRUE(tree.root.kind == II42_LEXICON_COW_OBJECT_NODE);
+
+    for (uint32_t index = 0; index < base_count; index++)
+    {
+        uint32_t term_id = UINT32_MAX;
+        bool found = false;
+
+        ASSERT_STATUS_OK(ii42_lexicon_cow_tree_lookup(
+            &tree,
+            base_keys[index].bytes,
+            base_keys[index].bytes_len,
+            &term_id,
+            &found
+        ));
+        ASSERT_TRUE(found && term_id == index);
+    }
+    ASSERT_TRUE(collision_left != collision_right);
+    old_root = tree.root;
+    old_object_count = tree.object_count;
+
+    for (uint32_t index = 0; index < added_count; index++)
+    {
+        int length = snprintf(
+            added_terms[index],
+            term_capacity,
+            "new-lexical-term-%04u-with-a-stable-payload",
+            index
+        );
+
+        ASSERT_TRUE(length > 0 && length < term_capacity);
+        added_keys[index].bytes = (const uint8_t *) added_terms[index];
+        added_keys[index].bytes_len = (uint32_t) length;
+        added_keys[index].term_id = base_count + index;
+    }
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_append(
+        &tree,
+        &old_root,
+        base_count,
+        added_keys,
+        added_count,
+        42,
+        &stats
+    ));
+    ASSERT_TRUE(stats.changed_terms == added_count);
+    ASSERT_TRUE(stats.read_buckets <= added_count);
+    ASSERT_TRUE(
+        stats.read_nodes <=
+            added_count * II42_LEXICON_COW_RADIX_LEVELS
+    );
+    ASSERT_TRUE(
+        stats.written_nodes + stats.written_buckets ==
+            tree.object_count - old_object_count
+    );
+    ASSERT_TRUE(
+        stats.written_nodes + stats.written_buckets <
+            II42_LEXICON_COW_RADIX_FANOUT +
+                added_count * II42_LEXICON_COW_RADIX_LEVELS
+    );
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &old_root,
+        base_count
+    ));
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &tree.root,
+        base_count + added_count
+    ));
+    for (uint32_t index = 0; index < added_count; index++)
+    {
+        uint32_t term_id = UINT32_MAX;
+        bool found = false;
+
+        ASSERT_STATUS_OK(ii42_lexicon_cow_tree_lookup_at(
+            &tree,
+            &old_root,
+            added_keys[index].bytes,
+            added_keys[index].bytes_len,
+            &term_id,
+            &found
+        ));
+        ASSERT_TRUE(!found);
+        ASSERT_STATUS_OK(ii42_lexicon_cow_tree_lookup(
+            &tree,
+            added_keys[index].bytes,
+            added_keys[index].bytes_len,
+            &term_id,
+            &found
+        ));
+        ASSERT_TRUE(found && term_id == base_count + index);
+    }
+
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_object_serialize(
+        &tree,
+        &tree.root,
+        &serialized,
+        &serialized_len
+    ));
+    ASSERT_STATUS_OK(ii42_lexicon_cow_object_deserialize(
+        serialized,
+        serialized_len,
+        &restored
+    ));
+    ASSERT_TRUE(restored.ref.object_id == tree.root.object_id);
+    ASSERT_TRUE(restored.ref.owner_manifest_id == 42);
+    ii42_lexicon_cow_object_free(&restored);
+    serialized[serialized_len - 1] ^= UINT8_C(0x80);
+    ASSERT_TRUE(ii42_lexicon_cow_object_deserialize(
+        serialized,
+        serialized_len,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(serialized);
+    ii42_lexicon_cow_tree_free(&tree);
+}
+
+static void
+test_lexicon_cow_large_vocabulary_update_is_bounded(void)
+{
+    const uint32_t base_count = 100000;
+    const size_t term_width = 48;
+    ii42_lexicon_cow_key *keys = NULL;
+    char *terms = NULL;
+    ii42_lexicon_cow_key added[2] = {0};
+    const char *added_terms[] = {
+        "bounded-new-term-alpha",
+        "bounded-new-term-omega"
+    };
+    ii42_lexicon_cow_tree tree;
+    ii42_lexicon_cow_ref old_root;
+    ii42_lexicon_cow_update_stats stats;
+    size_t old_object_count;
+
+    keys = calloc(base_count, sizeof(*keys));
+    terms = calloc(base_count, term_width);
+    ASSERT_TRUE(keys != NULL && terms != NULL);
+    for (uint32_t index = 0; index < base_count; index++)
+    {
+        char *term = terms + (size_t) index * term_width;
+        int length = snprintf(
+            term,
+            term_width,
+            "large-vocabulary-term-%08u",
+            index
+        );
+
+        ASSERT_TRUE(length > 0 && (size_t) length < term_width);
+        keys[index].bytes = (const uint8_t *) term;
+        keys[index].bytes_len = (uint32_t) length;
+        keys[index].term_id = index;
+    }
+    ii42_lexicon_cow_tree_init(&tree);
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_build(
+        keys,
+        base_count,
+        UINT64_C(0x7139),
+        51,
+        &tree
+    ));
+    old_root = tree.root;
+    old_object_count = tree.object_count;
+    for (uint32_t index = 0; index < 2; index++)
+    {
+        added[index].bytes = (const uint8_t *) added_terms[index];
+        added[index].bytes_len = (uint32_t) strlen(added_terms[index]);
+        added[index].term_id = base_count + index;
+    }
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_append(
+        &tree,
+        &old_root,
+        base_count,
+        added,
+        2,
+        52,
+        &stats
+    ));
+    ASSERT_TRUE(stats.changed_terms == 2);
+    ASSERT_TRUE(stats.read_buckets <= 2);
+    ASSERT_TRUE(stats.read_nodes <= 2 * II42_LEXICON_COW_RADIX_LEVELS);
+    ASSERT_TRUE(
+        stats.written_nodes + stats.written_buckets <
+            II42_LEXICON_COW_RADIX_FANOUT +
+                2 * II42_LEXICON_COW_RADIX_LEVELS
+    );
+    ASSERT_TRUE(
+        tree.object_count - old_object_count ==
+            stats.written_nodes + stats.written_buckets
+    );
+    ASSERT_TRUE(stats.written_bytes < UINT64_C(512) * 1024);
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &old_root,
+        base_count
+    ));
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &tree.root,
+        base_count + 2
+    ));
+
+    ii42_lexicon_cow_tree_free(&tree);
+    free(terms);
+    free(keys);
+}
+
+static void
 test_text_tokenize_text_with_diacritic_folding(void)
 {
     ii42_text_options options;
@@ -11791,6 +12069,8 @@ main(void)
     test_term_cow_external_append_patch();
     test_term_cow_external_replace_patch();
     test_term_cow_tree_incremental_append();
+    test_lexicon_cow_incremental_suffix();
+    test_lexicon_cow_large_vocabulary_update_is_bounded();
     test_document_cow_pending_frontier_and_patch();
     test_document_cow_partial_leaf_append_and_transition_guards();
     test_document_cow_initial_semantic_completion();

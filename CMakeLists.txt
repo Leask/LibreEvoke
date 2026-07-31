@@ -90,6 +90,7 @@ add_library(
     src/ii42_block_ranges.c
     src/ii42_core.c
     src/ii42_document_cow.c
+    src/ii42_lexicon_cow.c
     src/ii42_posting_heat.c
     src/ii42_query.c
     src/ii42_segments.c
