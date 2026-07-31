@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ii42_block_ranges.h"
 #include "ii42_segments.h"
 
 #define II42_DOCUMENT_COW_LEAF_RECORDS UINT32_C(16)
@@ -93,6 +94,9 @@ typedef struct ii42_document_cow_tree
     ii42_document_cow_object *objects;
     size_t object_count;
     size_t object_capacity;
+    ii42_block_range *retired_ranges;
+    size_t retired_range_count;
+    size_t retired_range_capacity;
 } ii42_document_cow_tree;
 
 typedef struct ii42_document_cow_update_stats

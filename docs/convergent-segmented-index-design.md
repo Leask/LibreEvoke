@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.46
+Design version: 1.47
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.46: the first workload-convergence and
+Implementation status for version 1.47: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -44,11 +44,15 @@ the fence is a zero-blocking append fallback, not maintenance failure. Reused
 pages receive Generic WAL full-page images. The bounded ranges are advisory
 transition evidence, not a complete free list or second storage lifecycle;
 complete reachability remains the diagnostic and explicit scrub oracle.
-The first native producer covers superseded manifests and explicitly replaced
-segment payloads. Transition-local retirement of path-copied COW nodes and
-consumed linked-L0 pages remains implementation-plan work; until that closes,
-those pages are safe unreachable debt reclaimed by explicit scrub rather than
-routine worker discovery.
+The native producer now also covers every successfully superseded term,
+document, and lexical-lookup COW object plus every consumed linked-L0 page.
+A no-failure lifecycle gate requires retired hints to equal the complete
+interior-unreachable inventory, not merely remain below it. A fixed-live-set
+UPDATE/VACUUM matrix proves that this evidence is exact, but it also exposes
+the next boundary: foreground L0 and mandatory seal still append rather than
+consume reusable pages, so physical bytes do not yet plateau. CSG-I90 owns the
+reader-fenced handoff into PostgreSQL's reconstructible index FSM; the
+manifest remains the only durable publication authority.
 
 A focused native 40,000-document matrix gives direct evidence for the
 three-state performance contract. The v2 gate interleaves the convergent index

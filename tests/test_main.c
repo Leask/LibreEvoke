@@ -75,6 +75,33 @@ assert_uint32_array(
 }
 
 static void
+assert_retired_ranges(
+    const ii42_block_range *ranges,
+    size_t range_count,
+    uint32_t high_watermark
+)
+{
+    ASSERT_TRUE(ranges != NULL);
+    ASSERT_TRUE(range_count > 0);
+    for (size_t index = 0; index < range_count; index++)
+    {
+        ASSERT_TRUE(ranges[index].start_block > 0);
+        ASSERT_TRUE(ranges[index].block_count > 0);
+        ASSERT_TRUE(
+            (uint64_t) ranges[index].start_block +
+                ranges[index].block_count <= high_watermark
+        );
+        for (size_t prior = 0; prior < index; prior++)
+        {
+            ASSERT_TRUE(
+                ranges[prior].start_block != ranges[index].start_block ||
+                ranges[prior].block_count != ranges[index].block_count
+            );
+        }
+    }
+}
+
+static void
 assert_uint64_array(
     const uint64_t *actual,
     const uint64_t *expected,
@@ -6083,6 +6110,11 @@ test_term_cow_external_append_patch(void)
     ASSERT_TRUE(patch.root.start_block == 0);
     ASSERT_TRUE(patch.root.page_count == 0);
     ASSERT_TRUE(patch.root.owner_manifest_id == 0);
+    assert_retired_ranges(
+        patch.retired_ranges,
+        patch.retired_range_count,
+        next_block
+    );
 
     bind_term_cow_test_tree(
         &patch,
@@ -6562,6 +6594,11 @@ test_term_cow_external_replace_patch(void)
     ASSERT_TRUE(stats.changed_leaves == 5);
     ASSERT_TRUE(stats.written_leaves == 5);
     ASSERT_TRUE(stats.written_nodes == II42_TERM_COW_RADIX_LEVELS);
+    assert_retired_ranges(
+        patch.retired_ranges,
+        patch.retired_range_count,
+        next_block
+    );
     bind_term_cow_test_tree(
         &patch,
         next_manifest.manifest_id,
@@ -8031,6 +8068,11 @@ test_document_cow_pending_frontier_and_patch(void)
         II42_DOCUMENT_COW_RADIX_LEVELS);
     ASSERT_TRUE(patch.object_count ==
         stats.written_leaves + stats.written_nodes);
+    assert_retired_ranges(
+        patch.retired_ranges,
+        patch.retired_range_count,
+        next_block
+    );
     bind_document_cow_test_tree(&patch, 2, &next_block);
     composite.ancestor.tree = &ancestor;
     composite.patch.tree = &patch;
@@ -12185,6 +12227,11 @@ test_lexicon_cow_restart_and_external_patch(void)
         store.load_count <=
             added_count * 2 *
                 (II42_LEXICON_COW_RADIX_LEVELS + 1)
+    );
+    assert_retired_ranges(
+        patch.retired_ranges,
+        patch.retired_range_count,
+        next_block
     );
     store_lexicon_cow_test_tree(&store, &patch, &next_block);
     next_root = patch.root;

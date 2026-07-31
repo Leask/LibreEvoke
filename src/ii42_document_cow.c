@@ -680,7 +680,62 @@ ii42_document_cow_tree_free(ii42_document_cow_tree *tree)
         return;
     }
     free(tree->objects);
+    free(tree->retired_ranges);
     memset(tree, 0, sizeof(*tree));
+}
+
+static ii42_status
+ii42_document_cow_tree_add_retired_ref(
+    ii42_document_cow_tree *tree,
+    const ii42_document_cow_ref *ref
+)
+{
+    ii42_block_range *ranges;
+    size_t next_capacity;
+
+    if (tree == NULL || ref == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (!ii42_document_cow_ref_is_bound(ref))
+    {
+        return II42_OK;
+    }
+    for (size_t index = 0; index < tree->retired_range_count; index++)
+    {
+        if (tree->retired_ranges[index].start_block == ref->start_block &&
+            tree->retired_ranges[index].block_count == ref->page_count)
+        {
+            return II42_OK;
+        }
+    }
+    if (tree->retired_range_count == tree->retired_range_capacity)
+    {
+        next_capacity = tree->retired_range_capacity == 0
+            ? 8
+            : tree->retired_range_capacity * 2;
+        if (next_capacity < tree->retired_range_capacity ||
+            next_capacity > SIZE_MAX / sizeof(*tree->retired_ranges))
+        {
+            return II42_ERR_RANGE;
+        }
+        ranges = realloc(
+            tree->retired_ranges,
+            next_capacity * sizeof(*tree->retired_ranges)
+        );
+        if (ranges == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        tree->retired_ranges = ranges;
+        tree->retired_range_capacity = next_capacity;
+    }
+    tree->retired_ranges[tree->retired_range_count].start_block =
+        ref->start_block;
+    tree->retired_ranges[tree->retired_range_count].block_count =
+        ref->page_count;
+    tree->retired_range_count++;
+    return II42_OK;
 }
 
 static ii42_status
@@ -2329,6 +2384,14 @@ ii42_document_cow_patch_leaf(
     {
         return II42_ERR_FORMAT;
     }
+    status = ii42_document_cow_tree_add_retired_ref(
+        context->patch,
+        old_ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
     base_slot = object.value.leaf.base_document_slot;
     object.ref.owner_manifest_id = context->owner_manifest_id;
     object.ref.start_block = 0;
@@ -2466,6 +2529,14 @@ ii42_document_cow_patch_level(
             ii42_document_cow_ref_is_bound(old_ref)) != II42_OK)
     {
         return II42_ERR_FORMAT;
+    }
+    status = ii42_document_cow_tree_add_retired_ref(
+        context->patch,
+        old_ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
     }
     object.ref.owner_manifest_id = context->owner_manifest_id;
     object.ref.start_block = 0;

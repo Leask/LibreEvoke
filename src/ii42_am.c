@@ -36107,6 +36107,7 @@ ii42_am_try_seal_pending_l0(
                             (const char *const *) cleanup->new_terms,
                             cleanup->new_term_count,
                             &cleanup->payload,
+                            &cleanup->pending,
                             NULL,
                             &cow_result
                         );

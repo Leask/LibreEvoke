@@ -969,6 +969,15 @@ def exercise_reader_fenced_page_reuse(
     append_row(2)
     first_maintenance, first_seal = rotate_and_seal(2)
     first_status = fetch_status(connection, index_name)
+    first_primary = first_status['generation']['primary']
+    if (
+        first_primary['retired_hint_blocks']
+        != first_primary['interior_unreachable_blocks']
+    ):
+        raise AssertionError(
+            'first successful COW transition did not retire every '
+            f'unreachable block: {first_status}'
+        )
     append_row(3)
     second_maintenance, second_seal = rotate_and_seal(3)
     append_row(4)
@@ -1043,7 +1052,7 @@ def exercise_reader_fenced_page_reuse(
         or not 0 < final_primary['retired_hint_ranges'] <= 64
         or not 0 < final_primary['retired_hint_blocks']
         or final_primary['retired_hint_blocks']
-        > final_primary['interior_unreachable_blocks']
+        != final_primary['interior_unreachable_blocks']
         or len(positive_result_ids(final_hits)) != 8
         or final_primary['trailing_unpublished_blocks'] != 0
         or final_primary['reachable_blocks']
@@ -1073,6 +1082,122 @@ def exercise_reader_fenced_page_reuse(
         'final_compaction': final_compaction,
         'final_status': final_status,
         'final_hits': final_hits,
+    }
+
+
+def exercise_fixed_live_set_churn(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    table_name = 'parity.fixed_churn_docs'
+    v2_index = 'parity.fixed_churn_v2_idx'
+    v3_index = 'parity.fixed_churn_v3_idx'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.fixed_churn_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.fixed_churn_docs VALUES '
+            '(1, ARRAY[1, 2]), (2, ARRAY[1, 3]), '
+            '(3, ARRAY[1, 2]), (4, ARRAY[1, 3])'
+        )
+        cursor.execute(
+            'CREATE INDEX fixed_churn_v2_idx '
+            'ON parity.fixed_churn_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX fixed_churn_v3_idx '
+            'ON parity.fixed_churn_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    timeline: list[dict[str, Any]] = []
+    maintenance: list[str] = []
+    compactions: list[dict[str, str]] = []
+    try:
+        for cycle in range(24):
+            row_id = cycle % 4 + 1
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'UPDATE parity.fixed_churn_docs '
+                    'SET tokens = CASE WHEN tokens = ARRAY[1, 2] '
+                    'THEN ARRAY[1, 3] ELSE ARRAY[1, 2] END '
+                    'WHERE id = %s',
+                    (row_id,),
+                )
+                cursor.execute('VACUUM parity.fixed_churn_docs')
+
+            for _ in range(32):
+                result = try_maintain(connection, v3_index)
+                maintenance.append(result)
+                fields = maintenance_result_fields(result)
+                status = fetch_status(connection, v3_index)
+                if (
+                    fields.get('mode') == 'segment_compaction'
+                    and fields.get('maintained') == 'true'
+                ):
+                    compactions.append(fields)
+                delta = status['generation']['delta']
+                if (
+                    delta['active']['records'] > 0
+                    or delta['pending']['records'] > 0
+                ):
+                    continue
+                if fields.get('maintained') == 'true':
+                    continue
+                if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                    continue
+                break
+            else:
+                raise AssertionError(
+                    'fixed-live-set maintenance did not converge: '
+                    f'cycle={cycle}, results={maintenance[-32:]}'
+                )
+
+            v2_hits = fetch_ids_by_tid(connection, v2_index, [1, 2])
+            v3_hits = fetch_ids_by_tid(connection, v3_index, [1, 2])
+            assert_rows_close(
+                v2_hits,
+                v3_hits,
+                label=f'fixed-live-set cycle {cycle}',
+            )
+            primary = status['generation']['primary']
+            timeline.append(
+                {
+                    'cycle': cycle,
+                    'published_blocks': primary[
+                        'published_block_high_watermark'
+                    ],
+                    'reachable_blocks': primary['reachable_blocks'],
+                    'unreachable_blocks': primary[
+                        'interior_unreachable_blocks'
+                    ],
+                    'retired_hint_blocks': primary[
+                        'retired_hint_blocks'
+                    ],
+                    'retired_hint_ranges': primary[
+                        'retired_hint_ranges'
+                    ],
+                    'segment_count': primary['segment_count'],
+                }
+            )
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
+
+    return {
+        'timeline': timeline,
+        'maintenance': maintenance,
+        'compactions': compactions,
+        'final_status': fetch_status(connection, v3_index),
+        'final_v2_hits': fetch_ids_by_tid(connection, v2_index, [1, 2]),
+        'final_v3_hits': fetch_ids_by_tid(connection, v3_index, [1, 2]),
     }
 
 
@@ -3320,6 +3445,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         page_reuse = exercise_reader_fenced_page_reuse(connection)
         gates['interior_page_reuse_respects_old_readers'] = True
         gates['bounded_retirement_hints_drive_routine_reuse'] = True
+        gates['successful_transition_retirement_is_exact'] = True
         evidence['interior_page_reuse'] = page_reuse
 
         cow_probe = write_term_cow_probe(
@@ -5000,6 +5126,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'extent-pressure generation changed after restart: '
                 f'{restarted_extent_status}'
             )
+        fixed_churn = exercise_fixed_live_set_churn(connection)
+        gates['fixed_live_set_churn_remains_query_exact'] = True
+        evidence['fixed_live_set_churn'] = fixed_churn
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_seal_respects_old_snapshot_horizon'] = all(
             old_snapshot_checks.values()

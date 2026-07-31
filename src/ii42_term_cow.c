@@ -972,7 +972,66 @@ ii42_term_cow_tree_free(ii42_term_cow_tree *tree)
         return;
     }
     free(tree->objects);
+    free(tree->retired_ranges);
     memset(tree, 0, sizeof(*tree));
+}
+
+static ii42_status
+ii42_term_cow_tree_add_retired_ref(
+    ii42_term_cow_tree *tree,
+    const ii42_term_cow_ref *ref
+)
+{
+    ii42_block_range *ranges;
+    size_t next_capacity;
+
+    if (tree == NULL || ref == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_term_cow_ref_is_unbound(ref))
+    {
+        return II42_OK;
+    }
+    if (!ii42_term_cow_ref_valid(ref))
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (size_t index = 0; index < tree->retired_range_count; index++)
+    {
+        if (tree->retired_ranges[index].start_block == ref->start_block &&
+            tree->retired_ranges[index].block_count == ref->page_count)
+        {
+            return II42_OK;
+        }
+    }
+    if (tree->retired_range_count == tree->retired_range_capacity)
+    {
+        next_capacity = tree->retired_range_capacity == 0
+            ? 8
+            : tree->retired_range_capacity * 2;
+        if (next_capacity < tree->retired_range_capacity ||
+            next_capacity > SIZE_MAX / sizeof(*tree->retired_ranges))
+        {
+            return II42_ERR_RANGE;
+        }
+        ranges = realloc(
+            tree->retired_ranges,
+            next_capacity * sizeof(*tree->retired_ranges)
+        );
+        if (ranges == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        tree->retired_ranges = ranges;
+        tree->retired_range_capacity = next_capacity;
+    }
+    tree->retired_ranges[tree->retired_range_count].start_block =
+        ref->start_block;
+    tree->retired_ranges[tree->retired_range_count].block_count =
+        ref->page_count;
+    tree->retired_range_count++;
+    return II42_OK;
 }
 
 static ii42_status
@@ -2535,6 +2594,8 @@ ii42_term_cow_materialize_external(
 typedef struct ii42_term_cow_patch_leaf
 {
     uint64_t leaf_index;
+    bool has_source;
+    ii42_term_cow_ref source_ref;
     uint32_t max_extent_count;
     ii42_term_cow_leaf leaf;
     ii42_term_cow_ref ref;
@@ -3208,6 +3269,8 @@ ii42_term_cow_patch_load_leaf(
         {
             return II42_ERR_FORMAT;
         }
+        patch_leaf->has_source = true;
+        patch_leaf->source_ref = current;
         patch_leaf->leaf = object.value.leaf;
     }
     else
@@ -3257,6 +3320,17 @@ ii42_term_cow_patch_append_objects(
         size_t written_bytes = 0;
 
         memset(&object, 0, sizeof(object));
+        if (builder->leaves[leaf_index].has_source)
+        {
+            status = ii42_term_cow_tree_add_retired_ref(
+                patch,
+                &builder->leaves[leaf_index].source_ref
+            );
+            if (status != II42_OK)
+            {
+                return status;
+            }
+        }
         object.ref.kind = II42_TERM_COW_OBJECT_LEAF;
         object.value.leaf = builder->leaves[leaf_index].leaf;
         builder->leaves[leaf_index].max_extent_count =
@@ -3348,6 +3422,17 @@ ii42_term_cow_patch_append_objects(
                 }
             }
             memset(&object, 0, sizeof(object));
+            if (patch_node->has_source)
+            {
+                status = ii42_term_cow_tree_add_retired_ref(
+                    patch,
+                    &patch_node->source_ref
+                );
+                if (status != II42_OK)
+                {
+                    return status;
+                }
+            }
             object.ref.kind = II42_TERM_COW_OBJECT_NODE;
             patch_node->max_extent_count =
                 ii42_term_cow_node_max_extent_count(

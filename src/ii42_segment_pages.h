@@ -49,6 +49,7 @@ typedef struct ii42_l0_stored_record
 typedef struct ii42_l0_storage_snapshot
 {
     ii42_l0_stored_record *records;
+    uint32 *page_blocks;
     uint32 record_count;
     uint32 page_count;
     uint64 payload_bytes;
@@ -458,6 +459,7 @@ void ii42_segment_pages_write_cow_append(
     const char *const *lexical_terms,
     uint32 lexical_term_count,
     const ii42_segment_payload *new_payload,
+    const ii42_l0_storage_snapshot *retired_l0,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
 );
