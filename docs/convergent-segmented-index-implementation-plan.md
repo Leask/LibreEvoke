@@ -79,13 +79,14 @@ CSG-7.
   - The existing contiguous lexical CSC can now be converted losslessly into
     a statistics-neutral canonical segment, including immutable document
     versions. Core serialization, directory attachment, and mixed-scorer
-    parity pass. Native fresh-build publication remains open.
-- [ ] Bind manifest, directory, and segment payloads to native page ownership.
+    parity pass. Native fresh-build publication is implemented behind the
+    explicit qualification switch; default selection remains CSG-I22.
+- [x] Bind manifest, directory, and segment payloads to native page ownership.
   - The immutable page-chain envelope now validates object kind, object and
     owner-manifest identity, exact page ordinal/count/used bytes, total bytes,
     object checksum, and header checksum. PostgreSQL relation append/read I/O
     now writes complete WAL-protected contiguous chains under the relation
-    extension lock; atomic metapage publication remains open.
+    extension lock. Root publication uses the WAL-protected metapage switch.
   - Manifest v4 now carries complete immutable object references for the term
     directory and both fold surfaces. A block range without exact object size,
     checksum, identity, and owner is no longer publishable.
@@ -98,25 +99,23 @@ CSG-7.
   - A sealed-snapshot loader now reads and validates the published manifest
     closure, every payload chain, optional fold chains, query contract, and
     term directory. It reconstructs only scorer/query metadata and one
-    directory-backed read view; metapage and linked-L0 attachment remain open.
+    directory-backed read view and attaches both linked-L0 frontiers.
   - A serialized bundle writer now appends query contract, canonical payloads,
     derived directory, and manifest in dependency order, validates the full
     closure below one high-water mark, and returns an unpublished read root.
   - An opt-in fresh-build path now writes that sealed bundle under the AM
     publication lock and atomically switches one clean v3 metapage root.
     Runtime status/signature/byte accounting understand the new authority
-    without loading posting payloads. Default publication remains disabled
-    until linked-L0 CRUD is complete.
-- [ ] Define stable document-version identity and retirement semantics.
-  - The v2 core manifest now separates live `visible_document_count` from the
-    monotonic `document_slot_count`; the version-record format and native
-    retirement path remain open.
-  - Core records now define one immutable tuple-version slot plus separate
-    transaction-owned retirement; persistent payload encoding and native MVCC
-    application remain open.
+    without loading posting payloads. Linked-L0 CRUD is complete; default
+    publication remains disabled until CSG-10 product qualification.
+- [x] Define stable document-version identity and retirement semantics.
+  - The core manifest separates live `visible_document_count` from the
+    monotonic `document_slot_count`. One immutable tuple-version slot plus a
+    separate transaction-owned retirement is persisted and applied by the
+    native MVCC path.
   - Sealed-snapshot attachment now requires exactly one immutable version
     owner for every document slot and reconstructs the PostgreSQL TID map from
-    those records. Retirement visibility and reuse horizons remain open.
+    those records. Retirement visibility uses PostgreSQL's safe horizon.
   - Aborted slot reservations now have one strict immutable hole state. The
     codec requires frozen identity with zero TID, length, fingerprint, and
     postings; metadata preserves the monotonic workspace slot while TID lookup
@@ -136,7 +135,7 @@ CSG-7.
     and serializes all vocabulary offsets and extents on every seal; CSG-3B
     replaces that physical publication cost without changing its logical
     result.
-- [ ] WAL-log segment append/seal and atomic manifest publication.
+- [x] WAL-log segment append/seal and atomic manifest publication.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
     block high-water mark. It also owns one monotonic segment-id allocator so
@@ -146,8 +145,8 @@ CSG-7.
     persisting compiler-dependent C struct padding.
   - The AM metapage now reserves that fixed blob and validates v3 roots
     against the physical relation high-water mark. V3 also rejects any
-    simultaneous legacy base/delta/semantic physical authority. The atomic
-    writer-side metapage switch remains open.
+    simultaneous legacy base/delta/semantic physical authority. Writer
+    publication switches the checked root atomically.
   - AM payload health and backend-local cache identity now treat the checked
     root blob as the sole v3 generation identity. Sealed snapshots are freed
     before their owning memory context, while the existing v2 DSM identity is
@@ -228,7 +227,7 @@ one-directory/one-scorer contract remain unchanged.
 
 ### CSG-4: Lexical-Immediate Write Path
 
-- [ ] Replace durable "temporary delta" authority with an active first-class L0
+- [x] Replace durable "temporary delta" authority with an active first-class L0
   segment.
   - The read root is now specified as one metapage snapshot containing the
     sealed-manifest reference plus the active linked-L0 frontier. The
@@ -300,16 +299,15 @@ one-directory/one-scorer contract remain unchanged.
     immediately; VACUUM records each globally dead tuple version as a compact
     transaction-owned RETIRE record without rewriting the sealed manifest or
     postings.
-  - The first VACUUM implementation still cold-loads sealed payloads to
-    reconstruct its TID-to-slot map. CSG-I32 must move this discovery onto a
-    compact document-version directory before the path can satisfy the final
-    maintenance I/O contract.
+  - Convergent VACUUM still loads the complete sealed snapshot before
+    traversing TIDs. CSG-I32 must make it consume the document COW authority
+    directly before this path satisfies the final maintenance I/O contract.
 - [x] Preserve current-transaction, savepoint, abort, and 2PC visibility.
 - [ ] Preserve HOT-chain, CTID-reuse, old-snapshot, and concurrent VACUUM
   semantics.
-- [ ] Seal L0 by bounded byte/record/age thresholds without reading old
+- [x] Seal L0 by bounded byte/record/age thresholds without reading old
   segments.
-- [ ] Publish the new manifest atomically.
+- [x] Publish the new manifest atomically.
 
 Acceptance: CRUD is immediately lexical-searchable and foreground work is
 independent of corpus size.
@@ -341,8 +339,8 @@ independent of corpus size.
     document length are replayed from the same transaction-visible records;
     retired TIDs fail visibility and retired scores are cleared. Fold removes
     the temporary intersection cost.
-- [ ] Add exact manifest/segment/cache identity checks.
-- [ ] Remove the normal runtime dependency on compiled full-delta cache views.
+- [x] Add exact manifest/segment/cache identity checks.
+- [x] Remove the normal runtime dependency on compiled full-delta cache views.
 
 Acceptance: fragmented native storage passes the full-overlay/full-rebuild
 oracle and the bounded fanout performance matrix.
@@ -358,10 +356,10 @@ oracle and the bounded fanout performance matrix.
     It preserves tuple-version records, aborted holes, frozen retirements,
     posting kinds, and exact four-byte values while leaving every unselected
     payload unopened.
-- [ ] Bound segments per tier, write amplification, and free-page pressure.
+- [x] Bound segments per tier, write amplification, and free-page pressure.
   - Native tier and extent-pressure tests now enforce the eight-segment and
-    64-MiB input limits. Replaced-object reclamation and resulting free-page
-    pressure remain open until the snapshot horizon is implemented.
+    64-MiB input limits. Reader-fenced reachability inventory reclaims the
+    exact trailing suffix and safely reuses eligible interior pages.
 - [x] Publish replacement descriptors atomically.
   - The logical directory replacement is complete: selected extents are
     removed, one replacement run set is inserted, and unchanged prefix/suffix
@@ -408,16 +406,17 @@ oracle and the bounded fanout performance matrix.
     segments and converged to two. Ten geometric tier merges each read no more
     than eight segments or 64 MiB, while exact v2 rows/scores and restart state
     remained unchanged.
-- [ ] Collate each newly sealed payload term-major and persist checked
+- [x] Collate each newly sealed payload term-major and persist checked
   block/extent seek and upper-bound metadata without reading older payloads.
-- [ ] Prove neutral lexical bounds are conservative across statistics changes
+- [x] Prove neutral lexical bounds are conservative across statistics changes
   and specialized/semantic bounds are exact for their declared contract.
   - A core representation oracle now derives bounds over stable global
     document-slot blocks. It passes all five BM25 methods, positive and
     negative query weights, lexical-neutral, lexical-impact, semantic-impact,
     and mapped-run ordering checks against exhaustive per-posting scores.
-    Persistence and native global-pruning qualification remain open.
-- [ ] Combine folded-prefix and tail block bounds in one global pruning
+    Payload/fold codecs persist the checked records and native qualification
+    covers both BM25 and SAE.
+- [x] Combine folded-prefix and tail block bounds in one global pruning
   schedule and one top-k. Prove that the dynamic path never creates a
   per-segment heap, underestimates a mixed lexical/semantic score, or drops a
   candidate that the exhaustive mixed scorer would retain.
@@ -469,12 +468,13 @@ cancel, and retry are idempotent.
     It evaluates at most eight candidate subranges and stops at the smallest
     legal segment count. A range with no legal subrange defers explicitly
     before merge or page writes; corruption still fails closed.
-- [ ] Store complete page-chain fold references in COW term records and include
+- [x] Store complete page-chain fold references in COW term records and include
   every referenced bundle in recursive publication closure and reclamation
   reachability; do not add a second object-id locator.
   - COW leaf codec v5 now stores complete immutable object references for both
     fold surfaces. Recursive closure, relation publication, and reclamation
-    traversal remain open, so this item is not yet complete.
+    traversal and exact reader-fenced reclamation now pass native restart
+    qualification.
 - [x] Admit the same term-local fold as mandatory structural work when hard
   extent pressure cannot be resolved by one bounded whole-segment compaction.
   This path must not depend on heat and must not rewrite unrelated terms.
@@ -487,13 +487,13 @@ cancel, and retry are idempotent.
 - [ ] Prove the active -> sealed -> neutral-folded -> impact-specialized read
   state machine preserves exact rows, scores, ties, and TIDs at every atomic
   root transition.
-- [ ] Inherit eligible neutral folds across descendant manifest publication;
+- [x] Inherit eligible neutral folds across descendant manifest publication;
   ordinary writes must become post-coverage tail events, not global
   invalidations.
 - [ ] Rank fold work by measured benefit per rewritten byte and enforce
   per-index/database budgets, including measured pruning slack and avoidable
   candidate work from loose fragment bounds.
-- [ ] Derive heat from queries but persist only reusable term/atom folds.
+- [x] Derive heat from queries but persist only reusable term/atom folds.
   Query-result rows and query strings must not become fold authority. Use
   decay, hysteresis, and a stability estimate so a churning workload does not
   repeatedly rewrite a large posting key.
@@ -647,15 +647,15 @@ Acceptance: all completion rules at the top of this document pass.
 
 | ID | Severity | Issue | Required resolution | State |
 | --- | --- | --- | --- | --- |
-| CSG-I1 | P0 | Current lexical postings materialize IDF/average-length-dependent impacts, so a statistics change logically stales every unchanged posting. | CSG-2 exact neutral payload and scorer. | Open |
-| CSG-I2 | P0 | Current lightweight fold publishes one replacement generation and still rewrites the complete base. | CSG-3 through CSG-7 first-class segments and selective compaction. | Open |
-| CSG-I3 | P0 | A segment design can double-score old and replacement tuple versions without a stable document-version invariant. | Define and prove identity/retirement in CSG-3/4/5. | Open |
-| CSG-I4 | P0 | Workload fold or explicit full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Add sequence coverage to CSG-3 and exact selection in CSG-7. | Open |
-| CSG-I5 | P1 | Fragment chains may exceed the latency bound under sustained writes. | Measure CSG-1, enforce hard fanout and urgent CSG-6 compaction/backpressure. | Open |
+| CSG-I1 | P0 | Current lexical postings materialize IDF/average-length-dependent impacts, so a statistics change logically stales every unchanged posting. | Statistics-neutral lexical facts and the exact dynamic scorer now preserve rows and scores across statistics changes. Optional epoch-bound impacts are never correctness authority. | Resolved |
+| CSG-I2 | P0 | Current lightweight fold publishes one replacement generation and still rewrites the complete base. | Linked L0, bounded pending seal, selective segment compaction, and term-local COW folds converge without rewriting the complete base. The 32-rotation gate proves sustained bounded convergence. | Resolved |
+| CSG-I3 | P0 | A segment design can double-score old and replacement tuple versions without a stable document-version invariant. | Immutable version slots, document COW ownership, frozen retirements, aborted holes, and one mixed read view pass CRUD/MVCC/restart qualification. | Resolved |
+| CSG-I4 | P0 | Workload fold or explicit full fold can create gaps/duplicates if its coverage watermark is not atomic with the manifest. | Coverage is restricted to complete immutable extent boundaries and published in the same descendant COW manifest as its fold reference. Major/minor/tail and restart gates prove exact exclusion. | Resolved |
+| CSG-I5 | P1 | Fragment chains may exceed the latency bound under sustained writes. | Eight-extent hard pressure triggers bounded compaction or mandatory term-local fold; 32 rotations and non-uniform high-DF pressure converge within the declared segment/byte limits. | Resolved |
 | CSG-I6 | P1 | Old snapshots may require retired segments after a new manifest is published. | Both trailing truncation and interior reuse conditionally acquire relation `AccessExclusiveLock`, drain old-root readers, and revalidate the current root and relation size. A busy fence makes maintenance yield or append rather than wait. Native old-reader, reuse, and crash-restart gates pass. | Resolved |
 | CSG-I7 | P1 | Impact specialization can publish against a stale statistics epoch. | Validate epoch at atomic publish; retain neutral fallback in CSG-7. | Open |
-| CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Bound and compact descriptors; benchmark metadata in CSG-3/6. | Open |
-| CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Replace identity with manifest and segment-set identity in CSG-5/9. | Open |
+| CSG-I8 | P1 | Segment/term directory metadata can grow with mutation count. | Segment count and per-term extents are hard-bounded; COW term leaves update only changed paths, while geometric compaction and folds prevent mutation-count growth. | Resolved |
+| CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Runtime and shared-cache identity now bind the checked read root, manifest, linked-L0 frontiers, storage version, and contract rather than legacy base/delta ranges. | Resolved |
 | CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | Preserve/select the current hot loop and pass CSG-7/10 no-regression gates. | Open |
 | CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
 | CSG-I12 | P0 | The first manifest draft equated live BM25 document count with stable score-workspace slots, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` and monotonic `document_slot_count`; add append-only version records next. | Resolved |
@@ -678,10 +678,10 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I29 | P0 | Linking fragments as they are written can expose a partial logical record after an error or crash. | Publish a complete-fit tail append with the root in one WAL record; otherwise write a complete unreachable chain first and atomically publish only its old-tail link plus the advanced root. | Resolved |
 | CSG-I30 | P0 | A corrupt frontier could advertise an unbounded logical record count before page traversal and force a large cache allocation. | Bound each frontier to 131,072 logical records, bound total attach allocation, and prove exact contiguous sequence cardinality before accepting the root. | Resolved |
 | CSG-I31 | P0 | A slot-only RETIRE record can hide an old TID, but leaving its contribution in BM25 `N`, average length, and per-term DF changes every live score. | Keep live `N` and length in L0 replay; intersect the bounded sorted retirement set with each queried lexical extent to subtract dead DF, then clear retired scores. | Resolved |
-| CSG-I32 | P0 | The first v3 VACUUM retirement path cold-loads complete sealed payload objects to reconstruct the TID-to-slot map, while convergent semantic completion also lacks a bounded durable pending frontier. Both defects come from keeping document metadata inside posting payloads. | Manifest v9 now publishes one manifest-owned document/version COW directory keyed by stable slot. Initial build creates complete leaves; append path-copies only changed root-to-leaf paths; fold and compaction inherit the exact root; restart validates the complete recursive closure. The remaining work is to make VACUUM and semantic maintenance consume this authority plus linked-L0 overlay instead of historical payload bytes. | Open |
+| CSG-I32 | P0 | The first v3 VACUUM retirement path cold-loads complete sealed payload objects to reconstruct the TID-to-slot map, while convergent semantic completion also lacks a bounded durable pending frontier. Both defects come from keeping document metadata inside posting payloads. | Manifest v9 provides the authoritative document/version COW directory and semantic maintenance consumes its bounded actionable summaries. Remaining: make convergent VACUUM enumerate TIDs from document COW plus linked-L0 state without loading complete sealed posting payloads. | In progress |
 | CSG-I33 | P0 | Treating a complete neutral fold as normal convergence would reintroduce whole-index maintenance and contradict the product goal. | Converge only the bounded hot working set; reserve complete fold for explicit REINDEX, migration, or qualification. | Resolved |
 | CSG-I34 | P1 | A heat-only fold policy can waste I/O on large cheap-to-scan terms or churn under updates. | The first gate requires root-stable heat and repays exact surface reduction against input bytes before one bounded fold. Query-associated block work is recorded. Exact per-term page-transition/pruning slack, hysteresis, and per-index/database rewrite budgets remain required before final policy qualification. | In progress |
-| CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Rotate active L0, fold only an immutable sequence prefix copy-on-write, and atomically publish its coverage while writes continue in the new active L0. | Open |
+| CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Active-to-pending rotation is O(1); every seal, compaction, and term fold is built outside the append lock and publishes only after a short root revalidation while the new active L0 continues accepting writes. | Resolved |
 | CSG-I36 | P0 | A second active-L0 threshold can be reached while the prior pending L0 is still unsealed. The current writer treats the rotation threshold as the hard limit and rejects the first append at that soft boundary. | Soft rotation now occurs at half the hard record/page frontier. If pending is occupied, foreground appends continue into the reserved half, emit an urgent maintenance hint, and reject only at the hard bound. Native v2/v3 parity covers one pending frontier plus three active records and complete bounded convergence. | Resolved |
 | CSG-I37 | P0 | Payload ownership was inferred from the current manifest, so a descendant manifest could not reuse an unchanged ancestor payload and every seal would silently become a full payload rewrite. | Persist `payload_owner_manifest_id` in each checksummed descriptor and validate the exact ancestor-owned object reference without transferring ownership. | Resolved |
 | CSG-I38 | P0 | Rebuilding the complete global term directory from all segment payload views would make every seal read all historical posting bytes even after payload ownership became copy-on-write. | Validate the unchanged descriptor prefix, copy prior directory extents, and append only the new segment's ordered runs; compare against the full logical rebuild oracle. | Resolved |
@@ -707,7 +707,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Resolved |
 | CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from append-only immutable lexical ranges referenced by COW term records. Prove stable contract identity, exact new-term lookup, restart, and compaction preservation through the native lifecycle smoke. | Resolved |
 | CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. Term-local refs, publication, reads, and bounded-tail advancement pass; multi-term worker batching remains open. | Open |
-| CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Inherit neutral folds across descendant manifests; make later UPSERT/RETIRE/completion events an exact tail and invalidate only contract-incompatible folds or stale epoch-specialized impacts. | Open |
+| CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Descendant COW term records retain neutral major/minor refs and coverage while later events append to the exact tail. Contract changes invalidate authority; statistics changes make only epoch-specialized impacts ineligible. | Resolved |
 | CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Resolved |
 | CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | The checksummed fold remains manifest-reachable authority, and publication now reads and validates the complete new object before the optional COW switch, warming its pages without making residency authoritative. Remaining: bounded restart preload from persistent hot-fold descriptors and an explicit cache-eviction latency/correctness gate. | In progress |
 | CSG-I64 | P0 | Persisting only logical COW object ids would require a second global id-to-page map after restart; predicting one contiguous allocation would conflict with concurrent L0 appends. | Embed complete immutable page-chain refs in parent nodes and write changed objects bottom-up. The core fake store and real PG18 relation/restart gates pass without a second locator map. Publication closure is tracked separately by CSG-I65. | Resolved |
