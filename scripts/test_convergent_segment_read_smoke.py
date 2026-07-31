@@ -565,6 +565,46 @@ def try_maintain(
     return row[0]
 
 
+def acquire_maintenance_guard(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or row[0] is not True:
+        raise AssertionError(
+            f'could not acquire maintenance guard for {index_name}'
+        )
+
+
+def maintenance_guard_is_held(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> bool:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_maintenance_lock_held(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    return row is not None and row[0] is True
+
+
+def release_maintenance_guard(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_maintenance_unlock(%s::regclass)',
+            (index_name,),
+        )
+
+
 def maintenance_result_fields(result: str) -> dict[str, str]:
     match = re.fullmatch(r'ii42_maintenance_result\((.*)\)', result)
     if match is None:
@@ -875,6 +915,319 @@ def exercise_structural_term_fold(
         'status': status,
         'v2_hits': v2_hits,
         'v3_hits': v3_hits,
+    }
+
+
+def exercise_workload_term_fold(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.workload_v3_idx'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.workload_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.workload_docs VALUES (1, ARRAY[1, 2])'
+        )
+        cursor.execute(
+            'CREATE INDEX workload_v2_idx '
+            'ON parity.workload_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX workload_v3_idx '
+            'ON parity.workload_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    acquire_maintenance_guard(connection, index_name)
+    setup_maintenance: list[str] = []
+    guard_released = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SET ii42.test_force_structural_term_fold = true'
+            )
+        for row_offset in range(2):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO parity.workload_docs VALUES '
+                    '(%s, ARRAY[1, %s])',
+                    (300 + row_offset, 3000 + row_offset),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+
+            for _ in range(8):
+                result = try_maintain(connection, index_name)
+                setup_maintenance.append(result)
+                fields = maintenance_result_fields(result)
+                status = fetch_status(connection, index_name)
+                if fields.get('mode') == 'segment_compaction':
+                    raise AssertionError(
+                        'workload-fold setup compacted segments: '
+                        f'{result}'
+                    )
+                if (
+                    status['generation']['delta']['active']['records'] == 0
+                    and status['generation']['delta']['pending']['records']
+                    == 0
+                ):
+                    break
+            else:
+                raise AssertionError(
+                    'workload-fold setup did not drain: '
+                    f'{setup_maintenance[-8:]}'
+                )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+
+        setup_status = fetch_status(connection, index_name)
+        if (
+            setup_status['generation']['primary']['segment_count'] < 3
+            or not maintenance_guard_is_held(connection, index_name)
+        ):
+            raise AssertionError(
+                'workload-fold setup did not preserve fragmented surfaces: '
+                f'{setup_status}'
+            )
+
+        before_hits = fetch_ids(connection, index_name, [1])
+        for _ in range(31):
+            assert_rows_close(
+                before_hits,
+                fetch_ids(connection, index_name, [1]),
+                label='workload heat first batch',
+            )
+        first_batch_status = fetch_status(connection, index_name)
+        first_heat = first_batch_status['generation']['workload_fold']
+        if first_heat['candidate'] is not False:
+            raise AssertionError(
+                'workload fold admitted before its heat threshold: '
+                f'{first_heat}'
+            )
+
+        candidate_status = first_batch_status
+        candidate = first_heat
+        for batch_index in range(3):
+            for _ in range(32):
+                assert_rows_close(
+                    before_hits,
+                    fetch_ids(connection, index_name, [1]),
+                    label='workload heat admission batch',
+                )
+            candidate_status = fetch_status(connection, index_name)
+            candidate = candidate_status['generation']['workload_fold']
+            if candidate['candidate'] is True:
+                break
+            if candidate['query_heat'] >= 64:
+                raise AssertionError(
+                    'eligible workload heat was not admitted: '
+                    f'batch={batch_index}, candidate={candidate}'
+                )
+        if (
+            candidate['candidate'] is not True
+            or candidate['query_heat'] < 64
+            or candidate['root_heat'] < 32
+            or candidate['extents'] < 2
+        ):
+            raise AssertionError(
+                'workload fold did not admit a hot fragmented term: '
+                f'{candidate}'
+            )
+
+        fold_result = try_maintain(connection, index_name)
+        fold_fields = maintenance_result_fields(fold_result)
+        if (
+            fold_fields.get('maintained') != 'true'
+            or fold_fields.get('mode') != 'term_workload_fold'
+            or fold_fields.get('reason') != 'workload_heat'
+            or int(fold_fields.get('surface_reduction', '0')) < 1
+            or not maintenance_guard_is_held(connection, index_name)
+        ):
+            raise AssertionError(
+                'hot posting key did not publish a workload fold: '
+                f'{fold_result}'
+            )
+
+        after_hits = fetch_ids(connection, index_name, [1])
+        assert_rows_close(
+            before_hits,
+            after_hits,
+            label='workload fold publication',
+        )
+        after_status = fetch_status(connection, index_name)
+        if (
+            after_status['generation']['generation']
+            == candidate_status['generation']['generation']
+            or after_status['generation']['workload_fold']['candidate']
+            is True
+        ):
+            raise AssertionError(
+                'workload fold did not advance and clear root-local heat: '
+                f'{after_status}'
+            )
+
+        repeat_result = try_maintain(connection, index_name)
+        repeat_fields = maintenance_result_fields(repeat_result)
+        if repeat_fields.get('mode') == 'term_workload_fold':
+            raise AssertionError(
+                'workload fold repeated without new-root observations: '
+                f'{repeat_result}'
+            )
+        release_maintenance_guard(connection, index_name)
+        guard_released = True
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_force_structural_term_fold'
+            )
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+        if not guard_released and maintenance_guard_is_held(
+            connection,
+            index_name,
+        ):
+            release_maintenance_guard(connection, index_name)
+
+    v2_hits = fetch_ids(
+        connection,
+        'parity.workload_v2_idx',
+        [1],
+    )
+    v3_hits = fetch_ids(connection, index_name, [1])
+    assert_rows_close(v2_hits, v3_hits, label='workload-fold v2-v3')
+    return {
+        'setup_maintenance': setup_maintenance,
+        'setup_status': setup_status,
+        'first_batch_status': first_batch_status,
+        'candidate_status': candidate_status,
+        'fold_result': fold_result,
+        'repeat_result': repeat_result,
+        'after_status': after_status,
+        'v2_hits': v2_hits,
+        'v3_hits': v3_hits,
+    }
+
+
+def exercise_posting_heat_query_batching(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    index_name = 'parity.heat_batch_v3_idx'
+    tokens = list(range(128))
+    query = list(range(70))
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.heat_batch_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.heat_batch_docs VALUES (1, %s::int4[])',
+            (tokens,),
+        )
+        cursor.execute('SET ii42.test_convergent_segment_build = true')
+        cursor.execute(
+            'CREATE INDEX heat_batch_v3_idx '
+            'ON parity.heat_batch_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+    before = fetch_status(connection, index_name)
+    before_heat = before['generation']['workload_fold']
+    fresh = psycopg.connect(connection.info.dsn, autocommit=True)
+    try:
+        expected = fetch_ids(fresh, index_name, query)
+        after_one = fetch_status(connection, index_name)
+        for _ in range(30):
+            assert_rows_close(
+                expected,
+                fetch_ids(fresh, index_name, query),
+                label='posting heat local batching',
+            )
+        after_thirty_one = fetch_status(connection, index_name)
+        assert_rows_close(
+            expected,
+            fetch_ids(fresh, index_name, query),
+            label='posting heat batch flush',
+        )
+        after_thirty_two = fetch_status(connection, index_name)
+    finally:
+        fresh.close()
+
+    after_one_heat = after_one['generation']['workload_fold']
+    after_thirty_one_heat = (
+        after_thirty_one['generation']['workload_fold']
+    )
+    after_thirty_two_heat = (
+        after_thirty_two['generation']['workload_fold']
+    )
+    initial_flushes = int(before_heat['shared_flushes'])
+    if (
+        int(after_one_heat['shared_flushes']) != initial_flushes
+        or int(after_thirty_one_heat['shared_flushes']) != initial_flushes
+    ):
+        raise AssertionError(
+            'wide query flushed posting heat before the query batch: '
+            f'before={before_heat}, one={after_one_heat}, '
+            f'thirty_one={after_thirty_one_heat}'
+        )
+    if (
+        int(after_thirty_two_heat['shared_flushes'])
+        != initial_flushes + 1
+    ):
+        raise AssertionError(
+            'posting heat did not perform one batched shared flush: '
+            f'before={before_heat}, after={after_thirty_two_heat}'
+        )
+    observation_delta = (
+        int(after_thirty_two_heat['shared_query_observations'])
+        - int(before_heat['shared_query_observations'])
+    )
+    if observation_delta != 64 * 32:
+        raise AssertionError(
+            'wide-query posting heat was not bounded to the local capacity: '
+            f'observation_delta={observation_delta}, '
+            f'after={after_thirty_two_heat}'
+        )
+    eviction_delta = (
+        int(after_thirty_two_heat['shared_evictions'])
+        - int(before_heat['shared_evictions'])
+    )
+    entry_delta = (
+        int(after_thirty_two_heat['entries'])
+        - int(before_heat['entries'])
+    )
+    if (
+        eviction_delta < 0
+        or entry_delta < 0
+        or entry_delta + eviction_delta != 64
+    ):
+        raise AssertionError(
+            'posting-heat set admission was not bounded to 64 keys: '
+            f'before={before_heat}, after={after_thirty_two_heat}'
+        )
+    return {
+        'before': before,
+        'after_one': after_one,
+        'after_thirty_one': after_thirty_one,
+        'after_thirty_two': after_thirty_two,
+        'query_width': len(query),
+        'retained_width': 64,
+        'observation_delta': observation_delta,
+        'entry_delta': entry_delta,
+        'eviction_delta': eviction_delta,
+        'hits': expected,
     }
 
 
@@ -1443,6 +1796,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         structural_fold = exercise_structural_term_fold(connection)
         gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
         evidence['structural_term_fold'] = structural_fold
+        posting_heat_batching = exercise_posting_heat_query_batching(
+            connection,
+        )
+        gates['posting_heat_shared_lock_is_query_batched'] = True
+        evidence['posting_heat_query_batching'] = posting_heat_batching
+        workload_fold = exercise_workload_term_fold(connection)
+        gates['workload_heat_drives_exact_cow_fold'] = True
+        evidence['workload_term_fold'] = workload_fold
         fold_safe_compaction = exercise_fold_safe_compaction(connection)
         gates['fold_straddling_compaction_is_safely_refined'] = True
         evidence['fold_safe_compaction'] = fold_safe_compaction
@@ -1490,6 +1851,36 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='structural-fold restart',
         )
         gates['restart_preserves_structural_fold_and_tail'] = True
+        restarted_workload_hits = fetch_ids(
+            connection,
+            'parity.workload_v3_idx',
+            [1],
+        )
+        assert_rows_close(
+            workload_fold['v3_hits'],
+            restarted_workload_hits,
+            label='workload-fold restart',
+        )
+        restarted_workload_status = fetch_status(
+            connection,
+            'parity.workload_v3_idx',
+        )
+        if (
+            restarted_workload_status['generation']['generation']
+            != workload_fold['after_status']['generation']['generation']
+            or restarted_workload_status['generation']['workload_fold'][
+                'candidate'
+            ]
+            is True
+        ):
+            raise AssertionError(
+                'restart changed workload fold or restored stale heat: '
+                f'{restarted_workload_status}'
+            )
+        gates['restart_preserves_workload_fold'] = True
+        evidence['restarted_workload_status'] = (
+            restarted_workload_status
+        )
         restarted_fold_safe_hits = fetch_ids(
             connection,
             'parity.fold_compaction_v3_idx',

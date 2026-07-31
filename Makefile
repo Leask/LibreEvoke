@@ -82,6 +82,7 @@ OBJS = \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \
     src/ii42_document_cow.o \
+    src/ii42_posting_heat.o \
     src/ii42_segment_pages.o \
     src/ii42_segments.o \
     src/ii42_term_cow.o \

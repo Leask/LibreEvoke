@@ -1,5 +1,6 @@
 #include "ii42_core.h"
 #include "ii42_document_cow.h"
+#include "ii42_posting_heat.h"
 #include "ii42_query.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -10545,6 +10546,179 @@ test_text_normalize_token_with_diacritic_folding(void)
 }
 
 static void
+test_posting_heat_bounded_decay_and_root_stability(void)
+{
+    ii42_posting_heat_entry entries[4] = {0};
+    ii42_posting_heat_observation observation = {
+        .database_id = 11,
+        .index_id = 22,
+        .term_id = 7,
+        .root_id = 100,
+        .query_count = 64,
+        .root_query_count = 64,
+        .extent_transition_work = 128,
+        .posting_work = 6400,
+        .block_work = 320,
+        .blocks_considered = 256,
+        .blocks_scored = 192,
+        .blocks_skipped = 64,
+        .postings_scored = 4096,
+        .last_posting_count = 100,
+        .last_extent_count = 3,
+        .last_block_count = 5,
+        .observed_at_ms = 1000
+    };
+    ii42_posting_heat_merge_result merge_result;
+    ii42_posting_heat_entry candidate;
+    ii42_posting_heat_summary summary;
+
+    ASSERT_TRUE(ii42_posting_heat_table_valid(4));
+    ASSERT_TRUE(!ii42_posting_heat_table_valid(6));
+    merge_result = ii42_posting_heat_merge(
+        entries,
+        4,
+        &observation,
+        1000,
+        64,
+        32
+    );
+    ASSERT_TRUE(merge_result.valid);
+    ASSERT_TRUE(!merge_result.evicted);
+    ASSERT_TRUE(merge_result.became_candidate);
+    ASSERT_TRUE(ii42_posting_heat_select(
+        entries,
+        4,
+        11,
+        22,
+        100,
+        1000,
+        1000,
+        64,
+        32,
+        500,
+        &candidate
+    ));
+    ASSERT_TRUE(candidate.term_id == 7);
+    ASSERT_TRUE(candidate.query_heat == 64);
+    ASSERT_TRUE(candidate.root_heat == 64);
+
+    ASSERT_TRUE(ii42_posting_heat_note_attempt(
+        entries,
+        4,
+        11,
+        22,
+        7,
+        100,
+        1100
+    ));
+    ASSERT_TRUE(!ii42_posting_heat_select(
+        entries,
+        4,
+        11,
+        22,
+        100,
+        1200,
+        1000,
+        64,
+        32,
+        500,
+        &candidate
+    ));
+    ASSERT_TRUE(ii42_posting_heat_select(
+        entries,
+        4,
+        11,
+        22,
+        100,
+        1600,
+        1000,
+        64,
+        32,
+        500,
+        &candidate
+    ));
+
+    observation.root_id = 101;
+    observation.query_count = 32;
+    observation.root_query_count = 32;
+    observation.observed_at_ms = 1700;
+    merge_result = ii42_posting_heat_merge(
+        entries,
+        4,
+        &observation,
+        1000,
+        64,
+        32
+    );
+    ASSERT_TRUE(merge_result.valid);
+    ASSERT_TRUE(merge_result.root_heat == 32);
+    ASSERT_TRUE(ii42_posting_heat_select(
+        entries,
+        4,
+        11,
+        22,
+        101,
+        1700,
+        1000,
+        64,
+        32,
+        500,
+        &candidate
+    ));
+
+    ii42_posting_heat_summarize(
+        entries,
+        4,
+        11,
+        22,
+        101,
+        2700,
+        1000,
+        32,
+        16,
+        500,
+        &summary
+    );
+    ASSERT_TRUE(summary.entry_count == 1);
+    ASSERT_TRUE(summary.total_query_heat == 48);
+    ASSERT_TRUE(summary.candidate_found);
+
+    for (uint32_t term_id = 8; term_id <= 11; term_id++)
+    {
+        observation.term_id = term_id;
+        observation.root_id = 101;
+        observation.query_count = term_id;
+        observation.root_query_count = term_id;
+        observation.observed_at_ms = 2800 + term_id;
+        merge_result = ii42_posting_heat_merge(
+            entries,
+            4,
+            &observation,
+            1000,
+            64,
+            32
+        );
+    }
+    ASSERT_TRUE(merge_result.evicted);
+
+    ii42_posting_heat_summarize(
+        entries,
+        4,
+        11,
+        22,
+        101,
+        100000,
+        1000,
+        1,
+        1,
+        500,
+        &summary
+    );
+    ASSERT_TRUE(summary.total_query_heat == 0);
+    ASSERT_TRUE(!summary.candidate_found);
+}
+
+static void
 test_text_tokenize_text_with_diacritic_folding(void)
 {
     ii42_text_options options;
@@ -10615,6 +10789,7 @@ main(void)
     test_fragmented_extent_scoring_matches_contiguous();
     test_document_block_bounds_are_conservative();
     test_global_blockmax_matches_exact_mixed_scoring();
+    test_posting_heat_bounded_decay_and_root_stability();
     test_neutral_segment_scoring_survives_statistics_change();
     test_neutral_scoring_matches_all_methods();
     test_serialization_roundtrip();

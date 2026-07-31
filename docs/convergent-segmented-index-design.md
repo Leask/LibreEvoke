@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.31
+Design version: 1.32
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -11,6 +11,24 @@ described by [Architecture And Design](architecture-and-design.md) until each
 phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
+
+Implementation status for version 1.32: the first workload-convergence slice
+is native. Successful segmented queries retain at most 64 posting keys in a
+backend-local table and merge one batch after 32 queries into a volatile,
+four-way, 4,096-entry shared heavy-hitter table. Excess keys are deliberately
+dropped rather than forcing a shared-lock flush inside a wide query. Heat is
+root-stable, decays by integer half-lives, and only schedules maintenance
+after the shared lock is released. The worker revalidates the exact manifest
+and COW term record, then may publish one bounded neutral term fold when
+measured heat and surface reduction repay its input bytes. Persistent folds
+survive restart; volatile heat does not.
+
+This first policy is intentionally narrower than the final design. It selects
+one key per worker action, does not yet colocate a multi-key bundle, does not
+prewarm published pages, and uses query-associated block-pruning exposure
+rather than exact per-term pruning slack. Those refinements and the complete
+latency/QPS qualification remain implementation-plan work, not properties
+already claimed by this document.
 
 ## Product Goal
 

@@ -88,6 +88,7 @@
 
 #include "ii42_core.h"
 #include "ii42_p2_runtime.h"
+#include "ii42_posting_heat.h"
 #include "ii42_semantic.h"
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
@@ -178,7 +179,7 @@
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 22
+#define II42_AM_SHARED_PRELOAD_VERSION 23
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -189,6 +190,14 @@
 #define II42_AM_OVERSIZED_IDENTITY_CAPACITY 256
 #define II42_AM_SEMANTIC_TELEMETRY_CAPACITY 1024
 #define II42_AM_SEMANTIC_ERROR_LEN 160
+#define II42_AM_POSTING_HEAT_CAPACITY 4096
+#define II42_AM_POSTING_HEAT_LOCAL_CAPACITY 64
+#define II42_AM_POSTING_HEAT_FLUSH_QUERY_COUNT 32
+#define II42_AM_POSTING_HEAT_HALF_LIFE_MS UINT64_C(300000)
+#define II42_AM_POSTING_HEAT_MIN_QUERY_HEAT UINT64_C(64)
+#define II42_AM_POSTING_HEAT_MIN_ROOT_HEAT UINT64_C(32)
+#define II42_AM_POSTING_HEAT_RETRY_COOLDOWN_MS UINT64_C(300000)
+#define II42_AM_POSTING_HEAT_BENEFIT_BYTES UINT64_C(65536)
 #define II42_AM_CATALOG_RECONCILE_INTERVAL_MS 300000
 #define II42_AM_WORK_HINT_MAINTENANCE UINT8_C(0x01)
 #define II42_AM_WORK_HINT_PRELOAD UINT8_C(0x02)
@@ -1080,6 +1089,12 @@ typedef struct ii42_am_semantic_telemetry
     char last_error[II42_AM_SEMANTIC_ERROR_LEN];
 } ii42_am_semantic_telemetry;
 
+typedef struct ii42_am_local_posting_heat
+{
+    bool valid;
+    ii42_posting_heat_observation observation;
+} ii42_am_local_posting_heat;
+
 typedef enum ii42_am_generation_wait_event
 {
     II42_AM_GENERATION_WAIT_PREPARE = 0,
@@ -1141,6 +1156,9 @@ typedef struct ii42_am_shared_preload_control
     uint64 generation_wait_broadcasts;
     uint64 reconcile_access_clock;
     uint64 semantic_telemetry_access_clock;
+    uint64 posting_heat_flushes;
+    uint64 posting_heat_query_observations;
+    uint64 posting_heat_evictions;
     uint32 entry_capacity;
     uint32 hash_capacity;
     ii42_am_work_hint work_hints[II42_AM_WORK_HINT_CAPACITY];
@@ -1149,6 +1167,8 @@ typedef struct ii42_am_shared_preload_control
         oversized_identities[II42_AM_OVERSIZED_IDENTITY_CAPACITY];
     ii42_am_semantic_telemetry
         semantic_telemetry[II42_AM_SEMANTIC_TELEMETRY_CAPACITY];
+    ii42_posting_heat_entry
+        posting_heat[II42_AM_POSTING_HEAT_CAPACITY];
     ConditionVariableMinimallyPadded
         generation_waiters[II42_AM_SHARED_PRELOAD_WAITER_STRIPES];
     ii42_am_shared_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];
@@ -2161,6 +2181,30 @@ static void ii42_am_schedule_background_maintenance(
 static void ii42_am_schedule_auto_preload(Relation indexRelation);
 static void ii42_am_touch_background_maintenance(void);
 static void ii42_am_work_hint_mark(Oid index_oid, uint8 flags);
+static void ii42_am_posting_heat_observe(
+    ii42_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const ii42_blockmax_stats *blockmax_stats
+);
+static bool ii42_am_posting_heat_candidate_snapshot(
+    Oid index_oid,
+    uint64 root_id,
+    ii42_posting_heat_entry *candidate_out
+);
+static void ii42_am_posting_heat_note_attempt(
+    Oid index_oid,
+    uint32 term_id,
+    uint64 root_id
+);
+static void ii42_am_posting_heat_summary_snapshot(
+    Oid index_oid,
+    uint64 root_id,
+    ii42_posting_heat_summary *summary_out,
+    uint64 *flushes_out,
+    uint64 *query_observations_out,
+    uint64 *evictions_out
+);
 static Oid *ii42_am_work_hint_consume(
     uint8 flag,
     size_t *count_out
@@ -2273,6 +2317,11 @@ static bool ii42_am_maintenance_launch_exit_registered = false;
 static bool ii42_am_cache_exit_registered = false;
 static bool ii42_am_preload_publisher_active = false;
 static int ii42_am_reserved_preload_slot = -1;
+static ii42_am_local_posting_heat
+    ii42_am_local_posting_heat_entries[
+        II42_AM_POSTING_HEAT_LOCAL_CAPACITY
+    ];
+static uint32 ii42_am_local_posting_heat_query_count = 0;
 static ii42_am_background_worker_phase
     ii42_am_current_worker_phase =
         II42_AM_WORKER_PHASE_IDLE;
@@ -11466,6 +11515,475 @@ ii42_am_work_hint_clear_if_unchanged(
                 sizeof(ii42_shared_preload->work_hints)
             );
         }
+    }
+    LWLockRelease(ii42_shared_preload_lock);
+}
+
+static uint64
+ii42_am_posting_heat_now_ms(void)
+{
+    TimestampTz now = GetCurrentTimestamp();
+
+    return now > 0 ? (uint64) now / UINT64_C(1000) : UINT64_C(1);
+}
+
+static uint64
+ii42_am_posting_heat_add_saturating(uint64 left, uint64 right)
+{
+    return UINT64_MAX - left < right ? UINT64_MAX : left + right;
+}
+
+static uint64
+ii42_am_posting_heat_multiply_saturating(uint64 left, uint64 right)
+{
+    if (left == 0 || right == 0)
+    {
+        return 0;
+    }
+    return left > UINT64_MAX / right ? UINT64_MAX : left * right;
+}
+
+static ii42_am_local_posting_heat *
+ii42_am_local_posting_heat_find(
+    Oid index_oid,
+    uint32 term_id,
+    bool create
+)
+{
+    ii42_am_local_posting_heat *free_entry = NULL;
+
+    for (uint32 index = 0;
+         index < II42_AM_POSTING_HEAT_LOCAL_CAPACITY;
+         index++)
+    {
+        ii42_am_local_posting_heat *entry =
+            &ii42_am_local_posting_heat_entries[index];
+
+        if (entry->valid &&
+            entry->observation.database_id == (uint32) MyDatabaseId &&
+            entry->observation.index_id == (uint32) index_oid &&
+            entry->observation.term_id == term_id)
+        {
+            return entry;
+        }
+        if (!entry->valid && free_entry == NULL)
+        {
+            free_entry = entry;
+        }
+    }
+    if (!create || free_entry == NULL)
+    {
+        return NULL;
+    }
+    memset(free_entry, 0, sizeof(*free_entry));
+    free_entry->valid = true;
+    free_entry->observation.database_id = (uint32) MyDatabaseId;
+    free_entry->observation.index_id = (uint32) index_oid;
+    free_entry->observation.term_id = term_id;
+    return free_entry;
+}
+
+static void
+ii42_am_posting_heat_flush_local(void)
+{
+    Oid scheduled_indexes[II42_AM_POSTING_HEAT_LOCAL_CAPACITY];
+    uint32 scheduled_count = 0;
+    uint64 query_observations = 0;
+    uint64 evictions = 0;
+
+    if (!ii42_am_shared_preload_available())
+    {
+        memset(
+            ii42_am_local_posting_heat_entries,
+            0,
+            sizeof(ii42_am_local_posting_heat_entries)
+        );
+        ii42_am_local_posting_heat_query_count = 0;
+        return;
+    }
+
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
+    for (uint32 index = 0;
+         index < II42_AM_POSTING_HEAT_LOCAL_CAPACITY;
+         index++)
+    {
+        ii42_am_local_posting_heat *local =
+            &ii42_am_local_posting_heat_entries[index];
+        ii42_posting_heat_merge_result merged;
+
+        if (!local->valid)
+        {
+            continue;
+        }
+        merged = ii42_posting_heat_merge(
+            ii42_shared_preload->posting_heat,
+            II42_AM_POSTING_HEAT_CAPACITY,
+            &local->observation,
+            II42_AM_POSTING_HEAT_HALF_LIFE_MS,
+            II42_AM_POSTING_HEAT_MIN_QUERY_HEAT,
+            II42_AM_POSTING_HEAT_MIN_ROOT_HEAT
+        );
+        if (!merged.valid)
+        {
+            continue;
+        }
+        query_observations = ii42_am_posting_heat_add_saturating(
+            query_observations,
+            local->observation.query_count
+        );
+        if (merged.evicted)
+        {
+            evictions++;
+        }
+        if (merged.became_candidate)
+        {
+            Oid candidate_index =
+                (Oid) local->observation.index_id;
+            bool already_scheduled = false;
+
+            for (uint32 scheduled_index = 0;
+                 scheduled_index < scheduled_count;
+                 scheduled_index++)
+            {
+                if (scheduled_indexes[scheduled_index] ==
+                    candidate_index)
+                {
+                    already_scheduled = true;
+                    break;
+                }
+            }
+            if (!already_scheduled)
+            {
+                scheduled_indexes[scheduled_count++] = candidate_index;
+            }
+        }
+    }
+    ii42_shared_preload->posting_heat_flushes =
+        ii42_am_posting_heat_add_saturating(
+            ii42_shared_preload->posting_heat_flushes,
+            1
+        );
+    ii42_shared_preload->posting_heat_query_observations =
+        ii42_am_posting_heat_add_saturating(
+            ii42_shared_preload->posting_heat_query_observations,
+            query_observations
+        );
+    ii42_shared_preload->posting_heat_evictions =
+        ii42_am_posting_heat_add_saturating(
+            ii42_shared_preload->posting_heat_evictions,
+            evictions
+        );
+    LWLockRelease(ii42_shared_preload_lock);
+
+    memset(
+        ii42_am_local_posting_heat_entries,
+        0,
+        sizeof(ii42_am_local_posting_heat_entries)
+    );
+    ii42_am_local_posting_heat_query_count = 0;
+    for (uint32 index = 0; index < scheduled_count; index++)
+    {
+        ii42_am_work_hint_mark(
+            scheduled_indexes[index],
+            II42_AM_WORK_HINT_MAINTENANCE
+        );
+    }
+}
+
+static void
+ii42_am_posting_heat_observe(
+    ii42_am_cache_entry *entry,
+    const uint32_t *query_ids,
+    size_t query_len,
+    const ii42_blockmax_stats *blockmax_stats
+)
+{
+    const ii42_segment_storage_snapshot *snapshot;
+    uint32 observed_term_ids[II42_AM_POSTING_HEAT_LOCAL_CAPACITY];
+    size_t observed_term_count = 0;
+    uint64 observed_at_ms;
+
+    if (!ii42_am_shared_preload_available() ||
+        entry == NULL ||
+        entry->generation.segment_snapshot == NULL ||
+        (query_len > 0 && query_ids == NULL))
+    {
+        return;
+    }
+    snapshot = entry->generation.segment_snapshot;
+    if (snapshot->root.root_id == 0)
+    {
+        return;
+    }
+    observed_at_ms = ii42_am_posting_heat_now_ms();
+
+    for (size_t query_index = 0;
+         query_index < query_len;
+         query_index++)
+    {
+        uint32 term_id = query_ids[query_index];
+        const ii42_term_extent_list *term;
+        ii42_am_local_posting_heat *local;
+        uint64 posting_count = 0;
+        uint64 block_count = 0;
+        bool duplicate = false;
+
+        if (term_id >= snapshot->read_view.vocab_size)
+        {
+            continue;
+        }
+        for (size_t prior_index = 0;
+             prior_index < observed_term_count;
+             prior_index++)
+        {
+            if (observed_term_ids[prior_index] == term_id)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate)
+        {
+            continue;
+        }
+        term = &snapshot->read_view.terms[term_id];
+        for (size_t extent_index = 0;
+             extent_index < term->len;
+             extent_index++)
+        {
+            posting_count = ii42_am_posting_heat_add_saturating(
+                posting_count,
+                term->extents[extent_index].len
+            );
+            block_count = ii42_am_posting_heat_add_saturating(
+                block_count,
+                term->extents[extent_index].block_count
+            );
+        }
+
+        local = ii42_am_local_posting_heat_find(
+            entry->index_oid,
+            term_id,
+            true
+        );
+        if (local == NULL)
+        {
+            /*
+             * Heat is optional and lossy. Never turn a wide query into a
+             * shared-lock flush: retain the first bounded key set and drop
+             * excess observations until the normal query-count batch flush.
+             */
+            continue;
+        }
+        if (observed_term_count <
+            II42_AM_POSTING_HEAT_LOCAL_CAPACITY)
+        {
+            observed_term_ids[observed_term_count++] = term_id;
+        }
+        local->observation.query_count =
+            ii42_am_posting_heat_add_saturating(
+                local->observation.query_count,
+                1
+            );
+        if (snapshot->root.root_id >
+            local->observation.root_id)
+        {
+            local->observation.root_id = snapshot->root.root_id;
+            local->observation.root_query_count = 1;
+        }
+        else if (snapshot->root.root_id ==
+                 local->observation.root_id)
+        {
+            local->observation.root_query_count =
+                ii42_am_posting_heat_add_saturating(
+                    local->observation.root_query_count,
+                    1
+                );
+        }
+        local->observation.extent_transition_work =
+            ii42_am_posting_heat_add_saturating(
+                local->observation.extent_transition_work,
+                term->len > 0 ? term->len - 1 : 0
+            );
+        local->observation.posting_work =
+            ii42_am_posting_heat_add_saturating(
+                local->observation.posting_work,
+                posting_count
+            );
+        local->observation.block_work =
+            ii42_am_posting_heat_add_saturating(
+                local->observation.block_work,
+                block_count
+            );
+        if (blockmax_stats != NULL)
+        {
+            local->observation.blocks_considered =
+                ii42_am_posting_heat_add_saturating(
+                    local->observation.blocks_considered,
+                    blockmax_stats->blocks_considered
+                );
+            local->observation.blocks_scored =
+                ii42_am_posting_heat_add_saturating(
+                    local->observation.blocks_scored,
+                    blockmax_stats->blocks_scored
+                );
+            local->observation.blocks_skipped =
+                ii42_am_posting_heat_add_saturating(
+                    local->observation.blocks_skipped,
+                    blockmax_stats->blocks_skipped
+                );
+            local->observation.postings_scored =
+                ii42_am_posting_heat_add_saturating(
+                    local->observation.postings_scored,
+                    blockmax_stats->postings_scored
+                );
+        }
+        if (snapshot->root.root_id >= local->observation.root_id)
+        {
+            local->observation.last_extent_count =
+                term->len > UINT32_MAX
+                    ? UINT32_MAX
+                    : (uint32) term->len;
+            local->observation.last_block_count =
+                block_count > UINT32_MAX
+                    ? UINT32_MAX
+                    : (uint32) block_count;
+            local->observation.last_posting_count = posting_count;
+            local->observation.observed_at_ms = observed_at_ms;
+        }
+    }
+
+    ii42_am_local_posting_heat_query_count++;
+    if (ii42_am_local_posting_heat_query_count >=
+        II42_AM_POSTING_HEAT_FLUSH_QUERY_COUNT)
+    {
+        ii42_am_posting_heat_flush_local();
+    }
+}
+
+static bool
+ii42_am_posting_heat_candidate_snapshot(
+    Oid index_oid,
+    uint64 root_id,
+    ii42_posting_heat_entry *candidate_out
+)
+{
+    bool found;
+
+    if (candidate_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 posting heat candidate is required")));
+    }
+    memset(candidate_out, 0, sizeof(*candidate_out));
+    if (!ii42_am_shared_preload_available() ||
+        !OidIsValid(index_oid) ||
+        root_id == 0)
+    {
+        return false;
+    }
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
+    found = ii42_posting_heat_select(
+        ii42_shared_preload->posting_heat,
+        II42_AM_POSTING_HEAT_CAPACITY,
+        (uint32) MyDatabaseId,
+        (uint32) index_oid,
+        root_id,
+        ii42_am_posting_heat_now_ms(),
+        II42_AM_POSTING_HEAT_HALF_LIFE_MS,
+        II42_AM_POSTING_HEAT_MIN_QUERY_HEAT,
+        II42_AM_POSTING_HEAT_MIN_ROOT_HEAT,
+        II42_AM_POSTING_HEAT_RETRY_COOLDOWN_MS,
+        candidate_out
+    );
+    LWLockRelease(ii42_shared_preload_lock);
+    return found;
+}
+
+static void
+ii42_am_posting_heat_note_attempt(
+    Oid index_oid,
+    uint32 term_id,
+    uint64 root_id
+)
+{
+    if (!ii42_am_shared_preload_available() ||
+        !OidIsValid(index_oid) ||
+        root_id == 0)
+    {
+        return;
+    }
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
+    (void) ii42_posting_heat_note_attempt(
+        ii42_shared_preload->posting_heat,
+        II42_AM_POSTING_HEAT_CAPACITY,
+        (uint32) MyDatabaseId,
+        (uint32) index_oid,
+        term_id,
+        root_id,
+        ii42_am_posting_heat_now_ms()
+    );
+    LWLockRelease(ii42_shared_preload_lock);
+}
+
+static void
+ii42_am_posting_heat_summary_snapshot(
+    Oid index_oid,
+    uint64 root_id,
+    ii42_posting_heat_summary *summary_out,
+    uint64 *flushes_out,
+    uint64 *query_observations_out,
+    uint64 *evictions_out
+)
+{
+    if (summary_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 posting heat summary is required")));
+    }
+    memset(summary_out, 0, sizeof(*summary_out));
+    if (flushes_out != NULL)
+    {
+        *flushes_out = 0;
+    }
+    if (query_observations_out != NULL)
+    {
+        *query_observations_out = 0;
+    }
+    if (evictions_out != NULL)
+    {
+        *evictions_out = 0;
+    }
+    if (!ii42_am_shared_preload_available() ||
+        !OidIsValid(index_oid) ||
+        root_id == 0)
+    {
+        return;
+    }
+    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
+    ii42_posting_heat_summarize(
+        ii42_shared_preload->posting_heat,
+        II42_AM_POSTING_HEAT_CAPACITY,
+        (uint32) MyDatabaseId,
+        (uint32) index_oid,
+        root_id,
+        ii42_am_posting_heat_now_ms(),
+        II42_AM_POSTING_HEAT_HALF_LIFE_MS,
+        II42_AM_POSTING_HEAT_MIN_QUERY_HEAT,
+        II42_AM_POSTING_HEAT_MIN_ROOT_HEAT,
+        II42_AM_POSTING_HEAT_RETRY_COOLDOWN_MS,
+        summary_out
+    );
+    if (flushes_out != NULL)
+    {
+        *flushes_out = ii42_shared_preload->posting_heat_flushes;
+    }
+    if (query_observations_out != NULL)
+    {
+        *query_observations_out =
+            ii42_shared_preload->posting_heat_query_observations;
+    }
+    if (evictions_out != NULL)
+    {
+        *evictions_out = ii42_shared_preload->posting_heat_evictions;
     }
     LWLockRelease(ii42_shared_preload_lock);
 }
@@ -30328,6 +30846,10 @@ ii42_am_convergent_generation_status_datum(
     uint64 authoritative_live_documents;
     uint64 semantic_pending;
     uint64 sealed_semantic_pending;
+    uint64 posting_heat_flushes;
+    uint64 posting_heat_query_observations;
+    uint64 posting_heat_evictions;
+    ii42_posting_heat_summary posting_heat;
     int64 semantic_earliest_retry_after;
     uint32 delta_start_block;
     bool requested_sae;
@@ -30336,6 +30858,7 @@ ii42_am_convergent_generation_status_datum(
     bool semantic_actionable;
     bool semantic_pending_exact;
     bool semantic_converged;
+    bool posting_heat_available;
     bool contract_matches;
     bool l0_query_supported;
     bool document_summary_matches;
@@ -30434,6 +30957,15 @@ ii42_am_convergent_generation_status_datum(
         semantic_pending_exact = delta_records == 0;
         semantic_converged =
             semantic_pending == 0 && delta_records == 0;
+        posting_heat_available = ii42_am_shared_preload_available();
+        ii42_am_posting_heat_summary_snapshot(
+            RelationGetRelid(indexRelation),
+            root.root_id,
+            &posting_heat,
+            &posting_heat_flushes,
+            &posting_heat_query_observations,
+            &posting_heat_evictions
+        );
         requested_mode = requested_sae ? "bm25s_sae" : "bm25s";
         physical_mode = manifest_sae ? "bm25s_sae" : "bm25s";
         primary_role = manifest_sae ? "unified_posting" : "bm25s";
@@ -30516,7 +31048,20 @@ ii42_am_convergent_generation_status_datum(
             "\"pending\":" UINT64_FORMAT ","
             "\"sealed_pending\":" UINT64_FORMAT ","
             "\"unsealed_upserts\":%u,\"pending_exact\":%s,"
-            "\"actionable\":%s,\"converged\":%s}}}",
+            "\"actionable\":%s,\"converged\":%s}},"
+            "\"workload_fold\":{\"telemetry_available\":%s,"
+            "\"entries\":%u,\"total_query_heat\":" UINT64_FORMAT ","
+            "\"shared_flushes\":" UINT64_FORMAT ","
+            "\"shared_query_observations\":" UINT64_FORMAT ","
+            "\"shared_evictions\":" UINT64_FORMAT ","
+            "\"candidate\":%s,\"term_id\":%u,"
+            "\"query_heat\":" UINT64_FORMAT ","
+            "\"root_heat\":" UINT64_FORMAT ",\"extents\":%u,"
+            "\"blocks\":%u,\"postings\":" UINT64_FORMAT ","
+            "\"blocks_considered\":" UINT64_FORMAT ","
+            "\"blocks_scored\":" UINT64_FORMAT ","
+            "\"blocks_skipped\":" UINT64_FORMAT ","
+            "\"postings_scored\":" UINT64_FORMAT "}}",
             indexRelation->rd_locator.relNumber,
             meta->cache_epoch,
             root.root_id,
@@ -30570,7 +31115,24 @@ ii42_am_convergent_generation_status_datum(
             debt.upserts,
             semantic_pending_exact ? "true" : "false",
             semantic_actionable ? "true" : "false",
-            semantic_converged ? "true" : "false"
+            semantic_converged ? "true" : "false",
+            posting_heat_available ? "true" : "false",
+            posting_heat.entry_count,
+            posting_heat.total_query_heat,
+            posting_heat_flushes,
+            posting_heat_query_observations,
+            posting_heat_evictions,
+            posting_heat.candidate_found ? "true" : "false",
+            posting_heat.candidate.term_id,
+            posting_heat.candidate.query_heat,
+            posting_heat.candidate.root_heat,
+            posting_heat.candidate.last_extent_count,
+            posting_heat.candidate.last_block_count,
+            posting_heat.candidate.last_posting_count,
+            posting_heat.candidate.blocks_considered,
+            posting_heat.candidate.blocks_scored,
+            posting_heat.candidate.blocks_skipped,
+            posting_heat.candidate.postings_scored
         );
         result = DirectFunctionCall1(
             jsonb_in,
@@ -35214,6 +35776,9 @@ typedef struct ii42_am_term_structural_fold_plan
     uint32 remaining_extent_count;
     uint64 input_bytes;
     uint64 coverage_sequence;
+    uint64 workload_heat;
+    uint64 workload_root_heat;
+    uint32 surface_reduction;
 } ii42_am_term_structural_fold_plan;
 
 typedef struct ii42_am_term_structural_fold_cleanup
@@ -36097,6 +36662,105 @@ ii42_am_term_targeted_fold_select(
     return true;
 }
 
+static bool
+ii42_am_term_workload_fold_select(
+    const ii42_segment_manifest *manifest,
+    const ii42_term_cow_record *record,
+    const ii42_posting_heat_entry *heat,
+    ii42_am_term_structural_fold_plan *plan_out,
+    const char **reason_out
+)
+{
+    ii42_am_term_structural_fold_plan best = {0};
+    long double best_priority = 0.0;
+    bool has_prior_fold;
+
+    if (manifest == NULL || record == NULL || heat == NULL ||
+        plan_out == NULL || reason_out == NULL ||
+        record->term_id != heat->term_id ||
+        record->term_id >= manifest->vocab_size)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 workload fold selection")));
+    }
+    *reason_out = "no_workload_fold_surface";
+    has_prior_fold =
+        (record->flags & II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0;
+
+    for (uint32 segment_index = 0;
+         segment_index < manifest->segment_count;
+         segment_index++)
+    {
+        ii42_am_term_structural_fold_plan candidate = {0};
+        const char *candidate_reason = NULL;
+        uint32 surface_reduction;
+        uint64 benefit_bytes;
+        long double priority;
+
+        if (manifest->segments[segment_index].max_sequence <=
+            record->neutral_fold_coverage)
+        {
+            continue;
+        }
+        if (!ii42_am_term_targeted_fold_select(
+                manifest,
+                record,
+                manifest->segments[segment_index].max_sequence,
+                &candidate,
+                &candidate_reason))
+        {
+            continue;
+        }
+        surface_reduction = has_prior_fold
+            ? candidate.consumed_extent_count
+            : candidate.consumed_extent_count > 0
+            ? candidate.consumed_extent_count - 1
+            : 0;
+        if (surface_reduction == 0)
+        {
+            continue;
+        }
+        benefit_bytes = ii42_am_posting_heat_multiply_saturating(
+            heat->root_heat,
+            surface_reduction
+        );
+        benefit_bytes = ii42_am_posting_heat_multiply_saturating(
+            benefit_bytes,
+            II42_AM_POSTING_HEAT_BENEFIT_BYTES
+        );
+        if (benefit_bytes < candidate.input_bytes)
+        {
+            continue;
+        }
+        priority =
+            ((long double) heat->root_heat *
+             (long double) surface_reduction) /
+            (long double) Max(candidate.input_bytes, UINT64_C(1));
+        if (best.segment_count == 0 ||
+            priority > best_priority ||
+            (priority == best_priority &&
+             surface_reduction > best.surface_reduction) ||
+            (priority == best_priority &&
+             surface_reduction == best.surface_reduction &&
+             candidate.input_bytes < best.input_bytes))
+        {
+            best = candidate;
+            best.workload_heat = heat->query_heat;
+            best.workload_root_heat = heat->root_heat;
+            best.surface_reduction = surface_reduction;
+            best_priority = priority;
+        }
+    }
+    if (best.segment_count == 0)
+    {
+        *plan_out = best;
+        *reason_out = "workload_fold_benefit_below_cost";
+        return false;
+    }
+    *plan_out = best;
+    *reason_out = "workload_heat";
+    return true;
+}
+
 static void
 ii42_am_term_structural_fold_build_extents(
     const ii42_segment_manifest *manifest,
@@ -36387,6 +37051,163 @@ ii42_am_try_targeted_term_fold(
         reason_out,
         published_plan_out
     );
+}
+
+static ii42_am_term_structural_fold_outcome
+ii42_am_try_workload_term_fold(
+    Relation index_relation,
+    const char **reason_out,
+    ii42_am_term_structural_fold_plan *published_plan_out
+)
+{
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    ii42_term_cow_record record;
+    ii42_posting_heat_entry heat;
+    ii42_am_term_structural_fold_plan selected = {0};
+    ii42_am_term_structural_fold_plan published = {0};
+    ii42_am_term_structural_fold_outcome outcome =
+        II42_AM_TERM_STRUCTURAL_FOLD_NONE;
+    const char *selection_reason = NULL;
+    ii42_status status;
+
+    if (index_relation == NULL || reason_out == NULL ||
+        published_plan_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 workload fold request")));
+    }
+    *reason_out = "no_hot_posting_key";
+    memset(published_plan_out, 0, sizeof(*published_plan_out));
+    ii42_am_read_meta(index_relation, &meta);
+    status = ii42_am_segment_read_root_from_meta(&meta, &root);
+    if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+        status != II42_OK)
+    {
+        return outcome;
+    }
+    if (!ii42_am_posting_heat_candidate_snapshot(
+            RelationGetRelid(index_relation),
+            root.root_id,
+            &heat))
+    {
+        return outcome;
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_maintenance_manifest(
+            index_relation,
+            &root,
+            &manifest
+        );
+        if ((manifest.flags &
+             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) == 0 ||
+            heat.term_id >= manifest.vocab_size)
+        {
+            selection_reason = "hot_term_not_in_manifest";
+        }
+        else
+        {
+            ii42_segment_pages_load_term_cow_record(
+                index_relation,
+                &manifest.term_directory,
+                manifest.vocab_size,
+                heat.term_id,
+                &record
+            );
+            if (ii42_am_term_workload_fold_select(
+                    &manifest,
+                    &record,
+                    &heat,
+                    &selected,
+                    &selection_reason))
+            {
+                outcome = ii42_am_try_targeted_term_fold(
+                    index_relation,
+                    heat.term_id,
+                    selected.coverage_sequence,
+                    reason_out,
+                    &published
+                );
+                published.workload_heat = selected.workload_heat;
+                published.workload_root_heat =
+                    selected.workload_root_heat;
+                published.surface_reduction =
+                    selected.surface_reduction;
+                *published_plan_out = published;
+                if (outcome == II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED)
+                {
+                    *reason_out = "workload_heat";
+                }
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+
+    ii42_am_posting_heat_note_attempt(
+        RelationGetRelid(index_relation),
+        heat.term_id,
+        root.root_id
+    );
+    if (outcome == II42_AM_TERM_STRUCTURAL_FOLD_NONE &&
+        selection_reason != NULL)
+    {
+        *reason_out = selection_reason;
+    }
+    return outcome;
+}
+
+static text *
+ii42_am_try_workload_term_fold_result(
+    Relation index_relation,
+    bool pending_blocked
+)
+{
+    const char *fold_reason = NULL;
+    ii42_am_term_structural_fold_plan fold_plan = {0};
+    ii42_am_term_structural_fold_outcome fold_outcome;
+    bool maintained;
+
+    fold_outcome = ii42_am_try_workload_term_fold(
+        index_relation,
+        &fold_reason,
+        &fold_plan
+    );
+    if (fold_outcome == II42_AM_TERM_STRUCTURAL_FOLD_NONE)
+    {
+        return NULL;
+    }
+    maintained =
+        fold_outcome == II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED;
+    return cstring_to_text(psprintf(
+        "ii42_maintenance_result(maintained=%s, "
+        "reason=%s, mode=term_workload_fold, "
+        "pending_blocked=%s, term_id=%u, "
+        "coverage_sequence=" UINT64_FORMAT ", "
+        "consumed_extents=%u, remaining_extents=%u, "
+        "surface_reduction=%u, segment_count=%u, "
+        "input_bytes=" UINT64_FORMAT ", "
+        "query_heat=" UINT64_FORMAT ", "
+        "root_heat=" UINT64_FORMAT ")",
+        maintained ? "true" : "false",
+        fold_reason,
+        pending_blocked ? "true" : "false",
+        fold_plan.term_id,
+        fold_plan.coverage_sequence,
+        fold_plan.consumed_extent_count,
+        fold_plan.remaining_extent_count,
+        fold_plan.surface_reduction,
+        fold_plan.segment_count,
+        fold_plan.input_bytes,
+        fold_plan.workload_heat,
+        fold_plan.workload_root_heat
+    ));
 }
 
 static text *
@@ -48851,6 +49672,7 @@ ii42_am_prepare_segment_blockmax_search_state(
     size_t rank_limit;
     size_t rank_max;
     float *exact_scores = NULL;
+    ii42_blockmax_stats observed_blockmax = {0};
     bool use_blockmax;
     ii42_status status;
 
@@ -48942,6 +49764,29 @@ ii42_am_prepare_segment_blockmax_search_state(
                         &cleanup->ranked,
                         &blockmax_stats
                     );
+                if (status == II42_OK)
+                {
+                    observed_blockmax.blocks_considered =
+                        ii42_am_posting_heat_add_saturating(
+                            observed_blockmax.blocks_considered,
+                            blockmax_stats.blocks_considered
+                        );
+                    observed_blockmax.blocks_scored =
+                        ii42_am_posting_heat_add_saturating(
+                            observed_blockmax.blocks_scored,
+                            blockmax_stats.blocks_scored
+                        );
+                    observed_blockmax.blocks_skipped =
+                        ii42_am_posting_heat_add_saturating(
+                            observed_blockmax.blocks_skipped,
+                            blockmax_stats.blocks_skipped
+                        );
+                    observed_blockmax.postings_scored =
+                        ii42_am_posting_heat_add_saturating(
+                            observed_blockmax.postings_scored,
+                            blockmax_stats.postings_scored
+                        );
+                }
             }
             else
             {
@@ -48987,6 +49832,12 @@ ii42_am_prepare_segment_blockmax_search_state(
             );
         }
         state_out->topk.len = visible;
+        ii42_am_posting_heat_observe(
+            entry,
+            query_ids,
+            query_len,
+            use_blockmax ? &observed_blockmax : NULL
+        );
     }
     PG_CATCH();
     {
@@ -59439,6 +60290,16 @@ ii42_am_try_maintain_index_oid(
                         use_online = true;
                         goto maintenance_selected;
                     }
+
+                    result = ii42_am_try_workload_term_fold_result(
+                        indexRelation,
+                        true
+                    );
+                    if (result != NULL)
+                    {
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
                 }
                 if (compaction_outcome ==
                     II42_AM_SEGMENT_COMPACTION_DEFERRED)
@@ -59691,6 +60552,16 @@ ii42_am_try_maintain_index_oid(
                             fold_plan.segment_count,
                             fold_plan.input_bytes
                         ));
+                        use_online = true;
+                        goto maintenance_selected;
+                    }
+
+                    result = ii42_am_try_workload_term_fold_result(
+                        indexRelation,
+                        false
+                    );
+                    if (result != NULL)
+                    {
                         use_online = true;
                         goto maintenance_selected;
                     }
