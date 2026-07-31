@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.36
+Design version: 1.37
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.36: the first workload-convergence and
+Implementation status for version 1.37: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -1503,12 +1503,37 @@ fold coverage, semantic state, and exact L0 frontiers may not.
 ### Impact specialization
 
 After a neutral term interval is folded, an idle worker may derive exact
-current-statistics impacts for that hot term. The specialization is atomically
-publishable only if the statistics epoch and both fold coverages are unchanged
-at validation. A concurrent lexical write makes the specialized view
-ineligible, but leaves the neutral folds and dynamic exact path valid. The
-worker therefore re-specializes only hot affected terms rather than rewriting
-all lexical postings.
+current-statistics impacts for that hot term. This object is a disposable
+compiled read image, not posting or statistics authority. It covers the
+complete effective neutral prefix, meaning the stable major plus the current
+minor when present. Semantic-impact runs remain in those neutral bundles and
+are accumulated independently; the specialized object replaces only the
+covered lexical-neutral runs with lexical-impact values.
+
+The specialization is atomically publishable only if all of the following
+remain unchanged from the worker's captured read root:
+
+- manifest/root identity;
+- statistics epoch;
+- major and minor fold references and their effective coverage;
+- the absence of unsealed lexical L0 mutations.
+
+The query may select a specialization only when its epoch equals the attached
+manifest epoch, its coverage equals the complete effective neutral coverage,
+and the attached active and pending L0 contain no lexical mutation. A
+semantic-completion-only L0 does not alter BM25 statistics and may remain a
+separate exact semantic-impact tail, but an implementation that cannot prove
+that distinction must conservatively reject specialization for any non-empty
+L0.
+
+A concurrent lexical write therefore makes the specialized view ineligible
+immediately, before sealing advances the manifest epoch. The neutral folds and
+dynamic exact path remain valid, so foreground write and query correctness
+never wait for re-specialization. Sealing advances the statistics epoch and
+keeps the old specialized object unreachable from the eligible read surface.
+The worker later re-specializes only hot affected terms rather than rewriting
+all lexical postings. A stale or partial specialization is a cache miss, never
+an error and never a reason to reject a valid neutral read view.
 
 ## Worker Scheduling
 
