@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.42
+Design version: 1.43
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.42: the first workload-convergence and
+Implementation status for version 1.43: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -70,15 +70,18 @@ worker still reconstructs the checked text-to-term-id map from the catalog;
 that remaining reverse-lookup cost is tracked separately and is not hidden by
 the bounded payload claim.
 
-The pure lexical-lookup COW oracle is now implemented. It uses a 64-way hash
-trie whose leaves are packed, checksummed buckets rather than one object per
-term. Exact normalized bytes, not the hash, decide equality. A stable hash
-routes a changed key to one bounded bucket; overflow splits only that bucket
-through additional radix chunks. Suffix admission path-copies the affected
-buckets and shared ancestors while an earlier root remains readable. The
-manifest/page root, physical storage binding, reachability closure, and native
-pending-seal replacement remain implementation work, so the current worker
-still pays the measured cold catalog reconstruction cost.
+The lexical-lookup COW tree is now a manifest-owned native structure. It uses
+a 64-way hash trie whose leaves are packed, checksummed buckets rather than one
+object per term. Exact normalized bytes, not the hash, decide equality. A
+stable manifest seed routes a changed key to one bounded bucket; overflow
+splits only that bucket through additional radix chunks. Fresh text builds
+publish the initial closure, suffix admission path-copies only affected
+buckets and shared ancestors, and no-term append, compaction, and term fold
+reuse the immutable root. Recursive reachability includes every child page,
+so restart, reader fencing, reclamation, and REINDEX remain inside the one
+manifest lifecycle. The worker has not yet replaced its cold catalog
+reverse-map with bounded lookup calls; that measured vocabulary-shaped CPU
+cost remains the next cutover gate.
 
 ## Product Goal
 

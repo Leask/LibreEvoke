@@ -13,6 +13,7 @@
 #include "ii42_core.h"
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
+#include "ii42_lexicon_cow.h"
 #include "ii42_segment_pages.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
@@ -1034,6 +1035,144 @@ typedef struct ii42_document_cow_page_loader_context
     bool root_available;
 } ii42_document_cow_page_loader_context;
 
+typedef struct ii42_lexicon_cow_page_loader_context
+{
+    Relation index_relation;
+    ii42_lexicon_cow_object root_object;
+    uint32 published_block_high_watermark;
+    uint64 max_owner_manifest_id;
+    bool root_available;
+} ii42_lexicon_cow_page_loader_context;
+
+static bool
+ii42_segment_pages_lexicon_cow_refs_equal(
+    const ii42_lexicon_cow_ref *left,
+    const ii42_lexicon_cow_ref *right
+)
+{
+    return left != NULL && right != NULL &&
+        left->kind == right->kind &&
+        left->start_block == right->start_block &&
+        left->page_count == right->page_count &&
+        left->reserved == right->reserved &&
+        left->object_id == right->object_id &&
+        left->owner_manifest_id == right->owner_manifest_id &&
+        left->object_bytes == right->object_bytes &&
+        left->checksum == right->checksum &&
+        left->blob_checksum == right->blob_checksum;
+}
+
+static ii42_status
+ii42_segment_pages_load_lexicon_cow_object(
+    void *context,
+    const ii42_lexicon_cow_ref *ref,
+    ii42_lexicon_cow_object *object_out
+)
+{
+    ii42_lexicon_cow_page_loader_context *loader = context;
+    ii42_segment_object_ref storage_ref;
+    uint8 *bytes;
+    Size size = 0;
+    ii42_status status;
+
+    if (loader == NULL || loader->index_relation == NULL ||
+        ref == NULL || object_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (loader->root_available &&
+        ii42_segment_pages_lexicon_cow_refs_equal(
+            &loader->root_object.ref,
+            ref
+        ))
+    {
+        *object_out = loader->root_object;
+        loader->root_available = false;
+        return II42_OK;
+    }
+
+    status = ii42_lexicon_cow_ref_as_segment_object_ref(
+        ref,
+        &storage_ref
+    );
+    if (status != II42_OK ||
+        storage_ref.owner_manifest_id >
+            loader->max_owner_manifest_id ||
+        ii42_segment_object_ref_validate(
+            &storage_ref,
+            loader->published_block_high_watermark) != II42_OK)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    bytes = ii42_segment_pages_read(
+        loader->index_relation,
+        &storage_ref,
+        &size
+    );
+    status = ii42_lexicon_cow_object_deserialize(
+        bytes,
+        size,
+        object_out
+    );
+    pfree(bytes);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_lexicon_cow_object_bind_storage(
+        object_out,
+        &storage_ref
+    );
+}
+
+static ii42_status
+ii42_segment_pages_open_lexicon_cow(
+    Relation index_relation,
+    const ii42_segment_object_ref *root_ref,
+    uint32 published_block_high_watermark,
+    uint64 max_owner_manifest_id,
+    ii42_lexicon_cow_page_loader_context *loader
+)
+{
+    uint8 *bytes;
+    Size size = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || root_ref == NULL || loader == NULL ||
+        root_ref->object_kind != II42_SEGMENT_OBJECT_LEXICON_LOOKUP ||
+        root_ref->owner_manifest_id > max_owner_manifest_id ||
+        ii42_segment_object_ref_validate(
+            root_ref,
+            published_block_high_watermark) != II42_OK)
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(loader, 0, sizeof(*loader));
+    loader->index_relation = index_relation;
+    loader->published_block_high_watermark =
+        published_block_high_watermark;
+    loader->max_owner_manifest_id = max_owner_manifest_id;
+    bytes = ii42_segment_pages_read(index_relation, root_ref, &size);
+    status = ii42_lexicon_cow_object_deserialize(
+        bytes,
+        size,
+        &loader->root_object
+    );
+    pfree(bytes);
+    if (status == II42_OK)
+    {
+        status = ii42_lexicon_cow_object_bind_storage(
+            &loader->root_object,
+            root_ref
+        );
+    }
+    if (status == II42_OK)
+    {
+        loader->root_available = true;
+    }
+    return status;
+}
+
 static bool
 ii42_segment_pages_document_cow_refs_equal(
     const ii42_document_cow_ref *left,
@@ -1411,6 +1550,164 @@ ii42_segment_pages_write_term_cow_objects(
         NULL,
         root_out
     );
+}
+
+static void
+ii42_segment_pages_write_lexicon_cow_objects_internal(
+    Relation index_relation,
+    ii42_lexicon_cow_tree *tree,
+    uint64 owner_manifest_id,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_object_ref *root_out
+)
+{
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    ii42_status status;
+
+    if (index_relation == NULL || tree == NULL ||
+        owner_manifest_id == 0 || root_out == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 COW lexical-lookup write"))
+        );
+    }
+    memset(root_out, 0, sizeof(*root_out));
+
+    PG_TRY();
+    {
+        for (uint64 object_id = 1;
+             object_id <= tree->object_count;
+             object_id++)
+        {
+            ii42_segment_object_ref storage_ref;
+
+            status =
+                ii42_lexicon_cow_tree_prepare_object_for_storage(
+                    tree,
+                    object_id,
+                    &bytes,
+                    &size
+                );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "COW lexical-lookup object",
+                    status
+                );
+            }
+            ii42_segment_pages_write_internal(
+                index_relation,
+                II42_SEGMENT_OBJECT_LEXICON_LOOKUP,
+                object_id,
+                owner_manifest_id,
+                bytes,
+                size,
+                reuse_arena,
+                &storage_ref
+            );
+            free(bytes);
+            bytes = NULL;
+            size = 0;
+            status = ii42_lexicon_cow_tree_bind_object_storage(
+                tree,
+                object_id,
+                &storage_ref
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "COW lexical-lookup page binding",
+                    status
+                );
+            }
+        }
+        status = ii42_lexicon_cow_ref_as_segment_object_ref(
+            &tree->root,
+            root_out
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "COW lexical-lookup root",
+                status
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        free(bytes);
+    }
+    PG_END_TRY();
+}
+
+void
+ii42_segment_pages_write_lexicon_cow_objects(
+    Relation index_relation,
+    ii42_lexicon_cow_tree *tree,
+    uint64 owner_manifest_id,
+    ii42_segment_object_ref *root_out
+)
+{
+    ii42_segment_pages_write_lexicon_cow_objects_internal(
+        index_relation,
+        tree,
+        owner_manifest_id,
+        NULL,
+        root_out
+    );
+}
+
+bool
+ii42_segment_pages_lookup_lexicon(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const uint8 *bytes,
+    Size bytes_len,
+    uint32 *term_id_out
+)
+{
+    ii42_lexicon_cow_page_loader_context loader;
+    bool found = false;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        bytes == NULL || bytes_len == 0 || term_id_out == NULL ||
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW lexical lookup")));
+    }
+    status = ii42_segment_pages_open_lexicon_cow(
+        index_relation,
+        &manifest->lexicon_lookup,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_lexicon_cow_lookup_external(
+            &loader.root_object.ref,
+            manifest->lexicon_hash_seed,
+            bytes,
+            bytes_len,
+            ii42_segment_pages_load_lexicon_cow_object,
+            &loader,
+            term_id_out,
+            &found
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW lexical lookup",
+            status
+        );
+    }
+    return found;
 }
 
 void
@@ -2743,6 +3040,47 @@ ii42_segment_pages_validate_document_cow_closure(
     }
 }
 
+static void
+ii42_segment_pages_validate_lexicon_cow_closure(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+)
+{
+    ii42_lexicon_cow_page_loader_context loader;
+    ii42_status status;
+
+    if ((manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) == 0)
+    {
+        return;
+    }
+    status = ii42_segment_pages_open_lexicon_cow(
+        index_relation,
+        &manifest->lexicon_lookup,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_lexicon_cow_validate_external(
+            &loader.root_object.ref,
+            manifest->lexicon_hash_seed,
+            manifest->vocab_size,
+            ii42_segment_pages_load_lexicon_cow_object,
+            &loader
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW lexical-lookup closure",
+            status
+        );
+    }
+}
+
 typedef struct ii42_segment_reachability_context
 {
     ii42_block_range_inventory *blocks;
@@ -2863,6 +3201,31 @@ ii42_segment_pages_inventory_document_object(
         return II42_ERR_INVALID;
     }
     status = ii42_document_cow_ref_as_segment_object_ref(
+        &object->ref,
+        &ref
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    return ii42_segment_pages_inventory_add_object_ref(context, &ref);
+}
+
+static ii42_status
+ii42_segment_pages_inventory_lexicon_object(
+    void *context_pointer,
+    const ii42_lexicon_cow_object *object
+)
+{
+    ii42_segment_reachability_context *context = context_pointer;
+    ii42_segment_object_ref ref;
+    ii42_status status;
+
+    if (context == NULL || object == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_lexicon_cow_ref_as_segment_object_ref(
         &object->ref,
         &ref
     );
@@ -3039,6 +3402,7 @@ ii42_segment_pages_inventory_reachable(
     ii42_segment_reachability_context context;
     ii42_term_cow_page_loader_context term_loader;
     ii42_document_cow_page_loader_context document_loader;
+    ii42_lexicon_cow_page_loader_context lexicon_loader;
     BlockNumber physical_blocks;
     ii42_status status;
 
@@ -3089,15 +3453,16 @@ ii42_segment_pages_inventory_reachable(
         }
         if (status == II42_OK)
         {
-            const ii42_segment_object_ref *refs[5] = {
+            const ii42_segment_object_ref *refs[6] = {
                 &manifest->query_contract,
                 &manifest->term_directory,
                 &manifest->neutral_fold,
                 &manifest->impact_fold,
-                &manifest->document_directory
+                &manifest->document_directory,
+                &manifest->lexicon_lookup
             };
 
-            for (size_t ref_index = 0; ref_index < 5; ref_index++)
+            for (size_t ref_index = 0; ref_index < 6; ref_index++)
             {
                 status = ii42_segment_pages_inventory_add_object_ref(
                     &context,
@@ -3169,6 +3534,30 @@ ii42_segment_pages_inventory_reachable(
                     ii42_segment_pages_load_document_cow_object,
                     &document_loader,
                     ii42_segment_pages_inventory_document_object,
+                    &context
+                );
+            }
+        }
+        if (status == II42_OK &&
+            (manifest->flags &
+             II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) != 0)
+        {
+            status = ii42_segment_pages_open_lexicon_cow(
+                index_relation,
+                &manifest->lexicon_lookup,
+                root->published_block_high_watermark,
+                manifest->manifest_id,
+                &lexicon_loader
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_lexicon_cow_visit_external(
+                    &lexicon_loader.root_object.ref,
+                    manifest->lexicon_hash_seed,
+                    manifest->vocab_size,
+                    ii42_segment_pages_load_lexicon_cow_object,
+                    &lexicon_loader,
+                    ii42_segment_pages_inventory_lexicon_object,
                     &context
                 );
             }
@@ -3274,6 +3663,11 @@ ii42_segment_pages_load_sealed_manifest_internal(
             manifest_out
         );
         ii42_segment_pages_validate_document_cow_closure(
+            index_relation,
+            root,
+            manifest_out
+        );
+        ii42_segment_pages_validate_lexicon_cow_closure(
             index_relation,
             root,
             manifest_out
@@ -4607,6 +5001,7 @@ typedef struct ii42_segment_bundle_write_cleanup
     ii42_term_directory term_directory;
     ii42_term_cow_tree term_cow_tree;
     ii42_document_cow_tree document_cow_tree;
+    ii42_lexicon_cow_tree lexicon_cow_tree;
 } ii42_segment_bundle_write_cleanup;
 
 static bool
@@ -4653,6 +5048,7 @@ ii42_segment_bundle_write_cleanup_free(
     ii42_term_directory_free(&cleanup->term_directory);
     ii42_term_cow_tree_free(&cleanup->term_cow_tree);
     ii42_document_cow_tree_free(&cleanup->document_cow_tree);
+    ii42_lexicon_cow_tree_free(&cleanup->lexicon_cow_tree);
     pfree(cleanup);
 }
 
@@ -4682,11 +5078,15 @@ ii42_segment_pages_require_unpublished_manifest(
         !ii42_segment_object_ref_is_zero(&manifest->impact_fold) ||
         !ii42_segment_object_ref_is_zero(
             &manifest->document_directory) ||
+        !ii42_segment_object_ref_is_zero(
+            &manifest->lexicon_lookup) ||
+        manifest->lexicon_hash_seed != 0 ||
         (manifest->flags &
          (II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
           II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD |
           II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD |
-          II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY)) != 0)
+          II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY |
+          II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP)) != 0)
     {
         ereport(
             ERROR,
@@ -5393,6 +5793,88 @@ ii42_segment_pages_write_cow_term_directory(
     manifest->doc_frequencies = NULL;
 }
 
+static uint64
+ii42_segment_pages_initial_lexicon_hash_seed(
+    Relation index_relation,
+    const ii42_segment_manifest *manifest
+)
+{
+    uint64 seed;
+
+    seed = ((uint64) RelationGetRelid(index_relation) << 32) ^
+        manifest->manifest_id ^ UINT64_C(0x9E3779B97F4A7C15);
+    seed = ii42_lexicon_cow_hash(
+        manifest->contract_hash,
+        sizeof(manifest->contract_hash),
+        seed
+    );
+    return seed == 0 ? UINT64_C(0xA0761D6478BD642F) : seed;
+}
+
+static void
+ii42_segment_pages_write_lexicon_lookup(
+    Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    ii42_segment_bundle_write_cleanup *cleanup,
+    ii42_segment_page_reuse_arena *reuse_arena
+)
+{
+    ii42_lexicon_cow_key *keys;
+    ii42_status status;
+
+    if ((query_contract->flags &
+         II42_QUERY_CONTRACT_FLAG_VOCABULARY) == 0 ||
+        manifest->vocab_size == 0)
+    {
+        return;
+    }
+    keys = palloc0(sizeof(*keys) * (Size) manifest->vocab_size);
+    for (uint32 term_id = 0;
+         term_id < manifest->vocab_size;
+         term_id++)
+    {
+        size_t bytes_len = strlen(query_contract->vocab[term_id]);
+
+        if (bytes_len == 0 || bytes_len > UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 lexical lookup term")));
+        }
+        keys[term_id].bytes =
+            (const uint8 *) query_contract->vocab[term_id];
+        keys[term_id].bytes_len = (uint32) bytes_len;
+        keys[term_id].term_id = term_id;
+    }
+    manifest->lexicon_hash_seed =
+        ii42_segment_pages_initial_lexicon_hash_seed(
+            index_relation,
+            manifest
+        );
+    status = ii42_lexicon_cow_tree_build(
+        keys,
+        manifest->vocab_size,
+        manifest->lexicon_hash_seed,
+        manifest->manifest_id,
+        &cleanup->lexicon_cow_tree
+    );
+    pfree(keys);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW lexical-lookup build",
+            status
+        );
+    }
+    ii42_segment_pages_write_lexicon_cow_objects_internal(
+        index_relation,
+        &cleanup->lexicon_cow_tree,
+        manifest->manifest_id,
+        reuse_arena,
+        &manifest->lexicon_lookup
+    );
+    manifest->flags |= II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
+}
+
 static void
 ii42_segment_pages_write_manifest(
     Relation index_relation,
@@ -5499,6 +5981,7 @@ ii42_segment_pages_write_sealed_bundle(
     ii42_term_directory_init(&cleanup->term_directory);
     ii42_term_cow_tree_init(&cleanup->term_cow_tree);
     ii42_document_cow_tree_init(&cleanup->document_cow_tree);
+    ii42_lexicon_cow_tree_init(&cleanup->lexicon_cow_tree);
     memset(&root, 0, sizeof(root));
 
     PG_TRY();
@@ -5524,6 +6007,13 @@ ii42_segment_pages_write_sealed_bundle(
                 &lexical_catalog
             );
         }
+        ii42_segment_pages_write_lexicon_lookup(
+            index_relation,
+            manifest,
+            query_contract,
+            cleanup,
+            NULL
+        );
         ii42_segment_pages_write_payloads(
             index_relation,
             manifest,
@@ -5651,7 +6141,8 @@ ii42_segment_pages_require_cow_append(
         ) != 0 ||
         next_manifest->flags !=
             (old_manifest->flags &
-             II42_SEGMENT_MANIFEST_FLAG_SAE) ||
+             (II42_SEGMENT_MANIFEST_FLAG_SAE |
+              II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP)) ||
         !ii42_segment_object_ref_is_zero(
             &next_manifest->term_directory) ||
         !ii42_segment_object_ref_is_zero(
@@ -5660,6 +6151,10 @@ ii42_segment_pages_require_cow_append(
             &next_manifest->impact_fold) ||
         !ii42_segment_object_ref_is_zero(
             &next_manifest->document_directory) ||
+        !ii42_segment_object_ref_is_zero(
+            &next_manifest->lexicon_lookup) ||
+        next_manifest->lexicon_hash_seed !=
+            old_manifest->lexicon_hash_seed ||
         next_manifest->neutral_fold_coverage != 0 ||
         next_manifest->impact_fold_coverage != 0 ||
         next_manifest->impact_statistics_epoch != 0 ||
@@ -5708,9 +6203,19 @@ ii42_segment_pages_require_cow_append(
     {
         ereport(ERROR, (errmsg("invalid ii42 lexical catalog suffix")));
     }
+    if ((old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) != 0 &&
+        lexical_term_count == 0 &&
+        next_manifest->vocab_size != old_manifest->vocab_size)
+    {
+        ereport(ERROR, (errmsg("missing ii42 lexical lookup suffix")));
+    }
     if (lexical_term_count > 0)
     {
-        if (next_manifest->vocab_size <= old_manifest->vocab_size ||
+        if (((old_manifest->flags &
+              II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) == 0 &&
+             old_manifest->vocab_size != 0) ||
+            next_manifest->vocab_size <= old_manifest->vocab_size ||
             lexical_term_count !=
                 next_manifest->vocab_size - old_manifest->vocab_size)
         {
@@ -5744,6 +6249,119 @@ ii42_segment_pages_require_cow_append(
             status
         );
     }
+}
+
+static void
+ii42_segment_pages_write_cow_lexicon_append(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    const char *const *lexical_terms,
+    uint32 lexical_term_count,
+    ii42_segment_bundle_write_cleanup *cleanup,
+    ii42_segment_page_reuse_arena *reuse_arena
+)
+{
+    ii42_lexicon_cow_page_loader_context loader;
+    ii42_lexicon_cow_update_stats update_stats;
+    ii42_lexicon_cow_key *keys = NULL;
+    bool old_has_lookup;
+    ii42_status status;
+
+    old_has_lookup =
+        (old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP) != 0;
+    if (lexical_term_count == 0)
+    {
+        if (old_has_lookup)
+        {
+            next_manifest->lexicon_lookup =
+                old_manifest->lexicon_lookup;
+            next_manifest->lexicon_hash_seed =
+                old_manifest->lexicon_hash_seed;
+            next_manifest->flags |=
+                II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
+        }
+        return;
+    }
+
+    keys = palloc0(sizeof(*keys) * (Size) lexical_term_count);
+    for (uint32 term_index = 0;
+         term_index < lexical_term_count;
+         term_index++)
+    {
+        size_t bytes_len = strlen(lexical_terms[term_index]);
+
+        if (bytes_len == 0 || bytes_len > UINT32_MAX)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 lexical lookup term")));
+        }
+        keys[term_index].bytes =
+            (const uint8 *) lexical_terms[term_index];
+        keys[term_index].bytes_len = (uint32) bytes_len;
+        keys[term_index].term_id =
+            old_manifest->vocab_size + term_index;
+    }
+    memset(&loader, 0, sizeof(loader));
+    memset(&update_stats, 0, sizeof(update_stats));
+    if (old_has_lookup)
+    {
+        status = ii42_segment_pages_open_lexicon_cow(
+            index_relation,
+            &old_manifest->lexicon_lookup,
+            build_root->published_block_high_watermark,
+            old_manifest->manifest_id,
+            &loader
+        );
+        if (status == II42_OK)
+        {
+            status = ii42_lexicon_cow_build_external_append_patch(
+                &loader.root_object.ref,
+                old_manifest->lexicon_hash_seed,
+                old_manifest->vocab_size,
+                keys,
+                lexical_term_count,
+                next_manifest->manifest_id,
+                ii42_segment_pages_load_lexicon_cow_object,
+                &loader,
+                &cleanup->lexicon_cow_tree,
+                &update_stats
+            );
+        }
+    }
+    else
+    {
+        next_manifest->lexicon_hash_seed =
+            ii42_segment_pages_initial_lexicon_hash_seed(
+                index_relation,
+                next_manifest
+            );
+        status = ii42_lexicon_cow_tree_build(
+            keys,
+            lexical_term_count,
+            next_manifest->lexicon_hash_seed,
+            next_manifest->manifest_id,
+            &cleanup->lexicon_cow_tree
+        );
+    }
+    pfree(keys);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW lexical-lookup append patch",
+            status
+        );
+    }
+    ii42_segment_pages_write_lexicon_cow_objects_internal(
+        index_relation,
+        &cleanup->lexicon_cow_tree,
+        next_manifest->manifest_id,
+        reuse_arena,
+        &next_manifest->lexicon_lookup
+    );
+    next_manifest->flags |=
+        II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP;
 }
 
 void
@@ -5789,6 +6407,7 @@ ii42_segment_pages_write_cow_append(
     ii42_term_directory_init(&cleanup->term_directory);
     ii42_term_cow_tree_init(&cleanup->term_cow_tree);
     ii42_document_cow_tree_init(&cleanup->document_cow_tree);
+    ii42_lexicon_cow_tree_init(&cleanup->lexicon_cow_tree);
     memset(&loader, 0, sizeof(loader));
     memset(&update_stats, 0, sizeof(update_stats));
     memset(&document_loader, 0, sizeof(document_loader));
@@ -5817,6 +6436,16 @@ ii42_segment_pages_write_cow_append(
                 &lexical_catalog
             );
         }
+        ii42_segment_pages_write_cow_lexicon_append(
+            index_relation,
+            build_root,
+            old_manifest,
+            next_manifest,
+            lexical_terms,
+            lexical_term_count,
+            cleanup,
+            reuse_arena
+        );
         status = ii42_segment_pages_open_term_cow(
             index_relation,
             &old_manifest->term_directory,
@@ -6099,6 +6728,11 @@ ii42_segment_pages_require_cow_replace(
         !ii42_segment_object_refs_equal(
             &next_manifest->document_directory,
             &old_manifest->document_directory) ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->lexicon_lookup,
+            &old_manifest->lexicon_lookup) ||
+        next_manifest->lexicon_hash_seed !=
+            old_manifest->lexicon_hash_seed ||
         next_manifest->neutral_fold_coverage !=
             old_manifest->neutral_fold_coverage ||
         next_manifest->impact_fold_coverage !=
@@ -6447,6 +7081,11 @@ ii42_segment_pages_require_cow_term_fold(
         !ii42_segment_object_refs_equal(
             &next_manifest->document_directory,
             &old_manifest->document_directory) ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->lexicon_lookup,
+            &old_manifest->lexicon_lookup) ||
+        next_manifest->lexicon_hash_seed !=
+            old_manifest->lexicon_hash_seed ||
         next_manifest->neutral_fold_coverage !=
             old_manifest->neutral_fold_coverage ||
         next_manifest->impact_fold_coverage !=

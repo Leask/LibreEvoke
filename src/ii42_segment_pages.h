@@ -7,6 +7,7 @@
 
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
+#include "ii42_lexicon_cow.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
@@ -157,6 +158,29 @@ void ii42_segment_pages_write_document_cow_objects(
     ii42_document_cow_tree *tree,
     uint64 owner_manifest_id,
     ii42_segment_object_ref *root_out
+);
+
+/*
+ * Append one complete or path-copied lexical lookup tree. Object ids are
+ * owner-local, so inherited children remain identified by owner plus id.
+ */
+void ii42_segment_pages_write_lexicon_cow_objects(
+    Relation index_relation,
+    ii42_lexicon_cow_tree *tree,
+    uint64 owner_manifest_id,
+    ii42_segment_object_ref *root_out
+);
+
+/*
+ * Resolve normalized lexical bytes through only one checked COW radix path.
+ */
+bool ii42_segment_pages_lookup_lexicon(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const uint8 *bytes,
+    Size bytes_len,
+    uint32 *term_id_out
 );
 
 /*
