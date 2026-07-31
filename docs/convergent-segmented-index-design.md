@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.38
+Design version: 1.39
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -12,7 +12,7 @@ phase in the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
 passes its acceptance gates.
 
-Implementation status for version 1.38: the first workload-convergence and
+Implementation status for version 1.39: the first workload-convergence and
 physical-reclamation slices are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
@@ -722,6 +722,33 @@ text-to-term-id hash table. That reverse-lookup optimization is separate from
 the durable catalog authority: it may add a reconstructible accelerator or a
 checked COW text-key map, but it must not create another lifecycle or make
 query correctness depend on volatile cache state.
+
+The cold-seal benchmark makes this remaining cost a blocking design issue, not
+an assumed optimization. With two changed terms, isolated PG18 seals measured
+about `9 ms` at 2,000 terms, `87 ms` at 20,000 terms, and `453 ms` at 100,000
+terms. Payload work is fixed while time grows with the unchanged vocabulary.
+Reusing a backend-local query cache cannot solve this because automatic
+maintenance workers are bounded one-shot processes. Rebuilding an exact
+shared-generation image would only move the same generation-wide work.
+
+Text manifests therefore own one checksummed copy-on-write lexical lookup
+accelerator. It maps normalized term bytes to stable term ids, is updated in
+the same unreachable-object build and atomic manifest publication as catalog
+and term-directory changes, and is included in the same recursive reachability
+and reclamation closure. Immutable lexical catalogs remain the vocabulary
+authority; the lookup is reconstructible during explicit build, REINDEX, or
+migration and may never have an independent SQL object, worker, generation, or
+rollback path. A pending seal reads only buckets/pages addressed by changed
+terms and path-copies only affected lookup pages. Numeric-id indexes carry no
+lookup root. Corrupt or mismatched lookup metadata fails closed rather than
+falling back to an ordinary vocabulary scan.
+
+The implementation must first pass a pure core oracle: exact existing/new term
+classification, collision-safe byte equality, unchanged-root readability, and
+allocation proportional to changed terms and tree depth. Only then may the
+lookup root enter the manifest/page format. This sequencing separates
+representation correctness from PostgreSQL publication and prevents another
+cache-only workaround from becoming accidental authority.
 
 The current flat `term_offsets + extents` object is a transitional
 representation oracle. Retaining it as the publication authority would make
