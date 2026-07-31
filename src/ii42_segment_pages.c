@@ -658,9 +658,24 @@ ii42_segment_storage_snapshot_free(
     }
     free(snapshot->l0_indices);
     free(snapshot->l0_values);
+    if (snapshot->l0_block_allocations != NULL)
+    {
+        for (size_t allocation_index = 0;
+             allocation_index < snapshot->l0_block_allocation_count;
+             allocation_index++)
+        {
+            ii42_posting_block_records_free(
+                snapshot->l0_block_allocations[allocation_index]
+            );
+        }
+        free(snapshot->l0_block_allocations);
+    }
     free(snapshot->retired_document_ids);
     free(snapshot->materialized_doc_frequencies);
     free(snapshot->lexical_catalog_refs);
+    ii42_document_cow_block_extrema_free(
+        snapshot->document_block_extrema
+    );
     ii42_segment_storage_snapshot_free_term_folds(snapshot);
     ii42_l0_storage_snapshot_free(&snapshot->l0_snapshot);
     ii42_segment_read_view_free(&snapshot->read_view);
@@ -1476,6 +1491,142 @@ ii42_segment_pages_load_document_summary(
         loader.root_object.ref.semantic_pending_count;
     *earliest_retry_after_out =
         loader.root_object.ref.earliest_retry_after;
+}
+
+void
+ii42_segment_pages_load_document_block_extrema(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    uint32 block_id,
+    ii42_document_cow_length_extrema *extrema_out
+)
+{
+    ii42_document_cow_page_loader_context loader;
+    uint64 block_size;
+    uint64 first_document_slot;
+    uint64 range_document_slot_count;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        query_contract == NULL || extrema_out == NULL ||
+        ii42_segment_query_contract_validate(
+            query_contract,
+            manifest) != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 COW document-block lookup"))
+        );
+    }
+    memset(extrema_out, 0, sizeof(*extrema_out));
+    block_size = UINT64_C(1) << query_contract->block_shift;
+    first_document_slot =
+        (uint64) block_id << query_contract->block_shift;
+    if (first_document_slot >= manifest->document_slot_count)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 document block is outside the manifest"))
+        );
+    }
+    range_document_slot_count =
+        manifest->document_slot_count - first_document_slot;
+    if (range_document_slot_count > block_size)
+    {
+        range_document_slot_count = block_size;
+    }
+
+    status = ii42_segment_pages_open_document_cow(
+        index_relation,
+        &manifest->document_directory,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_document_cow_length_extrema_external(
+            &loader.root_object.ref,
+            manifest->document_slot_count,
+            first_document_slot,
+            range_document_slot_count,
+            ii42_segment_pages_load_document_cow_object,
+            &loader,
+            extrema_out
+        );
+    }
+    if (status != II42_OK || extrema_out->document_count == 0)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW document-block lookup",
+            status == II42_OK ? II42_ERR_FORMAT : status
+        );
+    }
+}
+
+static void
+ii42_segment_pages_load_document_block_extrema_all(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    ii42_document_cow_length_extrema **extrema_out,
+    size_t *extrema_count_out
+)
+{
+    ii42_document_cow_page_loader_context loader;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        query_contract == NULL || extrema_out == NULL ||
+        extrema_count_out == NULL ||
+        ii42_segment_query_contract_validate(
+            query_contract,
+            manifest) != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 COW document-block materialization"))
+        );
+    }
+    *extrema_out = NULL;
+    *extrema_count_out = 0;
+    if (manifest->document_slot_count == 0)
+    {
+        return;
+    }
+
+    status = ii42_segment_pages_open_document_cow(
+        index_relation,
+        &manifest->document_directory,
+        root->published_block_high_watermark,
+        manifest->manifest_id,
+        &loader
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_document_cow_block_extrema_external(
+            &loader.root_object.ref,
+            manifest->document_slot_count,
+            query_contract->block_shift,
+            ii42_segment_pages_load_document_cow_object,
+            &loader,
+            extrema_out,
+            extrema_count_out
+        );
+    }
+    if (status != II42_OK)
+    {
+        ii42_document_cow_block_extrema_free(*extrema_out);
+        *extrema_out = NULL;
+        *extrema_count_out = 0;
+        ii42_segment_pages_report_codec_error(
+            "COW document-block materialization",
+            status
+        );
+    }
 }
 
 bool
@@ -3446,6 +3597,14 @@ ii42_segment_pages_load_sealed_snapshot(
             index_relation,
             &snapshot->manifest,
             &snapshot->query_contract
+        );
+        ii42_segment_pages_load_document_block_extrema_all(
+            index_relation,
+            root,
+            &snapshot->manifest,
+            &snapshot->query_contract,
+            &snapshot->document_block_extrema,
+            &snapshot->document_block_count
         );
         ii42_segment_pages_load_term_accelerator(
             index_relation,

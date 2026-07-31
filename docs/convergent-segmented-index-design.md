@@ -1,7 +1,7 @@
 # Convergent Segmented Index Design
 
 Status: target product architecture  
-Design version: 1.30
+Design version: 1.31
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
 This document defines the next II-42 storage architecture. It is the design
@@ -1069,17 +1069,29 @@ for either sign of query weight without duplicating document-length metadata
 for every term:
 
 - lexical-neutral term blocks store minimum/maximum term frequency;
-- one COW global document-block directory stores conservative
-  minimum/maximum document length for the same stable global block ids;
+- the existing COW document/version directory carries conservative
+  minimum/maximum document-length summaries on every subtree reference;
 - direct semantic and lexical-impact blocks store minimum/maximum impact;
 - every block stores its posting range and first/last global document slot.
 
-The document-block directory is updated only for touched document-slot blocks.
-Its extrema may conservatively include retired or superseded versions until a
-bounded refinement removes them; this can loosen pruning but cannot hide a
-candidate. Active and pending L0 records contribute checked transient extrema
-to the same global block before pruning. Missing, stale, or corrupt bound
-metadata fails closed to exact scanning, never to an underestimated bound.
+The query derives one global document-block range from those persisted subtree
+summaries. This is a logical document-block directory, not a second physical
+tree or lifecycle: an INSERT, UPDATE, retirement, or semantic transition
+path-copies the same document/version COW path already required by the
+authoritative record. Length extrema may conservatively include retired or
+superseded versions until a bounded refinement removes them; this can loosen
+pruning but cannot hide a candidate. Active and pending L0 records contribute
+checked transient extrema to the same global block before pruning. Missing,
+stale, or corrupt bound metadata fails closed to exact scanning, never to an
+underestimated bound.
+
+One query orders the global document blocks by the sum of every relevant
+fold, immutable-tail, active-L0, and pending-L0 contribution bound. It then
+maintains one result heap and skips a block only when its conservative bound
+is strictly below the current heap threshold. Equality is scored so the
+existing score-then-document-id tie order remains exact. Missing optional
+block metadata selects the existing exact mixed scorer; malformed checked
+metadata remains a storage error rather than being silently ignored.
 
 The block size is a measured format parameter, not copied from the old
 read-only SAE prototype. One-document blocks produced tight bounds there but

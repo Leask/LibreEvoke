@@ -32822,6 +32822,107 @@ ii42_am_l0_build_text_dictionary(
 }
 
 static void
+ii42_am_l0_attach_block_records(
+    ii42_segment_storage_snapshot *snapshot
+)
+{
+    ii42_posting_block_record **allocations = NULL;
+    size_t allocation_count = 0;
+    size_t allocation_index = 0;
+    uint32 block_shift;
+
+    if (snapshot == NULL ||
+        snapshot->l0_block_allocations != NULL ||
+        snapshot->l0_block_allocation_count != 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 block attachment")));
+    }
+    block_shift = snapshot->query_contract.block_shift;
+    for (uint32 extent_index = 0;
+         extent_index < snapshot->read_view.extent_count;
+         extent_index++)
+    {
+        const ii42_posting_extent *extent =
+            &snapshot->read_view.extents[extent_index];
+
+        if (extent->len > 0 && extent->blocks == NULL)
+        {
+            allocation_count++;
+        }
+    }
+    if (allocation_count == 0)
+    {
+        return;
+    }
+    allocations = calloc(allocation_count, sizeof(*allocations));
+    if (allocations == NULL)
+    {
+        ii42_am_oom();
+    }
+
+    PG_TRY();
+    {
+        for (uint32 extent_index = 0;
+             extent_index < snapshot->read_view.extent_count;
+             extent_index++)
+        {
+            ii42_posting_extent *extent =
+                &snapshot->read_view.extents[extent_index];
+            size_t record_count = 0;
+            ii42_status status;
+
+            if (extent->len == 0 || extent->blocks != NULL)
+            {
+                continue;
+            }
+            status = ii42_posting_extent_build_block_records(
+                extent,
+                block_shift,
+                &allocations[allocation_index],
+                &record_count
+            );
+            if (status != II42_OK || record_count > UINT32_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to build ii42 L0 block records"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            status == II42_OK
+                                ? ii42_strerror(II42_ERR_RANGE)
+                                : ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            extent->blocks = allocations[allocation_index];
+            extent->block_count = (uint32) record_count;
+            extent->block_shift = block_shift;
+            allocation_index++;
+        }
+        if (allocation_index != allocation_count)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 L0 block closure")));
+        }
+        snapshot->l0_block_allocations = allocations;
+        snapshot->l0_block_allocation_count = allocation_count;
+    }
+    PG_CATCH();
+    {
+        for (size_t cleanup_index = 0;
+             cleanup_index < allocation_count;
+             cleanup_index++)
+        {
+            ii42_posting_block_records_free(allocations[cleanup_index]);
+        }
+        free(allocations);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}
+
+static void
 ii42_am_l0_build_combined_read_view(
     ii42_segment_storage_snapshot *snapshot,
     const uint64 *lexical_posting_offsets,
@@ -32980,6 +33081,100 @@ ii42_am_l0_build_combined_read_view(
     }
     ii42_segment_read_view_free(old_view);
     *old_view = next_view;
+    ii42_am_l0_attach_block_records(snapshot);
+}
+
+static void
+ii42_am_l0_prepare_document_blocks(
+    ii42_segment_storage_snapshot *snapshot,
+    uint32 new_document_count
+)
+{
+    uint32 block_shift;
+    uint64 block_size;
+    uint64 expected_old_count;
+    uint64 expected_new_count;
+    ii42_document_cow_length_extrema *resized;
+
+    if (snapshot == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 document blocks")));
+    }
+    block_shift = snapshot->query_contract.block_shift;
+    block_size = UINT64_C(1) << block_shift;
+    expected_old_count =
+        ((uint64) snapshot->manifest.document_slot_count +
+         block_size - 1) >> block_shift;
+    expected_new_count =
+        ((uint64) new_document_count + block_size - 1) >> block_shift;
+    if (snapshot->document_block_count != expected_old_count ||
+        expected_new_count > SIZE_MAX /
+            sizeof(*snapshot->document_block_extrema))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 document-block range")));
+    }
+    if (expected_new_count == expected_old_count)
+    {
+        return;
+    }
+    resized = realloc(
+        snapshot->document_block_extrema,
+        (size_t) expected_new_count *
+            sizeof(*snapshot->document_block_extrema)
+    );
+    if (resized == NULL)
+    {
+        ii42_am_oom();
+    }
+    memset(
+        resized + expected_old_count,
+        0,
+        (size_t) (expected_new_count - expected_old_count) *
+            sizeof(*resized)
+    );
+    snapshot->document_block_extrema = resized;
+    snapshot->document_block_count = (size_t) expected_new_count;
+}
+
+static void
+ii42_am_l0_add_document_block_length(
+    ii42_segment_storage_snapshot *snapshot,
+    uint32 document_slot,
+    uint32 document_length
+)
+{
+    size_t block_id;
+    ii42_document_cow_length_extrema *block;
+
+    if (snapshot == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 L0 document length")));
+    }
+    block_id = (size_t) (
+        document_slot >> snapshot->query_contract.block_shift
+    );
+    if (block_id >= snapshot->document_block_count)
+    {
+        ereport(ERROR, (errmsg("ii42 L0 document block is missing")));
+    }
+    block = &snapshot->document_block_extrema[block_id];
+    if (block->document_count == 0)
+    {
+        block->min_document_length = document_length;
+        block->max_document_length = document_length;
+    }
+    else
+    {
+        block->min_document_length = Min(
+            block->min_document_length,
+            document_length
+        );
+        block->max_document_length = Max(
+            block->max_document_length,
+            document_length
+        );
+    }
+    block->document_count++;
 }
 
 static bool
@@ -33310,6 +33505,7 @@ ii42_am_attach_l0_overlay(
         }
     }
     ii42_am_l0_resize_document_metadata(snapshot, new_document_count);
+    ii42_am_l0_prepare_document_blocks(snapshot, new_document_count);
 
     posting_counts = palloc0(
         sizeof(*posting_counts) * (Size) new_vocab_size
@@ -33482,6 +33678,11 @@ ii42_am_attach_l0_overlay(
         }
 
         index->doc_lengths[view->document_slot] = view->document_length;
+        ii42_am_l0_add_document_block_length(
+            snapshot,
+            (uint32) view->document_slot,
+            view->document_length
+        );
         ItemPointerSet(
             &snapshot->doc_tids[view->document_slot],
             view->heap_block,
@@ -44787,37 +44988,6 @@ ii42_am_scores_from_ids(
     );
 }
 
-static ii42_status
-ii42_am_scores_from_weighted_ids(
-    const ii42_am_cache_entry *entry,
-    const uint32_t *query_ids,
-    const float *query_weights,
-    size_t query_len,
-    float **scores_out
-)
-{
-    const ii42_segment_storage_snapshot *snapshot;
-
-    if (entry == NULL || entry->generation.segment_snapshot == NULL)
-    {
-        return II42_ERR_INVALID;
-    }
-    snapshot = entry->generation.segment_snapshot;
-    return ii42_scores_from_weighted_ids_mixed_retired(
-        &snapshot->index_metadata,
-        &snapshot->corpus_stats,
-        snapshot->read_view.terms,
-        snapshot->read_view.vocab_size,
-        snapshot->retired_document_ids,
-        snapshot->retired_document_count,
-        query_ids,
-        query_weights,
-        query_len,
-        NULL,
-        scores_out
-    );
-}
-
 typedef struct ii42_am_posting_cursor
 {
     const ii42_am_cache_entry *entry;
@@ -48561,6 +48731,272 @@ ii42_hybrid_prepare_search_state(
     state_out->len = Min((size_t) Max(requested_k, 0), hit_len);
 }
 
+static bool
+ii42_am_segment_term_blockmax_metadata_ready(
+    const ii42_segment_storage_snapshot *snapshot,
+    uint32_t term_id
+)
+{
+    const ii42_term_extent_list *term;
+
+    if (snapshot == NULL ||
+        term_id >= snapshot->read_view.vocab_size)
+    {
+        return false;
+    }
+    term = &snapshot->read_view.terms[term_id];
+    if (term->len > 0 && term->extents == NULL)
+    {
+        return false;
+    }
+    for (size_t extent_index = 0;
+         extent_index < term->len;
+         extent_index++)
+    {
+        const ii42_posting_extent *extent =
+            &term->extents[extent_index];
+
+        if (extent->len > 0 &&
+            (extent->blocks == NULL ||
+             extent->block_count == 0 ||
+             extent->block_shift !=
+                snapshot->query_contract.block_shift))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
+ii42_am_segment_blockmax_metadata_ready(
+    const ii42_segment_storage_snapshot *snapshot,
+    const uint32_t *query_ids,
+    size_t query_len
+)
+{
+    const ii42_index *index;
+    uint64_t block_size;
+    uint64_t expected_block_count;
+    bool have_in_range_term = false;
+
+    if (snapshot == NULL ||
+        (query_len > 0 && query_ids == NULL) ||
+        snapshot->query_contract.block_shift == 0 ||
+        snapshot->query_contract.block_shift >= 32)
+    {
+        return false;
+    }
+    index = &snapshot->index_metadata;
+    if (snapshot->corpus_stats.document_count == 0 ||
+        snapshot->corpus_stats.total_document_length == 0)
+    {
+        return false;
+    }
+    block_size = UINT64_C(1) <<
+        snapshot->query_contract.block_shift;
+    expected_block_count =
+        ((uint64_t) index->num_docs + block_size - 1) /
+        block_size;
+    if (snapshot->document_block_count != expected_block_count ||
+        (expected_block_count > 0 &&
+         snapshot->document_block_extrema == NULL))
+    {
+        return false;
+    }
+
+    for (size_t query_index = 0;
+         query_index < query_len;
+         query_index++)
+    {
+        uint32_t term_id = query_ids[query_index];
+
+        if (term_id >= index->vocab_size)
+        {
+            continue;
+        }
+        have_in_range_term = true;
+        if (!ii42_am_segment_term_blockmax_metadata_ready(
+                snapshot,
+                term_id))
+        {
+            return false;
+        }
+    }
+    if (!have_in_range_term && index->has_empty_token)
+    {
+        return ii42_am_segment_term_blockmax_metadata_ready(
+            snapshot,
+            index->empty_token_id
+        );
+    }
+    return true;
+}
+
+static void
+ii42_am_prepare_segment_blockmax_search_state(
+    ii42_am_cache_entry *entry,
+    Relation heapRelation,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t requested_k,
+    ii42_search_state *state_out
+)
+{
+    ii42_am_search_prepare_cleanup *cleanup;
+    const ii42_segment_storage_snapshot *snapshot;
+    size_t wanted_k;
+    size_t visible = 0;
+    size_t rank_limit;
+    size_t rank_max;
+    float *exact_scores = NULL;
+    bool use_blockmax;
+    ii42_status status;
+
+    memset(state_out, 0, sizeof(*state_out));
+    if (entry == NULL || entry->generation.segment_snapshot == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent segment cache entry is missing"))
+        );
+    }
+    wanted_k = Min(
+        requested_k,
+        (size_t) entry->generation.index.num_docs
+    );
+    if (wanted_k == 0)
+    {
+        return;
+    }
+    snapshot = entry->generation.segment_snapshot;
+    use_blockmax = ii42_am_segment_blockmax_metadata_ready(
+        snapshot,
+        query_ids,
+        query_len
+    );
+    cleanup = palloc0(sizeof(*cleanup));
+    cleanup->entry = entry;
+    cleanup->state = state_out;
+
+    PG_TRY();
+    {
+        if (!use_blockmax)
+        {
+            status = ii42_scores_from_weighted_ids_mixed_retired(
+                &snapshot->index_metadata,
+                &snapshot->corpus_stats,
+                snapshot->read_view.terms,
+                snapshot->read_view.vocab_size,
+                snapshot->retired_document_ids,
+                snapshot->retired_document_count,
+                query_ids,
+                query_weights,
+                query_len,
+                NULL,
+                &exact_scores
+            );
+            cleanup->native[0] = exact_scores;
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to run ii42 exact segmented query: %s",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+        }
+        ii42_am_visibility_begin(
+            heapRelation,
+            &cleanup->visibility
+        );
+        ii42_am_init_search_result(wanted_k, state_out);
+        rank_max = entry->generation.index.num_docs;
+        rank_limit = Min(wanted_k, rank_max);
+        while (rank_limit > 0)
+        {
+            if (use_blockmax)
+            {
+                ii42_blockmax_stats blockmax_stats;
+
+                status =
+                    ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+                        &snapshot->index_metadata,
+                        &snapshot->corpus_stats,
+                        snapshot->read_view.terms,
+                        snapshot->read_view.vocab_size,
+                        snapshot->document_block_extrema,
+                        snapshot->document_block_count,
+                        snapshot->query_contract.block_shift,
+                        snapshot->retired_document_ids,
+                        snapshot->retired_document_count,
+                        query_ids,
+                        query_weights,
+                        query_len,
+                        rank_limit,
+                        &cleanup->ranked,
+                        &blockmax_stats
+                    );
+            }
+            else
+            {
+                status = ii42_topk(
+                    exact_scores,
+                    snapshot->index_metadata.num_docs,
+                    rank_limit,
+                    true,
+                    &cleanup->ranked
+                );
+            }
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to run ii42 segmented query: %s",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            visible = ii42_am_append_visible_ranked_hits(
+                entry,
+                &cleanup->ranked,
+                wanted_k,
+                &cleanup->visibility,
+                state_out
+            );
+            if (visible >= wanted_k || rank_limit >= rank_max)
+            {
+                break;
+            }
+
+            ii42_topk_result_free(&cleanup->ranked);
+            ii42_am_search_state_reset(state_out);
+            ii42_am_init_search_result(wanted_k, state_out);
+            rank_limit = ii42_am_next_visibility_rank_limit(
+                rank_limit,
+                wanted_k,
+                rank_max
+            );
+        }
+        state_out->topk.len = visible;
+    }
+    PG_CATCH();
+    {
+        ii42_am_search_prepare_cleanup_release(cleanup, true);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_am_search_prepare_cleanup_release(cleanup, false);
+}
+
 static void
 ii42_am_prepare_search_state(
     ii42_am_cache_entry *entry,
@@ -48623,6 +49059,19 @@ ii42_am_prepare_search_state(
                     state_out
                 );
             }
+        }
+        else if (entry->generation.segment_snapshot != NULL &&
+                 weight_mask == NULL)
+        {
+            ii42_am_prepare_segment_blockmax_search_state(
+                entry,
+                heapRelation,
+                query_ids,
+                NULL,
+                query_len,
+                requested_k,
+                state_out
+            );
         }
         else
         {
@@ -48724,127 +49173,15 @@ ii42_am_prepare_weighted_segment_search_state(
     ii42_search_state *state_out
 )
 {
-    ii42_am_search_prepare_cleanup *cleanup;
-    float *scores = NULL;
-    size_t rank_k;
-    ii42_status status;
-
-    memset(state_out, 0, sizeof(*state_out));
-    if (entry == NULL || entry->generation.segment_snapshot == NULL)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 convergent semantic cache entry is missing"))
-        );
-    }
-    if (requested_k == 0 ||
-        entry->generation.index.num_docs == 0)
-    {
-        return;
-    }
-
-    cleanup = palloc0(sizeof(*cleanup));
-    cleanup->entry = entry;
-    cleanup->state = state_out;
-    PG_TRY();
-    {
-        status = ii42_am_scores_from_weighted_ids(
-            entry,
-            query_ids,
-            query_weights,
-            query_len,
-            &scores
-        );
-        cleanup->native[0] = scores;
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "failed to score native semantic query: %s",
-                        ii42_strerror(status)
-                    )
-                )
-            );
-        }
-
-        rank_k = Min(
-            (size_t) entry->generation.index.num_docs,
-            Max(requested_k, (size_t) 1)
-        );
-        status = ii42_topk(
-            scores,
-            entry->generation.index.num_docs,
-            rank_k,
-            true,
-            &cleanup->ranked
-        );
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "failed to compute native semantic top-k: %s",
-                        ii42_strerror(status)
-                    )
-                )
-            );
-        }
-
-        ii42_am_visibility_begin(
-            heapRelation,
-            &cleanup->visibility
-        );
-        ii42_am_collect_visible_hits(
-            entry->generation.doc_tids,
-            &cleanup->ranked,
-            requested_k,
-            &cleanup->visibility,
-            state_out
-        );
-        if (state_out->topk.len < requested_k &&
-            rank_k < entry->generation.index.num_docs)
-        {
-            ii42_topk_result_free(&cleanup->ranked);
-            status = ii42_topk(
-                scores,
-                entry->generation.index.num_docs,
-                entry->generation.index.num_docs,
-                true,
-                &cleanup->ranked
-            );
-            if (status != II42_OK)
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg(
-                            "failed to expand native semantic top-k: %s",
-                            ii42_strerror(status)
-                        )
-                    )
-                );
-            }
-
-            ii42_am_search_state_reset(state_out);
-            ii42_am_collect_visible_hits(
-                entry->generation.doc_tids,
-                &cleanup->ranked,
-                requested_k,
-                &cleanup->visibility,
-                state_out
-            );
-        }
-    }
-    PG_CATCH();
-    {
-        ii42_am_search_prepare_cleanup_release(cleanup, true);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    ii42_am_search_prepare_cleanup_release(cleanup, false);
+    ii42_am_prepare_segment_blockmax_search_state(
+        entry,
+        heapRelation,
+        query_ids,
+        query_weights,
+        query_len,
+        requested_k,
+        state_out
+    );
 }
 
 static void ii42_am_merge_search_states(

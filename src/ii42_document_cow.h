@@ -41,6 +41,9 @@ typedef struct ii42_document_cow_ref
     uint64_t live_document_count;
     uint64_t semantic_pending_count;
     int64_t earliest_retry_after;
+    uint64_t bounded_document_count;
+    uint32_t min_document_length;
+    uint32_t max_document_length;
 } ii42_document_cow_ref;
 
 typedef struct ii42_document_cow_child
@@ -100,6 +103,8 @@ typedef struct ii42_document_cow_update_stats
     uint64_t written_bytes;
 } ii42_document_cow_update_stats;
 
+typedef ii42_document_block_extrema ii42_document_cow_length_extrema;
+
 typedef ii42_status (*ii42_document_cow_object_loader)(
     void *context,
     const ii42_document_cow_ref *ref,
@@ -133,6 +138,50 @@ ii42_status ii42_document_cow_lookup_external(
     ii42_document_cow_object_loader loader,
     void *loader_context,
     ii42_document_cow_record *record_out
+);
+
+/*
+ * Read one conservative document-length range from the same COW tree that
+ * owns document versions. Retired versions remain in the summary; aborted
+ * slot holes do not. A zero document_count means the requested range contains
+ * no scoreable version and must not be used as a lexical pruning bound.
+ */
+ii42_status ii42_document_cow_length_extrema_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    uint64_t range_document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_length_extrema *extrema_out
+);
+
+ii42_status ii42_document_cow_tree_length_extrema(
+    const ii42_document_cow_tree *tree,
+    uint64_t first_document_slot,
+    uint64_t range_document_slot_count,
+    ii42_document_cow_length_extrema *extrema_out
+);
+
+ii42_status ii42_document_cow_block_extrema_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint32_t block_shift,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_length_extrema **extrema_out,
+    size_t *extrema_count_out
+);
+
+ii42_status ii42_document_cow_tree_block_extrema(
+    const ii42_document_cow_tree *tree,
+    uint32_t block_shift,
+    ii42_document_cow_length_extrema **extrema_out,
+    size_t *extrema_count_out
+);
+
+void ii42_document_cow_block_extrema_free(
+    ii42_document_cow_length_extrema *extrema
 );
 
 /*

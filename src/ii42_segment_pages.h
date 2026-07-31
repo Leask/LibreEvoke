@@ -46,6 +46,8 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_read_root root;
     ii42_segment_manifest manifest;
     ii42_segment_query_contract query_contract;
+    ii42_document_cow_length_extrema *document_block_extrema;
+    size_t document_block_count;
     ii42_term_directory term_directory;
     uint32 *materialized_doc_frequencies;
     ii42_segment_object_ref *lexical_catalog_refs;
@@ -63,6 +65,8 @@ typedef struct ii42_segment_storage_snapshot
     uint32 *l0_indices;
     ii42_posting_value *l0_values;
     uint64 l0_posting_count;
+    ii42_posting_block_record **l0_block_allocations;
+    size_t l0_block_allocation_count;
     uint32 *retired_document_ids;
     uint32 retired_document_count;
 } ii42_segment_storage_snapshot;
@@ -140,6 +144,19 @@ void ii42_segment_pages_load_document_summary(
     uint64 *live_document_count_out,
     uint64 *semantic_pending_count_out,
     int64 *earliest_retry_after_out
+);
+
+/*
+ * Resolve one contract-aligned global document block from persisted COW
+ * subtree summaries. Retired versions remain conservative contributors.
+ */
+void ii42_segment_pages_load_document_block_extrema(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    uint32 block_id,
+    ii42_document_cow_length_extrema *extrema_out
 );
 
 /*

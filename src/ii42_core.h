@@ -162,6 +162,21 @@ typedef struct ii42_posting_block_bound
     ii42_posting_extent_kind kind;
 } ii42_posting_block_bound;
 
+typedef struct ii42_document_block_extrema
+{
+    uint64_t document_count;
+    uint32_t min_document_length;
+    uint32_t max_document_length;
+} ii42_document_block_extrema;
+
+typedef struct ii42_blockmax_stats
+{
+    uint64_t blocks_considered;
+    uint64_t blocks_scored;
+    uint64_t blocks_skipped;
+    uint64_t postings_scored;
+} ii42_blockmax_stats;
+
 typedef struct ii42_corpus_stats
 {
     uint64_t document_count;
@@ -385,6 +400,24 @@ ii42_status ii42_scores_from_weighted_ids_mixed_retired(
     size_t query_len,
     const float *weight_mask,
     float **scores_out
+);
+
+ii42_status ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const ii42_document_block_extrema *document_blocks,
+    size_t document_block_count,
+    uint32_t block_shift,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *blockmax_stats_out
 );
 
 ii42_status ii42_topk(

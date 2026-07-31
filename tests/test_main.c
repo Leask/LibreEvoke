@@ -6768,6 +6768,10 @@ test_document_cow_pending_frontier_and_patch(void)
     ii42_document_cow_record found;
     ii42_document_cow_record old_record;
     ii42_document_cow_record next_record;
+    ii42_document_cow_length_extrema length_extrema;
+    ii42_document_cow_length_extrema *block_extrema = NULL;
+    size_t block_extrema_count = 0;
+    ii42_document_cow_ref corrupt_root;
     ii42_document_cow_tree ancestor;
     ii42_document_cow_tree patch;
     ii42_document_cow_update_stats stats;
@@ -6816,6 +6820,18 @@ test_document_cow_pending_frontier_and_patch(void)
     ASSERT_TRUE(ancestor.root.live_document_count == 38);
     ASSERT_TRUE(ancestor.root.semantic_pending_count == 2);
     ASSERT_TRUE(ancestor.root.earliest_retry_after == 20);
+    ASSERT_TRUE(ancestor.root.bounded_document_count == 39);
+    ASSERT_TRUE(ancestor.root.min_document_length == 3);
+    ASSERT_TRUE(ancestor.root.max_document_length == 42);
+    ASSERT_STATUS_OK(ii42_document_cow_tree_length_extrema(
+        &ancestor,
+        4,
+        12,
+        &length_extrema
+    ));
+    ASSERT_TRUE(length_extrema.document_count == 11);
+    ASSERT_TRUE(length_extrema.min_document_length == 7);
+    ASSERT_TRUE(length_extrema.max_document_length == 18);
     bind_document_cow_test_tree(&ancestor, 1, &next_block);
     ancestor_store.tree = &ancestor;
     ASSERT_STATUS_OK(ii42_document_cow_validate_external(
@@ -6824,6 +6840,82 @@ test_document_cow_pending_frontier_and_patch(void)
         load_document_cow_fake_object,
         &ancestor_store
     ));
+    ancestor_store.load_count = 0;
+    ASSERT_STATUS_OK(ii42_document_cow_length_extrema_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        0,
+        ancestor.document_slot_count,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &length_extrema
+    ));
+    ASSERT_TRUE(ancestor_store.load_count == 1);
+    ASSERT_TRUE(length_extrema.document_count == 39);
+    ASSERT_TRUE(length_extrema.min_document_length == 3);
+    ASSERT_TRUE(length_extrema.max_document_length == 42);
+    ancestor_store.load_count = 0;
+    ASSERT_STATUS_OK(ii42_document_cow_length_extrema_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        4,
+        12,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &length_extrema
+    ));
+    ASSERT_TRUE(ancestor_store.load_count <=
+        2 * (II42_DOCUMENT_COW_RADIX_LEVELS + 1));
+    ASSERT_TRUE(length_extrema.document_count == 11);
+    ASSERT_TRUE(length_extrema.min_document_length == 7);
+    ASSERT_TRUE(length_extrema.max_document_length == 18);
+    ancestor_store.load_count = 0;
+    ASSERT_STATUS_OK(ii42_document_cow_block_extrema_external(
+        &ancestor.root,
+        ancestor.document_slot_count,
+        4,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &block_extrema,
+        &block_extrema_count
+    ));
+    ASSERT_TRUE(block_extrema_count == 3);
+    ASSERT_TRUE(block_extrema[0].document_count == 15);
+    ASSERT_TRUE(block_extrema[0].min_document_length == 3);
+    ASSERT_TRUE(block_extrema[0].max_document_length == 18);
+    ASSERT_TRUE(block_extrema[1].document_count == 16);
+    ASSERT_TRUE(block_extrema[1].min_document_length == 19);
+    ASSERT_TRUE(block_extrema[1].max_document_length == 34);
+    ASSERT_TRUE(block_extrema[2].document_count == 8);
+    ASSERT_TRUE(block_extrema[2].min_document_length == 35);
+    ASSERT_TRUE(block_extrema[2].max_document_length == 42);
+    ASSERT_TRUE(ancestor_store.load_count <=
+        2 * (II42_DOCUMENT_COW_RADIX_LEVELS + 1));
+    ii42_document_cow_block_extrema_free(block_extrema);
+    block_extrema = NULL;
+    block_extrema_count = 0;
+    corrupt_root = ancestor.root;
+    corrupt_root.min_document_length++;
+    ASSERT_TRUE(ii42_document_cow_length_extrema_external(
+        &corrupt_root,
+        ancestor.document_slot_count,
+        0,
+        ancestor.document_slot_count,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &length_extrema
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_document_cow_block_extrema_external(
+        &corrupt_root,
+        ancestor.document_slot_count,
+        4,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &block_extrema,
+        &block_extrema_count
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(block_extrema == NULL);
+    ASSERT_TRUE(block_extrema_count == 0);
     ancestor_store.load_count = 0;
     ASSERT_STATUS_OK(ii42_document_cow_find_actionable_external(
         &ancestor.root,
@@ -6960,6 +7052,43 @@ test_document_cow_pending_frontier_and_patch(void)
     ASSERT_TRUE(patch.root.document_slot_count == 43);
     ASSERT_TRUE(patch.root.live_document_count == 40);
     ASSERT_TRUE(patch.root.semantic_pending_count == 1);
+    ASSERT_TRUE(patch.root.bounded_document_count == 42);
+    ASSERT_TRUE(patch.root.min_document_length == 3);
+    ASSERT_TRUE(patch.root.max_document_length == 45);
+    ASSERT_STATUS_OK(ii42_document_cow_length_extrema_external(
+        &patch.root,
+        patch.document_slot_count,
+        39,
+        4,
+        load_document_cow_composite_object,
+        &composite,
+        &length_extrema
+    ));
+    ASSERT_TRUE(length_extrema.document_count == 4);
+    ASSERT_TRUE(length_extrema.min_document_length == 42);
+    ASSERT_TRUE(length_extrema.max_document_length == 45);
+    ASSERT_STATUS_OK(ii42_document_cow_block_extrema_external(
+        &patch.root,
+        patch.document_slot_count,
+        4,
+        load_document_cow_composite_object,
+        &composite,
+        &block_extrema,
+        &block_extrema_count
+    ));
+    ASSERT_TRUE(block_extrema_count == 3);
+    ASSERT_TRUE(block_extrema[0].document_count == 15);
+    ASSERT_TRUE(block_extrema[0].min_document_length == 3);
+    ASSERT_TRUE(block_extrema[0].max_document_length == 18);
+    ASSERT_TRUE(block_extrema[1].document_count == 16);
+    ASSERT_TRUE(block_extrema[1].min_document_length == 19);
+    ASSERT_TRUE(block_extrema[1].max_document_length == 34);
+    ASSERT_TRUE(block_extrema[2].document_count == 11);
+    ASSERT_TRUE(block_extrema[2].min_document_length == 35);
+    ASSERT_TRUE(block_extrema[2].max_document_length == 45);
+    ii42_document_cow_block_extrema_free(block_extrema);
+    block_extrema = NULL;
+    block_extrema_count = 0;
 
     composite.ancestor.load_count = 0;
     composite.patch.load_count = 0;
@@ -8852,6 +8981,320 @@ test_document_block_bounds_are_conservative(void)
 }
 
 static void
+test_global_blockmax_matches_exact_mixed_scoring(void)
+{
+    uint32_t document_lengths[32];
+    uint32_t document_frequencies[] = {11, 0, 5};
+    uint32_t lexical_a_ids[] = {0, 2, 8, 10, 16, 24};
+    uint32_t lexical_a_tfs[] = {3, 2, 4, 1, 5, 2};
+    uint32_t lexical_b_ids[] = {3, 9, 17, 25, 31};
+    uint32_t lexical_b_tfs[] = {1, 3, 2, 4, 1};
+    uint32_t semantic_ids[] = {
+        0, 1, 4, 8, 12, 16, 20, 24, 28, 31
+    };
+    float semantic_impacts[] = {
+        8.0f, 7.0f, 6.0f, 1.0f, 0.5f,
+        -1.0f, -2.0f, -3.0f, -4.0f, -5.0f
+    };
+    uint32_t lexical_impact_ids[] = {1, 4, 12, 20, 28};
+    float lexical_impacts[] = {4.0f, 3.0f, 1.0f, 0.5f, 0.25f};
+    uint32_t retired_ids[] = {9, 25};
+    uint32_t query_ids[] = {0, 1, 2};
+    float query_weights[] = {1.0f, -0.75f, 1.25f};
+    ii42_posting_extent extents[4];
+    ii42_term_extent_list terms[3];
+    ii42_posting_block_record *block_records[4] = {0};
+    size_t block_record_counts[4] = {0};
+    ii42_document_block_extrema document_blocks[4];
+    ii42_index index;
+    ii42_corpus_stats stats;
+    ii42_topk_result expected = {0};
+    ii42_topk_result actual = {0};
+    ii42_blockmax_stats blockmax_stats;
+    float *scores = NULL;
+    uint64_t total_document_length = 0;
+
+    ii42_index_init(&index);
+    index.num_docs = 32;
+    index.vocab_size = 3;
+    index.doc_lengths = document_lengths;
+    index.doc_frequencies = document_frequencies;
+    index.params.k1 = 1.5f;
+    index.params.b = 0.75f;
+    index.params.delta = 0.5f;
+    index.params.method = II42_METHOD_BM25PLUS;
+    index.params.idf_method = II42_METHOD_LUCENE;
+    memset(extents, 0, sizeof(extents));
+    memset(terms, 0, sizeof(terms));
+    memset(document_blocks, 0, sizeof(document_blocks));
+
+    for (uint32_t document_id = 0; document_id < 32; document_id++)
+    {
+        uint32_t block_id = document_id >> 3;
+        uint32_t document_length = 3 + document_id % 11;
+        ii42_document_block_extrema *block =
+            &document_blocks[block_id];
+
+        document_lengths[document_id] = document_length;
+        if (document_id != retired_ids[0] &&
+            document_id != retired_ids[1])
+        {
+            total_document_length += document_length;
+        }
+        if (block->document_count == 0)
+        {
+            block->min_document_length = document_length;
+            block->max_document_length = document_length;
+        }
+        else
+        {
+            block->min_document_length = (
+                document_length < block->min_document_length
+                    ? document_length
+                    : block->min_document_length
+            );
+            block->max_document_length = (
+                document_length > block->max_document_length
+                    ? document_length
+                    : block->max_document_length
+            );
+        }
+        block->document_count++;
+    }
+
+    extents[0].indices = lexical_a_ids;
+    extents[0].term_frequencies = lexical_a_tfs;
+    extents[0].len = sizeof(lexical_a_ids) /
+        sizeof(lexical_a_ids[0]);
+    extents[0].local_document_count = 32;
+    extents[0].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    extents[1].indices = lexical_b_ids;
+    extents[1].term_frequencies = lexical_b_tfs;
+    extents[1].len = sizeof(lexical_b_ids) /
+        sizeof(lexical_b_ids[0]);
+    extents[1].local_document_count = 32;
+    extents[1].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    extents[2].indices = semantic_ids;
+    extents[2].data = semantic_impacts;
+    extents[2].len = sizeof(semantic_ids) / sizeof(semantic_ids[0]);
+    extents[2].local_document_count = 32;
+    extents[2].kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT;
+    extents[3].indices = lexical_impact_ids;
+    extents[3].data = lexical_impacts;
+    extents[3].len = sizeof(lexical_impact_ids) /
+        sizeof(lexical_impact_ids[0]);
+    extents[3].local_document_count = 32;
+    extents[3].kind = II42_POSTING_EXTENT_LEXICAL_IMPACT;
+
+    for (size_t extent_index = 0; extent_index < 4; extent_index++)
+    {
+        ASSERT_STATUS_OK(ii42_posting_extent_build_block_records(
+            &extents[extent_index],
+            3,
+            &block_records[extent_index],
+            &block_record_counts[extent_index]
+        ));
+        ASSERT_TRUE(block_record_counts[extent_index] <= UINT32_MAX);
+        extents[extent_index].blocks = block_records[extent_index];
+        extents[extent_index].block_count =
+            (uint32_t) block_record_counts[extent_index];
+        extents[extent_index].block_shift = 3;
+    }
+    terms[0].extents = &extents[0];
+    terms[0].len = 2;
+    terms[1].extents = &extents[2];
+    terms[1].len = 1;
+    terms[2].extents = &extents[3];
+    terms[2].len = 1;
+
+    stats.document_count = 30;
+    stats.total_document_length = total_document_length;
+    stats.doc_frequencies = document_frequencies;
+    stats.vocab_size = 3;
+    ASSERT_STATUS_OK(ii42_scores_from_weighted_ids_mixed_retired(
+        &index,
+        &stats,
+        terms,
+        3,
+        retired_ids,
+        2,
+        query_ids,
+        query_weights,
+        3,
+        NULL,
+        &scores
+    ));
+    ASSERT_STATUS_OK(ii42_topk(scores, 32, 7, true, &expected));
+    ASSERT_STATUS_OK(
+        ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+            &index,
+            &stats,
+            terms,
+            3,
+            document_blocks,
+            4,
+            3,
+            retired_ids,
+            2,
+            query_ids,
+            query_weights,
+            3,
+            7,
+            &actual,
+            &blockmax_stats
+        )
+    );
+    ASSERT_TRUE(actual.len == expected.len);
+    for (size_t result_index = 0;
+         result_index < expected.len;
+         result_index++)
+    {
+        ASSERT_TRUE(actual.doc_ids[result_index] ==
+            expected.doc_ids[result_index]);
+        assert_float_close(
+            actual.scores[result_index],
+            expected.scores[result_index]
+        );
+    }
+    ASSERT_TRUE(blockmax_stats.blocks_considered == 4);
+    ASSERT_TRUE(blockmax_stats.blocks_scored +
+        blockmax_stats.blocks_skipped == 4);
+    ASSERT_TRUE(blockmax_stats.postings_scored <=
+        extents[0].len + extents[1].len +
+        extents[2].len + extents[3].len);
+
+    {
+        uint32_t semantic_query_id = 1;
+        float semantic_query_weight = 1.0f;
+        float *pruned_scores = NULL;
+        ii42_topk_result pruned_expected = {0};
+        ii42_topk_result pruned_actual = {0};
+        ii42_blockmax_stats pruned_stats = {0};
+
+        ASSERT_STATUS_OK(
+            ii42_scores_from_weighted_ids_mixed_retired(
+                &index,
+                &stats,
+                terms,
+                3,
+                retired_ids,
+                2,
+                &semantic_query_id,
+                &semantic_query_weight,
+                1,
+                NULL,
+                &pruned_scores
+            )
+        );
+        ASSERT_STATUS_OK(ii42_topk(
+            pruned_scores,
+            32,
+            1,
+            true,
+            &pruned_expected
+        ));
+        ASSERT_STATUS_OK(
+            ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+                &index,
+                &stats,
+                terms,
+                3,
+                document_blocks,
+                4,
+                3,
+                retired_ids,
+                2,
+                &semantic_query_id,
+                &semantic_query_weight,
+                1,
+                1,
+                &pruned_actual,
+                &pruned_stats
+            )
+        );
+        ASSERT_TRUE(pruned_actual.len == pruned_expected.len);
+        ASSERT_TRUE(pruned_actual.doc_ids[0] ==
+            pruned_expected.doc_ids[0]);
+        assert_float_close(
+            pruned_actual.scores[0],
+            pruned_expected.scores[0]
+        );
+        ASSERT_TRUE(pruned_stats.blocks_scored > 0);
+        ASSERT_TRUE(pruned_stats.blocks_skipped > 0);
+        ASSERT_TRUE(pruned_stats.blocks_scored +
+            pruned_stats.blocks_skipped == 4);
+
+        free(pruned_scores);
+        ii42_topk_result_free(&pruned_actual);
+        ii42_topk_result_free(&pruned_expected);
+    }
+
+    {
+        const ii42_posting_block_record *saved_blocks =
+            extents[0].blocks;
+        uint32_t saved_block_count = extents[0].block_count;
+        uint32_t saved_block_shift = extents[0].block_shift;
+
+        extents[0].blocks = NULL;
+        extents[0].block_count = 0;
+        extents[0].block_shift = 0;
+        ii42_topk_result_free(&actual);
+        ASSERT_TRUE(
+            ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+                &index,
+                &stats,
+                terms,
+                3,
+                document_blocks,
+                4,
+                3,
+                retired_ids,
+                2,
+                query_ids,
+                query_weights,
+                3,
+                7,
+                &actual,
+                NULL
+            ) == II42_ERR_INVALID
+        );
+        ASSERT_TRUE(actual.len == 0);
+        extents[0].blocks = saved_blocks;
+        extents[0].block_count = saved_block_count;
+        extents[0].block_shift = saved_block_shift;
+    }
+
+    document_blocks[0].min_document_length =
+        document_blocks[0].max_document_length + 1;
+    ASSERT_TRUE(ii42_topk_from_weighted_ids_mixed_retired_blockmax(
+        &index,
+        &stats,
+        terms,
+        3,
+        document_blocks,
+        4,
+        3,
+        retired_ids,
+        2,
+        query_ids,
+        query_weights,
+        3,
+        7,
+        &actual,
+        NULL
+    ) == II42_ERR_FORMAT);
+    document_blocks[0].min_document_length = 3;
+
+    free(scores);
+    ii42_topk_result_free(&actual);
+    ii42_topk_result_free(&expected);
+    for (size_t extent_index = 0; extent_index < 4; extent_index++)
+    {
+        ii42_posting_block_records_free(block_records[extent_index]);
+    }
+}
+
+static void
 test_neutral_segment_scoring_survives_statistics_change(void)
 {
     uint32_t base_doc0[] = {0, 0, 1};
@@ -10171,6 +10614,7 @@ main(void)
     test_exact_stats_scoring_matches_dense_tokens();
     test_fragmented_extent_scoring_matches_contiguous();
     test_document_block_bounds_are_conservative();
+    test_global_blockmax_matches_exact_mixed_scoring();
     test_neutral_segment_scoring_survives_statistics_change();
     test_neutral_scoring_matches_all_methods();
     test_serialization_roundtrip();
