@@ -741,7 +741,7 @@ The source audit separates three concepts that previously shared legacy names:
 
 ARCH-3 proceeds in independently reviewable contract slices:
 
-1. [ ] Freeze checked, repository-owned v3 golden fixtures for numeric and text
+1. [x] Freeze checked, repository-owned v3 golden fixtures for numeric and text
    BM25, model-backed scoring, MVCC replacement, deterministic zero-score
    ordering, prefix/phrase/boolean queries, and linked-L0 overlays. The fixture
    must compare exact IDs/order and bounded float scores without invoking v2.
@@ -763,6 +763,25 @@ Stop and diagnose if any slice changes result IDs/order, score tolerance, root
 bytes, lock/WAL order, backend RSS, shared-runtime ownership, or the BM25
 baseline. Do not hide a product behavior change inside v2 deletion or the
 later ARCH-4 mechanical extraction.
+
+ARCH-3 slice 1 closure evidence:
+
+- `tests/fixtures/page_native_golden.json` is a checked, versioned fixture;
+  `scripts/test_page_native_golden.py` constructs only convergent-v3
+  indexes in an isolated preloaded PG18 cluster. It does not set the legacy-v2
+  build hook or create generation-delta storage.
+- The fixture freezes IDs, ordering, and float scores for seven initial
+  text/numeric BM25 surfaces, six prefix/phrase/boolean predicates, seven
+  active linked-L0 surfaces including deterministic zero-score completion,
+  four UPDATE/DELETE/VACUUM MVCC surfaces, and five model-backed surfaces.
+- Semantic evidence is pinned to manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`; a different
+  checkout fails rather than silently redefining the golden.
+- Two independent runs against the current staged PG18 package pass every
+  surface with exact IDs/order and `2e-6` relative/absolute score tolerance:
+  `/tmp/ii42-arch3-page-native-golden-current-run3.json` and
+  `/tmp/ii42-arch3-page-native-golden-current-run4.json`.
 
 ### ARCH-4: Modularize The Access Method
 
