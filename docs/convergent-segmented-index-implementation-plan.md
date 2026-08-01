@@ -535,8 +535,8 @@ The current parse-to-call-site trace gives each control one beta outcome:
 
 | Control | Current effective path | Beta outcome |
 | --- | --- | --- |
-| `auto_rebuild_threshold` | Scales SAE backlog admission and selects bounded semantic-prefix compaction / linked-L0 maintenance | Retain and define as a record target for bounded maintenance, never as permission for a hidden heap rebuild. Add low/high focused gates. |
-| `auto_rebuild_delta_bytes` | Scales SAE backlog admission and selects bounded semantic-prefix compaction / linked-L0 maintenance | Retain as a durable linked-L0 byte target. Decouple its SAE default from shared-arena cache expansion and add low/high focused gates. |
+| `auto_rebuild_threshold` | Legacy generation-delta code reads it, but convergent v3 marks every nonempty active L0 due and performs one bounded rotate/seal action | Remove from the product. Making it effective would strand low-rate SAE documents or require a second age scheduler; neither is compatible with the current simple convergence contract. |
+| `auto_rebuild_delta_bytes` | Legacy generation-delta code reads it; its SAE default is also incorrectly derived from shared-arena size. Convergent v3 does not use it to select work | Remove from the product. V3 capacity and safety come from physical linked-L0 frontiers, not decoded-cache or operator-derived byte thresholds. |
 | `auto_rebuild_churn_ratio` | Parsed, reported, and recommended, but no v3 maintenance action reads it | Remove from reloptions, recommendations, status, SQL, tests, and current docs. |
 | `query_overlay_max_records`, `query_overlay_max_bytes` | Read only by the generation-delta decoded-overlay route; convergent v3 rejects or bypasses that route | Remove from product reloptions/status. Keep any differential limit private to the ARCH-3 oracle. |
 | `ii42.sae_delta_cache_wait_timeout`, `ii42.sae_delta_cache_headroom_percent` | Control v2 shared unified-delta publication and arena-pressure scheduling | Unregister from the product. Page-native v3 never waits for or sizes a complete delta cache. |
@@ -552,8 +552,10 @@ ARCH-2 is split so one failure has one cause:
    unchanged.
 3. [x] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
    and replace active maturity gates with page-native root/L0/RSS evidence.
-4. [ ] Decouple SAE byte targeting from shared-arena size and add focused record-
-   and byte-target gates around semantic-prefix compaction and backlog safety.
+4. [ ] Retire both `auto_rebuild_*` reloptions and replace their advertised
+   backlog/compaction role with physical linked-L0 frontier and bounded-worker
+   evidence. Preserve immediate low-rate SAE completion and quiescent
+   convergence; do not add an aging scheduler or another maintenance state.
 5. [ ] Reduce status and policy recommendations to actionable v3 state, then run
    the complete ARCH-1/native/transaction/replication regression before ARCH-3.
 
@@ -614,6 +616,27 @@ ARCH-2 slice 3 closure evidence:
   status nor reachable from convergent v3 maintenance, and will be removed
   with that entire runtime route under ARCH-3 rather than mixed into this
   contract-only slice.
+
+ARCH-2 slice 4 audit decision:
+
+- Both `auto_rebuild_*` values are read by the generation-delta branch, status,
+  recommendation code, and legacy backlog admission. The convergent v3 branch
+  exits before those call sites: any nonempty active L0 is a coalesced worker
+  candidate, and each worker transaction performs one bounded rotate, seal,
+  semantic-completion, compaction, fold, or reclamation action.
+- SAE completion cannot wait for a configurable record or byte threshold. A
+  newly inserted low-rate document first has to rotate and seal before its
+  document-COW entry can be encoded; semantic transitions then have to rotate
+  and seal before they become searchable. Thresholding either boundary can
+  prevent a quiescent index from ever converging.
+- Making the controls effective without that failure would require durable L0
+  age in the root or a second restart-sensitive aging scheduler. That is a
+  larger and less reliable design than the existing coalesced work-hint and
+  periodic-reconciliation path, and is rejected for beta.
+- The page-native product will therefore retire both controls rather than
+  merely replacing the shared-arena-derived SAE default. Status and tests will
+  use active/pending L0 records, bytes, pages, worker progress, semantic age,
+  and the fixed physical hard frontier as the actionable capacity contract.
 
 ### ARCH-3: Isolate The Legacy Oracle
 
