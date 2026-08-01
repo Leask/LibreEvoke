@@ -37390,7 +37390,9 @@ ii42_am_pending_seal_build(
           II42_SEGMENT_FLAG_SEMANTIC |
           II42_SEGMENT_FLAG_RETIREMENTS)) == 0)
     {
-        ereport(ERROR, (errmsg("empty ii42 pending segment")));
+        descriptor->flags =
+            II42_SEGMENT_FLAG_SEALED |
+            II42_SEGMENT_FLAG_HISTORY_BARRIER;
     }
 }
 
