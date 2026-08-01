@@ -529,6 +529,37 @@ Confirms the closed CSG-I111 boundary while closing CSG-I112.
 Gate: every public knob must have a focused test proving that changing it
 changes the documented v3 behavior; otherwise it is removed from the product.
 
+#### ARCH-2 Live Control Audit
+
+The current parse-to-call-site trace gives each control one beta outcome:
+
+| Control | Current effective path | Beta outcome |
+| --- | --- | --- |
+| `auto_rebuild_threshold` | Scales SAE backlog admission and selects bounded semantic-prefix compaction / linked-L0 maintenance | Retain and define as a record target for bounded maintenance, never as permission for a hidden heap rebuild. Add low/high focused gates. |
+| `auto_rebuild_delta_bytes` | Scales SAE backlog admission and selects bounded semantic-prefix compaction / linked-L0 maintenance | Retain as a durable linked-L0 byte target. Decouple its SAE default from shared-arena cache expansion and add low/high focused gates. |
+| `auto_rebuild_churn_ratio` | Parsed, reported, and recommended, but no v3 maintenance action reads it | Remove from reloptions, recommendations, status, SQL, tests, and current docs. |
+| `query_overlay_max_records`, `query_overlay_max_bytes` | Read only by the generation-delta decoded-overlay route; convergent v3 rejects or bypasses that route | Remove from product reloptions/status. Keep any differential limit private to the ARCH-3 oracle. |
+| `ii42.sae_delta_cache_wait_timeout`, `ii42.sae_delta_cache_headroom_percent` | Control v2 shared unified-delta publication and arena-pressure scheduling | Unregister from the product. Page-native v3 never waits for or sizes a complete delta cache. |
+| `ii42.sae_local_delta_cache_max_records`, `ii42.sae_local_delta_cache_max_bytes` | Bound the v2 compiled transaction-local delta LRU | Unregister from the product. V3 read-your-writes uses query-bounded matching-L0 projection. |
+| `ii42.shared_generation_cache_size` | Sizes the actual postmaster runtime/residency arena and BM25 compatibility cache | Retain for this beta, but redefine every current description as shared runtime/residency capacity. It owns no SAE posting authority. |
+
+ARCH-2 is split so one failure has one cause:
+
+1. Remove inert `auto_rebuild_churn_ratio` from the public contract and prove
+   build, reloption rejection, status/recommendation shape, and BM25 behavior.
+2. Remove v2-only query-overlay reloptions from the v3 product contract; keep
+   any oracle limit private and prove page-native linked-L0 exactness is
+   unchanged.
+3. Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
+   and replace active maturity gates with page-native root/L0/RSS evidence.
+4. Decouple SAE byte targeting from shared-arena size and add focused record-
+   and byte-target gates around semantic-prefix compaction and backlog safety.
+5. Reduce status and policy recommendations to actionable v3 state, then run
+   the complete ARCH-1/native/transaction/replication regression before ARCH-3.
+
+Removing a public field or reloption is intentional pre-beta contract closure,
+not an experimental upgrade path. Historical raw evidence is left unchanged.
+
 ### ARCH-3: Isolate The Legacy Oracle
 
 Closes CSG-I113 after ARCH-1 and ARCH-2 establish the sole product contract.
