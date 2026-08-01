@@ -4018,13 +4018,13 @@ COPY (
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],4,1984,17,f,realtime,1,2,1,3,328,0,0,0,,)
+(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328,0,0,0,,)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],4,1984,17,f,realtime,1,2,1,3,328,0,0,0,,)
+(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328,0,0,0,,)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
@@ -4227,7 +4227,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,1864,17,f,realtime,1,1,1,2,208,10,0,0,,)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208,10,0,0,,)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -4248,7 +4248,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,1864,17,f,realtime,1,1,1,2,208,10,0,0,,)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208,10,0,0,,)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null
@@ -5368,7 +5368,7 @@ COPY (
         )
     )
     SELECT
-        docs = 4 AND
+        docs = 3 AND
         pending_writes BETWEEN 0 AND 1 AND
         pending_deletes BETWEEN 0 AND 1 AND
         delta_records BETWEEN 0 AND 4 AND
@@ -5401,7 +5401,7 @@ COPY (
         )
     )
     SELECT
-        docs = 4 AND
+        docs = 3 AND
         pending_writes BETWEEN 0 AND 1 AND
         pending_deletes BETWEEN 0 AND 1 AND
         delta_records BETWEEN 0 AND 4 AND

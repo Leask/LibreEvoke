@@ -9,6 +9,21 @@ import pytest
 from scripts import run_product_maturity_suite
 
 
+def mock_pg_config_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    paths = {
+        '--pkglibdir': tmp_path / 'pg-lib',
+        '--sharedir': tmp_path / 'pg-share',
+    }
+    monkeypatch.setattr(
+        run_product_maturity_suite,
+        'pg_config_value',
+        lambda pg_bin, option: str(paths[option]),
+    )
+
+
 def test_maturity_preflight_compiles_shared_test_support() -> None:
     source = (
         run_product_maturity_suite.REPO_ROOT
@@ -42,6 +57,7 @@ def test_failed_step_is_persisted_before_suite_stops(
         'parse_args',
         lambda: args,
     )
+    mock_pg_config_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(
         run_product_maturity_suite,
         'run_step',
@@ -99,6 +115,7 @@ def test_package_mismatch_stops_before_product_steps(
         'parse_args',
         lambda: args,
     )
+    mock_pg_config_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(
         run_product_maturity_suite,
         'inspect_package_binding',
@@ -279,6 +296,7 @@ def test_maturity_suite_uses_only_current_catalog_stages(
         'parse_args',
         lambda: args,
     )
+    mock_pg_config_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(
         run_product_maturity_suite,
         'inspect_package_binding',

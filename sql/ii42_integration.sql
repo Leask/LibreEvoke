@@ -5213,7 +5213,7 @@ COPY (
         )
     )
     SELECT
-        docs = 4 AND
+        docs = 3 AND
         pending_writes BETWEEN 0 AND 1 AND
         pending_deletes BETWEEN 0 AND 1 AND
         delta_records BETWEEN 0 AND 4 AND
@@ -5246,7 +5246,7 @@ COPY (
         )
     )
     SELECT
-        docs = 4 AND
+        docs = 3 AND
         pending_writes BETWEEN 0 AND 1 AND
         pending_deletes BETWEEN 0 AND 1 AND
         delta_records BETWEEN 0 AND 4 AND

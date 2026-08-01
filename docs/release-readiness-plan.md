@@ -180,7 +180,7 @@ adding another relation, scheduler, cache policy, or public API:
   throughput, and last error under
   `generation.delta.semantic_completion`.
 
-The staged PostgreSQL 18 mutable lifecycle passes 75/75 gates, including zero
+The staged PostgreSQL 18 mutable lifecycle passes 80/80 gates, including zero
 foreground inference for eventual `INSERT` and changed `UPDATE`, exactly one
 applicable background completion, completion-before-compaction ordering,
 bounded telemetry, single-writer backlog admission, VACUUM/CTID reuse,
@@ -241,7 +241,7 @@ lifecycle both pass.
 | EVT-2 | Closed | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes exactness, records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes 1K/10K locally and 50K/200K remotely. The 50K row drains at 168.668 rows/s in 195 semantic batches with a 579-record steady scan maximum and 134,333 total scans against a 304,096 linear bound. The 200K row drains at 130.705 rows/s in 782 batches with a 578-record steady maximum and 520,256 total scans against a 1,204,096 bound. Both restart, resume without stale state, and finish with exact pending/oracle state and zero delta debt. |
 | EVT-3 | Closed | Unified payload v5 records durable row-local quarantine state, bounded exponential retry, SQLSTATE/error hash, and semantic-input identity in the same delta lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The dedicated gate proves repeated retry accounting, aggregate public status, owner-only identity diagnostics, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
 | EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
-| EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 75/75. |
+| EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 80/80. |
 | EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. After postmaster restart, catalog reconciliation drains four eventual SAE indexes, one realtime SAE index, and one realtime BM25 index without a new query or write wakeup. Normal/oracle parity and the complete mutable lifecycle pass. |
 | EVT-7 | Closed | Temporary relations support manual BM25 only. Model-backed and automatic-consistency temporary indexes fail at definition time; the complete temporary lifecycle gate passes. |
 | EVT-8 | Closed | The dedicated aggregate-memory gate writes one approximately 768-KiB mutation through 24 SAE indexes under a 16-MiB transaction budget. It observes 72 precommit-flushed delta records, exact read-your-writes normal/oracle parity, 11.5 MiB peak RSS growth against a 96-MiB ceiling, and zero retained mutation contexts after savepoint rollback, commit, injected late precommit failure, `PREPARE TRANSACTION`, and `COMMIT PREPARED`. |
@@ -249,7 +249,7 @@ lifecycle both pass.
 The current source passes the dedicated EVT-3 quarantine and EVT-5/EVT-6
 sustained-ingress/fairness gates after the frontier instrumentation and removal
 of the obsolete duplicate pending-discovery API. The complete mutable
-lifecycle passes 75/75, including a two-round bounded convergence after
+lifecycle passes 80/80, including a two-round bounded convergence after
 concurrent CRUD: shared-delta publication followed by incremental compaction
 to four table rows, four postings, and zero write/delete debt. The current
 package-bound suite also passes physical replication. The final authorized
@@ -412,7 +412,7 @@ The focused `REPEATABLE READ` gate performs 100 unchanged product
 `ii42_search(...)` calls with one build and 99 hits. Intervening DML produces
 exactly one additional build followed by 99 additional hits. Rollback releases
 all entries and retained bytes; a one-record test budget fails deterministically
-with no retained entry. The complete mutable lifecycle currently passes 75/75
+with no retained entry. The complete mutable lifecycle currently passes 80/80
 gates. The accepted 1K/10K/100K capacity matrix performs one build and 99 hits
 for each unchanged identity, then one rebuild and 99 hits after DML. At 100K,
 the retained view is approximately 344.6 MB and 100 repeated searches add only
@@ -686,7 +686,7 @@ cancellation, control-database switching, ordinary-role search, and result
 parity. It also atomically changes a valid manifest at one checkout path,
 proves exactly one replacement session load, and then proves the new session is
 cached. Runtime restart and privilege smokes pass against runtime ABI 15.
-Shared preload ABI 20 and the complete 75/75 mutable lifecycle include a live
+Shared preload ABI 20 and the complete 80/80 mutable lifecycle include a live
 warm-marker plus unified-delta allocation gate. ORT and no-ORT PostgreSQL 18
 builds, the 82-test Python suite, script compilation, product convergence
 inventory, and `git diff --check` also pass.
