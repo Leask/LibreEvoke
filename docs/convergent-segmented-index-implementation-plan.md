@@ -1024,6 +1024,34 @@ ARCH-3 slice 4b decoded-cache authority inventory:
   inventory. Both commits must pass the staged golden and native lifecycle
   gates before slice 4c starts.
 
+ARCH-3 slice 4b-contract closure evidence:
+
+- Targeted decoded-cache workers, cache-only maintenance classification,
+  decoded preload/publication branches, and decoded-cache status/SQL fields
+  are absent from the product contract. Background work now uses the ordinary
+  preload/maintenance selector; exact-root markers, PostgreSQL buffer-cache
+  prewarm, lexical delta cache, tombstones, unified-warm state, HOT_FOLD, and
+  generic generation waits remain unchanged.
+- Current product smokes no longer consume decoded-cache telemetry. Physical
+  replication instead asserts that those JSON keys are absent, while mutable
+  lifecycle and standby preload gate page-native root residency directly. The
+  product inventory rejects reintroduction of the retired installed fields.
+- The staged PG18 package at
+  `/tmp/ii42-arch3-4b-contract-stage.nm7okI` passes core CTest `1/1`, isolated
+  extension regression `1/1`, independent golden parity at
+  `/tmp/ii42-arch3-4b-contract-golden.json`, native lifecycle `80/80` at
+  `/tmp/ii42-arch3-4b-contract-native80.json`, SAE lifecycle `15/15` at
+  `/tmp/ii42-arch3-4b-contract-sae-lifecycle.json`, and mutable lifecycle
+  `71/71` at `/tmp/ii42-arch3-4b-contract-mutable-lifecycle.json`.
+- Standby exact-root auto-preload passes at
+  `/tmp/ii42-arch3-4b-contract-standby-preload.json`; full physical replication
+  passes at `/tmp/ii42-arch3-4b-contract-replication.json`. Current and staged
+  dynamic-symbol inventories still expose only the native semantic scorer.
+  PG18 PGXS, modified-script `py_compile`, product inventory, and
+  `git diff --check` pass. Slice 4b-mechanical is next and may delete only the
+  now-unreachable decoded-cache implementation; generation-delta storage stays
+  reserved for slice 4c.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

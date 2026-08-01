@@ -167,6 +167,7 @@ Release qualification covers:
 - zero corpus scans and zero index-sized backend state on ordinary v3 queries;
 - BM25-only correctness and performance with SAE disabled.
 
-Checked legacy decoded-cache reports remain historical evidence only. Current
-product acceptance uses the independent page-native golden fixture and the
-page-native lifecycle gates above.
+Checked legacy decoded-cache reports remain historical evidence only. Their
+status fields are absent from the installed v3 contract. Current product
+acceptance uses the independent page-native golden fixture and the page-native
+lifecycle gates above.

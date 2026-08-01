@@ -182,23 +182,21 @@ def state_value(state: str, key: str) -> str:
     return match.group(1)
 
 
-def assert_no_legacy_delta_cache(state: str) -> None:
+def assert_no_mutation_delta_cache(state: str) -> None:
     false_keys = (
         'shared_lexical_delta_cache_current',
-        'shared_unified_delta_cache_current',
         'shared_tombstone_current',
     )
     zero_keys = (
         'shared_preload_lexical_delta_cache_entries',
-        'shared_preload_unified_delta_cache_entries',
         'shared_preload_tombstone_entries',
     )
     for key in false_keys:
         if state_value(state, key) != 'false':
-            raise RuntimeError(f'legacy cache became current: {state}')
+            raise RuntimeError(f'mutation cache became current: {state}')
     for key in zero_keys:
         if state_value(state, key) != '0':
-            raise RuntimeError(f'legacy cache entry was published: {state}')
+            raise RuntimeError(f'mutation cache entry was published: {state}')
 
 
 def cached_relation_blocks(conn: psycopg.Connection[Any]) -> int:
@@ -270,7 +268,7 @@ def wait_for_auto_preload(
             if row is None or row[0] is not True:
                 return None
             state = cache_state(conn)
-            assert_no_legacy_delta_cache(state)
+            assert_no_mutation_delta_cache(state)
             cached = cached_relation_blocks(conn)
             wanted = reachable_blocks(status)
             if cached < wanted:
@@ -374,7 +372,7 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
                 "'docs_bm25_idx')",
             ).fetchone()
             state = cache_state(conn)
-            assert_no_legacy_delta_cache(state)
+            assert_no_mutation_delta_cache(state)
             if pages_warmed != wanted or cached != wanted:
                 raise RuntimeError(
                     'explicit preload did not warm the exact reachable set: '

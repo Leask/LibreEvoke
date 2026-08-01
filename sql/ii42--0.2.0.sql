@@ -211,64 +211,6 @@ AS $$
     details AS (
         SELECT *
         FROM ii42_index_details(index_name)
-    ),
-    coverage_input AS (
-        SELECT
-            (regexp_match(
-                raw_state,
-                'sae_enabled=(true|false)'
-            ))[1]::boolean AS sae_enabled,
-            (regexp_match(
-                raw_state,
-                'shared_preload_available=(true|false)'
-            ))[1]::boolean AS shared_available,
-            (regexp_match(
-                raw_state,
-                'shared_preload_resident=(true|false)'
-            ))[1]::boolean AS shared_resident,
-            (
-                (regexp_match(
-                    raw_state,
-                    'pending_writes=([0-9]+)'
-                ))[1]::int8
-                + (regexp_match(
-                    raw_state,
-                    'pending_deletes=([0-9]+)'
-                ))[1]::int8
-            ) AS pending_total,
-            (regexp_match(
-                raw_state,
-                'shared_lexical_delta_cache_current=(true|false)'
-            ))[1]::boolean AS lexical_current,
-            (regexp_match(
-                raw_state,
-                'shared_tombstone_current=(true|false)'
-            ))[1]::boolean AS tombstone_current,
-            (regexp_match(
-                raw_state,
-                'shared_unified_delta_cache_current=(true|false)'
-            ))[1]::boolean AS unified_current,
-            (regexp_match(
-                raw_state,
-                'pending_writes=([0-9]+)'
-            ))[1]::int8 AS pending_writes,
-            (regexp_match(
-                raw_state,
-                'pending_deletes=([0-9]+)'
-            ))[1]::int8 AS pending_deletes
-        FROM state
-    ),
-    coverage AS (
-        SELECT
-            coverage_input.*,
-            CASE
-                WHEN sae_enabled THEN
-                    pending_total = 0 OR unified_current
-                ELSE
-                    (pending_writes = 0 OR lexical_current)
-                    AND (pending_deletes = 0 OR tombstone_current)
-            END AS delta_covered
-        FROM coverage_input
     )
     SELECT jsonb_build_object(
         'raw_state', raw_state,
@@ -421,13 +363,6 @@ AS $$
                                 raw_state,
                                 'shared_preload_test_registry_fill=([0-9]+)'
                             )
-                        )[1]::int4,
-                    'oversized_identity_entries',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_oversized_identity_entries=([0-9]+)'
-                            )
                         )[1]::int4
                 ),
             'candidate_fits_empty',
@@ -528,13 +463,6 @@ AS $$
                         'shared_preload_lexical_delta_cache_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'unified_delta_cache_entries',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_cache_entries=([0-9]+)'
-                    )
-                )[1]::int4,
             'tombstone_entries',
                 (
                     regexp_match(
@@ -554,20 +482,6 @@ AS $$
                     regexp_match(
                         raw_state,
                         'shared_lexical_delta_cache_loading=(true|false)'
-                    )
-                )[1]::boolean,
-            'unified_delta_cache_current',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_unified_delta_cache_current=(true|false)'
-                    )
-                )[1]::boolean,
-            'unified_delta_cache_loading',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_unified_delta_cache_loading=(true|false)'
                     )
                 )[1]::boolean,
             'tombstone_current',
@@ -654,138 +568,6 @@ AS $$
                             regexp_match(
                                 raw_state,
                                 'shared_preload_last_preload_admission_miss_age_ms=(-?[0-9]+)'
-                            )
-                        )[1]::int8
-                ),
-            'unified_delta_admission_misses',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_admission_misses=([0-9]+)'
-                    )
-                )[1]::int8,
-            'unified_delta_admission_miss_bytes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_admission_miss_bytes=([0-9]+)'
-                    )
-                )[1]::int8,
-            'unified_delta_full_publishes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_full_publishes=([0-9]+)'
-                    )
-                )[1]::int8,
-            'unified_delta_incremental',
-                jsonb_build_object(
-                    'publishes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_publishes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'records',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_records=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'timing_samples',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_timing_samples=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'last_publish_us',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_last_publish_us=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'max_publish_us',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_max_publish_us=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'last_append_lock_us',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_last_append_lock_us=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'max_append_lock_us',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_incremental_max_append_lock_us=([0-9]+)'
-                            )
-                        )[1]::int8
-                ),
-            'unified_delta_max_chain_depth',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_max_chain_depth=([0-9]+)'
-                    )
-                )[1]::int4,
-            'unified_delta_current_chain_depth',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_current_chain_depth=([0-9]+)'
-                    )
-                )[1]::int4,
-            'unified_delta_current_segment_records',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_current_segment_records=([0-9]+)'
-                    )
-                )[1]::int8,
-            'unified_delta_current_segment_bytes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_unified_delta_current_segment_bytes=([0-9]+)'
-                    )
-                )[1]::int8,
-            'last_unified_delta_admission_miss',
-                jsonb_build_object(
-                    'index_oid',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_unified_delta_admission_miss_index=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_unified_delta_admission_miss_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'age_ms',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_unified_delta_admission_miss_age_ms=(-?[0-9]+)'
                             )
                         )[1]::int8
                 ),
@@ -1103,27 +885,6 @@ AS $$
                         )
                     )[1]::boolean
                 ),
-            'unified_delta_covered',
-                (
-                    (
-                        (regexp_match(
-                            raw_state,
-                            'pending_writes=([0-9]+)'
-                        ))[1]::int8
-                        + (
-                            regexp_match(
-                                raw_state,
-                                'pending_deletes=([0-9]+)'
-                            )
-                        )[1]::int8
-                    ) = 0
-                    OR (
-                        regexp_match(
-                            raw_state,
-                            'shared_unified_delta_cache_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
             'lexical_delta_publish_due',
                 (
                     (
@@ -1164,55 +925,12 @@ AS $$
                         )
                     )[1]::boolean
                 ),
-            'unified_delta_publish_due',
-                (
-                    coverage.sae_enabled
-                    AND coverage.shared_available
-                    AND (
-                        (regexp_match(
-                            raw_state,
-                            'pending_writes=([0-9]+)'
-                        ))[1]::int8
-                        + (
-                            regexp_match(
-                                raw_state,
-                                'pending_deletes=([0-9]+)'
-                            )
-                        )[1]::int8
-                    ) > 0
-                    AND NOT (
-                        regexp_match(
-                            raw_state,
-                            'shared_unified_delta_cache_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
-            'covered_delta_query_complete',
-                (
-                    (
-                        (coverage.sae_enabled AND coverage.shared_available)
-                        OR (
-                            NOT coverage.sae_enabled
-                            AND coverage.shared_resident
-                        )
-                    )
-                    AND coverage.delta_covered
-                ),
             'has_shared_delta',
                 COALESCE(
                     (
                         regexp_match(
                             raw_state,
                             'shared_preload_lexical_delta_cache_entries=([0-9]+)'
-                        )
-                    )[1]::int4,
-                    0
-                ) > 0
-                OR COALESCE(
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_unified_delta_cache_entries=([0-9]+)'
                         )
                     )[1]::int4,
                     0
@@ -1253,24 +971,14 @@ AS $$
                     AND (
                         regexp_match(raw_state, 'delta_records=([0-9]+)')
                     )[1]::int8 = 0
-                ),
-            'needs_background_convergence',
-                (
-                    coverage.shared_available
-                    AND (
-                        coverage.sae_enabled
-                        OR coverage.shared_resident
-                    )
-                    AND coverage.pending_total > 0
-                    AND NOT coverage.delta_covered
                 )
         )
     )
-    FROM state, details, coverage;
+    FROM state, details;
 $$;
 
 COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
-'Return structured generation and shared-runtime diagnostics. Legacy decoded-cache fields remain test-only until the independent oracle is isolated.';
+'Return structured page-native generation and shared-runtime diagnostics.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
 RETURNS boolean

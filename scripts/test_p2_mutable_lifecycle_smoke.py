@@ -5183,9 +5183,6 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     'unified_warm_entries'
                 ] >= 1
                 and deferred_cache_after_preload['shared_preload'][
-                    'unified_delta_cache_entries'
-                ] == 0
-                and deferred_cache_after_preload['shared_preload'][
                     'base_entries'
                 ] == 0
                 and 'tier=postgres_buffer_cache' in deferred_preload_result
@@ -5203,9 +5200,6 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_shared_preload['base_entries'] == 0
                 and deferred_shared_preload[
                     'lexical_delta_cache_entries'
-                ] == 0
-                and deferred_shared_preload[
-                    'unified_delta_cache_entries'
                 ] == 0
                 and deferred_shared_preload['unified_warm_entries'] == 1
                 and deferred_shared_preload['tombstone_entries'] == 0

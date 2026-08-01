@@ -1091,23 +1091,24 @@ def main() -> None:
             standby_delta_cache_after_warm['shared_preload']
         )
 
-        def legacy_delta_cache_inactive(state: dict[str, Any]) -> bool:
-            return (
-                state['unified_delta_cache_entries'] == 0
-                and state['unified_delta_cache_current'] is False
-                and state['unified_delta_cache_loading'] is False
-            )
+        def decoded_cache_contract_absent(state: dict[str, Any]) -> bool:
+            retired_keys = {
+                'unified_delta_cache_entries',
+                'unified_delta_cache_current',
+                'unified_delta_cache_loading',
+            }
+            return retired_keys.isdisjoint(state)
 
         primary_before_shared = primary_delta_cache_before['shared_preload']
         primary_after_shared = primary_delta_cache_after['shared_preload']
         if (
             standby_delta_cold_hits != primary_pending_semantic_hits
             or standby_delta_warm_hits != primary_pending_semantic_hits
-            or not legacy_delta_cache_inactive(primary_before_shared)
-            or not legacy_delta_cache_inactive(primary_after_shared)
-            or not legacy_delta_cache_inactive(standby_before_shared)
-            or not legacy_delta_cache_inactive(standby_cold_shared)
-            or not legacy_delta_cache_inactive(standby_warm_shared)
+            or not decoded_cache_contract_absent(primary_before_shared)
+            or not decoded_cache_contract_absent(primary_after_shared)
+            or not decoded_cache_contract_absent(standby_before_shared)
+            or not decoded_cache_contract_absent(standby_cold_shared)
+            or not decoded_cache_contract_absent(standby_warm_shared)
         ):
             raise RuntimeError(
                 'convergent linked-L0 replay diverged or activated the '

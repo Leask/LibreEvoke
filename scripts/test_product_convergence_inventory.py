@@ -1716,6 +1716,28 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'contract remains: {needle!r}'
                 )
 
+    retired_decoded_contract = (
+        'shared_preload_unified_delta_cache_entries',
+        'shared_unified_delta_cache_current',
+        'shared_unified_delta_cache_loading',
+        'unified_delta_publish_due',
+        'covered_delta_query_complete',
+        'needs_background_convergence',
+    )
+    installed_contract_paths = (
+        CURRENT_SQL_PATH,
+        REPO_ROOT / 'docs' / 'api-reference.md',
+        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+    )
+    for path in installed_contract_paths:
+        content = path.read_text(encoding='utf-8')
+        for needle in retired_decoded_contract:
+            if needle in content:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: retired decoded-cache '
+                    f'contract remains: {needle!r}'
+                )
+
     lifecycle_smoke = (
         REPO_ROOT / 'scripts/test_convergent_segment_read_smoke.py'
     ).read_text(encoding='utf-8')

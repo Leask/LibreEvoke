@@ -408,8 +408,8 @@ times the effective record threshold, and 64 MiB or four times the effective
 byte threshold. Admission is serialized at the physical append boundary, so
 concurrent writers may exceed a limit only by the documented one-batch bound.
 `ii42_index_status(...)` reports these durable linked-L0 and semantic-backlog
-authorities directly. It does not expose decoded-cache pressure as a v3
-maintenance or capacity signal.
+authorities directly. Decoded-cache state, publication, pressure, and coverage
+fields are absent from the v3 product contract.
 For SAE indexes, status also performs a deep checkout artifact audit. It emits
 `model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a
 declared model artifact is missing or its SHA-256 digest differs; search then
