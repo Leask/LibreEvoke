@@ -33,10 +33,12 @@ typedef struct ii42_page_query_l0_build_document
     uint64 born_sequence;
     uint32 heap_block;
     uint16 heap_offset;
+    uint64 immutable_last_sequence;
     bool initial_live;
     bool live;
     bool visible_event;
     bool shadows_immutable;
+    bool l0_placeholder;
 } ii42_page_query_l0_build_document;
 
 typedef struct ii42_page_query_l0_build
@@ -888,6 +890,12 @@ ii42_page_query_build_l0_projection(
                 document->born_sequence = record.version.born_sequence;
                 document->heap_block = record.version.heap_block;
                 document->heap_offset = record.version.heap_offset;
+                document->immutable_last_sequence =
+                    ii42_document_cow_record_last_sequence(&record);
+                document->l0_placeholder =
+                    ii42_document_cow_record_is_l0_owned(&record) &&
+                    (record.version.flags &
+                     II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0;
             }
         }
         for (size_t upsert_index = 0;
@@ -925,6 +933,11 @@ ii42_page_query_build_l0_projection(
             if (document == NULL)
             {
                 ereport(ERROR, (errmsg("invalid ii42 query L0 document")));
+            }
+            if (!document->l0_placeholder &&
+                event->sequence <= document->immutable_last_sequence)
+            {
+                continue;
             }
             document->visible_event = true;
             if (event->kind == II42_L0_RECORD_UPSERT)

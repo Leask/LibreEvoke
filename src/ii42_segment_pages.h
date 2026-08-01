@@ -753,6 +753,22 @@ void ii42_segment_pages_write_cow_replace(
 );
 
 /*
+ * Publish a document-authority-only descendant. This is used by VACUUM after
+ * PostgreSQL has proved tuple versions globally dead. Immutable segments,
+ * postings, folds, query metadata, and linked L0 frontiers are retained.
+ */
+void ii42_segment_pages_write_cow_document_patch(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    const ii42_document_cow_record *updates,
+    size_t update_count,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result_out
+);
+
+/*
  * Publish an identity descendant that changes only retirement ownership. The
  * reader-fenced reuse arena must contain the ancestor manifest's authenticated
  * retired ranges. No posting, directory, fold, or query-contract object is

@@ -301,12 +301,13 @@ reports this as `retirement_statistics = vacuum_convergent`.
 This boundary follows PostgreSQL's
 [index access-method API](https://www.postgresql.org/docs/18/index-api.html):
 `aminsert` receives the replacement tuple and its new TID, but not the old
-indexed tuple, while `ambulkdelete` receives exact globally dead TIDs during
-VACUUM. II-42 does not recover the missing predecessor through a heap-wide
-foreground scan, an executor-private hook, or an automatically installed
-trigger. Once the retirement is present, a statistics change selects neutral
-exact BM25 scoring and merely makes an old impact-specialized image
-ineligible.
+indexed tuple. During VACUUM, `ambulkdelete` receives a callback that identifies
+whether an indexed TID is globally dead; the access method must visit its own
+authoritative document records to call it. II-42 does not recover the missing
+predecessor through a heap-wide foreground scan, an executor-private hook, or
+an automatically installed trigger. Once the retirement is present, a
+statistics change selects neutral exact BM25 scoring and merely makes an old
+impact-specialized image ineligible.
 
 ## Non-Goals
 

@@ -8749,6 +8749,181 @@ test_document_cow_initial_semantic_completion(void)
 }
 
 static void
+test_document_cow_l0_owned_transitions(void)
+{
+    ii42_document_cow_record original;
+    ii42_document_cow_record l0_retired;
+    ii42_document_cow_record sealed;
+    ii42_document_cow_record placeholder;
+    ii42_document_cow_record placeholder_retired;
+    ii42_document_cow_record live;
+    ii42_document_cow_record found;
+    ii42_document_cow_tree ancestor;
+    ii42_document_cow_tree l0_patch;
+    ii42_document_cow_tree sealed_patch;
+    ii42_document_cow_tree placeholder_tree;
+    ii42_document_cow_tree placeholder_retired_patch;
+    ii42_document_cow_tree live_patch;
+    ii42_document_cow_update_stats stats;
+    document_cow_fake_store ancestor_store;
+    document_cow_fake_store placeholder_store;
+    document_cow_composite_store composite;
+    uint32_t next_block = 150;
+
+    ii42_document_cow_tree_init(&ancestor);
+    ii42_document_cow_tree_init(&l0_patch);
+    ii42_document_cow_tree_init(&sealed_patch);
+    ii42_document_cow_tree_init(&placeholder_tree);
+    ii42_document_cow_tree_init(&placeholder_retired_patch);
+    ii42_document_cow_tree_init(&live_patch);
+    memset(&ancestor_store, 0, sizeof(ancestor_store));
+    memset(&placeholder_store, 0, sizeof(placeholder_store));
+    memset(&composite, 0, sizeof(composite));
+
+    initialize_document_cow_record(&original, 0, false);
+    original.retirement.document_slot = 0;
+    original.retirement.retirement_sequence = 10;
+    original.retirement.document_length =
+        original.version.document_length;
+    original.retirement.flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        &original,
+        1,
+        20,
+        &ancestor
+    ));
+    bind_document_cow_test_tree(&ancestor, 20, &next_block);
+    ancestor_store.tree = &ancestor;
+
+    initialize_document_cow_record(&l0_retired, 0, false);
+    l0_retired.version.born_sequence = 11;
+    l0_retired.version.heap_block = 99;
+    l0_retired.version.flags |=
+        II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    l0_retired.event_residency = 0;
+    l0_retired.retirement.document_slot = 0;
+    l0_retired.retirement.retirement_sequence = 12;
+    l0_retired.retirement.document_length =
+        l0_retired.version.document_length;
+    l0_retired.retirement.flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        1,
+        1,
+        &l0_retired,
+        1,
+        21,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &l0_patch,
+        &stats
+    ));
+    ASSERT_TRUE(l0_patch.root.live_document_count == 0);
+    ASSERT_TRUE(l0_patch.root.reusable_document_count == 0);
+    bind_document_cow_test_tree(&l0_patch, 21, &next_block);
+    composite.ancestor.tree = &ancestor;
+    composite.patch.tree = &l0_patch;
+
+    sealed = l0_retired;
+    sealed.version.flags &= ~II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    sealed.event_residency = 1;
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &l0_patch.root,
+        1,
+        1,
+        &sealed,
+        1,
+        22,
+        load_document_cow_composite_object,
+        &composite,
+        &sealed_patch,
+        &stats
+    ));
+    ASSERT_STATUS_OK(ii42_document_cow_tree_lookup(
+        &sealed_patch,
+        0,
+        &found
+    ));
+    ASSERT_TRUE(!ii42_document_cow_record_is_l0_owned(&found));
+    ASSERT_TRUE(found.retirement.retirement_sequence == 12);
+    ASSERT_TRUE(found.event_residency == 1);
+
+    memset(&placeholder, 0, sizeof(placeholder));
+    placeholder.version.document_slot = 0;
+    placeholder.version.born_sequence = 30;
+    placeholder.version.flags =
+        II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+        II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+        II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        &placeholder,
+        1,
+        30,
+        &placeholder_tree
+    ));
+    ASSERT_TRUE(placeholder_tree.root.reusable_document_count == 0);
+    bind_document_cow_test_tree(&placeholder_tree, 30, &next_block);
+    placeholder_store.tree = &placeholder_tree;
+
+    initialize_document_cow_record(&placeholder_retired, 0, false);
+    placeholder_retired.version.born_sequence = 30;
+    placeholder_retired.version.heap_block = 102;
+    placeholder_retired.version.flags |=
+        II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    placeholder_retired.event_residency = 0;
+    placeholder_retired.retirement.document_slot = 0;
+    placeholder_retired.retirement.retirement_sequence = 31;
+    placeholder_retired.retirement.document_length =
+        placeholder_retired.version.document_length;
+    placeholder_retired.retirement.flags =
+        II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &placeholder_tree.root,
+        1,
+        1,
+        &placeholder_retired,
+        1,
+        31,
+        load_document_cow_fake_object,
+        &placeholder_store,
+        &placeholder_retired_patch,
+        &stats
+    ));
+    ASSERT_TRUE(placeholder_retired_patch.root.live_document_count == 0);
+    ASSERT_TRUE(
+        placeholder_retired_patch.root.reusable_document_count == 0
+    );
+
+    initialize_document_cow_record(&live, 0, false);
+    live.version.born_sequence = 30;
+    live.version.heap_block = 101;
+    live.event_residency = 1;
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &placeholder_tree.root,
+        1,
+        1,
+        &live,
+        1,
+        31,
+        load_document_cow_fake_object,
+        &placeholder_store,
+        &live_patch,
+        &stats
+    ));
+    ASSERT_TRUE(live_patch.root.live_document_count == 1);
+    ASSERT_TRUE(live_patch.root.reusable_document_count == 0);
+
+    ii42_document_cow_tree_free(&live_patch);
+    ii42_document_cow_tree_free(&placeholder_retired_patch);
+    ii42_document_cow_tree_free(&placeholder_tree);
+    ii42_document_cow_tree_free(&sealed_patch);
+    ii42_document_cow_tree_free(&l0_patch);
+    ii42_document_cow_tree_free(&ancestor);
+}
+
+static void
 test_document_cow_root_relative_reuse_guards(void)
 {
     ii42_document_cow_record original;
@@ -14092,6 +14267,7 @@ main(void)
     test_document_cow_pending_frontier_and_patch();
     test_document_cow_partial_leaf_append_and_transition_guards();
     test_document_cow_initial_semantic_completion();
+    test_document_cow_l0_owned_transitions();
     test_document_cow_root_relative_reuse_guards();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();

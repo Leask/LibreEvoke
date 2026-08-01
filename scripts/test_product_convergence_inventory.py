@@ -50,6 +50,9 @@ LIFECYCLE_SMOKE_PATH = (
 CACHE_FAILURE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_cache_failure_safety_temp_pg.py'
 )
+VACUUM_FRONTIER_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_convergent_vacuum_frontier_smoke.py'
+)
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
@@ -1427,6 +1430,25 @@ def check_cache_failure_smoke(errors: list[str]) -> None:
             )
 
 
+def check_vacuum_frontier_smoke(errors: list[str]) -> None:
+    smoke = VACUUM_FRONTIER_SMOKE_PATH.read_text(encoding='utf-8')
+    required = (
+        'ACTIVE_L0_MAX_RECORDS = 131_072',
+        'VACUUM_COW_BATCH_RECORDS = 65_536',
+        'DEFAULT_ROW_COUNT = 140_000',
+        'ii42.test_convergent_vacuum_error_after_batch',
+        'partial_vacuum_batch_is_failure_safe',
+        'restart_preserves_converged_retirement',
+        'post_frontier_insert_survives_restart',
+    )
+    for needle in required:
+        if needle not in smoke:
+            errors.append(
+                f'{VACUUM_FRONTIER_SMOKE_PATH.name}: '
+                f'missing hard-frontier gate {needle!r}'
+            )
+
+
 def check_maturity_suite(errors: list[str]) -> None:
     suite = MATURITY_SUITE_PATH.read_text(encoding='utf-8')
     required = (
@@ -1434,6 +1456,8 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_extension_schema_smoke.py',
         'source-table BM25S migration smoke',
         'scripts/test_crash_recovery_smoke.py',
+        'scripts/test_convergent_segment_read_smoke.py',
+        'scripts/test_convergent_vacuum_frontier_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_transactional_delta_lifecycle.py',
         'scripts/test_cache_failure_safety_temp_pg.py',
@@ -1981,6 +2005,7 @@ def main() -> int:
     check_c_contract(errors)
     check_lifecycle_smoke(errors)
     check_cache_failure_smoke(errors)
+    check_vacuum_frontier_smoke(errors)
     check_maturity_suite(errors)
     check_replication_smoke(errors)
     check_source_migration_smoke(errors)

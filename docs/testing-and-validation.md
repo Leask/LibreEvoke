@@ -72,8 +72,9 @@ validates:
    indexed TID to the current visible tuple;
 8. committed `DELETE` is hidden immediately even before retirement statistics
    converge;
-9. `VACUUM` pins one generation while it discovers dead TIDs and publishes
-   tombstones, a recycled CTID cannot revive the retired posting, and
+9. `VACUUM` pins one generation while it visits the authoritative document
+   directory and bounded linked L0, applies PostgreSQL's deadness callback, and
+   publishes bounded COW retirements; a recycled CTID cannot revive the retired posting, and
    UPDATE/DELETE scores and rank then match a fresh `REINDEX` oracle exactly;
 10. `REINDEX` preserves the rounded ranking digest;
 11. a failed model rebuild preserves the complete previous generation;
@@ -440,3 +441,12 @@ score drift from still-unretired tuple versions. After
 parity for multiple terms. This prevents an accidental return to a
 whole-table query overlay while enforcing the documented
 `vacuum_convergent` boundary.
+
+`scripts/test_convergent_vacuum_frontier_smoke.py` extends this gate beyond the
+131,072-record linked-L0 hard frontier. It creates 140,000 documents, injects an
+error after the first 65,536-record document-COW batch, and requires the partial
+publication to remain exact, bounded, independently sealable, resumable, and
+restart-safe. The completed VACUUM may expose at most one active or pending
+sequence fence before maintenance seals it; it must never emit one retirement
+record per document. Both convergent tests are mandatory staged-package steps
+in `scripts/run_product_maturity_suite.py`.

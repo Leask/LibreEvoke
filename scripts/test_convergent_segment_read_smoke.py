@@ -3599,7 +3599,9 @@ def exercise_impact_specialization(
             or retirement_invalidated_state[
                 'impact_sparse_eligible'
             ] is not False
-            or retirement_invalidated_state['active_l0_records'] == 0
+            or retirement_invalidated_state['retired_documents'] < 1
+            or retirement_invalidated_state['impact_statistics_epoch']
+            == retirement_invalidated_state['statistics_epoch']
             or 'shared_hot_fold_current=false'
             not in retirement_invalidated_cache_state
         ):

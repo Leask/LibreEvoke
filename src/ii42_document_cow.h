@@ -128,6 +128,19 @@ bool ii42_document_cow_records_equal(
     const ii42_document_cow_record *right
 );
 
+bool ii42_document_cow_versions_equal(
+    const ii42_document_version_record *left,
+    const ii42_document_version_record *right
+);
+
+bool ii42_document_cow_record_is_l0_owned(
+    const ii42_document_cow_record *record
+);
+
+uint64_t ii42_document_cow_record_last_sequence(
+    const ii42_document_cow_record *record
+);
+
 typedef ii42_document_block_extrema ii42_document_cow_length_extrema;
 
 typedef ii42_status (*ii42_document_cow_object_loader)(

@@ -17,7 +17,8 @@
      II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE |                   \
      II42_DOCUMENT_VERSION_FLAG_SEMANTIC_QUARANTINED |                \
      II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |                          \
-     II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE)
+     II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |                        \
+     II42_DOCUMENT_VERSION_FLAG_L0_OWNED)
 
 #define II42_DOCUMENT_COW_KNOWN_RETIREMENT_FLAGS                      \
     II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID
@@ -170,8 +171,8 @@ ii42_document_cow_refs_equal(
             right->min_live_born_sequence;
 }
 
-static bool
-ii42_document_cow_version_equal(
+bool
+ii42_document_cow_versions_equal(
     const ii42_document_version_record *left,
     const ii42_document_version_record *right
 )
@@ -231,7 +232,7 @@ ii42_document_cow_records_equal(
 )
 {
     return left != NULL && right != NULL &&
-        ii42_document_cow_version_equal(
+        ii42_document_cow_versions_equal(
             &left->version,
             &right->version) &&
         ii42_document_cow_retirement_equal(
@@ -254,6 +255,16 @@ ii42_document_cow_record_is_aborted(
             II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0;
 }
 
+bool
+ii42_document_cow_record_is_l0_owned(
+    const ii42_document_cow_record *record
+)
+{
+    return record != NULL &&
+        (record->version.flags &
+         II42_DOCUMENT_VERSION_FLAG_L0_OWNED) != 0;
+}
+
 static bool
 ii42_document_cow_record_is_retired(
     const ii42_document_cow_record *record
@@ -269,12 +280,13 @@ ii42_document_cow_record_is_reusable(
 {
     return (ii42_document_cow_record_is_aborted(record) ||
             ii42_document_cow_record_is_retired(record)) &&
+        !ii42_document_cow_record_is_l0_owned(record) &&
         record->lexical_residency == 0 &&
         record->semantic_residency == 0 &&
         record->event_residency == 0;
 }
 
-static uint64_t
+uint64_t
 ii42_document_cow_record_last_sequence(
     const ii42_document_cow_record *record
 )
@@ -396,7 +408,16 @@ ii42_document_cow_record_validate(
             II42_DOCUMENT_FINGERPRINT_BYTES
         ] = {0};
 
-        if (version->record_xid != 0 ||
+        uint16_t expected_flags =
+            II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE |
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+
+        if (ii42_document_cow_record_is_l0_owned(record))
+        {
+            expected_flags |= II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+        }
+        if (version->flags != expected_flags ||
+            version->record_xid != 0 ||
             version->heap_block != 0 ||
             version->heap_offset != 0 ||
             version->document_length != 0 ||
@@ -422,6 +443,14 @@ ii42_document_cow_record_validate(
     if (semantic_version_flags != 0 &&
         ii42_document_cow_fingerprint_is_zero(
             version->semantic_input_fingerprint))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (ii42_document_cow_record_is_l0_owned(record) &&
+        (record->lexical_residency != 0 ||
+         record->semantic_residency != 0 ||
+         record->event_residency != 0 ||
+         semantic->transition_sequence != 0))
     {
         return II42_ERR_FORMAT;
     }
@@ -518,18 +547,75 @@ ii42_document_cow_record_transition_validate(
     {
         return II42_ERR_FORMAT;
     }
-    if (!ii42_document_cow_version_equal(
+    if (ii42_document_cow_record_is_l0_owned(old_record) &&
+        ii42_document_cow_record_is_l0_owned(next_record) &&
+        ii42_document_cow_record_is_aborted(old_record) &&
+        !ii42_document_cow_record_is_aborted(next_record))
+    {
+        return next_record->version.document_slot ==
+                    old_record->version.document_slot &&
+            next_record->version.born_sequence ==
+                old_record->version.born_sequence &&
+            next_record->retirement.retirement_sequence >
+                next_record->version.born_sequence &&
+            next_record->lexical_residency == 0 &&
+            next_record->semantic_residency == 0 &&
+            next_record->event_residency == 0 &&
+            next_record->semantic_state.transition_sequence == 0
+            ? II42_OK
+            : II42_ERR_FORMAT;
+    }
+    if (ii42_document_cow_record_is_l0_owned(old_record) &&
+        !ii42_document_cow_record_is_l0_owned(next_record))
+    {
+        ii42_document_version_record old_version = old_record->version;
+
+        old_version.flags &= ~II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+        if (next_record->version.document_slot !=
+                old_record->version.document_slot ||
+            next_record->version.born_sequence !=
+                old_record->version.born_sequence ||
+            next_record->event_residency == 0 ||
+            !ii42_document_cow_retirement_equal(
+                &old_record->retirement,
+                &next_record->retirement) ||
+            !ii42_document_cow_semantic_state_equal(
+                &old_record->semantic_state,
+                &next_record->semantic_state))
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (ii42_document_cow_record_is_aborted(old_record))
+        {
+            return II42_OK;
+        }
+        return ii42_document_cow_versions_equal(
+            &old_version,
+            &next_record->version)
+            ? II42_OK
+            : II42_ERR_FORMAT;
+    }
+    if (!ii42_document_cow_versions_equal(
             &old_record->version,
             &next_record->version))
     {
+        bool l0_retired_transition =
+            ii42_document_cow_record_is_l0_owned(next_record) &&
+            next_record->retirement.retirement_sequence >
+                next_record->version.born_sequence &&
+            next_record->lexical_residency == 0 &&
+            next_record->semantic_residency == 0 &&
+            next_record->event_residency == 0;
+
         if (!ii42_document_cow_record_is_reusable(old_record) ||
             next_record->version.document_slot !=
                 old_record->version.document_slot ||
             next_record->version.born_sequence <=
                 ii42_document_cow_record_last_sequence(old_record) ||
-            next_record->retirement.retirement_sequence != 0 ||
             next_record->semantic_state.transition_sequence != 0 ||
-            next_record->event_residency == 0)
+            (!l0_retired_transition &&
+             (next_record->retirement.retirement_sequence != 0 ||
+              next_record->event_residency == 0)))
         {
             return II42_ERR_FORMAT;
         }

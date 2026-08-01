@@ -466,6 +466,16 @@ def main() -> int:
         args.package_root,
         args.pg_bin,
     )
+    system_pkglibdir = Path(pg_config_value(args.pg_bin, '--pkglibdir'))
+    system_sharedir = Path(pg_config_value(args.pg_bin, '--sharedir'))
+    staged_pkglibdir = staged_install_path(
+        args.package_root,
+        system_pkglibdir,
+    )
+    staged_sharedir = staged_install_path(
+        args.package_root,
+        system_sharedir,
+    )
     empty_lifecycle_cmd: list[str | Path] = [
         sys.executable,
         'scripts/test_empty_unlogged_lifecycle_smoke.py',
@@ -517,6 +527,8 @@ def main() -> int:
                 'scripts/test_extension_regression_temp_pg.py',
                 'scripts/test_empty_unlogged_lifecycle_smoke.py',
                 'scripts/test_crash_recovery_smoke.py',
+                'scripts/test_convergent_segment_read_smoke.py',
+                'scripts/test_convergent_vacuum_frontier_smoke.py',
                 'scripts/benchmark_maintenance_churn.py',
                 'scripts/benchmark_maintenance_policy_sweep.py',
                 'scripts/benchmark_maintenance_policy_matrix.py',
@@ -567,6 +579,40 @@ def main() -> int:
                 'scripts/test_extension_schema_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+            ],
+        ),
+        (
+            'convergent v3 lifecycle smoke',
+            [
+                sys.executable,
+                'scripts/test_convergent_segment_read_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.convergent-v3.json'
+                ),
+            ],
+        ),
+        (
+            'convergent VACUUM hard-frontier smoke',
+            [
+                sys.executable,
+                'scripts/test_convergent_vacuum_frontier_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.vacuum-frontier.json'
+                ),
             ],
         ),
         (

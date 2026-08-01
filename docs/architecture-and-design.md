@@ -199,10 +199,11 @@ Automatic-policy `VACUUM` materializes retirements and the worker later
 compacts selected immutable intervals. VACUUM holds the root writer barrier
 through retirement publication. This orders the retirement before PostgreSQL
 can recycle a dead tuple's TID, so a later tuple at the same TID cannot revive
-the retired posting. VACUUM resolves only the dead TIDs supplied by PostgreSQL
-through fixed-depth COW document paths; it does not decode posting payloads,
-scan all documents, or allocate a document-count bitmap. A physical BM25 fold preserves
-every untombstoned TID even when it is not visible to the fold statement;
+the retired posting. PostgreSQL supplies a deadness callback, so VACUUM visits
+the authoritative fixed-depth COW document directory and bounded linked L0. It
+does not decode posting payloads or allocate a document-count bitmap; discovery
+cost is `O(document slots + bounded L0)`. A physical BM25 fold preserves every
+untombstoned TID even when it is not visible to the fold statement;
 VACUUM, not a latest snapshot, is the only reclamation authority. Queries
 still apply their own PostgreSQL snapshot before replacement-chain
 pruning, which preserves old-version visibility for long-running transactions.

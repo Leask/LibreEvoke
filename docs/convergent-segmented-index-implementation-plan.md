@@ -884,6 +884,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I105 | P0 | Convergent preload keeps relation pages in PostgreSQL shared buffers and stores only an exact-root marker in the II-42 arena, but normal query attach still called `ii42_segment_pages_load_sealed_snapshot()` and retained the complete decoded manifest, vocabulary, term/fold metadata, payload views, document metadata, tie-break order, and L0 snapshot in each backend. | The public v3 routes now use a checked root, page-native posting/document cursors, query-specific L0 projection, bounded top-k state, and exact zero-score authority. The 79-gate lifecycle is exact. At 80k versus 5k rows, the complex raw-query RSS gate measured zero index-scaled II-42 context bytes, 12 KiB malloc growth, and 272 KiB effective private-writable growth. Full snapshots remain maintenance/test oracles only. | Resolved |
 | CSG-I106 | P0 | Public raw-query helpers used page-native scoring only for simple terms. Boolean, phrase, prefix, and negated query shapes still attached the complete decoded generation. | Every positive shape now uses one fixed-root progressive page-native stream. Boolean, phrase, and negation are heap-verified under the same snapshot; immutable and visible-L0 prefixes expand to exact per-term coordinates so each term keeps its own DF/IDF. The active-L0 raw-query gate, including 2,000 overlapping prefix terms, passes exact v2/v3 IDs and scores, and the complex-query backend-memory gate passes. | Resolved |
 | CSG-I107 | P1 | Immutable prefix expansion is output-bounded but obtains matches by scanning the hash-COW lexicon, so cold CPU and shared-buffer reads remain `O(vocabulary)` even though backend memory is bounded. | Manifest v12 owns a checksummed ordered prefix-COW tree. Native queries range-seek it; a 20k-key zero-match unit gate loads at most tree depth. Suffix publication path-copies only affected leaves/ancestors, including the 47/48/49-child split boundary. Native query parity, restart, reclamation, bounded 100k seal, and physical replication pass. | Resolved |
+| CSG-I108 | P1 | Product documentation claims convergent VACUUM deletion discovery is proportional to the dead TIDs supplied by PostgreSQL. The index AM actually receives a deadness callback, not a dead-TID list, and must visit the authoritative document-COW records plus bounded linked L0 to discover dead entries. | The product contract now states the exact `O(document slots + bounded L0)` discovery cost. VACUUM opens no posting payload, allocates no corpus bitmap, and retires records with a fixed 65,536-record COW workspace. Ordinary background convergence remains sparse and input-bounded. | Resolved |
+| CSG-I109 | P0 | One large VACUUM appends one current-transaction RETIRE record per dead document. Those records cannot cross the safe-XID seal gate before the VACUUM transaction ends, so about 131k retirements can exhaust the active/pending L0 hard frontier and abort otherwise valid cleanup. Raising the frontier would make query projection unbounded. | Globally-dead versions now publish through bounded immutable document-COW patches and share one frozen L0 sequence fence. The fence remains independently sealable after a later VACUUM error. A 140,000-document fault-injection regression proves partial-batch recovery, one 96-byte fence, idempotent resume, seal, restart, and post-frontier writes; the complete v3 lifecycle remains 80/80. | Resolved |
 
 ### CSG-I105 closure slices
 
@@ -922,10 +924,25 @@ Acceptance: all completion rules at the top of this document pass.
 7. [x] Require exact v2/v3 parity plus increasing-corpus, increasing-DF, and
    multi-backend RSS gates before closing this item.
 
+### CSG-I108 and CSG-I109 closure
+
+1. [x] Document the PostgreSQL deadness-callback contract and exact
+   `O(document slots + bounded L0)` discovery boundary.
+2. [x] Publish globally-dead immutable and L0-owned versions through bounded
+   document-COW patches without opening posting payloads or allocating a
+   corpus bitmap.
+3. [x] Reserve one frozen L0 sequence fence per VACUUM and keep it sealable
+   after an injected error following a successful COW batch.
+4. [x] Cross the 131,072-record historical L0 frontier with 140,000 documents,
+   then prove repeat-VACUUM idempotence, convergence, restart, and subsequent
+   insert/search/restart behavior.
+5. [x] Preserve the complete PostgreSQL 18 convergent lifecycle at 80/80 gates.
+
 ## Decision Log
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-08-01 | Retire globally dead document versions through bounded document-COW patches guarded by one frozen L0 sequence fence. | PostgreSQL has already established global deadness, so index cleanup is permanent even if the surrounding VACUUM command later errors. A frozen fence remains independently sealable, preserves ordering with linked L0, and prevents per-document retirement records from exhausting the bounded query frontier. |
 | 2026-07-31 | Treat shared preload as a strict ownership boundary, not merely a warmup hint. | Model runtime and mutable unified state must be postmaster-owned; relation-owned v3 pages use PostgreSQL shared buffers; ordinary backends may retain only bounded workspace. A complete decoded v3 snapshot per backend defeats connection-pool safety even if its source pages were prewarmed. |
 | 2026-07-31 | Reclaim accumulated retirement ranges through a thresholded identity-manifest transition on the clean maintenance path. | Real-model churn can drain all logical work before optional compaction consumes retirement metadata. A bounded root-only transition closes that storage lifecycle without adding a corpus scan, a second allocator, or foreground work. |
 | 2026-07-31 | Interpret each linked-L0 frontier as a logical prefix of physically appendable pages. | Concurrent later writers may extend the old tail or link a complete chain. Old readers must validate physical suffixes without exposing them or rejecting a valid historical root. |

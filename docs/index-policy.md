@@ -294,12 +294,14 @@ check candidate TIDs against the current snapshot immediately, so deleted rows
 cannot consume top-k slots before VACUUM materializes the tombstone. In manual
 policy, VACUUM marks the index stale.
 
-The VACUUM callback receives globally dead TIDs from PostgreSQL, resolves only
-their fixed-depth COW document paths, and appends exact retirements. It does not
-decode posting payloads, allocate a corpus-sized deleted-row bitmap, or scan all
-indexed documents. VACUUM pins the root writer barrier through retirement
-publication. PostgreSQL cannot recycle a dead tuple's TID before the
-corresponding old posting is hidden.
+PostgreSQL supplies VACUUM with a deadness callback rather than a dead-TID
+list. The access method visits the authoritative fixed-depth COW document
+directory and bounded linked L0, asks the callback about each live indexed TID,
+and publishes exact retirements in bounded COW batches. Discovery is therefore
+`O(document slots + bounded L0)`, but it never decodes posting payloads or
+allocates a corpus-sized deleted-row bitmap. VACUUM pins the root writer barrier
+through retirement publication. PostgreSQL cannot recycle a dead tuple's TID
+before the corresponding old posting is hidden.
 
 ## Parameters
 
