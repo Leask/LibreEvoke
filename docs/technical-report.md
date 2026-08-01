@@ -667,7 +667,6 @@ be bounded by reloptions such as:
 
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
-- `auto_rebuild_churn_ratio`
 
 The key idea is to defer some maintenance work when the pending state
 is still small enough to preserve exact reads through a bounded overlay.
@@ -887,7 +886,6 @@ The reloptions
 
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
-- `auto_rebuild_churn_ratio`
 
 do not change BM25 semantics. They only bound how much deferred state
 the system is willing to absorb before consolidating. One way to read
@@ -895,7 +893,6 @@ them mathematically is:
 
 - tuple threshold bounds $N_{\Delta}$
 - byte threshold bounds serialized deferred payload size
-- churn ratio bounds deferred state relative to the base size
 
 So the policy layer converts a potentially unbounded maintenance
 problem into a bounded optimization problem.

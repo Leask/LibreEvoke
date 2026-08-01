@@ -351,6 +351,10 @@ DISALLOWED_SPLIT_LIFECYCLE_OPTIONS = (
     'document_identity_table',
 )
 
+RETIRED_PRODUCT_RELOPTIONS = (
+    'auto_rebuild_churn_ratio',
+)
+
 ROOT_RESEARCH_ARTIFACT_RE = re.compile(
     r'(?:ii42-m.*\.(?:json|jsonl|md|sha256|txt)|m[0-9].*\.json)'
 )
@@ -537,6 +541,13 @@ def check_sql_contract(errors: list[str]) -> None:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: retired API is still installed: '
                 f'{prefix}*'
+            )
+
+    for option in RETIRED_PRODUCT_RELOPTIONS:
+        if re.search(rf'\b{re.escape(option)}\b', sql):
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: retired reloption remains: '
+                f'{option}'
             )
 
     options_block = function_block(
@@ -1407,6 +1418,12 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: sidecar reloption remains: '
                     f'{option}'
                 )
+        for option in RETIRED_PRODUCT_RELOPTIONS:
+            if f'"{option}"' in relopt_table.group(0):
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: retired reloption remains: '
+                    f'{option}'
+                )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:
@@ -1680,6 +1697,11 @@ def check_product_docs(errors: list[str]) -> None:
             if f'`{option}`' in text or f'{option} =' in text:
                 errors.append(
                     f'{relative}: documents retired sidecar option {option}'
+                )
+        for option in RETIRED_PRODUCT_RELOPTIONS:
+            if f'`{option}`' in text or f'{option} =' in text:
+                errors.append(
+                    f'{relative}: documents retired reloption {option}'
                 )
 
     for relative in CURRENT_LIFECYCLE_DOCS:

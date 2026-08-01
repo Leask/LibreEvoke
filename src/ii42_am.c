@@ -343,10 +343,8 @@ typedef struct ii42_am_policy_recommendation
     const char *recommended_consistency;
     int recommended_auto_rebuild_threshold;
     int recommended_auto_rebuild_delta_bytes;
-    double recommended_auto_rebuild_churn_ratio;
     bool has_recommended_auto_rebuild_threshold;
     bool has_recommended_auto_rebuild_delta_bytes;
-    bool has_recommended_auto_rebuild_churn_ratio;
     bool matches_current;
     bool refresh_now;
     uint32 docs;
@@ -507,7 +505,6 @@ typedef struct ii42_am_options
     int query_overlay_max_records;
     int query_overlay_max_bytes;
     int auto_preload;
-    double auto_rebuild_churn_ratio;
     double k1;
     double b;
     double delta;
@@ -2626,11 +2623,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "auto_preload",
         RELOPT_TYPE_INT,
         offsetof(ii42_am_options, auto_preload)
-    },
-    {
-        "auto_rebuild_churn_ratio",
-        RELOPT_TYPE_REAL,
-        offsetof(ii42_am_options, auto_rebuild_churn_ratio)
     },
     {"k1", RELOPT_TYPE_REAL, offsetof(ii42_am_options, k1)},
     {"b", RELOPT_TYPE_REAL, offsetof(ii42_am_options, b)},
@@ -11903,21 +11895,6 @@ ii42_am_query_overlay_max_bytes(Relation indexRelation)
     return options->query_overlay_max_bytes;
 }
 
-static double
-ii42_am_rebuild_churn_ratio_threshold(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 0.0;
-    }
-
-    return options->auto_rebuild_churn_ratio;
-}
-
 static bool
 ii42_am_eventual_consistency_enabled(Relation indexRelation)
 {
@@ -14528,15 +14505,6 @@ ii42_init_reloptions(void)
     );
     add_real_reloption(
         ii42_relopt_kind,
-        "auto_rebuild_churn_ratio",
-        "Pending churn ratio before background consolidation is due",
-        0.0,
-        0.0,
-        DBL_MAX,
-        AccessExclusiveLock
-    );
-    add_real_reloption(
-        ii42_relopt_kind,
         "k1",
         "BM25 k1 parameter",
         1.5,
@@ -15776,12 +15744,6 @@ ii42_am_validate_policy_reloptions(
             );
             break;
         case II42_AM_CONSISTENCY_EVENTUAL:
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "auto_rebuild_churn_ratio",
-                consistency,
-                "'realtime'"
-            );
             break;
         case II42_AM_CONSISTENCY_MANUAL:
             ii42_am_reject_policy_option(
@@ -15795,12 +15757,6 @@ ii42_am_validate_policy_reloptions(
                 "auto_rebuild_delta_bytes",
                 consistency,
                 "'realtime' or 'eventual'"
-            );
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "auto_rebuild_churn_ratio",
-                consistency,
-                "'realtime'"
             );
             ii42_am_reject_policy_option(
                 reloption_defs,
@@ -41965,19 +41921,6 @@ ii42_am_consistency_name(int consistency)
     }
 }
 
-static bool
-ii42_am_double_eq(double left, double right)
-{
-    double diff = left - right;
-
-    if (diff < 0.0)
-    {
-        diff = -diff;
-    }
-
-    return diff < 1e-9;
-}
-
 static void
 ii42_am_get_policy_recommendation(
     Relation indexRelation,
@@ -41989,7 +41932,6 @@ ii42_am_get_policy_recommendation(
     ii42_am_convergent_mutation_debt debt = {0};
     int threshold;
     int delta_bytes_threshold;
-    double churn_ratio_threshold;
     bool sae_enabled;
 
     memset(recommendation, 0, sizeof(*recommendation));
@@ -41997,8 +41939,6 @@ ii42_am_get_policy_recommendation(
     threshold = ii42_am_rebuild_threshold(indexRelation);
     delta_bytes_threshold =
         ii42_am_rebuild_delta_bytes_threshold(indexRelation);
-    churn_ratio_threshold =
-        ii42_am_rebuild_churn_ratio_threshold(indexRelation);
     recommendation->docs = meta.num_docs;
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
@@ -42091,110 +42031,112 @@ ii42_am_get_policy_recommendation(
     {
         recommendation->profile = "balanced";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', "
+            "auto_rebuild_threshold = 1000, "
+            "auto_rebuild_delta_bytes = 50000)";
         recommendation->recommended_consistency = "realtime";
         recommendation->recommended_auto_rebuild_threshold = 1000;
         recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
         recommendation->has_recommended_auto_rebuild_threshold = true;
         recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
         recommendation->reason =
-            "the broader local policy matrix currently favors the tuned deferred preset as the default benchmark-backed choice, but repeat runs show real workload sensitivity";
+            "the broader local policy matrix currently favors bounded count "
+            "and byte targets, but repeat runs remain workload-sensitive";
         recommendation->confidence = "medium";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
             II42_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
-            delta_bytes_threshold > 0 &&
-            churn_ratio_threshold > 0.0;
+            delta_bytes_threshold > 0;
     }
     else if (pg_strcasecmp(profile, "small_mixed_churn") == 0)
     {
         recommendation->profile = "small_mixed_churn";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', "
+            "auto_rebuild_threshold = 1000, "
+            "auto_rebuild_delta_bytes = 50000)";
         recommendation->recommended_consistency = "realtime";
         recommendation->recommended_auto_rebuild_threshold = 1000;
         recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
         recommendation->has_recommended_auto_rebuild_threshold = true;
         recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
         recommendation->reason =
-            "smaller local mixed-churn benchmarks favored a bytes-plus-churn deferred policy among deferred presets";
+            "smaller local mixed-churn benchmarks favored bounded count and "
+            "byte targets among deferred presets";
         recommendation->confidence = "medium";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
             II42_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
-            delta_bytes_threshold > 0 &&
-            churn_ratio_threshold > 0.0;
+            delta_bytes_threshold > 0;
     }
     else if (pg_strcasecmp(profile, "heavy_mixed_churn") == 0)
     {
         recommendation->profile = "heavy_mixed_churn";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.05)";
+            "WITH (consistency = 'realtime', "
+            "auto_rebuild_threshold = 1000, "
+            "auto_rebuild_delta_bytes = 50000)";
         recommendation->recommended_consistency = "realtime";
         recommendation->recommended_auto_rebuild_threshold = 1000;
         recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->recommended_auto_rebuild_churn_ratio = 0.05;
         recommendation->has_recommended_auto_rebuild_threshold = true;
         recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
         recommendation->reason =
-            "the broader local policy matrix favored the tuned deferred preset for heavy mixed churn, but repeat runs showed no single deferred policy winning consistently";
+            "the broader local policy matrix favored bounded count and byte "
+            "targets for heavy mixed churn, but repeat runs remained "
+            "workload-sensitive";
         recommendation->confidence = "low";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
             II42_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
-            delta_bytes_threshold > 0 &&
-            churn_ratio_threshold > 0.0;
+            delta_bytes_threshold > 0;
     }
     else if (pg_strcasecmp(profile, "heavy_insert_skew") == 0)
     {
         recommendation->profile = "heavy_insert_skew";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)";
+            "WITH (consistency = 'realtime', "
+            "auto_rebuild_threshold = 1000, "
+            "auto_rebuild_delta_bytes = 40000)";
         recommendation->recommended_consistency = "realtime";
         recommendation->recommended_auto_rebuild_threshold = 1000;
         recommendation->recommended_auto_rebuild_delta_bytes = 40000;
         recommendation->has_recommended_auto_rebuild_threshold = true;
         recommendation->has_recommended_auto_rebuild_delta_bytes = true;
         recommendation->reason =
-            "repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded deferred policy in all deferred repeats";
+            "repeatable heavy insert-skew benchmarks favored the simpler "
+            "bytes-bounded policy in all deferred repeats";
         recommendation->confidence = "high";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
             II42_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
-            delta_bytes_threshold == 40000 &&
-            ii42_am_double_eq(churn_ratio_threshold, 0.0);
+            delta_bytes_threshold == 40000;
     }
     else if (pg_strcasecmp(profile, "longrun_mixed_churn") == 0)
     {
         recommendation->profile = "longrun_mixed_churn";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000, auto_rebuild_churn_ratio = 0.09)";
+            "WITH (consistency = 'realtime', "
+            "auto_rebuild_threshold = 1000, "
+            "auto_rebuild_delta_bytes = 50000)";
         recommendation->recommended_consistency = "realtime";
         recommendation->recommended_auto_rebuild_threshold = 1000;
         recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->recommended_auto_rebuild_churn_ratio = 0.09;
         recommendation->has_recommended_auto_rebuild_threshold = true;
         recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->has_recommended_auto_rebuild_churn_ratio = true;
         recommendation->reason =
-            "the heavier long-run mixed-churn benchmark favored a slightly more relaxed deferred preset in two of three repeats";
+            "the long-run mixed-churn benchmark favored bounded count and "
+            "byte targets in two of three repeats";
         recommendation->confidence = "medium";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
             II42_AM_CONSISTENCY_REALTIME &&
             threshold > 0 &&
-            delta_bytes_threshold > 0 &&
-            churn_ratio_threshold > 0.0 &&
-            churn_ratio_threshold >= 0.09;
+            delta_bytes_threshold > 0;
     }
     else if (pg_strcasecmp(profile, "query_first") == 0)
     {
@@ -68802,8 +68744,8 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_meta_page meta;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[17];
-    bool nulls[17] = {false};
+    Datum values[16];
+    bool nulls[16] = {false};
     BlockNumber pages;
     int consistency;
     bool sae_enabled;
@@ -68892,30 +68834,19 @@ ii42_index_details(PG_FUNCTION_ARGS)
     {
         nulls[13] = true;
     }
-    if (!sae_enabled && consistency == II42_AM_CONSISTENCY_REALTIME)
-    {
-        values[14] = Float8GetDatum(
-            ii42_am_rebuild_churn_ratio_threshold(indexRelation)
-        );
-    }
-    else
-    {
-        nulls[14] = true;
-    }
-
     if (!sae_enabled && consistency == II42_AM_CONSISTENCY_EVENTUAL)
     {
-        values[15] = Int32GetDatum(
+        values[14] = Int32GetDatum(
             ii42_am_query_overlay_max_records(indexRelation)
         );
-        values[16] = Int32GetDatum(
+        values[15] = Int32GetDatum(
             ii42_am_query_overlay_max_bytes(indexRelation)
         );
     }
     else
     {
+        nulls[14] = true;
         nulls[15] = true;
-        nulls[16] = true;
     }
 
     index_close(indexRelation, AccessShareLock);
@@ -68934,8 +68865,8 @@ ii42_index_policy_recommend(PG_FUNCTION_ARGS)
     ii42_am_policy_recommendation recommendation;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[13];
-    bool nulls[13] = {false};
+    Datum values[12];
+    bool nulls[12] = {false};
 
     ii42_init_reloptions();
     if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
@@ -68986,21 +68917,11 @@ ii42_index_policy_recommend(PG_FUNCTION_ARGS)
     {
         nulls[6] = true;
     }
-    if (recommendation.has_recommended_auto_rebuild_churn_ratio)
-    {
-        values[7] = Float8GetDatum(
-            recommendation.recommended_auto_rebuild_churn_ratio
-        );
-    }
-    else
-    {
-        nulls[7] = true;
-    }
-    values[8] = BoolGetDatum(recommendation.matches_current);
-    values[9] = BoolGetDatum(recommendation.refresh_now);
-    values[10] = Int64GetDatum((int64) recommendation.docs);
-    values[11] = Int64GetDatum((int64) recommendation.pending_total);
-    values[12] = PointerGetDatum(cstring_to_text(recommendation.reason));
+    values[7] = BoolGetDatum(recommendation.matches_current);
+    values[8] = BoolGetDatum(recommendation.refresh_now);
+    values[9] = Int64GetDatum((int64) recommendation.docs);
+    values[10] = Int64GetDatum((int64) recommendation.pending_total);
+    values[11] = PointerGetDatum(cstring_to_text(recommendation.reason));
 
     tuple = heap_form_tuple(tupdesc, values, nulls);
     PG_RETURN_DATUM(HeapTupleGetDatum(tuple));

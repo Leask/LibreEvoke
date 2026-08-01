@@ -177,12 +177,10 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
         '''
         SELECT format(
             'maintenance_policy(consistency=%%s, '
-            'auto_rebuild_threshold=%%s, auto_rebuild_delta_bytes=%%s, '
-            'auto_rebuild_churn_ratio=%%s)',
+            'auto_rebuild_threshold=%%s, auto_rebuild_delta_bytes=%%s)',
             consistency,
             coalesce(auto_rebuild_threshold::text, 'NULL'),
-            coalesce(auto_rebuild_delta_bytes::text, 'NULL'),
-            coalesce(auto_rebuild_churn_ratio::text, 'NULL')
+            coalesce(auto_rebuild_delta_bytes::text, 'NULL')
         )
         FROM public.ii42_index_details(%s::regclass)
         ''',
@@ -336,8 +334,7 @@ def default_modes() -> list[ModeConfig]:
             reloptions=(
                 "method = 'lucene', idf_method = 'lucene', "
                 'auto_rebuild_threshold = 1000, '
-                'auto_rebuild_delta_bytes = 50000, '
-                'auto_rebuild_churn_ratio = 0.05'
+                'auto_rebuild_delta_bytes = 50000'
             ),
         ),
     ]

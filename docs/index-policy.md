@@ -14,7 +14,7 @@ retirement events to the same linked L0 used by the convergent manifest.
 
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
-| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
+| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes` |
 | `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
@@ -158,15 +158,14 @@ For `sae=false` the validation matrix is:
 
 | Policy | Valid maintenance parameters | Invalid maintenance parameters |
 | --- | --- | --- |
-| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `auto_rebuild_churn_ratio` | `query_overlay_max_records`, `query_overlay_max_bytes` |
-| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `query_overlay_max_records`, `query_overlay_max_bytes` | `auto_rebuild_churn_ratio` |
+| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | `query_overlay_max_records`, `query_overlay_max_bytes` |
+| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `query_overlay_max_records`, `query_overlay_max_bytes` | none |
 | `manual` | none | all automatic-maintenance, overlay, and worker parameters |
 
 For `sae=false`, the default realtime thresholds are all disabled:
 
 - `auto_rebuild_threshold = 0`
 - `auto_rebuild_delta_bytes = 0`
-- `auto_rebuild_churn_ratio = 0.0`
 
 That preserves the original eager strong-consistency behavior unless the user
 explicitly chooses deferred realtime consolidation.
@@ -177,9 +176,8 @@ For `sae=true`, the eventual policy currently defaults to:
 - a derived `auto_rebuild_delta_bytes` threshold
 
 An explicit count or byte threshold overrides the corresponding default.
-`auto_rebuild_churn_ratio` remains BM25-only. ARCH-2 will retain, redefine, or
-remove the derived byte setting only after its v3 call sites and focused gates
-are measured.
+ARCH-2 will retain or redefine the derived byte setting only after its v3 call
+sites and focused gates are measured.
 
 The default eventual overlay limits are intentionally conservative:
 
@@ -311,7 +309,6 @@ Automatic maintenance debt parameters:
 | --- | --- | --- | --- |
 | `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual | BM25 realtime/eventual; SAE eventual | Pending write/delete count considered by bounded maintenance selection. ARCH-2 audits the exact v3 control before beta. |
 | `auto_rebuild_delta_bytes` | `0` for BM25; derived for SAE eventual | BM25 realtime/eventual; SAE eventual | Pending durable linked-L0 byte threshold considered by bounded maintenance selection. ARCH-2 audits the derivation before beta. |
-| `auto_rebuild_churn_ratio` | `0.0` | BM25 realtime | Pending changes divided by indexed document count. |
 
 Eventual query parameters:
 

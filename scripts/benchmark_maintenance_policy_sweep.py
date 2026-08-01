@@ -59,17 +59,7 @@ POLICIES = [
         reloptions=(
             "method = 'lucene', idf_method = 'lucene', "
             'auto_rebuild_threshold = 1000, '
-            'auto_rebuild_delta_bytes = 50000, '
-            'auto_rebuild_churn_ratio = 0.05'
-        ),
-    ),
-    PolicyConfig(
-        name='tuned_relaxed',
-        reloptions=(
-            "method = 'lucene', idf_method = 'lucene', "
-            'auto_rebuild_threshold = 1000, '
-            'auto_rebuild_delta_bytes = 50000, '
-            'auto_rebuild_churn_ratio = 0.09'
+            'auto_rebuild_delta_bytes = 50000'
         ),
     ),
 ]

@@ -109,7 +109,6 @@ RETURNS TABLE(
     delta_bytes int8,
     auto_rebuild_threshold int4,
     auto_rebuild_delta_bytes int4,
-    auto_rebuild_churn_ratio float8,
     query_overlay_max_records int4,
     query_overlay_max_bytes int4
 )
@@ -1425,7 +1424,6 @@ RETURNS TABLE(
     recommended_consistency text,
     recommended_auto_rebuild_threshold int4,
     recommended_auto_rebuild_delta_bytes int4,
-    recommended_auto_rebuild_churn_ratio float8,
     matches_current bool,
     refresh_now bool,
     docs int8,

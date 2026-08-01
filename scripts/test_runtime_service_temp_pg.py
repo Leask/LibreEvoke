@@ -1556,7 +1556,7 @@ def run_semantic_product_contract_probe(
             automatic_details = cursor.fetchone()
             if automatic_details != (1, 1024):
                 raise AssertionError(
-                    'SAE realtime compaction thresholds were not preserved: '
+                    'SAE eventual maintenance thresholds were not preserved: '
                     f'{automatic_details}'
                 )
             cursor.execute('DROP INDEX valid_sae_automatic_idx')
@@ -1566,14 +1566,13 @@ def run_semantic_product_contract_probe(
                 SELECT
                     auto_rebuild_threshold,
                     auto_rebuild_delta_bytes,
-                    auto_rebuild_churn_ratio,
                     query_overlay_max_records,
                     query_overlay_max_bytes
                 FROM ii42_index_details('docs_body_idx'::regclass)
                 """
             )
             details = cursor.fetchone()
-            if details != (1, 1048576, None, None, None):
+            if details != (1, 1048576, None, None):
                 raise AssertionError(
                     f'SAE details expose inapplicable policy fields: {details}'
                 )
@@ -1618,8 +1617,7 @@ def run_semantic_product_contract_probe(
                     recommended_options,
                     recommended_consistency,
                     recommended_auto_rebuild_threshold,
-                    recommended_auto_rebuild_delta_bytes,
-                    recommended_auto_rebuild_churn_ratio
+                    recommended_auto_rebuild_delta_bytes
                 FROM ii42_index_policy_recommend(
                     'docs_body_idx'::regclass,
                     'balanced'
@@ -1632,7 +1630,6 @@ def run_semantic_product_contract_probe(
                 'eventual',
                 50000,
                 None,
-                None,
             ):
                 raise AssertionError(
                     f'illegal SAE balanced recommendation: {balanced}'
@@ -1644,8 +1641,7 @@ def run_semantic_product_contract_probe(
                     recommended_options,
                     recommended_consistency,
                     recommended_auto_rebuild_threshold,
-                    recommended_auto_rebuild_delta_bytes,
-                    recommended_auto_rebuild_churn_ratio
+                    recommended_auto_rebuild_delta_bytes
                 FROM ii42_index_policy_recommend(
                     'docs_body_idx'::regclass,
                     'query_first'
@@ -1658,7 +1654,6 @@ def run_semantic_product_contract_probe(
                 'auto_rebuild_threshold = 50000)',
                 'eventual',
                 50000,
-                None,
                 None,
             ):
                 raise AssertionError(

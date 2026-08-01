@@ -545,20 +545,35 @@ The current parse-to-call-site trace gives each control one beta outcome:
 
 ARCH-2 is split so one failure has one cause:
 
-1. Remove inert `auto_rebuild_churn_ratio` from the public contract and prove
+1. [x] Remove inert `auto_rebuild_churn_ratio` from the public contract and prove
    build, reloption rejection, status/recommendation shape, and BM25 behavior.
-2. Remove v2-only query-overlay reloptions from the v3 product contract; keep
+2. [ ] Remove v2-only query-overlay reloptions from the v3 product contract; keep
    any oracle limit private and prove page-native linked-L0 exactness is
    unchanged.
-3. Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
+3. [ ] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
    and replace active maturity gates with page-native root/L0/RSS evidence.
-4. Decouple SAE byte targeting from shared-arena size and add focused record-
+4. [ ] Decouple SAE byte targeting from shared-arena size and add focused record-
    and byte-target gates around semantic-prefix compaction and backlog safety.
-5. Reduce status and policy recommendations to actionable v3 state, then run
+5. [ ] Reduce status and policy recommendations to actionable v3 state, then run
    the complete ARCH-1/native/transaction/replication regression before ARCH-3.
 
 Removing a public field or reloption is intentional pre-beta contract closure,
 not an experimental upgrade path. Historical raw evidence is left unchanged.
+
+ARCH-2 slice 1 closure evidence:
+
+- The reloption parser, status/recommendation row types, benchmark fixtures,
+  current documentation, and active SQL tests no longer expose
+  `auto_rebuild_churn_ratio`. The static product inventory rejects its return.
+- The isolated staged PG18 `ii42_integration` suite passes `1/1`, including an
+  explicit negative CREATE INDEX gate for the retired reloption and unchanged
+  BM25 score/page/root snapshots apart from the intentional rowtype field.
+- The staged real-model runtime-service smoke passes default-eventual SAE CRUD,
+  bounded worker completion, policy/status inspection, restart, VACUUM, and
+  REINDEX using the reduced public row types.
+- The PG18 PGXS build, modified-script `py_compile`, product inventory, and
+  `git diff --check` pass. No score, root byte, lock/WAL, RSS, or BM25 behavior
+  change was observed.
 
 ### ARCH-3: Isolate The Legacy Oracle
 

@@ -217,7 +217,6 @@ being set to their default values.
 | `consistency` | `'realtime'` for BM25; `'eventual'` for SAE | Selects the maintenance contract. BM25 accepts realtime, eventual, or manual. SAE is eventual-only: foreground writes append exact lexical-pending records without model inference and workers complete semantic postings in bounded batches. Explicit SAE realtime/manual definitions are rejected. |
 | `auto_rebuild_threshold` | `0` for BM25 realtime; `50000` for eventual | Pending write/delete count used by bounded seal/compaction selection. Applies to BM25 realtime/eventual and SAE eventual. ARCH-2 is auditing its exact v3 control surface before beta. |
 | `auto_rebuild_delta_bytes` | `0` for BM25; derived for SAE eventual | Durable linked-L0 byte threshold used by bounded maintenance selection. Applies to BM25 realtime/eventual and SAE eventual. ARCH-2 is auditing its derivation and recommendation before beta. |
-| `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
 
 For `sae=false` realtime, exact committed query results use snapshot-filtered
 fold, immutable-extent, and linked-L0 reads; post-transaction maintenance
@@ -227,8 +226,7 @@ replacement from a transaction callback.
 For `sae=true`, the linked L0 is exact for its declared progressive state:
 committed lexical postings are immediately visible, while the semantic portion
 remains explicitly pending until a matching background completion is durable.
-Count/byte thresholds control bounded background work. SAE does not accept
-`auto_rebuild_churn_ratio`.
+Count/byte thresholds control bounded background work.
 
 ## Eventual Consistency Parameters
 

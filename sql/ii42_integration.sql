@@ -815,10 +815,10 @@ BEGIN
     END;
     BEGIN
         EXECUTE
-            'CREATE INDEX docs_text_invalid_nan_churn_idx '
+            'CREATE INDEX docs_text_retired_churn_idx '
             || 'ON docs_text_scalar_default USING ii42 (content) '
-            || 'WITH (auto_rebuild_churn_ratio = ''NaN'')';
-        RAISE EXCEPTION 'ii42 accepted non-finite churn ratio';
+            || 'WITH (auto_rebuild_churn_ratio = 0.1)';
+        RAISE EXCEPTION 'ii42 accepted retired churn reloption';
     EXCEPTION WHEN invalid_parameter_value THEN
         NULL;
     END;
@@ -3476,8 +3476,7 @@ CREATE INDEX docs_text_eager_unchanged_bm25_idx
     ON docs_text_eager_unchanged USING ii42 (tokens)
     WITH (
         auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 0,
-        auto_rebuild_churn_ratio = 0
+        auto_rebuild_delta_bytes = 0
     );
 
 BEGIN;
@@ -3530,8 +3529,7 @@ CREATE INDEX docs_expr_eager_commit_bm25_idx
     )
     WITH (
         auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 0,
-        auto_rebuild_churn_ratio = 0
+        auto_rebuild_delta_bytes = 0
     );
 
 BEGIN;
@@ -4070,8 +4068,7 @@ CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
         delta = 0.5,
         create_empty_token = true,
         auto_rebuild_threshold = 10,
-        auto_rebuild_delta_bytes = 1000,
-        auto_rebuild_churn_ratio = 0.20
+        auto_rebuild_delta_bytes = 1000
     );
 
 INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
