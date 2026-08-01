@@ -49059,6 +49059,8 @@ ii42_am_convergent_vacuum_publish_l0(
     size_t update_capacity = 0;
     size_t update_count = 0;
     uint32 dead_update_count = 0;
+    uint32 removed_visible_count = 0;
+    uint64 removed_document_length = 0;
     Oid index_oid;
     bool has_dead_tail = false;
     bool semantic_manifest;
@@ -49194,9 +49196,71 @@ ii42_am_convergent_vacuum_publish_l0(
                 upsert->view->document_slot,
                 &current
             );
-            if (current.retirement.retirement_sequence != 0 &&
-                ii42_document_cow_record_is_l0_owned(&current) &&
-                current.version.born_sequence == upsert->view->sequence)
+            if (current.version.born_sequence == upsert->view->sequence &&
+                (current.version.flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0)
+            {
+                ii42_am_convergent_vacuum_build_l0_record(
+                    upsert->view,
+                    semantic_manifest,
+                    context->retirement_sequence,
+                    &updates[update_count++]
+                );
+                dead_update_count++;
+                continue;
+            }
+            if (current.version.born_sequence == upsert->view->sequence &&
+                (current.version.flags &
+                 II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) == 0)
+            {
+                if (current.version.heap_block !=
+                        upsert->view->heap_block ||
+                    current.version.heap_offset !=
+                        upsert->view->heap_offset ||
+                    current.version.document_length !=
+                        upsert->view->document_length ||
+                    memcmp(
+                        current.version.semantic_input_fingerprint,
+                        upsert->view->semantic_input_fingerprint,
+                        sizeof(
+                            current.version.semantic_input_fingerprint
+                        )) != 0)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 L0 VACUUM version identity"))
+                    );
+                }
+                if (current.retirement.retirement_sequence != 0)
+                {
+                    continue;
+                }
+                if (removed_document_length >
+                    UINT64_MAX - current.version.document_length)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 L0 VACUUM length overflow"))
+                    );
+                }
+                updates[update_count] = current;
+                updates[update_count].retirement.document_slot =
+                    current.version.document_slot;
+                updates[update_count].retirement.retirement_sequence =
+                    context->retirement_sequence;
+                updates[update_count].retirement.document_length =
+                    current.version.document_length;
+                updates[update_count].retirement.flags =
+                    II42_DOCUMENT_RETIREMENT_FLAG_FROZEN_XID;
+                update_count++;
+                removed_visible_count++;
+                removed_document_length +=
+                    current.version.document_length;
+                dead_update_count++;
+                continue;
+            }
+            if (upsert->view->sequence <=
+                ii42_document_cow_record_last_sequence(&current))
             {
                 continue;
             }
@@ -49250,9 +49314,16 @@ ii42_am_convergent_vacuum_publish_l0(
         }
         if (dead_update_count > 0)
         {
-            if (old_manifest.statistics_epoch == UINT64_MAX)
+            if (old_manifest.statistics_epoch == UINT64_MAX ||
+                old_manifest.visible_document_count <
+                    removed_visible_count ||
+                old_manifest.total_document_length <
+                    removed_document_length)
             {
-                ereport(ERROR, (errmsg("ii42 L0 VACUUM epoch overflow")));
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 L0 VACUUM statistics"))
+                );
             }
             next_document_slot_count = has_dead_tail
                 ? highest_dead_tail + 1
@@ -49263,6 +49334,10 @@ ii42_am_convergent_vacuum_publish_l0(
                 &next_manifest
             );
             next_manifest.statistics_epoch++;
+            next_manifest.visible_document_count -=
+                removed_visible_count;
+            next_manifest.total_document_length -=
+                removed_document_length;
             next_manifest.document_slot_count =
                 Max(
                     old_manifest.document_slot_count,
