@@ -126,12 +126,11 @@ def setup_database(args: argparse.Namespace) -> None:
     dsn = database_dsn(args.admin_dsn, args.db_name)
     eager_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        'auto_rebuild_threshold = 0'
+        "consistency = 'realtime'"
     )
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        "consistency = 'eventual', "
-        'auto_rebuild_threshold = 1000000'
+        "consistency = 'eventual'"
     )
 
     with psycopg.connect(dsn) as conn:
@@ -384,12 +383,11 @@ def main() -> None:
 
     eager_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        'auto_rebuild_threshold = 0'
+        "consistency = 'realtime'"
     )
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
-        "consistency = 'eventual', "
-        'auto_rebuild_threshold = 1000000'
+        "consistency = 'eventual'"
     )
 
     modes = [

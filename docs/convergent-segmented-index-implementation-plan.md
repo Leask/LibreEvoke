@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1 closed, ARCH-2 control audit
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2 closed, ARCH-3 next
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -509,21 +509,21 @@ tolerance.
 
 Confirms the closed CSG-I111 boundary while closing CSG-I112.
 
-- [ ] Define the current memory taxonomy in one place: durable authoritative
+- [x] Define the current memory taxonomy in one place: durable authoritative
   relation state, durable exact derived folds, and volatile exact derived
   markers/residency. Label complete snapshots and unified-delta caches as
   maintenance/test or legacy-v2 machinery where they remain.
-- [ ] Trace `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, overlay limits,
+- [x] Trace `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, overlay limits,
   wait timeouts, and policy profiles from parse to every v3 call site.
-- [ ] For each option, choose exactly one outcome: retain with measured v3
+- [x] For each option, choose exactly one outcome: retain with measured v3
   semantics, rename/redefine before beta, restrict to BM25/legacy tests, or
   remove. Do not retain inert compatibility knobs.
-- [ ] Replace cache-expansion capacity guidance with linked-L0 frontier,
+- [x] Replace cache-expansion capacity guidance with linked-L0 frontier,
   page/read amplification, worker throughput, semantic backlog age, and shared
   runtime saturation measurements.
-- [ ] Make status and recommendation JSON expose only actionable v3 controls
+- [x] Make status and recommendation JSON expose only actionable v3 controls
   and distinguish correctness debt from optional performance debt.
-- [ ] Add a static product-inventory gate that rejects stale v3 cache,
+- [x] Add a static product-inventory gate that rejects stale v3 cache,
   realtime-SAE, and obsolete option claims across SQL, code, tests, and docs.
 
 Gate: every public knob must have a focused test proving that changing it
@@ -552,12 +552,27 @@ ARCH-2 is split so one failure has one cause:
    unchanged.
 3. [x] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
    and replace active maturity gates with page-native root/L0/RSS evidence.
-4. [ ] Retire both `auto_rebuild_*` reloptions and replace their advertised
+4. [x] Retire both `auto_rebuild_*` reloptions and replace their advertised
    backlog/compaction role with physical linked-L0 frontier and bounded-worker
    evidence. Preserve immediate low-rate SAE completion and quiescent
    convergence; do not add an aging scheduler or another maintenance state.
-5. [ ] Reduce status and policy recommendations to actionable v3 state, then run
+5. [x] Reduce status and policy recommendations to actionable v3 state, then run
    the complete ARCH-1/native/transaction/replication regression before ARCH-3.
+
+ARCH-2 slices 4-5 implementation status (2026-08-01): the product parser,
+installed SQL row types, structured status, recommendations, current
+operations docs, and inventory gate now remove both `auto_rebuild_*` controls.
+Legacy generation-delta code temporarily retains private fixed guards only;
+they no longer depend on shared-arena sizing and are removed with that runtime
+in ARCH-3. Validation and active-script fixture conversion remain open before
+these two checklist items can close.
+
+Validation follow-up: the first real-model replay reached the intended product
+rejection for the retired SAE `heavy_insert_skew` profile, but its Python
+fixture still expected the pre-audit `unknown SAE policy profile` text. This is
+test-contract drift, not a runtime failure. Align that one assertion with the
+new explicit `sae=false` scope and rerun the complete gate; do not change the
+product rejection to preserve an obsolete profile taxonomy.
 
 Removing a public field or reloption is intentional pre-beta contract closure,
 not an experimental upgrade path. Historical raw evidence is left unchanged.
@@ -637,6 +652,54 @@ ARCH-2 slice 4 audit decision:
   merely replacing the shared-arena-derived SAE default. Status and tests will
   use active/pending L0 records, bytes, pages, worker progress, semantic age,
   and the fixed physical hard frontier as the actionable capacity contract.
+
+CSG-I120 diagnosis update (2026-08-01):
+
+- The failure reproduces at the minimum `1 writer x 1 reader x 1 CRUD cycle`,
+  so it is not an 8x8 saturation artifact. After one INSERT/UPDATE/DELETE,
+  concurrent explicit maintenance and VACUUM leave a pending frontier whose
+  effective events have already been incorporated by the document-COW
+  authority. Final sealing currently aborts with `empty ii42 pending segment`.
+- This is a missing legal representation, not permission to ignore records.
+  The manifest format already defines a checked empty `HISTORY_BARRIER` for a
+  sequence range whose document/posting history has been absorbed by COW.
+  Pending sealing must use that same representation only when its computed
+  lexical, semantic, and retirement payload is empty; it must still consume
+  the exact frozen pending frontier through the normal checked publication.
+- First repair slice: emit the existing history-barrier descriptor instead of
+  rejecting this no-op frontier. Then rerun the 1x1 case before diagnosing any
+  remaining retirement-target or document-patch failure. No lock, WAL, root,
+  scorer, or maintenance-selector change belongs in this slice.
+- The narrow repair now emits a sealed empty `HISTORY_BARRIER` only when the
+  exact frozen pending frontier produces no lexical, semantic, or retirement
+  payload after COW/VACUUM absorption. The normal checked manifest publication
+  still advances that frontier; no root format, lock order, WAL protocol,
+  scorer, or action-selection rule changed.
+- Staged PG18 replay passes at `1x1x1`, `2x2x3`, and `4x4x6`. Two independent
+  full `8 writers x 8 readers x 12 CRUD cycles` runs each completed `288/288`
+  foreground mutations while readers, semantic completion, maintenance, and
+  VACUUM remained active. Both converged to zero L0/semantic debt with exact
+  native/oracle rows, zero runtime failures, zero busy rejections, and a
+  passing 24-cycle fixed-live storage plateau. CSG-I120 remains open until the
+  same staged binary also passes the focused VACUUM-frontier, native, SAE,
+  transaction, replication, and SQL-regression closure.
+
+ARCH-2 slices 4-5 and CSG-I120 closure evidence:
+
+- The staged package at `/tmp/ii42-arch2-stage-0801e` passes core `1/1`,
+  isolated SQL regression `1/1`, native v3 `80/80`, the 140,000-row bounded
+  VACUUM frontier `10/10`, real-model default/eventual SAE lifecycle, and
+  transaction/savepoint/2PC/crash-restart `21/21`.
+- Physical replication passes linked-L0, semantic completion, prepared
+  transactions, CRUD, REINDEX, and BM25/SAE layout conversion on primary and
+  standby. Two independent full `8x8x12` concurrency runs pass all `288/288`
+  mutations, exact native/oracle results, quiescent convergence, and fixed-live
+  storage plateau with no runtime failures or busy rejections.
+- Product reloptions, installed row types, status/recommendation JSON, active
+  scripts, and current operations documentation expose no retired rebuild or
+  decoded-cache controls. Modified-script `py_compile`, the product inventory,
+  and `git diff --check` pass. The only remaining fixed legacy guards are
+  private to the generation-delta oracle and leave with that route in ARCH-3.
 
 ### ARCH-3: Isolate The Legacy Oracle
 
@@ -1622,7 +1685,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I109 | P0 | One large VACUUM appends one current-transaction RETIRE record per dead document. Those records cannot cross the safe-XID seal gate before the VACUUM transaction ends, so about 131k retirements can exhaust the active/pending L0 hard frontier and abort otherwise valid cleanup. Raising the frontier would make query projection unbounded. | Globally-dead versions now publish through bounded immutable document-COW patches and share one frozen L0 sequence fence. The fence remains independently sealable after a later VACUUM error. A 140,000-document fault-injection regression proves partial-batch recovery, one 96-byte fence, idempotent resume, seal, restart, and post-frontier writes; the complete v3 lifecycle remains 80/80. | Resolved |
 | CSG-I110 | P0 | The design requires lexical-first eventual SAE mutation, but the public default, quickstart, policy recommendation, and reloption validator still advertise or accept SAE realtime. Fresh v3 mutation rejects that combination, so a documented index can fail on its first write. | SAE now defaults to eventual, rejects explicit realtime/manual at definition time, emits only eventual SAE policy recommendations, and shares one current contract across public docs. Default-SAE CRUD, worker completion, REINDEX, restart, transactional lifecycle, and physical replay pass staged PG18 gates. | Resolved |
 | CSG-I111 | P1 | Public architecture, parameter, policy, and shared-cache documentation still describe a complete unified-delta cache as mandatory v3 query state. Current v3 public routes instead use bounded page-native context, posting cursors, query-specific L0 projection, PostgreSQL shared buffers, and exact-root markers. | Current product docs define relation pages, checked roots, page-native cursors, matching-L0 scratch, shared buffers, exact-root markers, and optional HOT_FOLD residency as the v3 memory model. Legacy complete snapshots/caches are labeled oracle-only, and static inventory rejects stale authority claims. | Resolved |
-| CSG-I112 | P1 | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, and policy sizing still inherit cache-centric v2 semantics, while v3 maintenance is primarily driven by linked-L0 frontier, semantic debt, structural pressure, and fair worker rounds. The advertised knobs may not control the behavior users infer from their names. | Trace every option through foreground admission, rotation, maintenance selection, and convergence. Measure frontier/read-amplification and worker-SLA behavior, then redefine, scope, or remove misleading controls and update status/recommendation output. | Open |
+| CSG-I112 | P1 | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, and policy sizing still inherit cache-centric v2 semantics, while v3 maintenance is primarily driven by linked-L0 frontier, semantic debt, structural pressure, and fair worker rounds. The advertised knobs may not control the behavior users infer from their names. | The inert public thresholds, decoded-overlay limits, and decoded-cache GUCs are removed. V3 exposes physical linked-L0, semantic-debt, worker-progress, and root-residency state; immediate low-rate convergence remains driven by one coalesced hint/reconciliation scheduler and one bounded action. Current staged exactness, lifecycle, concurrency, replication, and static gates pass. | Resolved |
 | CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Preserve v2 only until independent golden artifacts cover exact scoring and lifecycle differentials. Then move it behind a test-only fixture/tool and make installed dispatch select one v3 product scorer directly from checked storage authority. | Open |
 | CSG-I114 | P2 | `ii42_am.c` combines reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, folds, and legacy dispatch in one oversized authority surface. The public design is compact, but implementation review and change isolation are not. | After CSG-I110 through CSG-I113, produce a behavior-preserving split along existing authority boundaries: AM/build, v3 root/L0 publication, maintenance selection, page-native query, and legacy-oracle adapter. Do not create alternate roots, scorers, lifecycles, or public APIs. | Open |
 | CSG-I115 | P0 | The current-source 8-writer/8-reader real-model concurrency gate completed every foreground mutation and query, but concurrent VACUUM rejected a document-COW transition. The 4x4 replay proved that L0 closure rebuilt an already materialized same-sequence COW version as `L0_OWNED`; this changed ownership instead of adding retirement to the current record. Page refs, decoding, query parity, and bounded frontier replay remained valid. | L0 closure now classifies the current slot incarnation: same-version materialized records retain ownership/residency and receive retirement in place; same-version aborted placeholders become retired L0 records; stale incarnations are ignored; only unmaterialized/reusable versions become `L0_OWNED`. Final staged evidence passes 8x8 concurrency, 80 native, 11 SAE, 21 transactional, and 10 large-frontier gates. | Resolved |
@@ -1630,6 +1693,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I117 | P1 | The installed mutable-lifecycle gate still synchronized on the retired v2 `lightweight_delta_fold` and required a concurrent writer to invalidate a whole-generation swap. V3 seals one frozen pending L0 while writers append to an independent active L0, so the test neither exercised nor proved the current publication boundary. | Add a test-only pause after the checked pending-seal snapshot, append concurrently to active L0, require the frozen prefix to publish without rejecting or absorbing the new tail, then complete the tail through normal bounded maintenance. Remove the old `meta_changed`, decoded-delta, and generation-swap assertions. | Resolved |
 | CSG-I118 | P1 | The mutable gate changed a BM25 tokenizer reloption and then expected ordinary `ii42_index_maintain()` to perform a hidden full-heap rebuild. That contradicts the v3 contract that incremental maintenance is bounded and contract changes require an explicit rebuild. | Require status and query to fail closed on contract drift, prove incremental maintenance does not reinterpret the old root, and recover with explicit `REINDEX` or refresh. Keep full-corpus work outside the ordinary maintenance selector. | Resolved |
 | CSG-I119 | P0 | The page-native overlay is exact against the independent oracle, but worker semantic completion and explicit REINDEX can assign materially different scores to the same live rows. Mixed CRUD measured a maximum pending-to-converged delta near `54.28`; TID reuse measured a compaction-to-REINDEX delta near `41.57`. The differential localized the mismatch to semantic admission: REINDEX allocates one corpus-global semantic budget and prunes every document together, while eventual completion appends every positive atom for one document. A new row can therefore change old keep-counts, which cannot converge through bounded maintenance. | Define `document_semantic_budget_ratio` as a deterministic per-document ratio over that document's mapped lexical posting count. Full build and worker completion must apply the same impact-first, atom-id-tiebroken keep rule, then persist atom-id order. Measure the deliberate root-byte/score change against ARCH-0, require overlay-oracle, converged, restart, and REINDEX score parity, and retain bounded ordinary maintenance with no heap or whole-index scan. | Resolved |
+| CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
 
 ### CSG-I119 closure slices
 

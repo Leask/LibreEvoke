@@ -33,33 +33,17 @@ class ScenarioConfig:
 
 POLICIES = [
     PolicyConfig(
-        name='eager',
+        name='realtime',
         reloptions=(
             "method = 'lucene', idf_method = 'lucene', "
-            'auto_rebuild_threshold = 0'
+            "consistency = 'realtime'"
         ),
     ),
     PolicyConfig(
-        name='count_only',
+        name='eventual',
         reloptions=(
             "method = 'lucene', idf_method = 'lucene', "
-            'auto_rebuild_threshold = 1000'
-        ),
-    ),
-    PolicyConfig(
-        name='bytes_40000',
-        reloptions=(
-            "method = 'lucene', idf_method = 'lucene', "
-            'auto_rebuild_threshold = 1000, '
-            'auto_rebuild_delta_bytes = 40000'
-        ),
-    ),
-    PolicyConfig(
-        name='tuned_current',
-        reloptions=(
-            "method = 'lucene', idf_method = 'lucene', "
-            'auto_rebuild_threshold = 1000, '
-            'auto_rebuild_delta_bytes = 50000'
+            "consistency = 'eventual'"
         ),
     ),
 ]

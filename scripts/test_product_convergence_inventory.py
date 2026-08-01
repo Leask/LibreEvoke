@@ -352,6 +352,8 @@ DISALLOWED_SPLIT_LIFECYCLE_OPTIONS = (
 )
 
 RETIRED_PRODUCT_RELOPTIONS = (
+    'auto_rebuild_threshold',
+    'auto_rebuild_delta_bytes',
     'auto_rebuild_churn_ratio',
     'query_overlay_max_records',
     'query_overlay_max_bytes',
@@ -776,6 +778,8 @@ def check_active_scripts(errors: list[str]) -> None:
     for path in sorted((REPO_ROOT / 'scripts').glob('*')):
         if not path.is_file() or path.suffix not in {'.py', '.sh'}:
             continue
+        if path.resolve() == Path(__file__).resolve():
+            continue
         if path.name.startswith(('research_', 'test_research_')):
             continue
         text = path.read_text(encoding='utf-8')
@@ -783,6 +787,12 @@ def check_active_scripts(errors: list[str]) -> None:
             errors.append(
                 f'{path.relative_to(REPO_ROOT)}: calls a retired split API'
             )
+        for option in RETIRED_PRODUCT_RELOPTIONS:
+            if re.search(rf'\b{re.escape(option)}\b', text):
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: uses retired reloption '
+                    f'{option}'
+                )
         for source_root in RETIRED_LOCAL_SOURCE_ROOTS:
             if source_root in text:
                 errors.append(

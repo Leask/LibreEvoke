@@ -367,7 +367,6 @@ def setup(
             '''
         )
     insert_documents(connection, LIVE_SCHEMA, 'base', 0, base_docs)
-    threshold = max(max_delta + 1, 1001)
     with connection.cursor() as cursor:
         cursor.execute(
             sql.SQL(
@@ -378,13 +377,11 @@ def setup(
             WITH (
                 sae = true,
                 model_path = {},
-                consistency = eventual,
-                auto_rebuild_threshold = {}
+                consistency = eventual
             )
             '''
             ).format(
                 sql.Literal(str(model_path)),
-                sql.Literal(threshold),
             )
         )
 
@@ -426,7 +423,6 @@ def setup_compacted(
         0,
         delta_docs,
     )
-    threshold = max(delta_docs + 1, 1001)
     with connection.cursor() as cursor:
         cursor.execute(
             sql.SQL(
@@ -437,14 +433,12 @@ def setup_compacted(
             WITH (
                 sae = true,
                 model_path = {},
-                consistency = eventual,
-                auto_rebuild_threshold = {}
+                consistency = eventual
             )
             '''
             ).format(
                 sql.Identifier(REFERENCE_SCHEMA),
                 sql.Literal(str(model_path)),
-                sql.Literal(threshold),
             )
         )
 

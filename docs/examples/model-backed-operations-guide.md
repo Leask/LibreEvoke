@@ -30,7 +30,6 @@ USING ii42 (body)
 WITH (
     sae = true,
     consistency = eventual,
-    auto_rebuild_threshold = 1000,
     auto_preload = 1
 );
 ```
@@ -56,7 +55,6 @@ USING ii42 (body)
 WITH (
     sae = true,
     consistency = eventual,
-    auto_rebuild_threshold = 1000,
     auto_preload = 1
 );
 ```

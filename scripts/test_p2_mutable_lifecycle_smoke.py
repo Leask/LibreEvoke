@@ -1134,8 +1134,7 @@ def run_legacy_eventual_backlog_backpressure_audit(
                 'WITH ('
                 'sae = true, '
                 f'model_path = {sql_literal(str(model_path))}, '
-                'consistency = eventual, '
-                'auto_rebuild_threshold = 1'
+                'consistency = eventual'
                 ')'
             )
 
@@ -1294,8 +1293,7 @@ def run_semantic_long_snapshot_compaction_audit(
             'WITH ('
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}, '
-            'consistency = eventual, '
-            'auto_rebuild_threshold = 1'
+            'consistency = eventual'
             ')'
         )
         cursor.execute(
@@ -1836,8 +1834,7 @@ def setup_eventual(
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
-            consistency = eventual,
-            auto_rebuild_threshold = 1
+            consistency = eventual
         );
         CREATE TABLE p2_eventual.deferred_docs (
             id text PRIMARY KEY,
@@ -1852,8 +1849,7 @@ def setup_eventual(
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
-            consistency = eventual,
-            auto_rebuild_threshold = 1000
+            consistency = eventual
         );
     """
     with connection.cursor() as cursor:
@@ -2038,8 +2034,7 @@ def setup_bm25(connection: psycopg.Connection[Any]) -> None:
         USING ii42 (body)
         WITH (
             sae = false,
-            consistency = eventual,
-            auto_rebuild_threshold = 1
+            consistency = eventual
         );
     """
     with connection.cursor() as cursor:
@@ -3770,7 +3765,7 @@ def run_tid_reuse_after_vacuum_audit(
             'USING ii42 (body) WITH ('
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}, '
-            'consistency = eventual, auto_rebuild_threshold = 1000)'
+            'consistency = eventual)'
         )
 
     initial_status = fetch_json(
@@ -3951,7 +3946,7 @@ def run_unified_delta_crud_differential(
             'USING ii42 (body) WITH ('
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}, '
-            'consistency = eventual, auto_rebuild_threshold = 1000)'
+            'consistency = eventual)'
         )
 
     initial_status = fetch_json(

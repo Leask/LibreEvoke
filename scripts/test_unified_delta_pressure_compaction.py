@@ -146,8 +146,6 @@ def create_secondary_index(
                 sae = true,
                 model_path = {sql_literal(str(model_path))},
                 consistency = eventual,
-                auto_rebuild_threshold = 1000000,
-                auto_rebuild_delta_bytes = 2000000000,
                 auto_preload = 0
             )
             """

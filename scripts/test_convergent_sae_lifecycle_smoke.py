@@ -617,8 +617,7 @@ def setup(
             'CREATE INDEX docs_idx ON convergent_sae.docs '
             'USING ii42 (body) WITH ('
             'sae = true, '
-            f'model_path = {sql_literal(str(model_path))}, '
-            'auto_rebuild_threshold = 1000'
+            f'model_path = {sql_literal(str(model_path))}'
             ')'
         )
 

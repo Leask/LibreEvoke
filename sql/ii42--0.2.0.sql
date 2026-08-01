@@ -106,9 +106,7 @@ RETURNS TABLE(
     pending_writes int8,
     pending_deletes int8,
     delta_records int8,
-    delta_bytes int8,
-    auto_rebuild_threshold int4,
-    auto_rebuild_delta_bytes int4
+    delta_bytes int8
 )
 AS 'MODULE_PATHNAME', 'ii42_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;
@@ -1200,63 +1198,6 @@ AS $$
                     )
                     AND coverage.delta_covered
                 ),
-            'covered_delta_fold_due',
-                (
-                    (
-                        (coverage.sae_enabled AND coverage.shared_available)
-                        OR (
-                            NOT coverage.sae_enabled
-                            AND coverage.shared_resident
-                        )
-                    )
-                    AND coverage.pending_total > 0
-                    AND coverage.delta_covered
-                    AND (
-                        COALESCE(details.stale, false)
-                        OR (
-                            regexp_match(
-                                raw_state,
-                                'rebuild_required=(true|false)'
-                            )
-                        )[1]::boolean
-                        OR (
-                            COALESCE(
-                                details.auto_rebuild_threshold,
-                                0
-                            ) > 0
-                            AND (
-                                (regexp_match(
-                                    raw_state,
-                                    'pending_writes=([0-9]+)'
-                                ))[1]::int8
-                                + (
-                                    regexp_match(
-                                        raw_state,
-                                        'pending_deletes=([0-9]+)'
-                                    )
-                                )[1]::int8
-                            ) >= COALESCE(
-                                details.auto_rebuild_threshold,
-                                0
-                            )
-                        )
-                        OR (
-                            COALESCE(
-                                details.auto_rebuild_delta_bytes,
-                                0
-                            ) > 0
-                            AND (
-                                regexp_match(
-                                    raw_state,
-                                    'delta_bytes=([0-9]+)'
-                                )
-                            )[1]::int8 >= COALESCE(
-                                details.auto_rebuild_delta_bytes,
-                                0
-                            )
-                        )
-                    )
-                ),
             'has_shared_delta',
                 COALESCE(
                     (
@@ -1354,8 +1295,6 @@ RETURNS TABLE(
     confidence text,
     recommended_options text,
     recommended_consistency text,
-    recommended_auto_rebuild_threshold int4,
-    recommended_auto_rebuild_delta_bytes int4,
     matches_current bool,
     refresh_now bool,
     docs int8,

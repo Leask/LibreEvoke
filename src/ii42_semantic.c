@@ -13136,8 +13136,8 @@ sae_unified_delta_fail_if_known_oversized(
             ),
             errhint(
                 "Allow background incremental compaction to finish, increase "
-                "ii42.shared_generation_cache_size, or lower the index "
-                "auto_rebuild_delta_bytes threshold."
+                "ii42.shared_generation_cache_size, or rebuild the legacy "
+                "index into the page-native v3 format."
             )
         )
     );

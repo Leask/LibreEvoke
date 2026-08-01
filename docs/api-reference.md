@@ -632,8 +632,9 @@ Current helper profiles:
 
 - `query_first`
 - `balanced`
-- `small_mixed_churn`
-- `heavy_mixed_churn`
-- `heavy_insert_skew`
-- `longrun_mixed_churn`
 - `write_tolerant_query_first`
+
+For SAE indexes every accepted profile normalizes to the single `balanced`
+eventual policy. BM25 `balanced` and `query_first` recommend `realtime`;
+`write_tolerant_query_first` recommends `eventual`. V3 has no per-index rebuild
+thresholds.

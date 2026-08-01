@@ -548,8 +548,7 @@ def create_indexes(
             CREATE INDEX IF NOT EXISTS {}
             ON {} USING ii42 (text_content)
             WITH (
-                consistency = 'eventual',
-                auto_rebuild_threshold = 50000
+                consistency = 'eventual'
             )
         """).format(qident(bm25_idx), table))
     print(f'{dataset}: bm25 index ready in {time.monotonic() - start:.1f}s')

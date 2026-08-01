@@ -173,9 +173,7 @@ def setup(
                 WITH (
                     sae = true,
                     model_path = {},
-                    consistency = eventual,
-                    auto_rebuild_threshold = 2147483647,
-                    auto_rebuild_delta_bytes = 1073741824
+                    consistency = eventual
                 )
                 '''
             ).format(

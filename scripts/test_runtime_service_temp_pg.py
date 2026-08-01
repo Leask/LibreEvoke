@@ -169,9 +169,7 @@ def runtime_service_sql(model_path: Path, worker_count: int) -> str:
     USING ii42 (body)
     WITH (
         sae = true,
-        consistency = eventual,
-        auto_rebuild_threshold = 1,
-        auto_rebuild_delta_bytes = 1048576
+        consistency = eventual
     );
 
     CREATE ROLE ii42_app_user;
@@ -1537,43 +1535,30 @@ def run_semantic_product_contract_probe(
                 ON docs USING ii42 (body)
                 WITH (
                     sae = true,
-                    consistency = eventual,
-                    auto_rebuild_threshold = 1,
-                    auto_rebuild_delta_bytes = 1024
+                    consistency = eventual
                 )
                 """
             )
             cursor.execute(
                 """
                 SELECT
-                    auto_rebuild_threshold,
-                    auto_rebuild_delta_bytes
+                    consistency,
+                    pending_writes,
+                    pending_deletes,
+                    delta_records,
+                    delta_bytes
                 FROM ii42_index_details(
                     'valid_sae_automatic_idx'::regclass
                 )
                 """
             )
             automatic_details = cursor.fetchone()
-            if automatic_details != (1, 1024):
+            if automatic_details != ('eventual', 0, 0, 0, 0):
                 raise AssertionError(
-                    'SAE eventual maintenance thresholds were not preserved: '
+                    'SAE eventual details do not expose clean durable debt: '
                     f'{automatic_details}'
                 )
             cursor.execute('DROP INDEX valid_sae_automatic_idx')
-
-            cursor.execute(
-                """
-                SELECT
-                    auto_rebuild_threshold,
-                    auto_rebuild_delta_bytes
-                FROM ii42_index_details('docs_body_idx'::regclass)
-                """
-            )
-            details = cursor.fetchone()
-            if details != (1, 1048576):
-                raise AssertionError(
-                    f'SAE details expose inapplicable policy fields: {details}'
-                )
 
             cursor.execute(
                 """
@@ -1613,9 +1598,7 @@ def run_semantic_product_contract_probe(
                 """
                 SELECT
                     recommended_options,
-                    recommended_consistency,
-                    recommended_auto_rebuild_threshold,
-                    recommended_auto_rebuild_delta_bytes
+                    recommended_consistency
                 FROM ii42_index_policy_recommend(
                     'docs_body_idx'::regclass,
                     'balanced'
@@ -1626,8 +1609,6 @@ def run_semantic_product_contract_probe(
             if balanced != (
                 "WITH (consistency = 'eventual')",
                 'eventual',
-                50000,
-                None,
             ):
                 raise AssertionError(
                     f'illegal SAE balanced recommendation: {balanced}'
@@ -1637,9 +1618,7 @@ def run_semantic_product_contract_probe(
                 """
                 SELECT
                     recommended_options,
-                    recommended_consistency,
-                    recommended_auto_rebuild_threshold,
-                    recommended_auto_rebuild_delta_bytes
+                    recommended_consistency
                 FROM ii42_index_policy_recommend(
                     'docs_body_idx'::regclass,
                     'query_first'
@@ -1648,11 +1627,8 @@ def run_semantic_product_contract_probe(
             )
             query_first = cursor.fetchone()
             if query_first != (
-                "WITH (consistency = 'eventual', "
-                'auto_rebuild_threshold = 50000)',
+                "WITH (consistency = 'eventual')",
                 'eventual',
-                50000,
-                None,
             ):
                 raise AssertionError(
                     f'illegal SAE query-first recommendation: {query_first}'
@@ -2002,8 +1978,7 @@ def run_database_lifecycle_probe(
                     USING ii42 (body)
                     WITH (
                         sae = false,
-                        consistency = eventual,
-                        auto_rebuild_threshold = 1
+                        consistency = eventual
                     )
                     """
                 )
@@ -2112,8 +2087,7 @@ def run_control_database_independence_probe(
                             USING ii42 (body)
                             WITH (
                                 sae = false,
-                                consistency = eventual,
-                                auto_rebuild_threshold = 1
+                                consistency = eventual
                             )
                             """
                         )
@@ -2482,8 +2456,7 @@ def run_semantic_generation_reuse_probe(
                 ON semantic_reuse_docs USING ii42 (body)
                 WITH (
                     sae = true,
-                    consistency = eventual,
-                    auto_rebuild_threshold = 1
+                    consistency = eventual
                 )
                 """
             )

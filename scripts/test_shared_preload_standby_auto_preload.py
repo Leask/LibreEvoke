@@ -522,7 +522,6 @@ def main() -> None:
                 ON docs USING ii42 (body)
                 WITH (
                     consistency = 'eventual',
-                    auto_rebuild_threshold = 1000000,
                     auto_preload = 1
                 )
                 ''',

@@ -592,7 +592,7 @@ def main() -> None:
                 '''
                 CREATE INDEX docs_bm25_idx
                 ON docs_bm25 USING ii42 (token_ids)
-                WITH (sae = false, auto_rebuild_threshold = 1)
+                WITH (sae = false)
                 ''',
             )
             conn.execute(
@@ -601,8 +601,7 @@ def main() -> None:
                 ON docs_semantic USING ii42 (body)
                 WITH (
                     sae = true,
-                    model_path = '{escaped_model_path}',
-                    auto_rebuild_threshold = 1000000
+                    model_path = '{escaped_model_path}'
                 )
                 ''',
             )

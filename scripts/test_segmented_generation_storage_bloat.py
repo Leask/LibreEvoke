@@ -182,7 +182,6 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1,
                 auto_preload = 1
             );
         """,

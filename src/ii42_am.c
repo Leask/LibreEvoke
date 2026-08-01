@@ -116,8 +116,8 @@
 #define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
 #define II42_AM_STORAGE_GENERATION_DELTA 2
 #define II42_AM_STORAGE_CONVERGENT_SEGMENTS 3
-#define II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
-#define II42_AM_DEFAULT_SAE_EVENTUAL_REBUILD_DELTA_BYTES \
+#define II42_AM_LEGACY_EVENTUAL_REBUILD_THRESHOLD 50000
+#define II42_AM_LEGACY_SAE_EVENTUAL_REBUILD_DELTA_BYTES \
     (256 * 1024 * 1024)
 #define II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS 50000
 #define II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES (16 * 1024 * 1024)
@@ -336,10 +336,6 @@ typedef struct ii42_am_policy_recommendation
     const char *confidence;
     const char *recommended_options;
     const char *recommended_consistency;
-    int recommended_auto_rebuild_threshold;
-    int recommended_auto_rebuild_delta_bytes;
-    bool has_recommended_auto_rebuild_threshold;
-    bool has_recommended_auto_rebuild_delta_bytes;
     bool matches_current;
     bool refresh_now;
     uint32 docs;
@@ -495,16 +491,12 @@ typedef struct ii42_am_options
     int method;
     int idf_method;
     int consistency;
-    int auto_rebuild_threshold;
-    int auto_rebuild_delta_bytes;
     int auto_preload;
     double k1;
     double b;
     double delta;
     bool create_empty_token;
     bool sae;
-    bool auto_rebuild_threshold_is_set;
-    bool auto_rebuild_delta_bytes_is_set;
     bool text_lowercase;
     bool text_stem_english;
     bool text_fold_diacritics;
@@ -2149,8 +2141,10 @@ static void ii42_am_eventual_backlog_limits(
     uint64 *record_limit_out,
     uint64 *byte_limit_out
 );
-static int ii42_am_rebuild_threshold(Relation indexRelation);
-static int ii42_am_rebuild_delta_bytes_threshold(Relation indexRelation);
+static int ii42_am_legacy_rebuild_threshold(Relation indexRelation);
+static int ii42_am_legacy_rebuild_delta_bytes_threshold(
+    Relation indexRelation
+);
 static bool ii42_am_can_use_delta_overlay(
     const ii42_am_meta_page *meta
 );
@@ -2589,16 +2583,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "consistency",
         RELOPT_TYPE_ENUM,
         offsetof(ii42_am_options, consistency)
-    },
-    {
-        "auto_rebuild_threshold",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, auto_rebuild_threshold)
-    },
-    {
-        "auto_rebuild_delta_bytes",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, auto_rebuild_delta_bytes)
     },
     {
         "auto_preload",
@@ -11208,7 +11192,7 @@ ii42_am_eventual_backlog_limits(
     int configured_byte_threshold;
 
     configured_record_threshold =
-        ii42_am_rebuild_threshold(indexRelation);
+        ii42_am_legacy_rebuild_threshold(indexRelation);
     if (configured_record_threshold > 0)
     {
         uint64 scaled = (uint64) configured_record_threshold *
@@ -11217,7 +11201,7 @@ ii42_am_eventual_backlog_limits(
         record_limit = Max(record_limit, scaled);
     }
     configured_byte_threshold =
-        ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+        ii42_am_legacy_rebuild_delta_bytes_threshold(indexRelation);
     if (configured_byte_threshold > 0)
     {
         uint64 scaled = (uint64) configured_byte_threshold *
@@ -11762,28 +11746,6 @@ ii42_am_next_rebuild_count(Relation indexRelation)
 }
 
 static int
-ii42_am_rebuild_threshold(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 0;
-    }
-    if (
-        options->consistency == II42_AM_CONSISTENCY_EVENTUAL &&
-        !options->auto_rebuild_threshold_is_set
-    )
-    {
-        return II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
-    }
-
-    return options->auto_rebuild_threshold;
-}
-
-static int
 ii42_am_get_consistency(Relation indexRelation)
 {
     ii42_am_options *options;
@@ -11798,6 +11760,15 @@ ii42_am_get_consistency(Relation indexRelation)
     return options->consistency;
 }
 
+static int
+ii42_am_legacy_rebuild_threshold(Relation indexRelation)
+{
+    return ii42_am_get_consistency(indexRelation) ==
+        II42_AM_CONSISTENCY_EVENTUAL
+        ? II42_AM_LEGACY_EVENTUAL_REBUILD_THRESHOLD
+        : 0;
+}
+
 static bool
 ii42_am_maintenance_tracking_enabled(Relation indexRelation)
 {
@@ -11806,44 +11777,13 @@ ii42_am_maintenance_tracking_enabled(Relation indexRelation)
 }
 
 static int
-ii42_am_rebuild_delta_bytes_threshold(Relation indexRelation)
+ii42_am_legacy_rebuild_delta_bytes_threshold(Relation indexRelation)
 {
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 0;
-    }
-    if (options->sae &&
-        options->consistency != II42_AM_CONSISTENCY_MANUAL &&
-        !options->auto_rebuild_delta_bytes_is_set)
-    {
-        uint64 threshold =
-            II42_AM_DEFAULT_SAE_EVENTUAL_REBUILD_DELTA_BYTES;
-        uint64 arena_bytes =
-            (uint64) ii42_am_shared_preload_arena_size();
-
-        /*
-         * The compiled cache includes posting metadata and lexical head
-         * patches, so raw delta bytes must remain well below arena capacity.
-         * Keep the default self-sizing while preserving an explicit operator
-         * override for deployments with measured payload ratios.
-         */
-        if (arena_bytes > 0)
-        {
-            uint64 arena_guard = Max(
-                UINT64_C(64) * 1024,
-                arena_bytes / 16
-            );
-
-            threshold = Min(threshold, arena_guard);
-        }
-        return (int) Min(threshold, (uint64) INT_MAX);
-    }
-
-    return options->auto_rebuild_delta_bytes;
+    return ii42_am_sae_enabled(indexRelation) &&
+        ii42_am_get_consistency(indexRelation) !=
+            II42_AM_CONSISTENCY_MANUAL
+        ? II42_AM_LEGACY_SAE_EVENTUAL_REBUILD_DELTA_BYTES
+        : 0;
 }
 
 static bool
@@ -14405,24 +14345,6 @@ ii42_init_reloptions(void)
     );
     add_int_reloption(
         ii42_relopt_kind,
-        "auto_rebuild_threshold",
-        "Pending write threshold before background consolidation is due",
-        0,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "auto_rebuild_delta_bytes",
-        "Pending delta bytes before background consolidation is due",
-        0,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
         "auto_preload",
         "Shared-preload auto warmup priority; zero disables auto preload",
         0,
@@ -15379,21 +15301,6 @@ _PG_init(void)
     }
 }
 
-static const char *
-ii42_am_consistency_label(int consistency)
-{
-    switch (consistency)
-    {
-        case II42_AM_CONSISTENCY_REALTIME:
-            return "realtime";
-        case II42_AM_CONSISTENCY_EVENTUAL:
-            return "eventual";
-        case II42_AM_CONSISTENCY_MANUAL:
-            return "manual";
-    }
-    return "realtime";
-}
-
 static bool
 ii42_am_reloptions_have_name(List *reloption_defs, const char *name)
 {
@@ -15414,45 +15321,12 @@ ii42_am_reloptions_have_name(List *reloption_defs, const char *name)
 }
 
 static void
-ii42_am_reject_policy_option(
-    List *reloption_defs,
-    const char *option_name,
-    const char *consistency,
-    const char *valid_policies
-)
-{
-    if (!ii42_am_reloptions_have_name(reloption_defs, option_name))
-    {
-        return;
-    }
-
-    ereport(
-        ERROR,
-        (
-            errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-            errmsg(
-                "ii42 reloption \"%s\" is not valid with "
-                "consistency = '%s'",
-                option_name,
-                consistency
-            ),
-            errhint(
-                "Use \"%s\" only with consistency = %s.",
-                option_name,
-                valid_policies
-            )
-        )
-    );
-}
-
-static void
 ii42_am_validate_policy_reloptions(
     Datum reloptions,
     const ii42_am_options *options
 )
 {
     List *reloption_defs;
-    const char *consistency;
     static const char *sae_option_names[] = {
         "model",
         "model_path",
@@ -15482,7 +15356,6 @@ ii42_am_validate_policy_reloptions(
     }
 
     reloption_defs = untransformRelOptions(reloptions);
-    consistency = ii42_am_consistency_label(options->consistency);
     sae_is_explicit = ii42_am_reloptions_have_name(reloption_defs, "sae");
     for (i = 0; i < lengthof(sae_option_names); i++)
     {
@@ -15558,28 +15431,6 @@ ii42_am_validate_policy_reloptions(
             }
         }
     }
-    switch (options->consistency)
-    {
-        case II42_AM_CONSISTENCY_REALTIME:
-            break;
-        case II42_AM_CONSISTENCY_EVENTUAL:
-            break;
-        case II42_AM_CONSISTENCY_MANUAL:
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "auto_rebuild_threshold",
-                consistency,
-                "'realtime' or 'eventual'"
-            );
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "auto_rebuild_delta_bytes",
-                consistency,
-                "'realtime' or 'eventual'"
-            );
-            break;
-    }
-
     list_free_deep(reloption_defs);
 }
 
@@ -15597,8 +15448,6 @@ ii42_am_apply_reloption_defaults_and_flags(
         return;
     }
 
-    options->auto_rebuild_threshold_is_set = false;
-    options->auto_rebuild_delta_bytes_is_set = false;
     if (DatumGetPointer(reloptions) == NULL)
     {
         return;
@@ -15613,16 +15462,6 @@ ii42_am_apply_reloption_defaults_and_flags(
     {
         options->consistency = II42_AM_CONSISTENCY_EVENTUAL;
     }
-    options->auto_rebuild_threshold_is_set =
-        ii42_am_reloptions_have_name(
-            reloption_defs,
-            "auto_rebuild_threshold"
-        );
-    options->auto_rebuild_delta_bytes_is_set =
-        ii42_am_reloptions_have_name(
-            reloption_defs,
-            "auto_rebuild_delta_bytes"
-        );
     list_free_deep(reloption_defs);
 }
 
@@ -34438,14 +34277,14 @@ ii42_am_background_maintenance_due(
             return true;
         }
     }
-    threshold = ii42_am_rebuild_threshold(indexRelation);
+    threshold = ii42_am_legacy_rebuild_threshold(indexRelation);
     if (pending_total > 0 && threshold > 0 &&
         pending_total >= (uint64) threshold)
     {
         return true;
     }
     delta_bytes_threshold =
-        ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+        ii42_am_legacy_rebuild_delta_bytes_threshold(indexRelation);
     if (meta->delta_bytes_len > 0 && delta_bytes_threshold > 0 &&
         meta->delta_bytes_len >= (uint64) delta_bytes_threshold)
     {
@@ -41742,15 +41581,10 @@ ii42_am_get_policy_recommendation(
 {
     ii42_am_meta_page meta;
     ii42_am_convergent_mutation_debt debt = {0};
-    int threshold;
-    int delta_bytes_threshold;
     bool sae_enabled;
 
     memset(recommendation, 0, sizeof(*recommendation));
     ii42_am_read_meta(indexRelation, &meta);
-    threshold = ii42_am_rebuild_threshold(indexRelation);
-    delta_bytes_threshold =
-        ii42_am_rebuild_delta_bytes_threshold(indexRelation);
     recommendation->docs = meta.num_docs;
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
@@ -41775,48 +41609,22 @@ ii42_am_get_policy_recommendation(
     if (sae_enabled)
     {
         if (profile == NULL || *profile == '\0' ||
-            pg_strcasecmp(profile, "balanced") == 0)
+            pg_strcasecmp(profile, "balanced") == 0 ||
+            pg_strcasecmp(profile, "query_first") == 0 ||
+            pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
+            pg_strcasecmp(profile, "write_first") == 0)
         {
             recommendation->profile = "balanced";
             recommendation->recommended_options =
                 "WITH (consistency = 'eventual')";
             recommendation->recommended_consistency = "eventual";
-            recommendation->recommended_auto_rebuild_threshold =
-                II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
-            recommendation->has_recommended_auto_rebuild_threshold = true;
             recommendation->reason =
-                "eventual SAE publishes exact lexical evidence immediately "
-                "and completes semantic postings in bounded background "
-                "maintenance";
+                "SAE always publishes lexical evidence first and completes "
+                "semantic postings through bounded page-native maintenance";
             recommendation->confidence = "high";
             recommendation->matches_current =
                 ii42_am_get_consistency(indexRelation) ==
-                II42_AM_CONSISTENCY_EVENTUAL &&
-                threshold == II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
-            return;
-        }
-        if (pg_strcasecmp(profile, "query_first") == 0 ||
-            pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
-            pg_strcasecmp(profile, "write_first") == 0)
-        {
-            recommendation->profile =
-                pg_strcasecmp(profile, "query_first") == 0 ?
-                "query_first" : "write_tolerant_query_first";
-            recommendation->recommended_options =
-                "WITH (consistency = 'eventual', "
-                "auto_rebuild_threshold = 50000)";
-            recommendation->recommended_consistency = "eventual";
-            recommendation->recommended_auto_rebuild_threshold =
-                II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
-            recommendation->has_recommended_auto_rebuild_threshold = true;
-            recommendation->reason =
-                "eventual SAE publishes exact heap-MVCC-filtered unified "
-                "delta immediately and compacts it at the count threshold";
-            recommendation->confidence = "high";
-            recommendation->matches_current =
-                ii42_am_get_consistency(indexRelation) ==
-                II42_AM_CONSISTENCY_EVENTUAL &&
-                threshold == II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+                II42_AM_CONSISTENCY_EVENTUAL;
             return;
         }
 
@@ -41830,8 +41638,7 @@ ii42_am_get_policy_recommendation(
                     profile
                 ),
                 errhint(
-                    "Use \"balanced\", \"query_first\", or "
-                    "\"write_tolerant_query_first\" for SAE indexes."
+                    "Use the \"balanced\" profile for SAE indexes."
                 )
             )
         );
@@ -41839,131 +41646,22 @@ ii42_am_get_policy_recommendation(
     }
 
     if (profile == NULL || *profile == '\0' ||
-        pg_strcasecmp(profile, "balanced") == 0)
+        pg_strcasecmp(profile, "balanced") == 0 ||
+        pg_strcasecmp(profile, "query_first") == 0)
     {
-        recommendation->profile = "balanced";
+        recommendation->profile = pg_strcasecmp(profile, "query_first") == 0
+            ? "query_first"
+            : "balanced";
         recommendation->recommended_options =
-            "WITH (consistency = 'realtime', "
-            "auto_rebuild_threshold = 1000, "
-            "auto_rebuild_delta_bytes = 50000)";
+            "WITH (consistency = 'realtime')";
         recommendation->recommended_consistency = "realtime";
-        recommendation->recommended_auto_rebuild_threshold = 1000;
-        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->has_recommended_auto_rebuild_threshold = true;
-        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
         recommendation->reason =
-            "the broader local policy matrix currently favors bounded count "
-            "and byte targets, but repeat runs remain workload-sensitive";
-        recommendation->confidence = "medium";
-        recommendation->matches_current =
-            ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold > 0;
-    }
-    else if (pg_strcasecmp(profile, "small_mixed_churn") == 0)
-    {
-        recommendation->profile = "small_mixed_churn";
-        recommendation->recommended_options =
-            "WITH (consistency = 'realtime', "
-            "auto_rebuild_threshold = 1000, "
-            "auto_rebuild_delta_bytes = 50000)";
-        recommendation->recommended_consistency = "realtime";
-        recommendation->recommended_auto_rebuild_threshold = 1000;
-        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->has_recommended_auto_rebuild_threshold = true;
-        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->reason =
-            "smaller local mixed-churn benchmarks favored bounded count and "
-            "byte targets among deferred presets";
-        recommendation->confidence = "medium";
-        recommendation->matches_current =
-            ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold > 0;
-    }
-    else if (pg_strcasecmp(profile, "heavy_mixed_churn") == 0)
-    {
-        recommendation->profile = "heavy_mixed_churn";
-        recommendation->recommended_options =
-            "WITH (consistency = 'realtime', "
-            "auto_rebuild_threshold = 1000, "
-            "auto_rebuild_delta_bytes = 50000)";
-        recommendation->recommended_consistency = "realtime";
-        recommendation->recommended_auto_rebuild_threshold = 1000;
-        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->has_recommended_auto_rebuild_threshold = true;
-        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->reason =
-            "the broader local policy matrix favored bounded count and byte "
-            "targets for heavy mixed churn, but repeat runs remained "
-            "workload-sensitive";
-        recommendation->confidence = "low";
-        recommendation->matches_current =
-            ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold > 0;
-    }
-    else if (pg_strcasecmp(profile, "heavy_insert_skew") == 0)
-    {
-        recommendation->profile = "heavy_insert_skew";
-        recommendation->recommended_options =
-            "WITH (consistency = 'realtime', "
-            "auto_rebuild_threshold = 1000, "
-            "auto_rebuild_delta_bytes = 40000)";
-        recommendation->recommended_consistency = "realtime";
-        recommendation->recommended_auto_rebuild_threshold = 1000;
-        recommendation->recommended_auto_rebuild_delta_bytes = 40000;
-        recommendation->has_recommended_auto_rebuild_threshold = true;
-        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->reason =
-            "repeatable heavy insert-skew benchmarks favored the simpler "
-            "bytes-bounded policy in all deferred repeats";
+            "BM25 realtime keeps committed lexical evidence query-visible "
+            "while bounded page-native maintenance converges structure";
         recommendation->confidence = "high";
         recommendation->matches_current =
             ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold == 40000;
-    }
-    else if (pg_strcasecmp(profile, "longrun_mixed_churn") == 0)
-    {
-        recommendation->profile = "longrun_mixed_churn";
-        recommendation->recommended_options =
-            "WITH (consistency = 'realtime', "
-            "auto_rebuild_threshold = 1000, "
-            "auto_rebuild_delta_bytes = 50000)";
-        recommendation->recommended_consistency = "realtime";
-        recommendation->recommended_auto_rebuild_threshold = 1000;
-        recommendation->recommended_auto_rebuild_delta_bytes = 50000;
-        recommendation->has_recommended_auto_rebuild_threshold = true;
-        recommendation->has_recommended_auto_rebuild_delta_bytes = true;
-        recommendation->reason =
-            "the long-run mixed-churn benchmark favored bounded count and "
-            "byte targets in two of three repeats";
-        recommendation->confidence = "medium";
-        recommendation->matches_current =
-            ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_REALTIME &&
-            threshold > 0 &&
-            delta_bytes_threshold > 0;
-    }
-    else if (pg_strcasecmp(profile, "query_first") == 0)
-    {
-        recommendation->profile = "query_first";
-        recommendation->recommended_options =
-            "WITH (consistency = 'eventual')";
-        recommendation->recommended_consistency = "eventual";
-        recommendation->reason =
-            "query-first guidance favors bounded stale reads with automatic "
-            "background convergence";
-        recommendation->confidence = "high";
-        recommendation->matches_current =
-            ii42_am_get_consistency(indexRelation) ==
-            II42_AM_CONSISTENCY_EVENTUAL &&
-            threshold == II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+            II42_AM_CONSISTENCY_REALTIME;
     }
     else if (pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
              pg_strcasecmp(profile, "write_first") == 0)
@@ -46395,14 +46093,14 @@ ii42_am_semantic_compaction_phase_due(
     {
         return true;
     }
-    record_threshold = ii42_am_rebuild_threshold(indexRelation);
+    record_threshold = ii42_am_legacy_rebuild_threshold(indexRelation);
     if (record_threshold > 0 &&
         meta->delta_record_count >= (uint32) record_threshold)
     {
         return true;
     }
     byte_threshold =
-        ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+        ii42_am_legacy_rebuild_delta_bytes_threshold(indexRelation);
     if (byte_threshold > 0 &&
         meta->delta_bytes_len >= (uint64) byte_threshold)
     {
@@ -47887,7 +47585,7 @@ ii42_aminsert(
         ii42_am_meta_page meta;
 
         delta_bytes_threshold =
-            ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+            ii42_am_legacy_rebuild_delta_bytes_threshold(indexRelation);
         natts = ii42_am_index_natts(indexRelation);
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
 
@@ -49510,7 +49208,7 @@ ii42_amvacuumcleanup(
 
     if (!info->analyze_only &&
         ii42_am_maintenance_tracking_enabled(info->index) &&
-        (ii42_am_rebuild_threshold(info->index) <= 0 ||
+        (ii42_am_legacy_rebuild_threshold(info->index) <= 0 ||
          vacuum_stats->needs_refresh))
     {
         IndexInfo *indexInfo;
@@ -68556,8 +68254,8 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_meta_page meta;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[14];
-    bool nulls[14] = {false};
+    Datum values[12];
+    bool nulls[12] = {false};
     BlockNumber pages;
     int consistency;
     uint64 index_bytes;
@@ -68625,25 +68323,6 @@ ii42_index_details(PG_FUNCTION_ARGS)
     values[10] = Int64GetDatum((int64) debt.records);
     values[11] = Int64GetDatum((int64) debt.bytes);
 
-    if (consistency == II42_AM_CONSISTENCY_MANUAL)
-    {
-        nulls[12] = true;
-    }
-    else
-    {
-        values[12] = Int32GetDatum(ii42_am_rebuild_threshold(indexRelation));
-    }
-
-    if (consistency != II42_AM_CONSISTENCY_MANUAL)
-    {
-        values[13] = Int32GetDatum(
-            ii42_am_rebuild_delta_bytes_threshold(indexRelation)
-        );
-    }
-    else
-    {
-        nulls[13] = true;
-    }
     index_close(indexRelation, AccessShareLock);
     tuple = heap_form_tuple(tupdesc, values, nulls);
     PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
@@ -68660,8 +68339,8 @@ ii42_index_policy_recommend(PG_FUNCTION_ARGS)
     ii42_am_policy_recommendation recommendation;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[12];
-    bool nulls[12] = {false};
+    Datum values[10];
+    bool nulls[10] = {false};
 
     ii42_init_reloptions();
     if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
@@ -68692,31 +68371,11 @@ ii42_index_policy_recommend(PG_FUNCTION_ARGS)
     values[4] = PointerGetDatum(
         cstring_to_text(recommendation.recommended_consistency)
     );
-    if (recommendation.has_recommended_auto_rebuild_threshold)
-    {
-        values[5] = Int32GetDatum(
-            recommendation.recommended_auto_rebuild_threshold
-        );
-    }
-    else
-    {
-        nulls[5] = true;
-    }
-    if (recommendation.has_recommended_auto_rebuild_delta_bytes)
-    {
-        values[6] = Int32GetDatum(
-            recommendation.recommended_auto_rebuild_delta_bytes
-        );
-    }
-    else
-    {
-        nulls[6] = true;
-    }
-    values[7] = BoolGetDatum(recommendation.matches_current);
-    values[8] = BoolGetDatum(recommendation.refresh_now);
-    values[9] = Int64GetDatum((int64) recommendation.docs);
-    values[10] = Int64GetDatum((int64) recommendation.pending_total);
-    values[11] = PointerGetDatum(cstring_to_text(recommendation.reason));
+    values[5] = BoolGetDatum(recommendation.matches_current);
+    values[6] = BoolGetDatum(recommendation.refresh_now);
+    values[7] = Int64GetDatum((int64) recommendation.docs);
+    values[8] = Int64GetDatum((int64) recommendation.pending_total);
+    values[9] = PointerGetDatum(cstring_to_text(recommendation.reason));
 
     tuple = heap_form_tuple(tupdesc, values, nulls);
     PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
@@ -69741,9 +69400,9 @@ ii42_am_try_maintain_index_oid(
                     indexRelation,
                     &meta
                 );
-            threshold = ii42_am_rebuild_threshold(indexRelation);
+            threshold = ii42_am_legacy_rebuild_threshold(indexRelation);
             delta_bytes_threshold =
-                ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+                ii42_am_legacy_rebuild_delta_bytes_threshold(indexRelation);
             /*
              * Realtime SAE debt is always a convergence candidate. A missing
              * shared delta is published first; a current cache is folded by
@@ -70405,9 +70064,11 @@ ii42_am_get_background_due_candidate(
                     pending_total > 0 &&
                     !shared_unified_delta_cache_current &&
                     !shared_unified_delta_cache_loading;
-                threshold = ii42_am_rebuild_threshold(indexRelation);
+                threshold = ii42_am_legacy_rebuild_threshold(indexRelation);
                 delta_bytes_threshold =
-                    ii42_am_rebuild_delta_bytes_threshold(indexRelation);
+                    ii42_am_legacy_rebuild_delta_bytes_threshold(
+                        indexRelation
+                    );
                 candidate_out->covered_delta_fold_due =
                     pending_total > 0 &&
                     (

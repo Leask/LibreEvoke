@@ -659,30 +659,23 @@ The index metapage tracks maintenance state such as:
 This metadata lets the index expose its state through SQL and survive
 restart or replication with the rest of the relation.
 
-### 6.4 Threshold-bounded deferred maintenance
+### 6.4 Frontier-bounded deferred maintenance
 
 The mainline index can run in either the manual consistency policy or
-automatic maintenance policies. In automatic policies, maintenance can
-be bounded by reloptions such as:
-
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-
-The key idea is to defer some maintenance work when the pending state
-is still small enough to preserve exact reads through a bounded overlay.
+automatic maintenance policies. Automatic v3 maintenance is bounded by fixed
+active and pending linked-L0 frontiers. Exact reads combine immutable extents
+with the snapshot-visible frontier; maintenance timing never hides committed
+lexical state.
 
 For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
 Queries read immutable extents and the snapshot-visible linked L0 as one exact
-surface. The record and byte targets control background convergence pressure,
-not committed-row visibility, so a large resident index does not rebuild solely
-to satisfy a foreground cache heuristic.
+surface. Work hints, periodic reconciliation, and one bounded action per worker
+round control convergence without a foreground cache heuristic.
 
 Semantic-enabled eventual indexes specialize this contract without introducing
 a side index. A writer appends exact lexical postings plus a durable
@@ -875,22 +868,14 @@ cursors, and project only matching snapshot-visible L0 records without
 enumerating all base documents or building a complete delta image. The
 full-overlay implementation is retained only as a differential test oracle.
 
-#### 6.8.3 Consolidation policy as a bound
+#### 6.8.3 Physical frontiers as the bound
 
-The reloptions
-
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-
-do not change BM25 semantics. They only bound how much deferred state
-the system is willing to absorb before consolidating. One way to read
-them mathematically is:
-
-- tuple threshold bounds $N_{\Delta}$
-- byte threshold bounds serialized deferred payload size
-
-So the policy layer converts a potentially unbounded maintenance
-problem into a bounded optimization problem.
+V3 does not expose a rebuild threshold. Fixed page and record ceilings bound
+each active and pending linked-L0 frontier. Maintenance rotates a nonempty
+active frontier, seals the transaction-safe pending frontier, and performs at
+most one structural or semantic action per selected worker round. This turns a
+potentially unbounded maintenance problem into a bounded state machine without
+making correctness depend on operator tuning.
 
 ### 6.9 Storage overhead of exact-stats support
 

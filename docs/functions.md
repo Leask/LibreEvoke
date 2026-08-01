@@ -155,8 +155,8 @@ the extension owner or an explicit per-function grant.
 
 | Function | Purpose |
 | --- | --- |
-| `ii42_index_details(index_name)` | Physical pages, documents, active scoring-payload bytes, pending writes/deletes, unified-delta records/bytes, and applicable policy fields. BM25-only overlay controls are `NULL` for SAE-enabled indexes. |
-| `ii42_index_policy_recommend(index_name, profile)` | Suggested legal maintenance reloptions for the stored index type. BM25 benchmark profiles are rejected for SAE. |
+| `ii42_index_details(index_name)` | Physical pages, documents, active scoring-payload bytes, and durable linked-L0 write/delete/record/byte debt. |
+| `ii42_index_policy_recommend(index_name, profile)` | Suggested legal consistency policy for the stored index type. SAE always recommends eventual; BM25 supports the global `balanced`, `query_first`, and `write_tolerant_query_first` profiles. |
 | `ii42_generation_cache_preload(index_name)` | Warm the active relation generation; index owner only. |
 | `ii42_generation_cache_state(index_name)` | Text cache status. |
 | `ii42_generation_cache_state_json(index_name)` | Structured cache and holder status. |

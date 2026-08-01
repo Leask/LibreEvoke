@@ -12,11 +12,11 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 This table describes `sae=false`. Automatic policies append lexical and
 retirement events to the same linked L0 used by the convergent manifest.
 
-| Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
-| --- | --- | --- | --- | --- |
-| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes` |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes` |
-| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
+| Policy | Best Fit | Query Contract | Write And Convergence |
+| --- | --- | --- | --- |
+| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. |
+| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance.<br>Use explicit maintenance APIs or an external scheduler. |
 
 ## Semantic-Enabled Policy Specialization
 
@@ -28,10 +28,9 @@ uses later bounded actions to seal or compact an eligible interval. Both
 states share the relation, document authority, linked L0, scorer, and
 maintenance APIs; there is no semantic side delta.
 
-Valid SAE maintenance reloptions are `auto_rebuild_threshold` and
-`auto_rebuild_delta_bytes`. Their exact v3 selection semantics are under the
-ARCH-2 beta control audit. They never authorize a foreground inference or a
-hidden whole-heap rebuild.
+SAE has no per-index rebuild threshold. Physical linked-L0 bounds, periodic
+reconciliation, and one-action worker rounds own convergence. They never
+authorize foreground inference or a hidden whole-heap rebuild.
 
 When the active SAE manifest is healthy and its runtime contract still
 matches, automatic maintenance reads only the selected immutable segments,
@@ -86,9 +85,8 @@ format fails closed rather than committing an invisible lexical change.
 
 Queries stay responsive by design. A private local mini-index may accelerate
 small BM25 tails; all larger state remains exact through page-native traversal
-instead of an unbounded backend cache. Use `auto_rebuild_threshold` and
-`auto_rebuild_delta_bytes` to control when workers seal and compact the linked
-L0. These options affect read shape, not committed lexical correctness.
+instead of an unbounded backend cache. Workers rotate, seal, and compact the
+linked L0 from durable physical state, not an operator-selected cache target.
 
 For `sae=true`, every committed lexical-pending record, semantic completion,
 and retirement is part of the
@@ -118,10 +116,8 @@ lexical-pending records, matching semantic completions, and retirements. The wor
 semantic work first; larger compaction runs only after the eligible prefix is
 complete and may require a later committed maintenance phase. An obsolete
 completion is retired rather than attached to a newer tuple version.
-`auto_rebuild_threshold` and `auto_rebuild_delta_bytes` control compaction, not
-foreground encoding. Their exact v3 derivation and recommendation are part of
-the ARCH-2 beta control audit; neither changes query correctness or authorizes
-a full-corpus maintenance action.
+Compaction remains a bounded background action. It neither changes query
+correctness nor authorizes a full-corpus maintenance action.
 An SAE mutation whose lexical-pending record cannot fit the durable record
 format fails the write; it is never committed without its declared lexical
 state and semantic-pending identity.
@@ -150,50 +146,15 @@ No self-triggered background maintenance runs for this policy. Use
 When `consistency` is omitted, a BM25 index uses `realtime` and an SAE index
 uses `eventual`. Explicit SAE realtime/manual definitions are rejected.
 
-Maintenance reloptions are validated against the selected consistency policy.
-Only explicitly supplied reloptions are checked; internal default values do not
-make unrelated parameters active.
-
-For `sae=false` the validation matrix is:
-
-| Policy | Valid maintenance parameters | Invalid maintenance parameters |
-| --- | --- | --- |
-| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | none |
-| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | none |
-| `manual` | none | all automatic-maintenance, overlay, and worker parameters |
-
-For `sae=false`, the default realtime thresholds are all disabled:
-
-- `auto_rebuild_threshold = 0`
-- `auto_rebuild_delta_bytes = 0`
-
-That preserves the original eager strong-consistency behavior unless the user
-explicitly chooses deferred realtime consolidation.
-
-For `sae=true`, the eventual policy currently defaults to:
-
-- `auto_rebuild_threshold = 50000`
-- a derived `auto_rebuild_delta_bytes` threshold
-
-An explicit count or byte threshold overrides the corresponding default.
-ARCH-2 will retain or redefine the derived byte setting only after its v3 call
-sites and focused gates are measured.
-
-The default eventual maintenance targets are intentionally conservative:
-
-- `auto_rebuild_threshold = 50000`
-- `auto_rebuild_delta_bytes = 0`
-
-For `sae=false`, these defaults keep committed L0 events searchable before
-convergence and bound seal/compaction work by record and byte size. Page-native
-visibility is not disabled when either target is exceeded. Global maintenance scheduling is
+There are no per-index rebuild thresholds in v3. Page-native visibility is
+independent of maintenance timing. Active and pending linked-L0 frontiers have
+fixed physical bounds; worker hints and periodic reconciliation guarantee that
+even low-rate debt converges without adding a second age scheduler. Global maintenance scheduling is
 controlled by `ii42.maintenance_worker_limit` and
 `ii42.maintenance_timer_interval_ms`; shared-preload startup warmup is
 controlled separately by `ii42.preload_timer_interval_ms` so maintenance
 throttling does not delay resident-cache warmup. Set them in
-`postgresql.conf` and reload or restart PostgreSQL. Set
-`auto_rebuild_threshold = 0` explicitly only when the lowest write-path payload
-cost is more important than short-term delta searchability.
+`postgresql.conf` and reload or restart PostgreSQL.
 
 ## Scenario Presets
 
@@ -298,13 +259,6 @@ Core policy parameter:
 | Parameter | Default | Applies to | Meaning |
 | --- | --- | --- | --- |
 | `consistency` | `'realtime'` for BM25; `'eventual'` for SAE | all indexes | BM25 accepts realtime, eventual, or manual. SAE accepts eventual only. |
-
-Automatic maintenance debt parameters:
-
-| Parameter | Default | Applies to | Meaning |
-| --- | --- | --- | --- |
-| `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual | BM25 realtime/eventual; SAE eventual | Pending write/delete count considered by bounded maintenance selection. ARCH-2 audits the exact v3 control before beta. |
-| `auto_rebuild_delta_bytes` | `0` for BM25; derived for SAE eventual | BM25 realtime/eventual; SAE eventual | Pending durable linked-L0 byte threshold considered by bounded maintenance selection. ARCH-2 audits the derivation before beta. |
 
 Shared-preload parameters:
 

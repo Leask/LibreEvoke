@@ -176,11 +176,8 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'maintenance_policy(consistency=%%s, '
-            'auto_rebuild_threshold=%%s, auto_rebuild_delta_bytes=%%s)',
-            consistency,
-            coalesce(auto_rebuild_threshold::text, 'NULL'),
-            coalesce(auto_rebuild_delta_bytes::text, 'NULL')
+            'maintenance_policy(consistency=%%s)',
+            consistency
         )
         FROM public.ii42_index_details(%s::regclass)
         ''',
@@ -316,25 +313,17 @@ def summarize_mode(cycles: list[dict[str, object]]) -> dict[str, float]:
 def default_modes() -> list[ModeConfig]:
     return [
         ModeConfig(
-            table_name='docs_auto_eager',
+            table_name='docs_realtime',
             reloptions=(
                 "method = 'lucene', idf_method = 'lucene', "
-                'auto_rebuild_threshold = 0'
+                "consistency = 'realtime'"
             ),
         ),
         ModeConfig(
-            table_name='docs_auto_threshold_count',
+            table_name='docs_eventual',
             reloptions=(
                 "method = 'lucene', idf_method = 'lucene', "
-                'auto_rebuild_threshold = 1000'
-            ),
-        ),
-        ModeConfig(
-            table_name='docs_auto_threshold_tuned',
-            reloptions=(
-                "method = 'lucene', idf_method = 'lucene', "
-                'auto_rebuild_threshold = 1000, '
-                'auto_rebuild_delta_bytes = 50000'
+                "consistency = 'eventual'"
             ),
         ),
     ]

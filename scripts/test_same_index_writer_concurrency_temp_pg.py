@@ -135,8 +135,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             CREATE INDEX docs_body_idx
             ON docs USING ii42 (body)
             WITH (
-                consistency = eventual,
-                auto_rebuild_threshold = 1000000
+                consistency = eventual
             );
             """
         )
@@ -168,8 +167,7 @@ def setup_model_eventual(
                 WITH (
                     sae = true,
                     model_path = {},
-                    consistency = eventual,
-                    auto_rebuild_threshold = 64
+                    consistency = eventual
                 )
                 """
             ).format(sql.Literal(str(model_path)))
@@ -825,11 +823,6 @@ def exercise_online_tail_handoff(
                     'tail-handoff audit requires a first-generation layout: '
                     f'{baseline}'
                 )
-            with observer.cursor() as cursor:
-                cursor.execute(
-                    'ALTER INDEX model_docs_body_idx '
-                    'SET (auto_rebuild_threshold = 1)'
-                )
             maintenance_run.set()
             wait_for_test_pause(
                 maintenance_pid[0],
@@ -918,12 +911,6 @@ def verify_online_tail_handoff_after_restart(
             cursor.execute('VACUUM model_docs')
         cleanup_maintenance = maintain_model_until_clean(connection)
         cleaned = cleanup_maintenance['status']
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'ALTER INDEX model_docs_body_idx '
-                'SET (auto_rebuild_threshold = 64)'
-            )
-
     before_details = before.get('details', {})
     compacted_details = compacted.get('details', {})
     cleaned_details = cleaned.get('details', {})

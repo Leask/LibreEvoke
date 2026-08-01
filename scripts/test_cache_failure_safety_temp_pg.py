@@ -310,9 +310,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             ON failure_test.docs
             USING ii42 (tokens)
             WITH (
-                consistency = 'eventual',
-                auto_rebuild_threshold = 2147483647,
-                auto_rebuild_delta_bytes = 1073741824
+                consistency = 'eventual'
             );
             '''
         )

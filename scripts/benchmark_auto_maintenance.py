@@ -146,17 +146,12 @@ def setup_table(
     table_name: str,
     docs: list[tuple[int, list[int]]],
     consistency: str = 'realtime',
-    auto_rebuild_threshold: int = 0,
 ) -> None:
     reloptions = [
         "method = 'lucene'",
         "idf_method = 'lucene'",
         f"consistency = '{consistency}'",
     ]
-    if consistency != 'manual':
-        reloptions.append(
-            f'auto_rebuild_threshold = {auto_rebuild_threshold}'
-        )
     reloptions_sql = ',\n                '.join(reloptions)
 
     cur.execute(f'DROP TABLE IF EXISTS {table_name} CASCADE')
@@ -218,19 +213,16 @@ def main() -> None:
                 cur,
                 'docs_auto_threshold_update',
                 docs,
-                auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold',
                 docs,
-                auto_rebuild_threshold=200,
             )
             setup_table(
                 cur,
                 'docs_auto_threshold_delete',
                 docs,
-                auto_rebuild_threshold=200,
             )
             conn.commit()
 

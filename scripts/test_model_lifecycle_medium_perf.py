@@ -133,8 +133,7 @@ def setup_sql(model_path: Path, docs: int) -> str:
     WITH (
         sae = true,
         model_path = '{escaped_path}',
-        consistency = eventual,
-        auto_rebuild_threshold = 1
+        consistency = eventual
     );
     '''
 

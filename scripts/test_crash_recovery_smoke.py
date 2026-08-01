@@ -196,8 +196,7 @@ def main() -> None:
                         ON docs USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
-                            idf_method = 'bm25+',
-                            auto_rebuild_threshold = 10
+                            idf_method = 'bm25+'
                         )
                     '''
                 )
@@ -228,8 +227,7 @@ def main() -> None:
                         ON docs_update USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
-                            idf_method = 'bm25+',
-                            auto_rebuild_threshold = 10
+                            idf_method = 'bm25+'
                         )
                     '''
                 )
@@ -260,8 +258,7 @@ def main() -> None:
                         ON docs_delete USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
-                            idf_method = 'bm25+',
-                            auto_rebuild_threshold = 10
+                            idf_method = 'bm25+'
                         )
                     '''
                 )

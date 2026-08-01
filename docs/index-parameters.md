@@ -207,16 +207,12 @@ See [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) and
 
 ## Maintenance Parameters
 
-These parameters control how mutable indexes react to `INSERT`, `UPDATE`,
-`DELETE`, and `VACUUM`. They are validated against the selected `consistency`
-policy. Parameters that do not apply to that policy must be removed instead of
-being set to their default values.
+This parameter controls how mutable indexes react to `INSERT`, `UPDATE`,
+`DELETE`, and `VACUUM`.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `consistency` | `'realtime'` for BM25; `'eventual'` for SAE | Selects the maintenance contract. BM25 accepts realtime, eventual, or manual. SAE is eventual-only: foreground writes append exact lexical-pending records without model inference and workers complete semantic postings in bounded batches. Explicit SAE realtime/manual definitions are rejected. |
-| `auto_rebuild_threshold` | `0` for BM25 realtime; `50000` for eventual | Pending write/delete count used by bounded seal/compaction selection. Applies to BM25 realtime/eventual and SAE eventual. ARCH-2 is auditing its exact v3 control surface before beta. |
-| `auto_rebuild_delta_bytes` | `0` for BM25; derived for SAE eventual | Durable linked-L0 byte threshold used by bounded maintenance selection. Applies to BM25 realtime/eventual and SAE eventual. ARCH-2 is auditing its derivation and recommendation before beta. |
 
 For `sae=false` realtime, exact committed query results use snapshot-filtered
 fold, immutable-extent, and linked-L0 reads; post-transaction maintenance
@@ -226,15 +222,17 @@ replacement from a transaction callback.
 For `sae=true`, the linked L0 is exact for its declared progressive state:
 committed lexical postings are immediately visible, while the semantic portion
 remains explicitly pending until a matching background completion is durable.
-Count/byte thresholds control bounded background work.
+Fixed linked-L0 frontiers bound foreground work and read amplification. The
+maintenance supervisor coalesces hints, reconciles low-rate debt periodically,
+and performs one bounded action per selected index.
 
 ## Eventual Consistency Reads
 
 Page-native v3 has no operator-controlled query-overlay budget. Immutable
 extents and the snapshot-visible linked L0 form one exact query surface, so a
-performance knob cannot hide committed lexical records. Record and byte
-maintenance targets bound convergence work and read amplification without
-changing visibility.
+performance knob cannot hide committed lexical records. Fixed physical L0
+frontiers, one-action worker rounds, and periodic reconciliation bound work and
+read amplification without changing visibility.
 
 Readers never infer the linked-L0 frontier from relation EOF. Older on-disk storage
 layouts are not query-compatible with the current product contract; health
@@ -256,17 +254,14 @@ completion. Candidate traversal also checks current heap visibility, so a
 committed delete cannot consume a top-k slot before VACUUM materializes its
 tombstone.
 
-Foreground admission remains bounded if completion cannot make progress. The
-record limit is the larger of 4,096 and four times the effective
-`auto_rebuild_threshold`; the byte limit is the larger of 64 MiB and four
-times the effective `auto_rebuild_delta_bytes`. Reaching either physical-delta
-limit rejects the next mutation batch with SQLSTATE `54000` until maintenance
-restores headroom. Serialized append-time admission is authoritative under the
-per-index append fence. One globally accepted batch may cross a target by at
-most 256 records or 8 MiB; every following batch is rejected until maintenance
-restores headroom. Physical append-only debt is counted deliberately, including
-completions, tombstones, and records that heap MVCC later proves inapplicable,
-so an unhealthy worker cannot turn fast writes into unbounded relation growth.
+Foreground admission remains bounded if completion cannot make progress.
+Active and pending L0 frontiers have fixed page and record ceilings. A worker
+rotates a nonempty active frontier, seals the frozen pending frontier after its
+transaction fence is safe, and retries through the same work-hint lifecycle.
+Once both frontiers cannot accept another bounded batch, the next mutation
+fails with SQLSTATE `54000` until maintenance restores headroom. Serialized
+append-time admission is authoritative under the per-index append fence, so an
+unhealthy worker cannot turn fast writes into unbounded relation growth.
 
 The v3 query path does not derive a complete unified-delta cache. It fixes one
 checked root, traverses immutable postings through fixed-size cursors, and

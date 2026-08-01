@@ -346,13 +346,13 @@ COPY (
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0,0,0)
+(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0,0,0)
+(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0)
 COPY (
     SELECT public.ii42_generation_cache_clear() >= 0
 ) TO STDOUT;
@@ -430,7 +430,7 @@ COPY (
         'bm25_it.docs_tokens_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0,0,0)
+(docs_tokens_bm25_idx,text[],4,1736,19,f,realtime,1,0,0,0,0)
 SELECT id, score
 FROM public.ii42_query_tokens(
     'bm25_it.docs_tokens_bm25_idx'::regclass,
@@ -508,7 +508,7 @@ COPY (
         'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_tokens_varchar_bm25_idx,"character varying[]",4,1736,19,f,realtime,1,0,0,0,0,0,0)
+(docs_tokens_varchar_bm25_idx,"character varying[]",4,1736,19,f,realtime,1,0,0,0,0)
 COPY (
     WITH advice AS (
         SELECT public.ii42_fast_path_advice(
@@ -591,7 +591,7 @@ COPY (
         'bm25_it.docs_text_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_scalar_bm25_idx,text,4,1840,19,f,realtime,1,0,0,0,0,0,0)
+(docs_text_scalar_bm25_idx,text,4,1840,19,f,realtime,1,0,0,0,0)
 COPY (
     WITH advice AS (
         SELECT public.ii42_fast_path_advice(
@@ -981,7 +981,7 @@ COPY (
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_varchar_scalar_bm25_idx,"character varying",4,1840,19,f,realtime,1,0,0,0,0,0,0)
+(docs_varchar_scalar_bm25_idx,"character varying",4,1840,19,f,realtime,1,0,0,0,0)
 COPY (
     WITH advice AS (
         SELECT public.ii42_fast_path_advice(
@@ -1714,8 +1714,7 @@ CREATE INDEX docs_tokens_multi_field_delta_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        field_aware = true,
-        auto_rebuild_threshold = 10
+        field_aware = true
     );
 INSERT INTO docs_tokens_multi_field_delta VALUES
     (3, ARRAY['bird'], ARRAY['cat']);
@@ -1747,7 +1746,6 @@ CREATE INDEX docs_tokens_multi_eventual_field_delta_bm25_idx
     USING ii42 (title_tokens, body_tokens)
     WITH (
         consistency = 'eventual',
-        auto_rebuild_threshold = 10,
         field_aware = true
     );
 INSERT INTO docs_tokens_multi_eventual_field_delta VALUES
@@ -3380,13 +3378,13 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,1656,16,f,manual,1,0,0,0,0,,)
+(docs_ids_bm25_idx,integer[],4,1656,16,f,manual,1,0,0,0,0)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,1656,16,f,manual,1,0,0,0,0,,)
+(docs_ids_bm25_idx,integer[],4,1656,16,f,manual,1,0,0,0,0)
 COPY (
     SELECT id::text || '|' || score::text
     FROM public.ii42_query_ids(
@@ -3444,20 +3442,20 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,1656,16,t,manual,1,1,0,0,0,,)
+(docs_ids_bm25_idx,integer[],4,1656,16,t,manual,1,1,0,0,0)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],4,1656,16,t,manual,1,1,0,0,0,,)
+(docs_ids_bm25_idx,integer[],4,1656,16,t,manual,1,1,0,0,0)
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         'query_first'
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,query_first,high,"WITH (consistency = 'eventual')",eventual,,,f,t,4,1,"query-first guidance favors bounded stale reads with automatic background convergence")
+(docs_ids_bm25_idx,query_first,high,"WITH (consistency = 'realtime')",realtime,f,t,4,1,"BM25 realtime keeps committed lexical evidence query-visible while bounded page-native maintenance converges structure")
 COPY (
     SELECT id::text || '|' || score::text
     FROM public.ii42_query_ids(
@@ -3512,13 +3510,13 @@ COPY (
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],5,1808,16,f,manual,2,0,0,0,0,,)
+(docs_ids_bm25_idx,integer[],5,1808,16,f,manual,2,0,0,0,0)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_bm25_idx,integer[],5,1808,16,f,manual,2,0,0,0,0,,)
+(docs_ids_bm25_idx,integer[],5,1808,16,f,manual,2,0,0,0,0)
 SELECT id, score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_bm25_idx'::regclass,
@@ -3587,7 +3585,7 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,0,0)
+(docs_ids_auto_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 COPY (
     WITH advice AS (
         SELECT public.ii42_fast_path_advice(
@@ -3636,7 +3634,7 @@ COPY (
         'bm25_it.docs_ids_auto_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,0,0)
+(docs_ids_auto_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 SELECT id, score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
@@ -3768,11 +3766,7 @@ INSERT INTO docs_text_eager_unchanged VALUES
     (2, ARRAY['cancer','trial'], NULL),
     (3, ARRAY['bird'], NULL);
 CREATE INDEX docs_text_eager_unchanged_bm25_idx
-    ON docs_text_eager_unchanged USING ii42 (tokens)
-    WITH (
-        auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 0
-    );
+    ON docs_text_eager_unchanged USING ii42 (tokens);
 BEGIN;
 UPDATE docs_text_eager_unchanged
 SET abstract = 'updated'
@@ -3782,14 +3776,14 @@ COPY (
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_eager_unchanged_bm25_idx,text[],3,1592,19,f,realtime,1,0,0,0,0,0,0)
+(docs_text_eager_unchanged_bm25_idx,text[],3,1592,19,f,realtime,1,0,0,0,0)
 COMMIT;
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_text_eager_unchanged_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_eager_unchanged_bm25_idx,text[],3,1592,19,f,realtime,1,0,0,0,0,0,0)
+(docs_text_eager_unchanged_bm25_idx,text[],3,1592,19,f,realtime,1,0,0,0,0)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -3817,10 +3811,6 @@ CREATE INDEX docs_expr_eager_commit_bm25_idx
             false,
             true
         )
-    )
-    WITH (
-        auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 0
     );
 BEGIN;
 UPDATE docs_expr_eager_commit
@@ -3832,7 +3822,7 @@ COPY (
         'bm25_it.docs_expr_eager_commit_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_expr_eager_commit_bm25_idx,text[],2,1536,19,f,realtime,1,0,0,0,0,0,0)
+(docs_expr_eager_commit_bm25_idx,text[],2,1536,19,f,realtime,1,0,0,0,0)
 COPY (
     SELECT doc_ids::text || '|' || scores::text
     FROM bm25_it.search_query(
@@ -4017,7 +4007,7 @@ COPY (
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],4,1656,16,f,realtime,1,0,0,0,0,0,0)
+(docs_ids_auto_txn_bm25_idx,integer[],4,1656,16,f,realtime,1,0,0,0,0)
 COPY (
     SELECT
         array_agg(d.id ORDER BY h.score DESC, d.id)::text || '|' ||
@@ -4044,13 +4034,13 @@ COPY (
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328,0,0)
+(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328)
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328,0,0)
+(docs_ids_auto_txn_bm25_idx,integer[],3,2000,24,f,realtime,1,2,1,3,328)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
@@ -4109,7 +4099,7 @@ COPY (
         'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_query_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,0,0)
+(docs_ids_auto_query_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 SELECT *
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_query_bm25_idx'::regclass,
@@ -4129,7 +4119,7 @@ COPY (
         'bm25_it.docs_ids_auto_query_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_query_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,0,0)
+(docs_ids_auto_query_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 COMMIT;
 CREATE TABLE docs_ids_auto_threshold (
     id int primary key,
@@ -4148,8 +4138,7 @@ CREATE INDEX docs_ids_auto_threshold_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true,
-        auto_rebuild_threshold = 10
+        create_empty_token = true
     );
 INSERT INTO docs_ids_auto_threshold VALUES (5, ARRAY[0,4]);
 COPY (
@@ -4157,14 +4146,14 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,0)
+(docs_ids_auto_threshold_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
         'write_tolerant_query_first'
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bm25_idx,write_tolerant_query_first,medium,"WITH (consistency = 'eventual')",eventual,,,f,f,4,1,"eventual consistency minimizes foreground write and query maintenance while converging automatically")
+(docs_ids_auto_threshold_bm25_idx,write_tolerant_query_first,medium,"WITH (consistency = 'eventual')",eventual,f,f,4,1,"eventual consistency minimizes foreground write and query maintenance while converging automatically")
 SELECT *
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass,
@@ -4184,7 +4173,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,0)
+(docs_ids_auto_threshold_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 CREATE TABLE docs_text_auto_threshold (
     id int primary key,
     tokens text[] not null
@@ -4200,8 +4189,7 @@ CREATE INDEX docs_text_auto_threshold_bm25_idx
         idf_method = 'lucene',
         k1 = 1.5,
         b = 0.75,
-        delta = 0.5,
-        auto_rebuild_threshold = 10
+        delta = 0.5
     );
 INSERT INTO docs_text_auto_threshold VALUES (4, ARRAY['fresh','delta']);
 COPY (
@@ -4209,7 +4197,7 @@ COPY (
         'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass
     )::text
 ) TO STDOUT;
-(docs_text_auto_threshold_bm25_idx,text[],3,1904,20,f,realtime,1,1,0,1,128,10,0)
+(docs_text_auto_threshold_bm25_idx,text[],3,1904,20,f,realtime,1,1,0,1,128)
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
     FROM public.ii42_query_tokens(
@@ -4241,8 +4229,7 @@ CREATE INDEX docs_ids_auto_threshold_update_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true,
-        auto_rebuild_threshold = 10
+        create_empty_token = true
     );
 UPDATE docs_ids_auto_threshold_update
 SET token_ids = ARRAY[0,4]
@@ -4253,7 +4240,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208,10,0)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -4274,7 +4261,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208,10,0)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,1880,24,f,realtime,1,1,1,2,208)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null
@@ -4292,9 +4279,7 @@ CREATE INDEX docs_ids_auto_threshold_bytes_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true,
-        auto_rebuild_threshold = 10,
-        auto_rebuild_delta_bytes = 16
+        create_empty_token = true
     );
 INSERT INTO docs_ids_auto_threshold_bytes VALUES (5, ARRAY[0,4]);
 COPY (
@@ -4302,27 +4287,27 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,16)
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-        'heavy_mixed_churn'
+        'balanced'
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,heavy_mixed_churn,low,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000)",realtime,1000,50000,t,f,4,1,"the broader local policy matrix favored bounded count and byte targets for heavy mixed churn, but repeat runs remained workload-sensitive")
+(docs_ids_auto_threshold_bytes_bm25_idx,balanced,high,"WITH (consistency = 'realtime')",realtime,t,f,4,1,"BM25 realtime keeps committed lexical evidence query-visible while bounded page-native maintenance converges structure")
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-        'heavy_insert_skew'
+        'query_first'
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,heavy_insert_skew,high,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 40000)",realtime,1000,40000,f,f,4,1,"repeatable heavy insert-skew benchmarks favored the simpler bytes-bounded policy in all deferred repeats")
+(docs_ids_auto_threshold_bytes_bm25_idx,query_first,high,"WITH (consistency = 'realtime')",realtime,t,f,4,1,"BM25 realtime keeps committed lexical evidence query-visible while bounded page-native maintenance converges structure")
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_bytes_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,16)
+(docs_ids_auto_threshold_bytes_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 SELECT *
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
@@ -4353,9 +4338,7 @@ CREATE INDEX docs_ids_auto_threshold_ratio_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true,
-        auto_rebuild_threshold = 10,
-        auto_rebuild_delta_bytes = 1000
+        create_empty_token = true
     );
 INSERT INTO docs_ids_auto_threshold_ratio VALUES (5, ARRAY[0,4]);
 COPY (
@@ -4363,27 +4346,27 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,1000)
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-        'small_mixed_churn'
+        'balanced'
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,small_mixed_churn,medium,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000)",realtime,1000,50000,t,f,4,1,"smaller local mixed-churn benchmarks favored bounded count and byte targets among deferred presets")
+(docs_ids_auto_threshold_ratio_bm25_idx,balanced,high,"WITH (consistency = 'realtime')",realtime,t,f,4,1,"BM25 realtime keeps committed lexical evidence query-visible while bounded page-native maintenance converges structure")
 COPY (
     SELECT public.ii42_index_policy_recommend(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-        'longrun_mixed_churn'
+        'write_tolerant_query_first'
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,longrun_mixed_churn,medium,"WITH (consistency = 'realtime', auto_rebuild_threshold = 1000, auto_rebuild_delta_bytes = 50000)",realtime,1000,50000,t,f,4,1,"the long-run mixed-churn benchmark favored bounded count and byte targets in two of three repeats")
+(docs_ids_auto_threshold_ratio_bm25_idx,write_tolerant_query_first,medium,"WITH (consistency = 'eventual')",eventual,f,f,4,1,"eventual consistency minimizes foreground write and query maintenance while converging automatically")
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_ratio_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112,10,1000)
+(docs_ids_auto_threshold_ratio_bm25_idx,integer[],4,1768,17,f,realtime,1,1,0,1,112)
 CREATE TABLE docs_ids_eventual_policy (
     id int primary key,
     token_ids int4[] not null
@@ -4394,15 +4377,14 @@ INSERT INTO docs_ids_eventual_policy VALUES
 CREATE INDEX docs_ids_eventual_policy_bm25_idx
     ON docs_ids_eventual_policy USING ii42 (token_ids)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 1000
+        consistency = 'eventual'
     );
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_eventual_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_eventual_policy_bm25_idx,integer[],2,1448,16,f,eventual,1,0,0,0,0,1000,0)
+(docs_ids_eventual_policy_bm25_idx,integer[],2,1448,16,f,eventual,1,0,0,0,0)
 CREATE TABLE docs_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4416,7 +4398,7 @@ COPY (
         'bm25_it.docs_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_default_policy_bm25_idx,text[],1,1296,19,f,realtime,1,0,0,0,0,0,0)
+(docs_default_policy_bm25_idx,text[],1,1296,19,f,realtime,1,0,0,0,0)
 CREATE TABLE docs_eventual_default_policy (
     id int primary key,
     tokens text[] not null
@@ -4433,7 +4415,7 @@ COPY (
         'bm25_it.docs_eventual_default_policy_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_eventual_default_policy_bm25_idx,text[],1,1296,19,f,eventual,1,0,0,0,0,50000,0)
+(docs_eventual_default_policy_bm25_idx,text[],1,1296,19,f,eventual,1,0,0,0,0)
 CREATE TABLE docs_manual_payload_policy (
     id int primary key,
     tokens text[] not null
@@ -4541,8 +4523,7 @@ INSERT INTO docs_realtime_large_delta_policy VALUES
 CREATE INDEX docs_realtime_large_delta_policy_bm25_idx
     ON docs_realtime_large_delta_policy USING ii42 (body)
     WITH (
-        consistency = 'realtime',
-        auto_rebuild_threshold = 10
+        consistency = 'realtime'
     );
 INSERT INTO docs_realtime_large_delta_policy VALUES
     (2, repeat('realtime oversized payload ', 1200));
@@ -4650,8 +4631,7 @@ INSERT INTO docs_text_eventual_budget VALUES
 CREATE INDEX docs_text_eventual_budget_bm25_idx
     ON docs_text_eventual_budget USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 10
+        consistency = 'eventual'
     );
 INSERT INTO docs_text_eventual_budget VALUES
     (3, ARRAY['eventual','first']);
@@ -4734,10 +4714,7 @@ INSERT INTO docs_text_exact_budget VALUES
     (1, ARRAY['base','alpha']),
     (2, ARRAY['base','beta']);
 CREATE INDEX docs_text_exact_budget_bm25_idx
-    ON docs_text_exact_budget USING ii42 (tokens)
-    WITH (
-        auto_rebuild_threshold = 10
-    );
+    ON docs_text_exact_budget USING ii42 (tokens);
 INSERT INTO docs_text_exact_budget VALUES
     (3, ARRAY['exact','first']),
     (4, ARRAY['exact','second']);
@@ -4768,10 +4745,7 @@ INSERT INTO docs_text_exact_delete_budget VALUES
     (2, ARRAY['deleteprobe','gone']),
     (3, ARRAY['other','term']);
 CREATE INDEX docs_text_exact_delete_budget_bm25_idx
-    ON docs_text_exact_delete_budget USING ii42 (tokens)
-    WITH (
-        auto_rebuild_threshold = 10
-    );
+    ON docs_text_exact_delete_budget USING ii42 (tokens);
 DELETE FROM docs_text_exact_delete_budget
 WHERE id = 2;
 VACUUM (INDEX_CLEANUP ON) docs_text_exact_delete_budget;
@@ -4840,8 +4814,14 @@ CREATE INDEX docs_invalid_manual_threshold_bm25_idx
         consistency = 'manual',
         auto_rebuild_threshold = 10
     );
-ERROR:  ii42 reloption "auto_rebuild_threshold" is not valid with consistency = 'manual'
-HINT:  Use "auto_rebuild_threshold" only with consistency = 'realtime' or 'eventual'.
+ERROR:  unrecognized parameter "auto_rebuild_threshold"
+CREATE INDEX docs_invalid_manual_delta_bytes_bm25_idx
+    ON docs_invalid_policy_options USING ii42 (tokens)
+    WITH (
+        consistency = 'manual',
+        auto_rebuild_delta_bytes = 1024
+    );
+ERROR:  unrecognized parameter "auto_rebuild_delta_bytes"
 CREATE TABLE docs_eventual_overlay_budget (
     id int primary key,
     tokens text[] not null
@@ -4851,8 +4831,7 @@ INSERT INTO docs_eventual_overlay_budget VALUES
 CREATE INDEX docs_eventual_overlay_budget_bm25_idx
     ON docs_eventual_overlay_budget USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 1000
+        consistency = 'eventual'
     );
 INSERT INTO docs_eventual_overlay_budget VALUES
     (2, ARRAY['overlay','beta']),
@@ -4891,9 +4870,7 @@ INSERT INTO docs_eventual_delta_bytes_due VALUES
 CREATE INDEX docs_eventual_delta_bytes_due_bm25_idx
     ON docs_eventual_delta_bytes_due USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 1
+        consistency = 'eventual'
     );
 INSERT INTO docs_eventual_delta_bytes_due VALUES
     (2, ARRAY['delta','beta']);
@@ -4912,9 +4889,7 @@ INSERT INTO docs_eventual_delta_bytes_oversized VALUES
 CREATE INDEX docs_eventual_delta_bytes_oversized_bm25_idx
     ON docs_eventual_delta_bytes_oversized USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 1
+        consistency = 'eventual'
     );
 INSERT INTO docs_eventual_delta_bytes_oversized VALUES
     (2, ARRAY[repeat('oversized ', 1200)]);
@@ -4934,9 +4909,7 @@ INSERT INTO docs_eventual_delta_bytes_delete VALUES
 CREATE INDEX docs_eventual_delta_bytes_delete_bm25_idx
     ON docs_eventual_delta_bytes_delete USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 0,
-        auto_rebuild_delta_bytes = 1
+        consistency = 'eventual'
     );
 DELETE FROM docs_eventual_delta_bytes_delete WHERE id = 1;
 VACUUM docs_eventual_delta_bytes_delete;
@@ -4963,8 +4936,7 @@ INSERT INTO docs_eventual_writer_lock VALUES
 CREATE INDEX docs_eventual_writer_lock_bm25_idx
     ON docs_eventual_writer_lock USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 1000
+        consistency = 'eventual'
     );
 BEGIN;
 INSERT INTO docs_eventual_writer_lock VALUES
@@ -5019,8 +4991,7 @@ CREATE INDEX docs_text_eventual_unchanged_marker_idx
 CREATE INDEX docs_text_eventual_unchanged_bm25_idx
     ON docs_text_eventual_unchanged USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 10
+        consistency = 'eventual'
     );
 UPDATE docs_text_eventual_unchanged
 SET marker = marker + 10
@@ -5030,7 +5001,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_unchanged_bm25_idx,text[],2,1576,20,f,eventual,1,1,0,1,128,10,0)
+(docs_text_eventual_unchanged_bm25_idx,text[],2,1576,20,f,eventual,1,1,0,1,128)
 CREATE TEMP TABLE maintain_epoch_probe AS
 SELECT (
     public.ii42_index_status(
@@ -5071,7 +5042,7 @@ COPY (
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_unchanged_bm25_idx,text[],3,1992,34,f,eventual,1,0,0,0,0,10,0)
+(docs_text_eventual_unchanged_bm25_idx,text[],3,1992,34,f,eventual,1,0,0,0,0)
 COPY (
     SELECT public.ii42_index_maintain(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
@@ -5100,8 +5071,7 @@ INSERT INTO docs_text_eventual_online VALUES
 CREATE INDEX docs_text_eventual_online_bm25_idx
     ON docs_text_eventual_online USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 10
+        consistency = 'eventual'
     );
 INSERT INTO docs_text_eventual_online VALUES
     (3, ARRAY['online','delta']);
@@ -5145,9 +5115,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],3,2000,37,f,eventual,1,0,0,0,0,10,0)
-ALTER INDEX docs_text_eventual_online_bm25_idx
-    SET (auto_rebuild_threshold = 1);
+(docs_text_eventual_online_bm25_idx,text[],3,2000,37,f,eventual,1,0,0,0,0)
 INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);
 CREATE TEMP TABLE due_epoch_probe AS
@@ -5186,7 +5154,7 @@ COPY (
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_text_eventual_online_bm25_idx,text[],4,2552,55,f,eventual,1,0,0,0,0,1,0)
+(docs_text_eventual_online_bm25_idx,text[],4,2552,55,f,eventual,1,0,0,0,0)
 CREATE TABLE docs_due_priority_small (
     id int primary key,
     tokens text[] not null
@@ -5196,7 +5164,7 @@ SELECT gs, ARRAY['small', 'base', 'term' || gs::text]
 FROM generate_series(1, 100) gs;
 CREATE INDEX docs_due_priority_small_bm25_idx
     ON docs_due_priority_small USING ii42 (tokens)
-    WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+    WITH (consistency = 'eventual');
 DO $$
 BEGIN
     IF NOT public.ii42_index_try_maintenance_lock(
@@ -5216,7 +5184,7 @@ INSERT INTO docs_due_priority_big VALUES
     (1, ARRAY['big', 'base']);
 CREATE INDEX docs_due_priority_big_bm25_idx
     ON docs_due_priority_big USING ii42 (tokens)
-    WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+    WITH (consistency = 'eventual');
 DO $$
 BEGIN
     IF NOT public.ii42_index_try_maintenance_lock(
@@ -5270,8 +5238,7 @@ INSERT INTO docs_text_segment_reuse VALUES
 CREATE INDEX docs_text_segment_reuse_bm25_idx
     ON docs_text_segment_reuse USING ii42 (tokens)
     WITH (
-        consistency = 'eventual',
-        auto_rebuild_threshold = 1
+        consistency = 'eventual'
     );
 INSERT INTO docs_text_segment_reuse VALUES
     (3, ARRAY['segment','first']);
@@ -5366,8 +5333,7 @@ CREATE INDEX docs_ids_auto_threshold_delete_bm25_idx
         k1 = 1.5,
         b = 0.75,
         delta = 0.5,
-        create_empty_token = true,
-        auto_rebuild_threshold = 10
+        create_empty_token = true
     );
 DELETE FROM docs_ids_auto_threshold_delete
 WHERE id = 2;

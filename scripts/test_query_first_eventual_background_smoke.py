@@ -81,8 +81,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         CREATE INDEX docs_bm25_idx
             ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (
-                consistency = 'eventual',
-                auto_rebuild_threshold = 1
+                consistency = 'eventual'
             );
 
         INSERT INTO {SCHEMA}.docs VALUES

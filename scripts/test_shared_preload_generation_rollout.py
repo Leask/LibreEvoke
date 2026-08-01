@@ -222,7 +222,6 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             ON docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1,
                 auto_preload = 1
             );
         RESET ii42.test_legacy_v2_build;
