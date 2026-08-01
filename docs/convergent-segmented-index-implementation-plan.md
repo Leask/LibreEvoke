@@ -966,6 +966,32 @@ product inventory must pass. The first unexpected undefined symbol or result,
 root, lock/WAL, RSS, or BM25 change stops the deletion and reclassifies that
 symbol rather than broadening the patch.
 
+ARCH-3 slice 4a scorer-closure evidence:
+
+- The installed scorer root and exactly 48 query-only static dependencies were
+  removed from `ii42_semantic.c`, together with seven scorer-owned types. The
+  deletion was compiler-driven in four leaf rounds (`8`, `22`, `15`, then `3`
+  unused functions); the final PGXS compile has no warning. Minimal diff is a
+  pure 3,895-line deletion after removing vacated blank lines and does not
+  modify decoded-cache preload,
+  generation-delta storage, linked-L0 authority, SQL, locks, WAL, or scoring.
+- The current and staged dynamic-symbol inventories contain only
+  `ii42_index_semantic_query_native_internal` and its `pg_finfo` symbol. The
+  product inventory now rejects the retired scorer name in AM, semantic source,
+  semantic header, or installed SQL.
+- The staged package at
+  `/tmp/ii42-arch3-scorer-prune-stage.eXmS4s` passes core CTest `1/1`, isolated
+  extension regression `1/1`, independent page-native golden parity at
+  `/tmp/ii42-arch3-scorer-prune-golden-final.json`, and native lifecycle
+  `80/80` at `/tmp/ii42-arch3-scorer-prune-native80-final.json`. The golden
+  reuses the checked
+  manifest digest `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- Modified-script `py_compile`, PG18 PGXS build, product inventory, staged
+  dependency inspection, and `git diff --check` pass. Slice 4b remains the
+  decoded-cache/preload authority removal; this commit makes no claim about
+  that still-present implementation.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
