@@ -1667,6 +1667,24 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'contract remains: {needle!r}'
                 )
 
+    lifecycle_smoke = (
+        REPO_ROOT / 'scripts/test_convergent_segment_read_smoke.py'
+    ).read_text(encoding='utf-8')
+    if re.search(r'(?:\bv2\b|_v2\b|v2_)', lifecycle_smoke):
+        errors.append(
+            'test_convergent_segment_read_smoke.py: retired v2 fixture '
+            'naming remains'
+        )
+
+    query_state_benchmark = (
+        REPO_ROOT / 'scripts/benchmark_convergent_query_states.py'
+    ).read_text(encoding='utf-8')
+    if 'materialized' in query_state_benchmark:
+        errors.append(
+            'benchmark_convergent_query_states.py: retired materialized '
+            'control naming remains'
+        )
+
 
 def check_replication_smoke(errors: list[str]) -> None:
     smoke = REPLICATION_SMOKE_PATH.read_text(encoding='utf-8')

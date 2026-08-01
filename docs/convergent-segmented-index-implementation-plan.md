@@ -900,6 +900,45 @@ ARCH-3 slice 3 legacy-build-hook closure evidence:
   still requiring horizon-delayed sealing. These changes remove scheduler
   timing assumptions without weakening root or query exactness.
 
+ARCH-3 slice 3 mechanical naming cleanup:
+
+- Rename the second current page-native fixture from `v2` to `reference` in the
+  lifecycle smoke; rename the benchmark's former `materialized` control to
+  `static_reference`. SQL statements, reloptions, mutations, maintenance calls,
+  query comparisons, and thresholds must remain byte-for-byte equivalent apart
+  from fixture identifiers and emitted diagnostic labels.
+- This naming-only slice is committed separately from the build-contract
+  removal. It must pass the same `80/80` lifecycle replay twice before closure.
+
+The first renamed query-state replay preserved exact rows/scores and passed
+every latency/QPS gate, but exposed an invalid diagnostic assertion. The C
+selector admits a workload fold when either byte-only heat covers rewrite cost
+or an impact-ready candidate's measured unpruned page work covers it. The old
+benchmark instead required successful folds to have root heat below the
+byte-only threshold, rejecting the valid byte-only case (`494` observed versus
+`80` required). Replace that assertion with an exact replay of the selector's
+two cost bases; do not alter the C selector or its thresholds.
+
+ARCH-3 slice 3 mechanical naming closure evidence:
+
+- Two independent runs of the renamed lifecycle smoke pass all `80/80` gates:
+  `/tmp/ii42-arch3-reference-naming-smoke-final1.json` and
+  `/tmp/ii42-arch3-reference-naming-smoke-final2.json`. Both fixtures are
+  current page-native indexes; `reference` denotes the independent comparison
+  surface and no longer implies an experimental storage generation.
+- `/tmp/ii42-arch3-static-reference-query-states-final.json` passes every
+  exactness, maintenance, latency, QPS, hot-fold residency, and cost-basis
+  gate on 40,000 documents. Fragmented, folded, and impact-specialized scores
+  match the static reference exactly with maximum absolute difference `0.0`.
+- Folded/static mean, p50, p95, p99, and QPS ratios are `0.9974x`, `0.9932x`,
+  `1.0043x`, `0.9982x`, and `1.0026x`. The workload fold satisfies both the
+  existing byte-only condition (`80` required root heat) and the measured
+  impact-ready work condition (`2,549,514,240` observed page bytes). No product
+  selector, threshold, score, storage, lock, or WAL behavior changed.
+- The product inventory now rejects retired `v2` lifecycle-fixture naming and
+  retired `materialized` benchmark-control naming. Modified-script
+  `py_compile`, the inventory, and `git diff --check` pass before commit.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

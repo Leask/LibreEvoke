@@ -231,7 +231,7 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     )
 
 
-def create_legacy_v2_index(cursor: Any, statement: str) -> None:
+def create_page_native_reference_index(cursor: Any, statement: str) -> None:
     cursor.execute(statement)
 
 
@@ -428,7 +428,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
-            'CREATE TABLE parity.docs_v2 ('
+            'CREATE TABLE parity.docs_reference ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
         cursor.execute(
@@ -436,16 +436,16 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'id int PRIMARY KEY, body text NOT NULL)'
         )
         cursor.executemany(
-            'INSERT INTO parity.docs_v2 VALUES (%s, %s)',
+            'INSERT INTO parity.docs_reference VALUES (%s, %s)',
             TEXT_ROWS,
         )
         cursor.executemany(
             'INSERT INTO parity.docs_v3 VALUES (%s, %s)',
             TEXT_ROWS,
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX docs_v2_idx ON parity.docs_v2 '
+            'CREATE INDEX docs_reference_idx ON parity.docs_reference '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)',
         )
         cursor.execute(
@@ -454,7 +454,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         )
 
         cursor.execute(
-            'CREATE TABLE parity.predicate_v2 ('
+            'CREATE TABLE parity.predicate_reference ('
             'id int PRIMARY KEY, body text[] NOT NULL)'
         )
         cursor.execute(
@@ -462,16 +462,16 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'id int PRIMARY KEY, body text[] NOT NULL)'
         )
         cursor.executemany(
-            'INSERT INTO parity.predicate_v2 VALUES (%s, %s)',
+            'INSERT INTO parity.predicate_reference VALUES (%s, %s)',
             PREDICATE_ROWS,
         )
         cursor.executemany(
             'INSERT INTO parity.predicate_v3 VALUES (%s, %s)',
             PREDICATE_ROWS,
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX predicate_v2_idx ON parity.predicate_v2 '
+            'CREATE INDEX predicate_reference_idx ON parity.predicate_reference '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)',
         )
         cursor.execute(
@@ -480,7 +480,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         )
 
         cursor.execute(
-            'CREATE TABLE parity.ids_v2 ('
+            'CREATE TABLE parity.ids_reference ('
             'id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
         cursor.execute(
@@ -488,16 +488,16 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
         cursor.executemany(
-            'INSERT INTO parity.ids_v2 VALUES (%s, %s)',
+            'INSERT INTO parity.ids_reference VALUES (%s, %s)',
             ID_ROWS,
         )
         cursor.executemany(
             'INSERT INTO parity.ids_v3 VALUES (%s, %s)',
             ID_ROWS,
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX ids_v2_idx ON parity.ids_v2 '
+            'CREATE INDEX ids_reference_idx ON parity.ids_reference '
             'USING ii42 (tokens) WITH (sae=false, consistency=realtime)',
         )
         cursor.execute(
@@ -1512,7 +1512,7 @@ def exercise_fixed_live_set_churn(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
     table_name = 'parity.fixed_churn_docs'
-    v2_index = 'parity.fixed_churn_v2_idx'
+    reference_index = 'parity.fixed_churn_reference_idx'
     v3_index = 'parity.fixed_churn_v3_idx'
     with connection.cursor() as cursor:
         cursor.execute(
@@ -1524,9 +1524,9 @@ def exercise_fixed_live_set_churn(
             '(1, ARRAY[1, 2]), (2, ARRAY[1, 3]), '
             '(3, ARRAY[1, 2]), (4, ARRAY[1, 3])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX fixed_churn_v2_idx '
+            'CREATE INDEX fixed_churn_reference_idx '
             'ON parity.fixed_churn_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -1582,7 +1582,7 @@ def exercise_fixed_live_set_churn(
                     f'cycle={cycle}, results={maintenance[-32:]}'
                 )
 
-            v2_hits = fetch_ids_by_tid(connection, v2_index, [1, 2])
+            reference_hits = fetch_ids_by_tid(connection, reference_index, [1, 2])
             try:
                 v3_hits = fetch_ids_by_tid(
                     connection,
@@ -1596,7 +1596,7 @@ def exercise_fixed_live_set_churn(
                     f'maintenance={maintenance[-8:]}'
                 ) from exc
             assert_rows_close(
-                v2_hits,
+                reference_hits,
                 v3_hits,
                 label=f'fixed-live-set cycle {cycle}',
             )
@@ -1668,7 +1668,7 @@ def exercise_fixed_live_set_churn(
         'maintenance': maintenance,
         'compactions': compactions,
         'final_status': fetch_status(connection, v3_index),
-        'final_v2_hits': fetch_ids_by_tid(connection, v2_index, [1, 2]),
+        'final_reference_hits': fetch_ids_by_tid(connection, reference_index, [1, 2]),
         'final_v3_hits': fetch_ids_by_tid(connection, v3_index, [1, 2]),
     }
 
@@ -1677,7 +1677,7 @@ def exercise_history_barrier_compaction(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
     table_name = 'parity.history_barrier_docs'
-    v2_index = 'parity.history_barrier_v2_idx'
+    reference_index = 'parity.history_barrier_reference_idx'
     v3_index = 'parity.history_barrier_v3_idx'
     with connection.cursor() as cursor:
         cursor.execute(
@@ -1688,9 +1688,9 @@ def exercise_history_barrier_compaction(
             'INSERT INTO parity.history_barrier_docs VALUES '
             '(1, ARRAY[1, 11])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX history_barrier_v2_idx '
+            'CREATE INDEX history_barrier_reference_idx '
             'ON parity.history_barrier_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -1761,11 +1761,11 @@ def exercise_history_barrier_compaction(
                 f'range: {maintenance[-32:]}'
             )
 
-        empty_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        empty_reference_hits = fetch_ids_by_tid(connection, reference_index, [1])
         empty_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
         empty_status = fetch_status(connection, v3_index)
         assert_rows_close(
-            empty_v2_hits,
+            empty_reference_hits,
             empty_v3_hits,
             label='history-barrier empty result',
         )
@@ -1780,10 +1780,10 @@ def exercise_history_barrier_compaction(
                 'INSERT INTO parity.history_barrier_docs VALUES '
                 '(5, ARRAY[1, 15])'
             )
-        active_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        active_reference_hits = fetch_ids_by_tid(connection, reference_index, [1])
         active_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
         assert_rows_close(
-            active_v2_hits,
+            active_reference_hits,
             active_v3_hits,
             label='history-barrier active L0 insert',
         )
@@ -1805,10 +1805,10 @@ def exercise_history_barrier_compaction(
                 'history-barrier post-insert maintenance did not '
                 f'converge: {maintenance[-32:]}'
             )
-        converged_v2_hits = fetch_ids_by_tid(connection, v2_index, [1])
+        converged_reference_hits = fetch_ids_by_tid(connection, reference_index, [1])
         converged_v3_hits = fetch_ids_by_tid(connection, v3_index, [1])
         assert_rows_close(
-            converged_v2_hits,
+            converged_reference_hits,
             converged_v3_hits,
             label='history-barrier converged insert',
         )
@@ -1838,9 +1838,9 @@ def exercise_extent_pressure(
         cursor.execute(
             'INSERT INTO parity.extent_docs VALUES (1, ARRAY[1, 2])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX extent_v2_idx '
+            'CREATE INDEX extent_reference_idx '
             'ON parity.extent_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -1929,9 +1929,9 @@ def exercise_extent_pressure(
             )
 
     status = fetch_status(connection, 'parity.extent_v3_idx')
-    v2_hits = fetch_ids(connection, 'parity.extent_v2_idx', [1])
+    reference_hits = fetch_ids(connection, 'parity.extent_reference_idx', [1])
     v3_hits = fetch_ids(connection, 'parity.extent_v3_idx', [1])
-    assert_rows_close(v2_hits, v3_hits, label='extent-pressure v2-v3')
+    assert_rows_close(reference_hits, v3_hits, label='extent-pressure reference-v3')
     checks = {
         'all_rows_searchable': len(positive_result_ids(v3_hits)) == 7,
         'extent_compaction_exercised': len(compactions) >= 1,
@@ -1967,7 +1967,7 @@ def exercise_extent_pressure(
         'compactions': compactions,
         'max_segments': max_segments,
         'status': status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': v3_hits,
     }
 
@@ -1983,9 +1983,9 @@ def exercise_structural_term_fold(
         cursor.execute(
             'INSERT INTO parity.structural_docs VALUES (1, ARRAY[1, 2])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX structural_v2_idx '
+            'CREATE INDEX structural_reference_idx '
             'ON parity.structural_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -2118,9 +2118,9 @@ def exercise_structural_term_fold(
             f'post-fold tail did not drain: {tail_maintenance}'
         )
 
-    v2_hits = fetch_ids(connection, 'parity.structural_v2_idx', [1])
+    reference_hits = fetch_ids(connection, 'parity.structural_reference_idx', [1])
     v3_hits = fetch_ids(connection, 'parity.structural_v3_idx', [1])
-    assert_rows_close(v2_hits, v3_hits, label='structural-fold v2-v3')
+    assert_rows_close(reference_hits, v3_hits, label='structural-fold reference-v3')
     status = fetch_status(connection, 'parity.structural_v3_idx')
     if (
         len(positive_result_ids(v3_hits)) != 9
@@ -2160,7 +2160,7 @@ def exercise_structural_term_fold(
         'structural_folds': structural_folds,
         'tail_maintenance': tail_maintenance,
         'status': status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': v3_hits,
         'page_native_term': page_native_term,
         'page_native_topk': page_native_topk,
@@ -2711,9 +2711,9 @@ def exercise_workload_term_fold(
         cursor.execute(
             'INSERT INTO parity.workload_docs VALUES (1, ARRAY[1, 2])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX workload_v2_idx '
+            'CREATE INDEX workload_reference_idx '
             'ON parity.workload_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -3229,13 +3229,13 @@ def exercise_workload_term_fold(
             release_maintenance_guard(connection, index_name)
             geometric_guard_released = True
 
-    v2_hits = fetch_ids(
+    reference_hits = fetch_ids(
         connection,
-        'parity.workload_v2_idx',
+        'parity.workload_reference_idx',
         [1],
     )
     v3_hits = fetch_ids(connection, index_name, [1])
-    assert_rows_close(v2_hits, v3_hits, label='workload-fold v2-v3')
+    assert_rows_close(reference_hits, v3_hits, label='workload-fold reference-v3')
     final_status = fetch_status(connection, index_name)
     return {
         'setup_maintenance': setup_maintenance,
@@ -3282,7 +3282,7 @@ def exercise_workload_term_fold(
             ),
         },
         'final_status': final_status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': v3_hits,
     }
 
@@ -3291,15 +3291,15 @@ def exercise_impact_specialization(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
     index_name = 'parity.workload_v3_idx'
-    v2_index_name = 'parity.workload_v2_idx'
+    reference_index_name = 'parity.workload_reference_idx'
     maintenance: list[str] = []
     guard_released = False
-    v2_guard_released = False
+    reference_guard_released = False
 
     def assert_query_parity(label: str) -> list[tuple[int, float]]:
         expected_by_tid = fetch_ids_by_tid(
             connection,
-            v2_index_name,
+            reference_index_name,
             [1],
         )
         actual_by_tid = fetch_ids_by_tid(
@@ -3311,7 +3311,7 @@ def exercise_impact_specialization(
         return fetch_ids(connection, index_name, [1])
 
     def observe_candidate(label: str) -> dict[str, Any]:
-        expected = fetch_ids_by_tid(connection, v2_index_name, [1])
+        expected = fetch_ids_by_tid(connection, reference_index_name, [1])
         for _ in range(96):
             assert_rows_close(
                 expected,
@@ -3385,7 +3385,7 @@ def exercise_impact_specialization(
             f'{actions}'
         )
 
-    acquire_maintenance_guard(connection, v2_index_name)
+    acquire_maintenance_guard(connection, reference_index_name)
     acquire_maintenance_guard(connection, index_name)
     try:
         with connection.cursor() as cursor:
@@ -3669,11 +3669,11 @@ def exercise_impact_specialization(
             release_maintenance_guard(connection, index_name)
             guard_released = True
         if (
-            not v2_guard_released
-            and maintenance_guard_is_held(connection, v2_index_name)
+            not reference_guard_released
+            and maintenance_guard_is_held(connection, reference_index_name)
         ):
-            release_maintenance_guard(connection, v2_index_name)
-            v2_guard_released = True
+            release_maintenance_guard(connection, reference_index_name)
+            reference_guard_released = True
 
     return {
         'initial_actions': initial_actions,
@@ -3718,17 +3718,17 @@ def exercise_pending_l0_headroom(
     ]
     with connection.cursor() as cursor:
         cursor.execute(
-            'CREATE TABLE parity.headroom_v2 '
+            'CREATE TABLE parity.headroom_reference '
             '(id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
         cursor.execute(
             'CREATE TABLE parity.headroom_v3 '
             '(id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX headroom_v2_idx '
-            'ON parity.headroom_v2 USING ii42 (tokens) '
+            'CREATE INDEX headroom_reference_idx '
+            'ON parity.headroom_reference USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
         cursor.execute(
@@ -3737,7 +3737,7 @@ def exercise_pending_l0_headroom(
             'WITH (sae=false, consistency=realtime)'
         )
         cursor.executemany(
-            'INSERT INTO parity.headroom_v2 VALUES (%s, %s::int4[])',
+            'INSERT INTO parity.headroom_reference VALUES (%s, %s::int4[])',
             rows,
         )
 
@@ -3785,16 +3785,16 @@ def exercise_pending_l0_headroom(
                 f'{headroom_status}'
             )
 
-        v2_hits = fetch_ids(
+        reference_hits = fetch_ids(
             connection,
-            'parity.headroom_v2_idx',
+            'parity.headroom_reference_idx',
             [1],
         )
         before_hits = fetch_ids(connection, index_name, [1])
         assert_rows_close(
-            v2_hits,
+            reference_hits,
             before_hits,
-            label='pending-L0 headroom v2-v3',
+            label='pending-L0 headroom reference-v3',
         )
 
         for _ in range(16):
@@ -3815,7 +3815,7 @@ def exercise_pending_l0_headroom(
         converged_status = fetch_status(connection, index_name)
         after_hits = fetch_ids(connection, index_name, [1])
         assert_rows_close(
-            v2_hits,
+            reference_hits,
             after_hits,
             label='pending-L0 headroom convergence',
         )
@@ -3838,7 +3838,7 @@ def exercise_pending_l0_headroom(
         'headroom_status': headroom_status,
         'maintenance': maintenance,
         'converged_status': converged_status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': after_hits,
     }
 
@@ -3972,9 +3972,9 @@ def exercise_fold_safe_compaction(
             'INSERT INTO parity.fold_compaction_docs '
             'VALUES (1, ARRAY[1, 2])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX fold_compaction_v2_idx '
+            'CREATE INDEX fold_compaction_reference_idx '
             'ON parity.fold_compaction_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -4058,9 +4058,9 @@ def exercise_fold_safe_compaction(
             f'{compaction}, maintenance={maintenance}'
         )
 
-    v2_hits = fetch_ids(
+    reference_hits = fetch_ids(
         connection,
-        'parity.fold_compaction_v2_idx',
+        'parity.fold_compaction_reference_idx',
         [1],
     )
     v3_hits = fetch_ids(
@@ -4068,7 +4068,7 @@ def exercise_fold_safe_compaction(
         'parity.fold_compaction_v3_idx',
         [1],
     )
-    assert_rows_close(v2_hits, v3_hits, label='fold-safe compaction')
+    assert_rows_close(reference_hits, v3_hits, label='fold-safe compaction')
     status = fetch_status(
         connection,
         'parity.fold_compaction_v3_idx',
@@ -4086,7 +4086,7 @@ def exercise_fold_safe_compaction(
         'maintenance': maintenance,
         'compaction': compaction,
         'status': status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': v3_hits,
     }
 
@@ -4103,9 +4103,9 @@ def exercise_fold_forward_compaction(
             'INSERT INTO parity.fold_forward_docs '
             'VALUES (1, ARRAY[1, 2])'
         )
-        create_legacy_v2_index(
+        create_page_native_reference_index(
             cursor,
-            'CREATE INDEX fold_forward_v2_idx '
+            'CREATE INDEX fold_forward_reference_idx '
             'ON parity.fold_forward_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)',
         )
@@ -4194,9 +4194,9 @@ def exercise_fold_forward_compaction(
             f'{compaction}, maintenance={maintenance}'
         )
 
-    v2_hits = fetch_ids(
+    reference_hits = fetch_ids(
         connection,
-        'parity.fold_forward_v2_idx',
+        'parity.fold_forward_reference_idx',
         [1],
     )
     v3_hits = fetch_ids(
@@ -4204,7 +4204,7 @@ def exercise_fold_forward_compaction(
         'parity.fold_forward_v3_idx',
         [1],
     )
-    assert_rows_close(v2_hits, v3_hits, label='fold-forward compaction')
+    assert_rows_close(reference_hits, v3_hits, label='fold-forward compaction')
     status = fetch_status(
         connection,
         'parity.fold_forward_v3_idx',
@@ -4225,7 +4225,7 @@ def exercise_fold_forward_compaction(
         'fold_forward': fold_forward,
         'compaction': compaction,
         'status': status,
-        'v2_hits': v2_hits,
+        'reference_hits': reference_hits,
         'v3_hits': v3_hits,
     }
 
@@ -4492,10 +4492,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         connection = connect(socket_dir, port)
         setup(connection)
 
-        initial_v2_status = fetch_status(connection, 'parity.docs_v2_idx')
+        initial_reference_status = fetch_status(connection, 'parity.docs_reference_idx')
         initial_v3_status = fetch_status(connection, 'parity.docs_v3_idx')
         gates['reference_and_subject_use_page_native_storage'] = (
-            initial_v2_status['generation']['layout'].get('storage')
+            initial_reference_status['generation']['layout'].get('storage')
             == 'convergent_segments'
             and initial_v3_status['generation']['layout'].get('storage')
             == 'convergent_segments'
@@ -4503,17 +4503,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         if not gates['reference_and_subject_use_page_native_storage']:
             raise AssertionError(
                 'reference and subject builds are not page-native: '
-                f'v2={initial_v2_status}, v3={initial_v3_status}'
+                f'reference={initial_reference_status}, v3={initial_v3_status}'
             )
         evidence['initial_storage_layouts'] = {
-            'reference': initial_v2_status['generation']['layout'],
+            'reference': initial_reference_status['generation']['layout'],
             'subject': initial_v3_status['generation']['layout'],
         }
 
-        v2_surfaces = collect_surfaces(connection, version='v2')
+        reference_surfaces = collect_surfaces(connection, version='reference')
         v3_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
-            v2_surfaces,
+            reference_surfaces,
             v3_surfaces,
             label='page-native reference parity',
         )
@@ -4603,10 +4603,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'blue OR fox',
             '"blue bird" OR (fox AND forest)',
         ):
-            v2_filtered = fetch_filtered_ordered(
+            reference_filtered = fetch_filtered_ordered(
                 connection,
-                'parity.docs_v2',
-                'parity.docs_v2_idx',
+                'parity.docs_reference',
+                'parity.docs_reference_idx',
                 filter_query,
                 'blue bird river',
                 limit=6,
@@ -4622,12 +4622,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 force_index=True,
             )
             assert_rows_close(
-                v2_filtered,
+                reference_filtered,
                 v3_filtered,
                 label=f'page-native filtered ordered:{filter_query}',
             )
             filtered_parity[filter_query] = v3_filtered
-        gates['page_native_filtered_ordered_matches_v2'] = True
+        gates['page_native_filtered_ordered_matches_reference'] = True
 
         late_filtered_hits = fetch_filtered_tokens_ordered(
             connection,
@@ -4660,7 +4660,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'hits={late_filtered_hits}'
             )
         evidence['page_native_filtered_ordered'] = {
-            'v2_v3_parity': filtered_parity,
+            'reference_v3_parity': filtered_parity,
             'late_matches': late_filtered_hits,
         }
 
@@ -4673,9 +4673,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'retriev*',
             'NOT blue',
         ):
-            v2_predicate = fetch_predicate_ids(
+            reference_predicate = fetch_predicate_ids(
                 connection,
-                'parity.predicate_v2',
+                'parity.predicate_reference',
                 predicate_query,
                 force_index=True,
             )
@@ -4691,7 +4691,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 predicate_query,
             )
             if (
-                v2_predicate != v3_predicate or
+                reference_predicate != v3_predicate or
                 v3_predicate != heap_predicate
             ):
                 lexicon_probe = {
@@ -4713,9 +4713,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     len(PREDICATE_ROWS),
                 )
                 raise AssertionError(
-                    'page-native predicate differs from legacy oracle: '
+                    'page-native predicate differs from page-native reference: '
                     f'query={predicate_query!r}, '
-                    f'v2={v2_predicate}, v3={v3_predicate}, '
+                    f'reference={reference_predicate}, v3={v3_predicate}, '
                     f'heap={heap_predicate}, '
                     f'lexicon={lexicon_probe}, topk={topk_probe}'
                 )
@@ -4730,7 +4730,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     f'{predicate_query!r}'
                 )
             predicate_parity[predicate_query] = v3_predicate
-        gates['page_native_predicate_matches_v2'] = True
+        gates['page_native_predicate_matches_reference'] = True
         gates['page_native_predicate_uses_v3_index'] = True
         evidence['page_native_predicate'] = predicate_parity
 
@@ -5175,7 +5175,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 )
             expected_workload_hits = fetch_ids_by_tid(
                 connection,
-                'parity.workload_v2_idx',
+                'parity.workload_reference_idx',
                 [1],
             )
             for _ in range(96):
@@ -5356,7 +5356,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             cursor.execute('REINDEX INDEX parity.docs_v3_idx')
         rebuilt_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
-            v2_surfaces,
+            reference_surfaces,
             rebuilt_surfaces,
             label='v3 reindex',
         )
@@ -5388,28 +5388,28 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             cursor.execute('SELECT count(*) FROM parity.ids_v3')
             v3_id_count = int(cursor.fetchone()[0])
             cursor.execute(
-                'INSERT INTO parity.docs_v2 VALUES '
+                'INSERT INTO parity.docs_reference VALUES '
                 "(7, 'new incremental lexical document')"
             )
             cursor.execute(
-                'INSERT INTO parity.docs_v2 '
+                'INSERT INTO parity.docs_reference '
                 "SELECT 8, string_agg('l0_unique_' || term_id::text, ' ') "
                 'FROM generate_series(1, 2000) AS terms(term_id)'
             )
             cursor.execute(
-                'INSERT INTO parity.docs_v2 VALUES '
+                'INSERT INTO parity.docs_reference VALUES '
                 "(9, 'small inline tail record')"
             )
             cursor.execute(
-                'INSERT INTO parity.ids_v2 VALUES (5, ARRAY[4, 4, 8])'
+                'INSERT INTO parity.ids_reference VALUES (5, ARRAY[4, 4, 8])'
             )
-            cursor.execute('SELECT count(*) FROM parity.docs_v2')
-            v2_count = int(cursor.fetchone()[0])
-            cursor.execute('SELECT count(*) FROM parity.ids_v2')
-            v2_id_count = int(cursor.fetchone()[0])
-        v2_incremental_hits = fetch_search(
+            cursor.execute('SELECT count(*) FROM parity.docs_reference')
+            reference_count = int(cursor.fetchone()[0])
+            cursor.execute('SELECT count(*) FROM parity.ids_reference')
+            reference_id_count = int(cursor.fetchone()[0])
+        reference_incremental_hits = fetch_search(
             connection,
-            'parity.docs_v2_idx',
+            'parity.docs_reference_idx',
             'incremental lexical',
         )
         docs_l0_status = fetch_status(connection, 'parity.docs_v3_idx')
@@ -5489,9 +5489,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         l0_raw_surfaces: dict[str, list[tuple[int, float]]] = {}
         for raw_query in l0_raw_queries:
-            v2_raw_hits = fetch_search(
+            reference_raw_hits = fetch_search(
                 connection,
-                'parity.docs_v2_idx',
+                'parity.docs_reference_idx',
                 raw_query,
             )
             v3_raw_hits = fetch_search(
@@ -5500,38 +5500,38 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 raw_query,
             )
             assert_rows_close(
-                v2_raw_hits,
+                reference_raw_hits,
                 v3_raw_hits,
-                label=f'v2-v3 active-L0 raw query:{raw_query}',
+                label=f'reference-v3 active-L0 raw query:{raw_query}',
             )
             l0_raw_surfaces[raw_query] = v3_raw_hits
         assert_rows_close(
-            v2_incremental_hits,
+            reference_incremental_hits,
             v3_incremental_hits,
-            label='v2-v3 incremental text',
+            label='reference-v3 incremental text',
         )
         assert_rows_close(
             fetch_search(
                 connection,
-                'parity.docs_v2_idx',
+                'parity.docs_reference_idx',
                 'l0_unique_1999',
             ),
             v3_large_hits,
-            label='v2-v3 oversized text',
+            label='reference-v3 oversized text',
         )
         assert_rows_close(
             fetch_search(
                 connection,
-                'parity.docs_v2_idx',
+                'parity.docs_reference_idx',
                 'small inline tail',
             ),
             v3_inline_hits,
-            label='v2-v3 inline text',
+            label='reference-v3 inline text',
         )
         assert_rows_close(
-            fetch_ids(connection, 'parity.ids_v2_idx', [4, 8]),
+            fetch_ids(connection, 'parity.ids_reference_idx', [4, 8]),
             v3_id_hits,
-            label='v2-v3 incremental ids',
+            label='reference-v3 incremental ids',
         )
         l0_checks = {
             'document_count': v3_count == 9,
@@ -5611,7 +5611,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['v3_mutation_publishes_linked_l0'] = all(
             l0_checks.values()
         )
-        gates['page_native_raw_queries_match_v2_with_active_l0'] = True
+        gates['page_native_raw_queries_match_reference_with_active_l0'] = True
         gates['page_native_l0_stream_matches_snapshot'] = (
             page_native_l0_stream['matched'] is True
             and int(page_native_l0_stream['record_count']) == 3
@@ -5665,10 +5665,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 page_native_zero_score_l0_topk['projected_documents']
             ) == 3
         )
-        gates['v2_mutation_path_remains_available'] = (
-            v2_count == 9
-            and v2_id_count == 5
-            and len(v2_incremental_hits) > 0
+        gates['reference_mutation_path_remains_available'] = (
+            reference_count == 9
+            and reference_id_count == 5
+            and len(reference_incremental_hits) > 0
         )
         if not all(
             (
@@ -5680,15 +5680,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'page_native_zero_score_l0_topk_matches_snapshot'
                 ],
                 gates[
-                    'page_native_raw_queries_match_v2_with_active_l0'
+                    'page_native_raw_queries_match_reference_with_active_l0'
                 ],
-                gates['v2_mutation_path_remains_available'],
+                gates['reference_mutation_path_remains_available'],
             )
         ):
             raise AssertionError(
                 'mutation isolation failed: '
-                f'v2={v2_count}, v3={v3_count}, '
-                f'v2_ids={v2_id_count}, v3_ids={v3_id_count}, '
+                f'reference={reference_count}, v3={v3_count}, '
+                f'reference_ids={reference_id_count}, v3_ids={v3_id_count}, '
                 f'l0_checks={l0_checks}, '
                 f'docs_status={docs_l0_status}, '
                 f'restarted_docs_status={restarted_docs_l0_status}, '
@@ -5697,36 +5697,36 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         with connection.cursor() as cursor:
             cursor.execute(
-                "UPDATE parity.docs_v2 SET body = "
+                "UPDATE parity.docs_reference SET body = "
                 "'replacement lexical generation' WHERE id = 7"
             )
             cursor.execute(
                 "UPDATE parity.docs_v3 SET body = "
                 "'replacement lexical generation' WHERE id = 7"
             )
-            cursor.execute('DELETE FROM parity.docs_v2 WHERE id = 8')
+            cursor.execute('DELETE FROM parity.docs_reference WHERE id = 8')
             cursor.execute('DELETE FROM parity.docs_v3 WHERE id = 8')
             cursor.execute(
-                'UPDATE parity.ids_v2 SET tokens = ARRAY[7, 7, 8] '
+                'UPDATE parity.ids_reference SET tokens = ARRAY[7, 7, 8] '
                 'WHERE id = 5'
             )
             cursor.execute(
                 'UPDATE parity.ids_v3 SET tokens = ARRAY[7, 7, 8] '
                 'WHERE id = 5'
             )
-            cursor.execute('DELETE FROM parity.ids_v2 WHERE id = 2')
+            cursor.execute('DELETE FROM parity.ids_reference WHERE id = 2')
             cursor.execute('DELETE FROM parity.ids_v3 WHERE id = 2')
-            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v2')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_reference')
             cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v3')
-            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v2')
+            cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_reference')
             cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v3')
 
-        maintained_v2_status = fetch_status(
+        maintained_reference_status = fetch_status(
             connection,
-            'parity.docs_v2_idx',
+            'parity.docs_reference_idx',
         )
         gates['reference_maintenance_preserves_page_native_storage'] = (
-            maintained_v2_status['generation']['layout'].get('storage')
+            maintained_reference_status['generation']['layout'].get('storage')
             == 'convergent_segments'
         )
         if not gates[
@@ -5734,7 +5734,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         ]:
             raise AssertionError(
                 'ordinary maintenance changed page-native reference storage: '
-                f'{maintained_v2_status}'
+                f'{maintained_reference_status}'
             )
 
         crud_text_queries = (
@@ -5747,10 +5747,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         crud_text_hits: dict[str, list[tuple[int, float]]] = {}
         crud_id_hits: dict[str, list[tuple[int, float]]] = {}
         for query in crud_text_queries:
-            v2_hits = fetch_ordered(
+            reference_hits = fetch_ordered(
                 connection,
-                'parity.docs_v2',
-                'parity.docs_v2_idx',
+                'parity.docs_reference',
+                'parity.docs_reference_idx',
                 query,
             )
             v3_hits = fetch_ordered(
@@ -5760,15 +5760,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 query,
             )
             assert_rows_close(
-                v2_hits,
+                reference_hits,
                 v3_hits,
-                label=f'v2-v3 CRUD text:{query}',
+                label=f'reference-v3 CRUD text:{query}',
             )
             crud_text_hits[query] = v3_hits
         for query in crud_id_queries:
-            v2_hits = fetch_ids_ordered(
+            reference_hits = fetch_ids_ordered(
                 connection,
-                'parity.ids_v2',
+                'parity.ids_reference',
                 query,
             )
             v3_hits = fetch_ids_ordered(
@@ -5777,9 +5777,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 query,
             )
             assert_rows_close(
-                v2_hits,
+                reference_hits,
                 v3_hits,
-                label=f'v2-v3 CRUD ids:{query}',
+                label=f'reference-v3 CRUD ids:{query}',
             )
             crud_id_hits[str(query)] = v3_hits
 
@@ -5850,7 +5850,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v3_idx',
         )
-        gates['v3_crud_retirement_matches_v2'] = (
+        gates['v3_crud_retirement_matches_reference'] = (
             docs_crud_status['query_ready'] is True
             and ids_crud_status['query_ready'] is True
             and l0_accepts_records_after_optional_pending_seal(
@@ -5875,7 +5875,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and restarted_page_native_crud_ids['matched'] is True
         )
         if not (
-            gates['v3_crud_retirement_matches_v2']
+            gates['v3_crud_retirement_matches_reference']
             and gates['page_native_crud_retirement_matches_snapshot']
         ):
             raise AssertionError(
@@ -6793,9 +6793,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 "INSERT INTO parity.sustained_docs VALUES "
                 "(1, 'ii42sustainedcommon ii42sustainedbase')"
             )
-            create_legacy_v2_index(
+            create_page_native_reference_index(
                 cursor,
-                'CREATE INDEX sustained_v2_idx '
+                'CREATE INDEX sustained_reference_idx '
                 'ON parity.sustained_docs USING ii42 (body) '
                 'WITH (sae=false, consistency=realtime)',
             )
@@ -6884,9 +6884,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.sustained_v3_idx',
         )
-        sustained_v2_hits = fetch_search(
+        sustained_reference_hits = fetch_search(
             connection,
-            'parity.sustained_v2_idx',
+            'parity.sustained_reference_idx',
             'ii42sustainedcommon',
         )
         sustained_v3_hits = fetch_search(
@@ -6895,9 +6895,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'ii42sustainedcommon',
         )
         assert_rows_close(
-            sustained_v2_hits,
+            sustained_reference_hits,
             sustained_v3_hits,
-            label='sustained v2-v3 parity',
+            label='sustained reference-v3 parity',
         )
         sustained_checks = {
             'all_rows_searchable': (
@@ -6961,7 +6961,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'ii42sustainedcommon',
         )
         assert_rows_close(
-            sustained_v2_hits,
+            sustained_reference_hits,
             restarted_sustained_hits,
             label='sustained v3 restart',
         )
@@ -6975,7 +6975,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             [1],
         )
         assert_rows_close(
-            extent_evidence['v2_hits'],
+            extent_evidence['reference_hits'],
             restarted_extent_hits,
             label='extent-pressure v3 restart',
         )
@@ -7012,35 +7012,35 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['fixed_live_set_churn'] = fixed_churn
 
         with connection.cursor() as cursor:
-            cursor.execute('REINDEX INDEX parity.docs_v2_idx')
-        migrated_v2_status = fetch_status(
+            cursor.execute('REINDEX INDEX parity.docs_reference_idx')
+        reindexed_reference_status = fetch_status(
             connection,
-            'parity.docs_v2_idx',
+            'parity.docs_reference_idx',
         )
         for query in crud_text_queries:
             assert_rows_close(
                 crud_text_hits[query],
                 fetch_ordered(
                     connection,
-                    'parity.docs_v2',
-                    'parity.docs_v2_idx',
+                    'parity.docs_reference',
+                    'parity.docs_reference_idx',
                     query,
                 ),
                 label=f'explicit page-native reference REINDEX:{query}',
             )
         gates['explicit_reindex_preserves_page_native_reference'] = (
-            migrated_v2_status['generation']['layout'].get('storage')
+            reindexed_reference_status['generation']['layout'].get('storage')
             == 'convergent_segments'
         )
         if not gates['explicit_reindex_preserves_page_native_reference']:
             raise AssertionError(
                 'explicit REINDEX changed page-native reference storage: '
-                f'{migrated_v2_status}'
+                f'{reindexed_reference_status}'
             )
         evidence['page_native_reference_storage_boundary'] = {
-            'after_maintenance': maintained_v2_status['generation']['layout'],
+            'after_maintenance': maintained_reference_status['generation']['layout'],
             'after_explicit_reindex': (
-                migrated_v2_status['generation']['layout']
+                reindexed_reference_status['generation']['layout']
             ),
         }
 

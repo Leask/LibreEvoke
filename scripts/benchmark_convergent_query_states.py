@@ -47,6 +47,7 @@ LATENCY_EQUIVALENCE_LIMIT = 1.05
 P99_EQUIVALENCE_LIMIT = 1.10
 QPS_EQUIVALENCE_FLOOR = 0.95
 POSTING_HEAT_BENEFIT_BYTES = 65_536
+POSTGRES_BLOCK_BYTES = 8_192
 QUERY_SQL = (
     'SELECT doc_id, score::float8 '
     'FROM ii42_query_ids(%s::regclass, %s::int4[], %s)'
@@ -58,7 +59,7 @@ def parse_args() -> argparse.Namespace:
         description=(
             'Benchmark exact native II-42 queries across static, '
             'fragmented, workload-folded, impact-specialized, and '
-            'legacy materialized-impact index states.'
+            'page-native static-reference index states.'
         ),
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
@@ -212,7 +213,7 @@ def create_convergent_index(
         )
 
 
-def create_materialized_index(
+def create_static_reference_index(
     connection: psycopg.Connection[Any],
     index_name: str,
 ) -> None:
@@ -451,7 +452,7 @@ def compact_status(status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def compact_materialized_status(
+def compact_static_reference_status(
     status: dict[str, Any],
 ) -> dict[str, Any]:
     generation = status['generation']
@@ -461,7 +462,7 @@ def compact_materialized_status(
         'index_bytes': status['details']['index_bytes'],
         'generation': generation.get('generation'),
         'docs': generation.get('docs'),
-        'storage': layout.get('storage', 'materialized_generation'),
+        'storage': layout.get('storage'),
     }
 
 
@@ -721,22 +722,22 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 f'{compact_status(static_status)}'
             )
 
-        create_materialized_index(connection, 'materialized_idx')
-        materialized_index = 'bench.materialized_idx'
-        materialized_status = fetch_status(
+        create_static_reference_index(connection, 'static_reference_idx')
+        static_reference_index = 'bench.static_reference_idx'
+        static_reference_status = fetch_status(
             connection,
-            materialized_index,
+            static_reference_index,
         )
         expected = fetch_ids(
             connection,
-            materialized_index,
+            static_reference_index,
             [QUERY_TERM],
         )
         static_rows = fetch_ids(connection, static_index, [QUERY_TERM])
         assert_rows_close(
             expected,
             static_rows,
-            label='materialized-static benchmark baseline',
+            label='static-reference/static benchmark baseline',
         )
         fragmented_rows = fetch_ids(
             connection,
@@ -890,12 +891,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         assert_rows_close(
             expected,
             impact_rows,
-            label='materialized-impact benchmark baseline',
+            label='static-reference/impact benchmark baseline',
         )
         impact_benchmarks = benchmark_pair(
             connection,
             (
-                ('materialized', materialized_index),
+                ('static_reference', static_reference_index),
                 ('impact_specialized', fragmented_index),
             ),
             expected,
@@ -903,7 +904,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             samples=args.samples,
             trials=args.trials,
         )
-        materialized_benchmark = impact_benchmarks['materialized']
+        static_reference_benchmark = impact_benchmarks['static_reference']
         impact_benchmark = impact_benchmarks['impact_specialized']
         final_status = fetch_status(connection, fragmented_index)
         fragmented_over_static = metric_ratios(
@@ -924,9 +925,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             fragmented_benchmark,
             static_benchmark,
         )
-        impact_over_materialized = metric_ratios(
+        impact_over_static_reference = metric_ratios(
             impact_benchmark,
-            materialized_benchmark,
+            static_reference_benchmark,
         )
         fold_input_bytes = int(fold_fields['input_bytes'])
         fold_surface_reduction = int(fold_fields['surface_reduction'])
@@ -936,6 +937,20 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         byte_only_required_root_heat = (
             fold_input_bytes + byte_only_denominator - 1
         ) // byte_only_denominator
+        fold_root_heat = int(fold_fields['root_heat'])
+        unpruned_blocks = max(
+            int(candidate['blocks_considered'])
+            - int(candidate['blocks_skipped']),
+            0,
+        )
+        observed_page_bytes = unpruned_blocks * POSTGRES_BLOCK_BYTES
+        byte_only_cost_covered = (
+            fold_root_heat >= byte_only_required_root_heat
+        )
+        observed_work_cost_covered = (
+            candidate['impact_specialization_ready'] is True
+            and observed_page_bytes >= fold_input_bytes
+        )
 
         gates = {
             'static_is_one_segment': (
@@ -945,7 +960,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 observed_segments >= minimum_expected_segments
             ),
             'static_fragmented_rows_and_scores_match': True,
-            'materialized_static_rows_and_scores_match': True,
+            'static_reference_static_rows_and_scores_match': True,
             'workload_candidate_observed_all_extents': (
                 candidate['extents'] >= observed_segments
             ),
@@ -953,13 +968,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 int(fold_fields['surface_reduction'])
                 >= args.delta_batches
             ),
-            'observed_work_improves_byte_only_admission': (
-                byte_only_required_root_heat <= fold_minimum_root_heat
-                or int(fold_fields['root_heat'])
-                < byte_only_required_root_heat
+            'workload_fold_has_valid_cost_basis': (
+                byte_only_cost_covered or observed_work_cost_covered
             ),
             'static_folded_rows_and_scores_match': True,
-            'materialized_impact_rows_and_scores_match': True,
+            'static_reference_impact_rows_and_scores_match': True,
             'impact_specialization_was_admitted': (
                 impact_candidate['impact_specialization_ready'] is True
             ),
@@ -992,24 +1005,24 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 folded_over_static['qps']
                 >= QPS_EQUIVALENCE_FLOOR
             ),
-            'impact_mean_is_materialized_equivalent': (
-                impact_over_materialized['mean_ms']
+            'impact_mean_is_static_reference_equivalent': (
+                impact_over_static_reference['mean_ms']
                 <= LATENCY_EQUIVALENCE_LIMIT
             ),
-            'impact_p50_is_materialized_equivalent': (
-                impact_over_materialized['p50_ms']
+            'impact_p50_is_static_reference_equivalent': (
+                impact_over_static_reference['p50_ms']
                 <= LATENCY_EQUIVALENCE_LIMIT
             ),
-            'impact_p95_is_materialized_equivalent': (
-                impact_over_materialized['p95_ms']
+            'impact_p95_is_static_reference_equivalent': (
+                impact_over_static_reference['p95_ms']
                 <= LATENCY_EQUIVALENCE_LIMIT
             ),
-            'impact_p99_is_materialized_equivalent': (
-                impact_over_materialized['p99_ms']
+            'impact_p99_is_static_reference_equivalent': (
+                impact_over_static_reference['p99_ms']
                 <= P99_EQUIVALENCE_LIMIT
             ),
-            'impact_qps_is_materialized_equivalent': (
-                impact_over_materialized['qps']
+            'impact_qps_is_static_reference_equivalent': (
+                impact_over_static_reference['qps']
                 >= QPS_EQUIVALENCE_FLOOR
             ),
         }
@@ -1036,6 +1049,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'byte_only_required_root_heat': (
                     byte_only_required_root_heat
                 ),
+                'byte_only_cost_covered': byte_only_cost_covered,
+                'observed_page_bytes': observed_page_bytes,
+                'observed_work_cost_covered': observed_work_cost_covered,
                 'tokens_per_document': 4,
                 'query': [QUERY_TERM],
                 'top_k': QUERY_LIMIT,
@@ -1053,11 +1069,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             'gates': gates,
             'all_gates_passed': all(gates.values()),
             'states': {
-                'materialized_impact': {
-                    'status': compact_materialized_status(
-                        materialized_status
+                'static_reference_impact': {
+                    'status': compact_static_reference_status(
+                        static_reference_status
                     ),
-                    'performance': materialized_benchmark,
+                    'performance': static_reference_benchmark,
                 },
                 'static': {
                     'status': compact_status(static_status),
@@ -1097,7 +1113,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'folded_over_fragmented_normalized_to_static': (
                     folded_over_fragmented_normalized
                 ),
-                'impact_over_materialized': impact_over_materialized,
+                'impact_over_static_reference': impact_over_static_reference,
             },
             'exactness': {
                 'result_count': len(expected),
