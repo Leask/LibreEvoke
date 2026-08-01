@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0 baseline and authority map
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0 closed, ARCH-1 contract slice
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -318,6 +318,30 @@ Closes CSG-I110 before any large refactor.
 
 Gate: the exact documented default SAE command must survive its first INSERT,
 UPDATE, DELETE, maintenance cycle, restart, and query without hidden options.
+
+#### ARCH-1 Execution Slices
+
+1. **Contract cutover**: resolve an omitted `consistency` after parsing all
+   reloptions. `sae=true` selects `eventual`; pure BM25 retains `realtime`.
+   Reject explicit SAE `realtime` and `manual` during index definition while
+   retaining the foreground runtime check as a defensive invariant. Remove the
+   now-unreachable SAE-realtime threshold and recommendation branches.
+2. **Focused contract gate**: prove default SAE and explicit-eventual SAE report
+   `eventual`; explicit SAE realtime/manual fail before relation publication;
+   default and explicit-realtime BM25 remain realtime. The default SAE fixture
+   must exercise lexical-first INSERT/UPDATE/DELETE, same-transaction reads,
+   bounded worker completion, REINDEX, restart, and query parity.
+3. **Recovery closure**: run the existing transaction/2PC and physical-standby
+   suites with at least one SAE index omitting `consistency`, so parser-default
+   behavior is covered by WAL/restart rather than only by status inspection.
+4. **Public contract closure**: update current README, quickstart, API,
+   parameters, policy, migration, operations, testing, and release guidance.
+   Static inventory must reject any product claim that SAE realtime/manual is
+   supported. Historical research artifacts are not rewritten.
+
+The contract change, documentation closure, and later mechanical extraction
+remain separate commits. Any BM25 behavior, score, root bytes, lock/WAL order,
+RSS ownership, or native exactness change stops ARCH-1 for diagnosis.
 
 ### ARCH-2: Align Page-Native Runtime And Control Semantics
 
