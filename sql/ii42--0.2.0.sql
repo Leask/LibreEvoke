@@ -3941,7 +3941,10 @@ BEGIN
         NULLIF(option_map->>'scoring_profile', ''),
         NULLIF(import_plan->>'scoring_profile', '')
     );
-    consistency := COALESCE(option_map->>'consistency', 'realtime');
+    consistency := COALESCE(
+        option_map->>'consistency',
+        CASE WHEN sae_enabled THEN 'eventual' ELSE 'realtime' END
+    );
 
     RETURN jsonb_build_object(
         'index_name', index_name::text,

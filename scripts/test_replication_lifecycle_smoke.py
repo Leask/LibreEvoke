@@ -602,7 +602,6 @@ def main() -> None:
                 WITH (
                     sae = true,
                     model_path = '{escaped_model_path}',
-                    consistency = eventual,
                     auto_rebuild_threshold = 1000000
                 )
                 ''',

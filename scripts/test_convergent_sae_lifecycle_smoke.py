@@ -36,6 +36,7 @@ RACE_SOURCE_TEXT = 'semantic completion stale source version'
 RACE_REPLACEMENT_TEXT = 'semantic completion current replacement version'
 HOT_SOURCE_TEXT = 'semantic completion valid hot successor'
 CRASH_SOURCE_TEXT = 'semantic completion crash recovery source'
+SAME_TRANSACTION_TEXT = 'same transaction lexical visibility sentinel'
 
 
 def parse_args() -> argparse.Namespace:
@@ -283,6 +284,25 @@ def fetch_hits(
             (int(row[0]), float(row[1]))
             for row in cursor.fetchall()
         ]
+
+
+def same_hits(
+    left: list[tuple[int, float]],
+    right: list[tuple[int, float]],
+) -> bool:
+    if len(left) != len(right):
+        return False
+    return all(
+        left_id == right_id
+        and math.isclose(
+            left_score,
+            right_score,
+            rel_tol=1e-6,
+            abs_tol=1e-6,
+        )
+        for (left_id, left_score), (right_id, right_score)
+        in zip(left, right)
+    )
 
 
 def score_for_id(
@@ -547,6 +567,7 @@ def assert_initial_status(status: dict[str, Any]) -> None:
     if not (
         status['index_type'] == 'bm25s_sae'
         and status['sae_enabled'] is True
+        and status['options']['consistency'] == 'eventual'
         and generation['layout']['storage'] == 'convergent_segments'
         and generation['valid'] is True
         and generation['docs'] == len(INITIAL_ROWS)
@@ -597,10 +618,137 @@ def setup(
             'USING ii42 (body) WITH ('
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}, '
-            'consistency = eventual, '
             'auto_rebuild_threshold = 1000'
             ')'
         )
+
+
+def run_consistency_contract_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE SCHEMA convergent_contract; '
+            'CREATE TABLE convergent_contract.docs ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE INDEX sae_eventual_idx '
+            'ON convergent_contract.docs USING ii42 (body) WITH ('
+            'sae = true, '
+            f'model_path = {sql_literal(str(model_path))}, '
+            'consistency = eventual)'
+        )
+        cursor.execute(
+            'CREATE INDEX bm25_default_idx '
+            'ON convergent_contract.docs USING ii42 (body)'
+        )
+        cursor.execute(
+            'CREATE INDEX bm25_realtime_idx '
+            'ON convergent_contract.docs USING ii42 (body) '
+            'WITH (consistency = realtime)'
+        )
+
+    rejected: dict[str, str] = {}
+    for consistency in ('realtime', 'manual'):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'CREATE INDEX sae_{consistency}_idx '
+                    'ON convergent_contract.docs USING ii42 (body) WITH ('
+                    'sae = true, '
+                    f'model_path = {sql_literal(str(model_path))}, '
+                    f'consistency = {consistency})'
+                )
+        except psycopg.Error as error:
+            message = str(error)
+            if (
+                error.sqlstate != '22023'
+                or "SAE indexes require consistency = 'eventual'"
+                not in message
+            ):
+                raise AssertionError(
+                    f'unexpected SAE {consistency} error: {message}'
+                ) from error
+            rejected[consistency] = message
+        else:
+            raise AssertionError(
+                f'SAE consistency={consistency} was not rejected'
+            )
+
+    statuses = {
+        name: fetch_status(
+            connection,
+            f'convergent_contract.{name}',
+        )
+        for name in (
+            'sae_eventual_idx',
+            'bm25_default_idx',
+            'bm25_realtime_idx',
+        )
+    }
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT count(*) FROM pg_catalog.pg_class "
+            "WHERE relnamespace = 'convergent_contract'::regnamespace "
+            "AND relname IN ('sae_realtime_idx', 'sae_manual_idx')"
+        )
+        rejected_index_count = int(cursor.fetchone()[0])
+        cursor.execute('DROP SCHEMA convergent_contract CASCADE')
+
+    consistency = {
+        name: status['options']['consistency']
+        for name, status in statuses.items()
+    }
+    passed = (
+        consistency['sae_eventual_idx'] == 'eventual'
+        and consistency['bm25_default_idx'] == 'realtime'
+        and consistency['bm25_realtime_idx'] == 'realtime'
+        and set(rejected) == {'realtime', 'manual'}
+        and rejected_index_count == 0
+    )
+    if not passed:
+        raise AssertionError(
+            'SAE/BM25 consistency contract mismatch: '
+            f'{consistency}, rejected={rejected}, '
+            f'residue={rejected_index_count}'
+        )
+    return {
+        'consistency': consistency,
+        'rejected': rejected,
+        'rejected_index_count': rejected_index_count,
+    }
+
+
+def run_same_transaction_audit(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO convergent_sae.docs VALUES (900, %s)',
+                (SAME_TRANSACTION_TEXT,),
+            )
+        visible_hits = fetch_hits(connection, SAME_TRANSACTION_TEXT)
+        score_for_id(visible_hits, 900)
+        connection.rollback()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.autocommit = True
+
+    rolled_back_hits = fetch_hits(connection, SAME_TRANSACTION_TEXT)
+    if any(row_id == 900 for row_id, _score in rolled_back_hits):
+        raise AssertionError(
+            'rolled-back same-transaction row remained query-visible'
+        )
+    return {
+        'visible_hits': visible_hits,
+        'rolled_back_hits': rolled_back_hits,
+    }
 
 
 def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
@@ -663,6 +811,26 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         initial_status = fetch_status(connection)
         assert_initial_status(initial_status)
         gates['fresh_v3_sae_build_is_complete'] = True
+        gates['default_sae_resolves_to_eventual'] = True
+
+        consistency_contract = run_consistency_contract_audit(
+            connection,
+            model_path,
+        )
+        gates['sae_and_bm25_consistency_contract_is_exact'] = True
+
+        pre_reindex_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
+        with connection.cursor() as cursor:
+            cursor.execute('REINDEX INDEX convergent_sae.docs_idx')
+        reindexed_status = fetch_status(connection)
+        reindexed_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
+        assert_initial_status(reindexed_status)
+        if not same_hits(pre_reindex_hits, reindexed_hits):
+            raise AssertionError(
+                'default SAE REINDEX changed rows or scores: '
+                f'{pre_reindex_hits} != {reindexed_hits}'
+            )
+        gates['default_sae_reindex_preserves_rows_and_scores'] = True
 
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
@@ -1065,8 +1233,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 )
         gates['cold_restart_preserves_converged_rows_and_scores'] = True
 
+        same_transaction = run_same_transaction_audit(connection)
+        gates['default_sae_same_transaction_visibility_is_exact'] = True
+
         evidence = {
             'initial_status': initial_status,
+            'consistency_contract': consistency_contract,
+            'reindexed_status': reindexed_status,
+            'reindexed_hits': reindexed_hits,
             'insert_pending_status': insert_pending_status,
             'insert_immediate_hits': insert_immediate_hits,
             'insert_complete_hits': insert_complete_hits,
@@ -1113,6 +1287,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'delete_status': delete_status,
             'restarted_status': restarted_status,
             'restarted_hits': restarted_hits,
+            'same_transaction': same_transaction,
         }
     except Exception:
         if log_path.is_file():

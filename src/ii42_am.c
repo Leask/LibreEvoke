@@ -2479,7 +2479,7 @@ static void ii42_am_validate_policy_reloptions(
     const ii42_am_options *options
 );
 static void ii42_am_validate_relation_policy(Relation indexRelation);
-static void ii42_am_set_explicit_reloption_flags(
+static void ii42_am_apply_reloption_defaults_and_flags(
     Datum reloptions,
     ii42_am_options *options
 );
@@ -11799,13 +11799,7 @@ ii42_am_rebuild_threshold(Relation indexRelation)
         return 0;
     }
     if (
-        (
-            options->consistency == II42_AM_CONSISTENCY_EVENTUAL ||
-            (
-                options->sae &&
-                options->consistency == II42_AM_CONSISTENCY_REALTIME
-            )
-        ) &&
+        options->consistency == II42_AM_CONSISTENCY_EVENTUAL &&
         !options->auto_rebuild_threshold_is_set
     )
     {
@@ -15695,6 +15689,26 @@ ii42_am_validate_policy_reloptions(
     }
     if (options->sae)
     {
+        if (options->consistency != II42_AM_CONSISTENCY_EVENTUAL)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                    errmsg(
+                        "ii42 SAE indexes require consistency = 'eventual'"
+                    ),
+                    errdetail(
+                        "Foreground SAE writes publish lexical evidence "
+                        "without document inference; semantic completion is "
+                        "owned by background maintenance."
+                    ),
+                    errhint(
+                        "Omit consistency or set consistency = 'eventual'."
+                    )
+                )
+            );
+        }
         for (i = 0; i < lengthof(bm25_option_names); i++)
         {
             if (ii42_am_reloptions_have_name(
@@ -15741,40 +15755,6 @@ ii42_am_validate_policy_reloptions(
                         )
                     )
                 );
-            }
-        }
-        if (options->consistency == II42_AM_CONSISTENCY_REALTIME)
-        {
-            static const char *semantic_realtime_option_names[] = {
-                "auto_rebuild_churn_ratio"
-            };
-
-            for (i = 0;
-                 i < lengthof(semantic_realtime_option_names);
-                 i++)
-            {
-                if (ii42_am_reloptions_have_name(
-                        reloption_defs,
-                        semantic_realtime_option_names[i]
-                    ))
-                {
-                    ereport(
-                        ERROR,
-                        (
-                            errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                            errmsg(
-                                "ii42 reloption \"%s\" is not valid with "
-                                "sae=true and consistency='realtime'",
-                                semantic_realtime_option_names[i]
-                            ),
-                            errhint(
-                                "Use auto_rebuild_threshold or "
-                                "auto_rebuild_delta_bytes to control unified "
-                                "delta compaction."
-                            )
-                        )
-                    );
-                }
             }
         }
     }
@@ -15840,12 +15820,13 @@ ii42_am_validate_policy_reloptions(
 }
 
 static void
-ii42_am_set_explicit_reloption_flags(
+ii42_am_apply_reloption_defaults_and_flags(
     Datum reloptions,
     ii42_am_options *options
 )
 {
     List *reloption_defs;
+    bool consistency_is_set;
 
     if (options == NULL)
     {
@@ -15860,6 +15841,14 @@ ii42_am_set_explicit_reloption_flags(
     }
 
     reloption_defs = untransformRelOptions(reloptions);
+    consistency_is_set = ii42_am_reloptions_have_name(
+        reloption_defs,
+        "consistency"
+    );
+    if (options->sae && !consistency_is_set)
+    {
+        options->consistency = II42_AM_CONSISTENCY_EVENTUAL;
+    }
     options->auto_rebuild_threshold_is_set =
         ii42_am_reloptions_have_name(
             reloption_defs,
@@ -15887,7 +15876,7 @@ ii42_amoptions(Datum reloptions, bool validate)
         ii42_relopt_elems,
         lengthof(ii42_relopt_elems)
     );
-    ii42_am_set_explicit_reloption_flags(reloptions, options);
+    ii42_am_apply_reloption_defaults_and_flags(reloptions, options);
     if (validate && options != NULL)
     {
         ii42_am_validate_policy_reloptions(reloptions, options);
@@ -42246,16 +42235,20 @@ ii42_am_get_policy_recommendation(
         {
             recommendation->profile = "balanced";
             recommendation->recommended_options =
-                "WITH (consistency = 'realtime')";
-            recommendation->recommended_consistency = "realtime";
+                "WITH (consistency = 'eventual')";
+            recommendation->recommended_consistency = "eventual";
+            recommendation->recommended_auto_rebuild_threshold =
+                II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
+            recommendation->has_recommended_auto_rebuild_threshold = true;
             recommendation->reason =
-                "realtime SAE publishes exact heap-MVCC-filtered unified "
-                "delta immediately and compacts it in bounded background "
+                "eventual SAE publishes exact lexical evidence immediately "
+                "and completes semantic postings in bounded background "
                 "maintenance";
             recommendation->confidence = "high";
             recommendation->matches_current =
                 ii42_am_get_consistency(indexRelation) ==
-                II42_AM_CONSISTENCY_REALTIME;
+                II42_AM_CONSISTENCY_EVENTUAL &&
+                threshold == II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD;
             return;
         }
         if (pg_strcasecmp(profile, "query_first") == 0 ||

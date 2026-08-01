@@ -303,9 +303,9 @@ removes the duplicate runtime route.
 
 Closes CSG-I110 before any large refactor.
 
-- [ ] Make omitted `consistency` resolve to `eventual` when `sae=true`, while
+- [x] Make omitted `consistency` resolve to `eventual` when `sae=true`, while
   preserving the pure-BM25 default and behavior.
-- [ ] Reject explicit `sae=true, consistency=realtime` during index definition,
+- [x] Reject explicit `sae=true, consistency=realtime` during index definition,
   before an index can be built in an unusable state.
 - [ ] Update policy recommendations, reloption validation, status output,
   errors, README, quickstart, API, parameter, policy, migration, and operations
@@ -342,6 +342,21 @@ UPDATE, DELETE, maintenance cycle, restart, and query without hidden options.
 The contract change, documentation closure, and later mechanical extraction
 remain separate commits. Any BM25 behavior, score, root bytes, lock/WAL order,
 RSS ownership, or native exactness change stops ARCH-1 for diagnosis.
+
+Current contract-cutover evidence from one staged PG18 build:
+
+- `/tmp/ii42-arch1-sae-contract.json`: 15/15 gates. A default SAE index reports
+  `eventual`; explicit eventual succeeds; explicit realtime/manual fail with
+  SQLSTATE `22023` and leave no relation; default/explicit-realtime BM25 remain
+  realtime. Default SAE also passes REINDEX, same-transaction rollback, CRUD,
+  semantic completion, crash, and cold restart.
+- `/tmp/ii42-arch1-txn21.json`: transaction, savepoint, 2PC, crash, and VACUUM
+  lifecycle passes 21/21 with the primary SAE fixture omitting consistency.
+- `/tmp/ii42-arch1-native80.json`: pure BM25/native v3 exactness and lifecycle
+  remain 80/80. The product-convergence inventory and `git diff --check` pass.
+
+Physical-standby replay, removal of remaining realtime-SAE test assumptions,
+and public-document closure remain open; CSG-I110 is not yet resolved.
 
 ### ARCH-2: Align Page-Native Runtime And Control Semantics
 

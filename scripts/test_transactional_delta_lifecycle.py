@@ -459,8 +459,7 @@ def main() -> None:
                                 ON docs USING ii42 (body)
                                 WITH (
                                     sae = true,
-                                    model_path = {},
-                                    consistency = eventual
+                                    model_path = {}
                                 )
                                 """
                             ).format(sql.Literal(str(model_path)))
