@@ -947,11 +947,16 @@ ARCH-3 slice 4 deletion boundary:
    while 48 are query-only. This first deletion may remove only the 48-function
    query closure and scorer-owned types; it must leave preload behavior and all
    linked-L0 authority unchanged.
-2. Remove `SaeUnifiedDeltaCache`, backend-local decoded snapshots, shared
-   decoded-payload publication/waiting, preload telemetry, and their current
-   validation programs as one authority slice. Page-native exact-root markers
-   and PostgreSQL buffer-cache prewarm remain; they do not own decoded index
-   state.
+2. Remove decoded-cache product authority in two commits:
+   - first remove its scheduler action, targeted background-worker mode,
+     preload branch, installed status/SQL fields, and current validation
+     claims while leaving the implementation unreachable;
+   - then mechanically remove `SaeUnifiedDeltaCache`, backend-local decoded
+     snapshots, shared decoded-payload publication/waiting, waiter CVs,
+     cache-only shared-registry kind, telemetry storage, and header APIs.
+   Page-native exact-root markers, PostgreSQL buffer-cache prewarm, lexical
+   delta cache, tombstones, unified-warm markers, and HOT_FOLD residency remain;
+   none owns a decoded index snapshot.
 3. Remove generation-delta construction, incremental replacement, legacy
    semantic payload compaction, and storage dispatch from `ii42_am.c`. Preserve
    linked-L0 append/load/snapshot/visibility under names that state their v3
@@ -991,6 +996,28 @@ ARCH-3 slice 4a scorer-closure evidence:
   dependency inspection, and `git diff --check` pass. Slice 4b remains the
   decoded-cache/preload authority removal; this commit makes no claim about
   that still-present implementation.
+
+ARCH-3 slice 4b decoded-cache authority inventory:
+
+- The decoded cache no longer serves the installed scorer after slice 4a, but
+  four product-control branches still name it: `unified_delta_only` targeted
+  workers, `unified_delta_publish_due` maintenance classification, legacy
+  preload branches reached only by unsupported non-convergent storage, and
+  installed status/SQL telemetry. Those branches must leave before the cache
+  implementation so contract and mechanical deletion remain reviewable.
+- `II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE`, generation wait CVs,
+  oversized identities, incremental-chain publication counters, and the
+  backend-local decoded snapshot cache are cache-only state. They are not used
+  by page-native root markers, lexical mini-index residency, tombstone cache,
+  unified-warm state, HOT_FOLD, model-runtime ownership, or linked-L0 storage.
+- `ii42_am_meta_uses_generation_delta_storage()` and the generation-payload
+  reader/writer remain a separate slice 4c authority. Removing them in 4b would
+  mix cache retirement with storage-format dispatch and obscure regressions.
+- Slice 4b-contract removes cache scheduling and public observability while
+  leaving an unreachable implementation. Slice 4b-mechanical then removes only
+  the proven cache closure, driven by compiler warnings and exact call-site
+  inventory. Both commits must pass the staged golden and native lifecycle
+  gates before slice 4c starts.
 
 ### ARCH-4: Modularize The Access Method
 
