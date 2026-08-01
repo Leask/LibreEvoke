@@ -461,14 +461,11 @@ postings plus their snapshot-visible linked-L0 projection. Maintenance compacts
 that logical surface and publishes one descendant COW root. A failure before
 the metapage switch leaves the previous root and valid L0 surface authoritative.
 
-`ii42_generation_cache_state_json(...)` remains a privileged diagnostic while
-ARCH-2/3 isolate the legacy decoded-cache oracle. Current v3 readiness comes
-from the checked root, physical/reachable page closure, linked active/pending
-L0, COW semantic debt, optional exact-root/HOT_FOLD residency, and runtime
-health. Remaining fields named `*_delta_cache_*` or
-`shared_holder_effective` are legacy-v2 differential telemetry only; they do
-not authorize a v3 query, maintenance action, or readiness decision. Decoded
-cache-pressure telemetry is no longer returned by structured product status.
+`ii42_generation_cache_state_json(...)` is a privileged page-native diagnostic.
+Current readiness comes from the checked root, physical/reachable page closure,
+linked active/pending L0, COW semantic debt, optional exact-root/HOT_FOLD
+residency, and runtime health. Decoded generation-cache fields are not part of
+the product status or a query, maintenance, or readiness authority.
 
 Ordinary v3 semantic readers require the shared runtime for query encoding, but
 score relation pages directly through PostgreSQL shared buffers and bounded
@@ -502,8 +499,6 @@ whether active workers are warming resident generations or rebuilding indexes.
 `maintenance_last_served_index_oid` and `maintenance_service_count` expose the
 database-local fair-service cursor and cumulative successful maintenance
 services. They are scheduler diagnostics, not durable index state.
-Legacy decoded-cache entry/loading fields may still appear until ARCH-3; they
-are non-authoritative telemetry and may remain zero for a healthy v3 index.
 Convergent-v3 diagnostics likewise report current/loading state and entry
 counts for the optional shared hot-fold projection. That projection is keyed
 by the exact read root and is reconstructed only by maintenance from the

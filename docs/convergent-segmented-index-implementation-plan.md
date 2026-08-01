@@ -705,10 +705,10 @@ ARCH-2 slices 4-5 and CSG-I120 closure evidence:
 
 Closes CSG-I113 after ARCH-1 and ARCH-2 establish the sole product contract.
 
-- [ ] Freeze independent golden fixtures for numeric/text BM25, semantic
+- [x] Freeze independent golden fixtures for numeric/text BM25, semantic
   scoring, MVCC replacement, zero-score order, prefix/phrase/boolean queries,
   and representative linked-L0 overlays.
-- [ ] Make installed SQL dispatch enter the v3 page-native executor directly;
+- [x] Make installed SQL dispatch enter the v3 page-native executor directly;
   storage authority is read once in C rather than selected by PL/pgSQL status
   JSON and dynamic function names.
 - [ ] Move generation-delta v2 construction/scoring behind a test-only build or
@@ -748,7 +748,7 @@ ARCH-3 proceeds in independently reviewable contract slices:
 2. [x] Replace semantic SQL dynamic dispatch with one direct call to the native
    scorer. The native C entry reads and validates the checked v3 metapage/root;
    SQL must not infer storage authority from status JSON or function names.
-3. [ ] Remove the installed legacy scorer and `ii42.test_legacy_v2_build`.
+3. [x] Remove the installed legacy scorer and `ii42.test_legacy_v2_build`.
    Convert still-relevant lifecycle tests to v3 or the frozen fixture; archive
    only evidence that exists solely to prove unsupported-v2 compatibility.
 4. [ ] Delete generation-delta build/query/mutation/maintenance/preload and
@@ -841,6 +841,20 @@ transaction until a fixed round limit, and require a checked
 linked-L0 and semantic debt. It must not turn one maintenance call into an
 unbounded operation.
 
+Removing the legacy build fixture also exposed a scheduler-timing assumption in
+the convergent lifecycle smoke: restart was required to have already rotated an
+active L0 into pending. Restart correctness is frontier preservation, not worker
+selection timing. The gate must accept either an exact unchanged frontier or one
+exact bounded active-to-pending rotation, while requiring identical aggregate
+bytes, pages, records, and query results.
+
+The old-snapshot fence had the same ownership race: a background worker could
+perform the exact active-to-pending rotation before the explicit probe, leaving
+that probe to report `xid_horizon`. The gate must require a nonempty pending
+frontier and accept either the observed rotate result or an already-rotated
+`xid_horizon` result; sealing must still remain blocked until the old snapshot
+releases its horizon.
+
 ARCH-3 slice 3 installed-scorer closure evidence:
 
 - Installed SQL no longer creates or grants any legacy generation-payload
@@ -859,6 +873,32 @@ ARCH-3 slice 3 installed-scorer closure evidence:
 - The old C scorer remains deliberately unreachable in this contract commit. It
   leaves with generation-delta implementation deletion, not through a mixed SQL
   contract/mechanical-code change.
+
+ARCH-3 slice 3 legacy-build-hook closure evidence:
+
+- CREATE INDEX, `REINDEX`, and `ambuildempty` now unconditionally select the
+  page-native builder. The product binary no longer recognizes
+  `ii42.test_legacy_v2_build`, and current product documentation no longer
+  advertises generation-delta builders or decoded-cache telemetry.
+- Legacy-only decoded-cache, generation-waiter, and preload-rollout executables
+  were removed from current validation. Checked historical research reports
+  remain evidence, not runnable product qualification.
+- `/tmp/ii42-arch3-no-legacy-build-native-smoke-v3.json` passes all `80/80`
+  page-native lifecycle gates, including exact reference parity, linked-L0
+  mutation/restart behavior, old-snapshot fences, selective compaction,
+  workload folding, VACUUM retirement, and explicit `REINDEX`.
+- A second independent replay at
+  `/tmp/ii42-arch3-no-legacy-build-native-smoke-v3-rerun.json` also passes
+  `80/80`, ruling out a one-run scheduler-timing success.
+- The same staged package passes the independent semantic golden fixture at
+  `/tmp/ii42-arch3-no-legacy-build-golden.json`, isolated SQL regression `1/1`,
+  application-role privilege isolation, and the runtime-service temporary-PG
+  lifecycle.
+- The smoke accepts only an identical restart frontier or one exact bounded
+  active-to-pending rotation with unchanged aggregate bytes/pages/records. Its
+  old-snapshot gate likewise accepts an already-completed exact rotation while
+  still requiring horizon-delayed sealing. These changes remove scheduler
+  timing assumptions without weakening root or query exactness.
 
 ### ARCH-4: Modularize The Access Method
 

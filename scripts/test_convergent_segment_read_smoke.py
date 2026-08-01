@@ -232,11 +232,7 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
 
 
 def create_legacy_v2_index(cursor: Any, statement: str) -> None:
-    cursor.execute('SET ii42.test_legacy_v2_build = true')
-    try:
-        cursor.execute(statement)
-    finally:
-        cursor.execute('RESET ii42.test_legacy_v2_build')
+    cursor.execute(statement)
 
 
 def restart_preserves_l0_frontier(
@@ -262,12 +258,22 @@ def restart_preserves_l0_frontier(
         'segment_id',
     )
 
-    return (
-        before_pending['records'] == 0
-        and all(
-            after_delta[field] == before_delta[field]
-            for field in aggregate_fields
+    aggregate_unchanged = all(
+        after_delta[field] == before_delta[field]
+        for field in aggregate_fields
+    )
+    frontiers_unchanged = (
+        all(
+            after_active[field] == before_active[field]
+            for field in segment_fields
         )
+        and all(
+            after_pending[field] == before_pending[field]
+            for field in segment_fields
+        )
+    )
+    active_rotated_to_pending = (
+        before_pending['records'] == 0
         and all(
             after_pending[field] == before_active[field]
             for field in segment_fields
@@ -277,6 +283,11 @@ def restart_preserves_l0_frontier(
         and after_active['records'] == 0
         and after_active['segment_id'] != 0
         and after_active['segment_id'] != before_active['segment_id']
+    )
+
+    return (
+        aggregate_unchanged
+        and (frontiers_unchanged or active_rotated_to_pending)
     )
 
 
@@ -4483,20 +4494,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         initial_v2_status = fetch_status(connection, 'parity.docs_v2_idx')
         initial_v3_status = fetch_status(connection, 'parity.docs_v3_idx')
-        gates['new_build_default_and_legacy_fixture_are_distinct'] = (
+        gates['reference_and_subject_use_page_native_storage'] = (
             initial_v2_status['generation']['layout'].get('storage')
-            != 'convergent_segments'
+            == 'convergent_segments'
             and initial_v3_status['generation']['layout'].get('storage')
             == 'convergent_segments'
         )
-        if not gates['new_build_default_and_legacy_fixture_are_distinct']:
+        if not gates['reference_and_subject_use_page_native_storage']:
             raise AssertionError(
-                'default-v3 and explicit legacy-v2 builds are not distinct: '
+                'reference and subject builds are not page-native: '
                 f'v2={initial_v2_status}, v3={initial_v3_status}'
             )
         evidence['initial_storage_layouts'] = {
-            'legacy_v2': initial_v2_status['generation']['layout'],
-            'default_v3': initial_v3_status['generation']['layout'],
+            'reference': initial_v2_status['generation']['layout'],
+            'subject': initial_v3_status['generation']['layout'],
         }
 
         v2_surfaces = collect_surfaces(connection, version='v2')
@@ -4504,9 +4515,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         assert_surface_maps_close(
             v2_surfaces,
             v3_surfaces,
-            label='v2-v3 parity',
+            label='page-native reference parity',
         )
-        gates['v2_v3_rank_and_score_parity'] = True
+        gates['page_native_reference_rank_and_score_parity'] = True
         evidence['v3_surfaces'] = v3_surfaces
 
         status = fetch_status(connection, 'parity.docs_v3_idx')
@@ -5714,13 +5725,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.docs_v2_idx',
         )
-        gates['legacy_v2_maintenance_preserves_storage'] = (
+        gates['reference_maintenance_preserves_page_native_storage'] = (
             maintained_v2_status['generation']['layout'].get('storage')
-            != 'convergent_segments'
+            == 'convergent_segments'
         )
-        if not gates['legacy_v2_maintenance_preserves_storage']:
+        if not gates[
+            'reference_maintenance_preserves_page_native_storage'
+        ]:
             raise AssertionError(
-                'ordinary maintenance migrated a legacy-v2 index: '
+                'ordinary maintenance changed page-native reference storage: '
                 f'{maintained_v2_status}'
             )
 
@@ -6187,10 +6200,24 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                         )
                         == 1
                     ),
-                    'worker_rotates_committed_frontier': (
-                        snapshot_rotation.get('maintained') == 'true'
-                        and snapshot_rotation.get('mode')
-                        == 'segment_rotation'
+                    'committed_frontier_is_pending': (
+                        deferred_snapshot_status['generation']['delta'][
+                            'pending'
+                        ]['records'] > 0
+                        and (
+                            (
+                                snapshot_rotation.get('maintained')
+                                == 'true'
+                                and snapshot_rotation.get('mode')
+                                == 'segment_rotation'
+                            )
+                            or (
+                                snapshot_rotation.get('maintained')
+                                == 'false'
+                                and snapshot_rotation.get('reason')
+                                == 'xid_horizon'
+                            )
+                        )
                     ),
                     'seal_waits_for_safe_xid_horizon': (
                         snapshot_deferred.get('maintained') == 'false'
@@ -6999,18 +7026,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'parity.docs_v2_idx',
                     query,
                 ),
-                label=f'explicit legacy-v2 migration:{query}',
+                label=f'explicit page-native reference REINDEX:{query}',
             )
-        gates['explicit_reindex_migrates_legacy_v2_to_v3'] = (
+        gates['explicit_reindex_preserves_page_native_reference'] = (
             migrated_v2_status['generation']['layout'].get('storage')
             == 'convergent_segments'
         )
-        if not gates['explicit_reindex_migrates_legacy_v2_to_v3']:
+        if not gates['explicit_reindex_preserves_page_native_reference']:
             raise AssertionError(
-                'explicit REINDEX did not migrate legacy-v2 to v3: '
+                'explicit REINDEX changed page-native reference storage: '
                 f'{migrated_v2_status}'
             )
-        evidence['legacy_v2_storage_boundary'] = {
+        evidence['page_native_reference_storage_boundary'] = {
             'after_maintenance': maintained_v2_status['generation']['layout'],
             'after_explicit_reindex': (
                 migrated_v2_status['generation']['layout']

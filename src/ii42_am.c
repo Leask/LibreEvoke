@@ -25886,15 +25886,6 @@ ii42_am_test_setting_enabled(
 }
 
 static bool
-ii42_am_convergent_segment_build_enabled(void)
-{
-    return !ii42_am_test_setting_enabled(
-        "ii42.test_legacy_v2_build",
-        "legacy v2 build"
-    );
-}
-
-static bool
 ii42_am_test_force_structural_term_fold_enabled(void)
 {
     return ii42_am_test_setting_enabled(
@@ -42269,7 +42260,7 @@ ii42_ambuild(
         heapRelation,
         indexRelation,
         indexInfo,
-        ii42_am_convergent_segment_build_enabled()
+        true
     );
 }
 
@@ -42318,8 +42309,7 @@ ii42_ambuildempty(Relation indexRelation)
     source_type = ii42_am_source_type(indexRelation);
     ii42_am_validate_source_type(source_type);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
-    convergent_segment_build =
-        ii42_am_convergent_segment_build_enabled();
+    convergent_segment_build = true;
     ii42_am_read_params(
         indexRelation,
         &params,

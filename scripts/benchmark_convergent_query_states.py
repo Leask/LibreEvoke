@@ -217,15 +217,11 @@ def create_materialized_index(
     index_name: str,
 ) -> None:
     with connection.cursor() as cursor:
-        cursor.execute('SET ii42.test_legacy_v2_build = true')
-        try:
-            cursor.execute(
-                f'CREATE INDEX {index_name} '
-                'ON bench.documents USING ii42 (tokens) '
-                'WITH (sae=false, consistency=realtime)'
-            )
-        finally:
-            cursor.execute('RESET ii42.test_legacy_v2_build')
+        cursor.execute(
+            f'CREATE INDEX {index_name} '
+            'ON bench.documents USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
 
 
 def drain_l0(

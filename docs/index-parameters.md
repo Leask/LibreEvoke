@@ -350,7 +350,6 @@ maintained automatically. The current automatic choices are:
 
 | Builder | Automatic condition | Notes |
 | --- | --- | --- |
-| `incremental_unified` | Legacy-v2 differential/migration fixture only. | Not a v3 product-maintenance path; ARCH-3 removes it from installed dispatch. |
 | `semantic_stream` | An SAE full rebuild or recovery is required and the retained document-map, `work_mem`, and bounded encoder workspace estimate fits. | Spills posting pairs and sort state to PostgreSQL temporary files and streams publication. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard payload cap. | Fast path for genuinely small indexes with large headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact payload cap. | Lower-memory in-memory path for smaller medium indexes. |
@@ -358,10 +357,8 @@ maintained automatically. The current automatic choices are:
 | skip | Spill estimate also exceeds `budget_bytes`. | Returns `reason=memory_budget` and leaves the readable resident generation in place. |
 
 `semantic_stream` is the SAE full-build path and uses the semantic workspace
-estimate. A diagnostic may still expose `incremental_unified` while ARCH-3
-quarantines the legacy-v2 oracle, but operators must not select or depend on it.
-The standard, compact, and spill ladder is for BM25. Its standard and compact
-payload caps are hard-coded safety rails. The
+estimate. The standard, compact, and spill ladder is for BM25. Its standard and
+compact payload caps are hard-coded safety rails. The
 current code uses a `1GB` active-payload cap for standard and a `512MB` cap for
 compact. Larger BM25 payloads go directly to spill when its estimate fits.
 

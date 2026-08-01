@@ -133,11 +133,9 @@ Current privileged diagnostics include:
 
 For v3, readiness and maintenance decisions come from the checked root,
 physical/reachable page closure, linked active/pending L0, COW semantic debt,
-runtime health, and optional exact-root/HOT_FOLD state. Remaining fields named
-`*_delta_cache_*` or `shared_holder_effective` are legacy-v2 differential
-telemetry until ARCH-3 isolates them. They are not v3 readiness authority and
-may remain zero for a healthy index. Structured status no longer exposes
-decoded-cache pressure.
+runtime health, and optional exact-root/HOT_FOLD state. Decoded generation-cache
+telemetry is not a product readiness authority and is not exposed by structured
+status.
 
 `ii42_generation_cache_clear()` clears volatile compatibility caches,
 descriptors, exact-root markers, and HOT_FOLD projections. It does not modify
@@ -169,6 +167,6 @@ Release qualification covers:
 - zero corpus scans and zero index-sized backend state on ordinary v3 queries;
 - BM25-only correctness and performance with SAE disabled.
 
-Legacy v2 decoded-cache benchmarks remain useful only to qualify the independent
-oracle until ARCH-3 isolation. They are not product acceptance gates for the
-page-native v3 query path.
+Checked legacy decoded-cache reports remain historical evidence only. Current
+product acceptance uses the independent page-native golden fixture and the
+page-native lifecycle gates above.

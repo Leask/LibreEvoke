@@ -198,10 +198,9 @@ corpus scans, zero foreground document inference, bounded query-specific L0
 projection, and no index-sized retained backend state. Cache clear, eviction,
 cold restart, and standby reconstruction may affect latency only.
 
-`benchmark_unified_delta_cache.py`,
-`check_unified_delta_memory_scaling.py`, and related complete-cache scripts are
-legacy-v2 differential-oracle coverage until ARCH-3 isolation. Their decoded
-cache publication or capacity expectations are not v3 product/release gates.
+Legacy complete-cache and generation-waiter programs were retired under ARCH-3.
+Their checked reports and raw evidence remain historical diagnostics, but their
+decoded-cache publication or capacity expectations are not v3 product gates.
 
 ## Core And Resident Regressions
 
@@ -228,18 +227,14 @@ python3 scripts/test_shared_preload_lifecycle_closure.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
 python3 scripts/test_shared_preload_auto_preload.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
-python3 scripts/test_shared_preload_generation_cache.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-python3 scripts/test_shared_preload_generation_rollout.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
 ```
 
-The first two require fresh v3 roots to prewarm relation pages through
+Both gates require fresh v3 roots to prewarm relation pages through
 PostgreSQL shared buffers and retain only exact-root markers in the II-42
-registry. The latter two explicitly build test-only legacy v2 indexes and cover
-arena payload admission, pressure eviction, active-reader pinning, and obsolete
-generation reclamation. A v3 base root must never produce a DSM admission miss
-merely because its physical relation is larger than the II-42 arena.
+registry. Historical v2 arena payload admission, pressure eviction, and
+obsolete-generation reports are not current product qualification. A v3 base
+root must never produce a DSM admission miss merely because its physical
+relation is larger than the II-42 arena.
 
 ## Python And Shell Checks
 

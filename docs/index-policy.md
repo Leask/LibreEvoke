@@ -332,16 +332,13 @@ not enter this ladder from ordinary maintenance.
 
 | Builder | Automatic admission condition | Operational intent |
 | --- | --- | --- |
-| `incremental_unified` | Legacy-v2 differential/migration fixture only. | Not a v3 product-maintenance path; ARCH-3 removes it from installed dispatch. |
 | `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget. | Unified posting pairs, impact-head starts, sort runs, and compact payload use PostgreSQL temporary files; publication is page-streamed. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
 | skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable current root and report `reason=memory_budget`. |
 
-`incremental_unified` may remain visible in legacy-v2 diagnostic output until
-ARCH-3 removes its installed dispatch, but it is not a supported v3 maintenance
-choice. `semantic_stream` is selected independently of the BM25 builder ladder. The
+`semantic_stream` is selected independently of the BM25 builder ladder. The
 standard and compact payload caps are hard-coded safety rails in addition
 to the budget headroom. They prevent large payloads from entering builders with
 known live-memory overlap or PostgreSQL single-allocation risk. The current

@@ -1645,6 +1645,29 @@ def check_maturity_suite(errors: list[str]) -> None:
         )
 
 
+def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
+    forbidden = (
+        'ii42.test_legacy_v2_build',
+        'CREATE FUNCTION ii42_index_semantic_query_internal(',
+    )
+    paths = (
+        AM_SOURCE_PATH,
+        CURRENT_SQL_PATH,
+        REPO_ROOT / 'docs' / 'api-reference.md',
+        REPO_ROOT / 'docs' / 'index-parameters.md',
+        REPO_ROOT / 'docs' / 'index-policy.md',
+        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+    )
+    for path in paths:
+        content = path.read_text(encoding='utf-8')
+        for needle in forbidden:
+            if needle in content:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: retired ARCH-3 runtime '
+                    f'contract remains: {needle!r}'
+                )
+
+
 def check_replication_smoke(errors: list[str]) -> None:
     smoke = REPLICATION_SMOKE_PATH.read_text(encoding='utf-8')
     required = (
@@ -2229,6 +2252,7 @@ def main() -> int:
     check_cache_failure_smoke(errors)
     check_vacuum_frontier_smoke(errors)
     check_maturity_suite(errors)
+    check_arch3_legacy_runtime_absent(errors)
     check_replication_smoke(errors)
     check_source_migration_smoke(errors)
     check_privilege_smoke(errors)
