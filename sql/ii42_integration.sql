@@ -822,6 +822,24 @@ BEGIN
     EXCEPTION WHEN invalid_parameter_value THEN
         NULL;
     END;
+    BEGIN
+        EXECUTE
+            'CREATE INDEX docs_text_retired_overlay_records_idx '
+            || 'ON docs_text_scalar_default USING ii42 (content) '
+            || 'WITH (query_overlay_max_records = 1)';
+        RAISE EXCEPTION 'ii42 accepted retired overlay-record reloption';
+    EXCEPTION WHEN invalid_parameter_value THEN
+        NULL;
+    END;
+    BEGIN
+        EXECUTE
+            'CREATE INDEX docs_text_retired_overlay_bytes_idx '
+            || 'ON docs_text_scalar_default USING ii42 (content) '
+            || 'WITH (query_overlay_max_bytes = 1)';
+        RAISE EXCEPTION 'ii42 accepted retired overlay-byte reloption';
+    EXCEPTION WHEN invalid_parameter_value THEN
+        NULL;
+    END;
 END;
 $$;
 
@@ -1616,7 +1634,6 @@ CREATE INDEX docs_tokens_multi_eventual_field_delta_bm25_idx
     WITH (
         consistency = 'eventual',
         auto_rebuild_threshold = 10,
-        query_overlay_max_records = 10,
         field_aware = true
     );
 
@@ -4109,9 +4126,7 @@ CREATE INDEX docs_ids_eventual_policy_bm25_idx
     ON docs_ids_eventual_policy USING ii42 (token_ids)
     WITH (
         consistency = 'eventual',
-        auto_rebuild_threshold = 1000,
-        query_overlay_max_records = 1234,
-        query_overlay_max_bytes = 5678
+        auto_rebuild_threshold = 1000
     );
 
 COPY (
@@ -4396,8 +4411,7 @@ CREATE INDEX docs_text_eventual_budget_bm25_idx
     ON docs_text_eventual_budget USING ii42 (tokens)
     WITH (
         consistency = 'eventual',
-        auto_rebuild_threshold = 10,
-        query_overlay_max_records = 1
+        auto_rebuild_threshold = 10
     );
 
 INSERT INTO docs_text_eventual_budget VALUES
@@ -4594,12 +4608,6 @@ CREATE TABLE docs_invalid_policy_options (
     tokens text[] not null
 );
 
-CREATE INDEX docs_invalid_realtime_overlay_bm25_idx
-    ON docs_invalid_policy_options USING ii42 (tokens)
-    WITH (
-        query_overlay_max_records = 1
-    );
-
 CREATE INDEX docs_invalid_manual_threshold_bm25_idx
     ON docs_invalid_policy_options USING ii42 (tokens)
     WITH (
@@ -4619,9 +4627,7 @@ CREATE INDEX docs_eventual_overlay_budget_bm25_idx
     ON docs_eventual_overlay_budget USING ii42 (tokens)
     WITH (
         consistency = 'eventual',
-        auto_rebuild_threshold = 1000,
-        query_overlay_max_records = 1,
-        query_overlay_max_bytes = 1
+        auto_rebuild_threshold = 1000
     );
 
 INSERT INTO docs_eventual_overlay_budget VALUES
@@ -5092,8 +5098,7 @@ CREATE INDEX docs_text_segment_reuse_bm25_idx
     ON docs_text_segment_reuse USING ii42 (tokens)
     WITH (
         consistency = 'eventual',
-        auto_rebuild_threshold = 1,
-        query_overlay_max_records = 10
+        auto_rebuild_threshold = 1
     );
 
 INSERT INTO docs_text_segment_reuse VALUES

@@ -353,6 +353,8 @@ DISALLOWED_SPLIT_LIFECYCLE_OPTIONS = (
 
 RETIRED_PRODUCT_RELOPTIONS = (
     'auto_rebuild_churn_ratio',
+    'query_overlay_max_records',
+    'query_overlay_max_bytes',
 )
 
 ROOT_RESEARCH_ARTIFACT_RE = re.compile(

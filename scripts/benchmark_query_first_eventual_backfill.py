@@ -131,9 +131,7 @@ def setup_database(args: argparse.Namespace) -> None:
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
         "consistency = 'eventual', "
-        'auto_rebuild_threshold = 1000000, '
-        'query_overlay_max_records = 50000, '
-        'query_overlay_max_bytes = 16777216'
+        'auto_rebuild_threshold = 1000000'
     )
 
     with psycopg.connect(dsn) as conn:
@@ -391,9 +389,7 @@ def main() -> None:
     eventual_options = (
         "method = 'lucene', idf_method = 'lucene', "
         "consistency = 'eventual', "
-        'auto_rebuild_threshold = 1000000, '
-        'query_overlay_max_records = 50000, '
-        'query_overlay_max_bytes = 16777216'
+        'auto_rebuild_threshold = 1000000'
     )
 
     modes = [

@@ -118,10 +118,10 @@ participates in the same foreground delta contract as token retrieval. When
 current shared lexical dynamic-tail cache or tombstone entries are resident, raw
 queries attach them and merge/filter results before returning top-k hits. If
 uncovered BM25 debt is not yet published into the shared holder, the foreground
-query wakes maintenance. Debt within `query_overlay_max_*` may also use one
-mutation-proportional local lexical mini-index for the current statement;
-larger debt remains available through bounded page-native L0 traversal instead
-of building an unbounded backend cache.
+query wakes maintenance. A mutation-proportional local lexical mini-index may
+accelerate the current statement; all debt remains available through bounded
+page-native L0 traversal instead of an operator-controlled visibility budget or
+an unbounded backend cache.
 
 When a query supplies `weight_mask`, the mask is defined over the pinned read
 root's document-slot domain. Later L0 slots do not have safe mask entries yet,
@@ -476,13 +476,12 @@ page-native scratch. Same-transaction and older-snapshot reads use the same
 snapshot-visible linked-L0 projection. No reader waits for, publishes, or
 retains a complete unified-delta image, and no miss falls back to a corpus scan.
 BM25 helper surfaces likewise preserve current linked-L0 and tombstone
-visibility through bounded page-native or lexical mini-index work according to
-their documented query-overlay limits.
+visibility through bounded page-native or lexical mini-index work.
 `ii42_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.
-For SAE, `index_bytes` includes the active unified-posting payload. Fields that
-do not apply to SAE, including lexical delta-byte, churn, and query overlay
-controls, are `NULL` rather than misleading defaults.
+For SAE, `index_bytes` includes the active unified-posting payload. Inspection
+reports only the record and byte maintenance targets that can change v3
+behavior; retired decoded-overlay controls are absent.
 
 `ii42_index_policy_recommend(...)` returns a structured, index-type-aware
 recommendation. SAE supports `balanced`, `query_first`, and

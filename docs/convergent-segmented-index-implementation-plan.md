@@ -547,7 +547,7 @@ ARCH-2 is split so one failure has one cause:
 
 1. [x] Remove inert `auto_rebuild_churn_ratio` from the public contract and prove
    build, reloption rejection, status/recommendation shape, and BM25 behavior.
-2. [ ] Remove v2-only query-overlay reloptions from the v3 product contract; keep
+2. [x] Remove v2-only query-overlay reloptions from the v3 product contract; keep
    any oracle limit private and prove page-native linked-L0 exactness is
    unchanged.
 3. [ ] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
@@ -574,6 +574,23 @@ ARCH-2 slice 1 closure evidence:
 - The PG18 PGXS build, modified-script `py_compile`, product inventory, and
   `git diff --check` pass. No score, root byte, lock/WAL, RSS, or BM25 behavior
   change was observed.
+
+ARCH-2 slice 2 closure evidence:
+
+- `query_overlay_max_records` and `query_overlay_max_bytes` are absent from the
+  v3 reloption parser, installed SQL row types, active benchmarks, status,
+  current documentation, and positive fixtures. Two negative CREATE INDEX
+  gates prove that the retired names fail before relation publication.
+- The legacy generation-delta oracle retains fixed private materialization
+  limits. Convergent v3 never consults them: immutable extents plus the checked
+  linked-L0 frontier remain the complete lexical query authority.
+- The isolated staged PG18 integration suite passes `1/1`; the default v3
+  sealed-segment parity gate passes `80/80`; and the staged real-model runtime
+  smoke passes lexical-first SAE CRUD, completion, VACUUM, restart, and REINDEX.
+  Golden score, page, root-byte, and maintenance outputs are unchanged apart
+  from the intentional two-field status contraction.
+- PGXS build, modified-script `py_compile`, product inventory, and
+  `git diff --check` pass.
 
 ### ARCH-3: Isolate The Legacy Oracle
 

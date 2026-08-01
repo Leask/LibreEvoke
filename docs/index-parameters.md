@@ -228,24 +228,15 @@ committed lexical postings are immediately visible, while the semantic portion
 remains explicitly pending until a matching background completion is durable.
 Count/byte thresholds control bounded background work.
 
-## Eventual Consistency Parameters
+## Eventual Consistency Reads
 
-These parameters apply only to `sae=false` foreground reads when
-`consistency = 'eventual'`. Semantic-enabled indexes reject them because their
-linked L0, including lexical-pending records and later semantic completions, is
-part of the mandatory query surface rather than an optional overlay budget.
-They do not decide when the background worker completes
-semantic work or compacts the full index; use the applicable rebuild threshold
-for compaction.
+Page-native v3 has no operator-controlled query-overlay budget. Immutable
+extents and the snapshot-visible linked L0 form one exact query surface, so a
+performance knob cannot hide committed lexical records. Record and byte
+maintenance targets bound convergence work and read amplification without
+changing visibility.
 
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
-| `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
-
-BM25 query-time overlay is only used when the current manifest uses convergent
-relation storage and records an exact linked-L0 frontier. Readers never infer
-the frontier from relation EOF. Older on-disk storage
+Readers never infer the linked-L0 frontier from relation EOF. Older on-disk storage
 layouts are not query-compatible with the current product contract; health
 checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be

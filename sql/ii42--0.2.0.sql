@@ -108,9 +108,7 @@ RETURNS TABLE(
     delta_records int8,
     delta_bytes int8,
     auto_rebuild_threshold int4,
-    auto_rebuild_delta_bytes int4,
-    query_overlay_max_records int4,
-    query_overlay_max_bytes int4
+    auto_rebuild_delta_bytes int4
 )
 AS 'MODULE_PATHNAME', 'ii42_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;

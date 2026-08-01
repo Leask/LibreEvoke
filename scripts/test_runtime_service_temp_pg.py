@@ -1565,14 +1565,12 @@ def run_semantic_product_contract_probe(
                 """
                 SELECT
                     auto_rebuild_threshold,
-                    auto_rebuild_delta_bytes,
-                    query_overlay_max_records,
-                    query_overlay_max_bytes
+                    auto_rebuild_delta_bytes
                 FROM ii42_index_details('docs_body_idx'::regclass)
                 """
             )
             details = cursor.fetchone()
-            if details != (1, 1048576, None, None):
+            if details != (1, 1048576):
                 raise AssertionError(
                     f'SAE details expose inapplicable policy fields: {details}'
                 )

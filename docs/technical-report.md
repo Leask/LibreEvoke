@@ -677,16 +677,12 @@ configured with an opt-in query-first eventual policy:
 - `consistency = 'eventual'`
 - `auto_rebuild_threshold`
 - `auto_rebuild_delta_bytes`
-- `query_overlay_max_records`
-- `query_overlay_max_bytes`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
-Queries use record- and byte-bounded overlays when cheap and otherwise return
-base-index results until automatic or explicit maintenance converges the index.
-The overlay limits are query budgets only; background rebuild pressure is
-controlled by the rebuild threshold and optional delta-byte threshold so large
-resident indexes do not rebuild just because a small tail exceeded the inline
-query budget.
+Queries read immutable extents and the snapshot-visible linked L0 as one exact
+surface. The record and byte targets control background convergence pressure,
+not committed-row visibility, so a large resident index does not rebuild solely
+to satisfy a foreground cache heuristic.
 
 Semantic-enabled eventual indexes specialize this contract without introducing
 a side index. A writer appends exact lexical postings plus a durable
@@ -871,14 +867,13 @@ cost and should be stated explicitly. This is exactly why the design
 bounds deferred maintenance by policy. Exact overlays are correct, but
 they must remain bounded to stay operationally useful.
 
-The current semantic-enabled product path no longer executes this
+The current page-native product path no longer executes this
 full-corpus overlay. The compacted base carries atom-oriented metadata and the
 relation-owned linked L0 carries lexical-pending, semantic-completion, and
 retirement records. Queries pin one checked root, traverse immutable posting
 cursors, and project only matching snapshot-visible L0 records without
 enumerating all base documents or building a complete delta image. The
 full-overlay implementation is retained only as a differential test oracle.
-BM25-only overlay behavior remains policy-specific.
 
 #### 6.8.3 Consolidation policy as a bound
 

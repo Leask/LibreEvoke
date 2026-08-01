@@ -15,7 +15,7 @@ retirement events to the same linked L0 used by the convergent manifest.
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
 | `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes` |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes` |
 | `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
 ## Semantic-Enabled Policy Specialization
@@ -84,9 +84,9 @@ events remain queryable through linked L0 regardless of whether a volatile
 cache is warm. A mutation that cannot be represented by the current event
 format fails closed rather than committing an invisible lexical change.
 
-Queries stay responsive by design. BM25 query-overlay limits bound optional
-inline work; larger state uses page-native traversal instead of an unbounded
-backend cache. Use `auto_rebuild_threshold` and
+Queries stay responsive by design. A private local mini-index may accelerate
+small BM25 tails; all larger state remains exact through page-native traversal
+instead of an unbounded backend cache. Use `auto_rebuild_threshold` and
 `auto_rebuild_delta_bytes` to control when workers seal and compact the linked
 L0. These options affect read shape, not committed lexical correctness.
 
@@ -158,8 +158,8 @@ For `sae=false` the validation matrix is:
 
 | Policy | Valid maintenance parameters | Invalid maintenance parameters |
 | --- | --- | --- |
-| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | `query_overlay_max_records`, `query_overlay_max_bytes` |
-| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, `query_overlay_max_records`, `query_overlay_max_bytes` | none |
+| `realtime` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | none |
+| `eventual` | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` | none |
 | `manual` | none | all automatic-maintenance, overlay, and worker parameters |
 
 For `sae=false`, the default realtime thresholds are all disabled:
@@ -179,18 +179,14 @@ An explicit count or byte threshold overrides the corresponding default.
 ARCH-2 will retain or redefine the derived byte setting only after its v3 call
 sites and focused gates are measured.
 
-The default eventual overlay limits are intentionally conservative:
+The default eventual maintenance targets are intentionally conservative:
 
 - `auto_rebuild_threshold = 50000`
 - `auto_rebuild_delta_bytes = 0`
-- `query_overlay_max_records = 50000`
-- `query_overlay_max_bytes = 16777216`
 
-For `sae=false`, these defaults keep bounded committed L0 events searchable
-before convergence and bound optional cache work by record and byte size. The
-seal/compaction thresholds are deliberately separate from query-cache limits,
-so large indexes do not rebuild a multi-gigabyte immutable surface merely
-because a small tail became too expensive to cache. Global maintenance scheduling is
+For `sae=false`, these defaults keep committed L0 events searchable before
+convergence and bound seal/compaction work by record and byte size. Page-native
+visibility is not disabled when either target is exceeded. Global maintenance scheduling is
 controlled by `ii42.maintenance_worker_limit` and
 `ii42.maintenance_timer_interval_ms`; shared-preload startup warmup is
 controlled separately by `ii42.preload_timer_interval_ms` so maintenance
@@ -309,16 +305,6 @@ Automatic maintenance debt parameters:
 | --- | --- | --- | --- |
 | `auto_rebuild_threshold` | `0` for BM25 realtime, `50000` for eventual | BM25 realtime/eventual; SAE eventual | Pending write/delete count considered by bounded maintenance selection. ARCH-2 audits the exact v3 control before beta. |
 | `auto_rebuild_delta_bytes` | `0` for BM25; derived for SAE eventual | BM25 realtime/eventual; SAE eventual | Pending durable linked-L0 byte threshold considered by bounded maintenance selection. ARCH-2 audits the derivation before beta. |
-
-Eventual query parameters:
-
-| Parameter | Default | Applies to | Meaning |
-| --- | --- | --- | --- |
-| `query_overlay_max_records` | `50000` | BM25 eventual | Maximum pending delta records a query may merge inline. `0` disables inline overlay. |
-| `query_overlay_max_bytes` | `16777216` | BM25 eventual | Maximum pending delta bytes a query may merge inline. `0` disables inline overlay. |
-
-These parameters can only be explicitly set when
-`consistency = 'eventual'`. They do not weaken realtime query behavior.
 
 Shared-preload parameters:
 

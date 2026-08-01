@@ -119,6 +119,8 @@
 #define II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
 #define II42_AM_DEFAULT_SAE_EVENTUAL_REBUILD_DELTA_BYTES \
     (256 * 1024 * 1024)
+#define II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS 50000
+#define II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES (16 * 1024 * 1024)
 #define II42_AM_DEFAULT_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS 30000
 #define II42_AM_MAX_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS 300000
 #define II42_AM_DEFAULT_SAE_LOCAL_DELTA_CACHE_MAX_RECORDS 100000
@@ -502,8 +504,6 @@ typedef struct ii42_am_options
     int consistency;
     int auto_rebuild_threshold;
     int auto_rebuild_delta_bytes;
-    int query_overlay_max_records;
-    int query_overlay_max_bytes;
     int auto_preload;
     double k1;
     double b;
@@ -2608,16 +2608,6 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "auto_rebuild_delta_bytes",
         RELOPT_TYPE_INT,
         offsetof(ii42_am_options, auto_rebuild_delta_bytes)
-    },
-    {
-        "query_overlay_max_records",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, query_overlay_max_records)
-    },
-    {
-        "query_overlay_max_bytes",
-        RELOPT_TYPE_INT,
-        offsetof(ii42_am_options, query_overlay_max_bytes)
     },
     {
         "auto_preload",
@@ -11865,36 +11855,6 @@ ii42_am_rebuild_delta_bytes_threshold(Relation indexRelation)
     return options->auto_rebuild_delta_bytes;
 }
 
-static int
-ii42_am_query_overlay_max_records(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 50000;
-    }
-
-    return options->query_overlay_max_records;
-}
-
-static int
-ii42_am_query_overlay_max_bytes(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return 16777216;
-    }
-
-    return options->query_overlay_max_bytes;
-}
-
 static bool
 ii42_am_eventual_consistency_enabled(Relation indexRelation)
 {
@@ -14375,14 +14335,11 @@ ii42_am_wait_for_shared_preload(
 }
 
 static bool
-ii42_am_query_overlay_within_budget(
+ii42_am_legacy_delta_overlay_within_budget(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 )
 {
-    int max_records;
-    int max_bytes;
-
     if (meta == NULL ||
         !ii42_am_eventual_policy_enabled(indexRelation))
     {
@@ -14394,16 +14351,13 @@ ii42_am_query_overlay_within_budget(
         return false;
     }
 
-    max_records = ii42_am_query_overlay_max_records(indexRelation);
-    if (max_records == 0 ||
-        meta->delta_record_count > (uint32) max_records)
+    if (meta->delta_record_count >
+        II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS)
     {
         return false;
     }
 
-    max_bytes = ii42_am_query_overlay_max_bytes(indexRelation);
-    if (max_bytes == 0 ||
-        meta->delta_bytes_len > (uint64) max_bytes)
+    if (meta->delta_bytes_len > II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES)
     {
         return false;
     }
@@ -14472,24 +14426,6 @@ ii42_init_reloptions(void)
         "auto_rebuild_delta_bytes",
         "Pending delta bytes before background consolidation is due",
         0,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "query_overlay_max_records",
-        "Maximum pending delta records a query may merge inline",
-        50000,
-        0,
-        INT_MAX,
-        AccessExclusiveLock
-    );
-    add_int_reloption(
-        ii42_relopt_kind,
-        "query_overlay_max_bytes",
-        "Maximum pending delta bytes a query may merge inline",
-        16777216,
         0,
         INT_MAX,
         AccessExclusiveLock
@@ -15613,10 +15549,6 @@ ii42_am_validate_policy_reloptions(
         "text_fold_diacritics",
         "field_aware"
     };
-    static const char *query_overlay_option_names[] = {
-        "query_overlay_max_records",
-        "query_overlay_max_bytes"
-    };
     bool sae_is_explicit;
     bool has_sae_options = false;
     int i;
@@ -15702,46 +15634,10 @@ ii42_am_validate_policy_reloptions(
                 );
             }
         }
-        for (i = 0; i < lengthof(query_overlay_option_names); i++)
-        {
-            if (ii42_am_reloptions_have_name(
-                    reloption_defs,
-                    query_overlay_option_names[i]
-                ))
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                        errmsg(
-                            "ii42 reloption \"%s\" is not valid with "
-                            "sae=true",
-                            query_overlay_option_names[i]
-                        ),
-                        errhint(
-                            "SAE indexes publish one unified generation and "
-                            "do not expose a lexical delta overlay."
-                        )
-                    )
-                );
-            }
-        }
     }
     switch (options->consistency)
     {
         case II42_AM_CONSISTENCY_REALTIME:
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_max_records",
-                consistency,
-                "'eventual'"
-            );
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_max_bytes",
-                consistency,
-                "'eventual'"
-            );
             break;
         case II42_AM_CONSISTENCY_EVENTUAL:
             break;
@@ -15757,18 +15653,6 @@ ii42_am_validate_policy_reloptions(
                 "auto_rebuild_delta_bytes",
                 consistency,
                 "'realtime' or 'eventual'"
-            );
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_max_records",
-                consistency,
-                "'eventual'"
-            );
-            ii42_am_reject_policy_option(
-                reloption_defs,
-                "query_overlay_max_bytes",
-                consistency,
-                "'eventual'"
             );
             break;
     }
@@ -33380,7 +33264,7 @@ ii42_am_prewarm_delta_pages(
     {
         return;
     }
-    if (!ii42_am_query_overlay_within_budget(indexRelation, meta))
+    if (!ii42_am_legacy_delta_overlay_within_budget(indexRelation, meta))
     {
         return;
     }
@@ -41164,7 +41048,7 @@ ii42_am_get_cached_index_internal(
         }
         else if (ii42_am_meta_has_pending_maintenance(&meta) &&
                  maintenance_stable &&
-                 ii42_am_query_overlay_within_budget(
+                 ii42_am_legacy_delta_overlay_within_budget(
                      indexRelation,
                      &meta
                  ))
@@ -41249,7 +41133,10 @@ ii42_am_get_cached_index_internal(
             !defer_lexical_delta_to_shared &&
             ii42_am_meta_has_pending_maintenance(&meta) &&
             ii42_am_can_use_delta_overlay(&meta) &&
-            ii42_am_query_overlay_within_budget(indexRelation, &meta))
+            ii42_am_legacy_delta_overlay_within_budget(
+                indexRelation,
+                &meta
+            ))
         {
             use_delta_overlay = true;
         }
@@ -55437,7 +55324,7 @@ ii42_am_merge_id_delta_impl(
         &meta
     );
     if (delta_entry == NULL &&
-        !ii42_am_query_overlay_within_budget(indexRelation, &meta))
+        !ii42_am_legacy_delta_overlay_within_budget(indexRelation, &meta))
     {
         if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
@@ -56048,7 +55935,7 @@ ii42_am_merge_textlike_delta_tokens_impl(
         &meta
     );
     if (delta_entry == NULL &&
-        !ii42_am_query_overlay_within_budget(indexRelation, &meta))
+        !ii42_am_legacy_delta_overlay_within_budget(indexRelation, &meta))
     {
         if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
@@ -56273,7 +56160,7 @@ ii42_am_merge_field_delta_tokens_impl(
         &meta
     );
     if (delta_entry == NULL &&
-        !ii42_am_query_overlay_within_budget(indexRelation, &meta))
+        !ii42_am_legacy_delta_overlay_within_budget(indexRelation, &meta))
     {
         if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
@@ -56498,7 +56385,7 @@ ii42_am_merge_raw_query_delta_impl(
         &meta
     );
     if (delta_entry == NULL &&
-        !ii42_am_query_overlay_within_budget(indexRelation, &meta))
+        !ii42_am_legacy_delta_overlay_within_budget(indexRelation, &meta))
     {
         if (ii42_am_should_defer_lexical_delta_cache_to_shared_worker(
                 entry,
@@ -68744,11 +68631,10 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_meta_page meta;
     TupleDesc tupdesc;
     HeapTuple tuple;
-    Datum values[16];
-    bool nulls[16] = {false};
+    Datum values[14];
+    bool nulls[14] = {false};
     BlockNumber pages;
     int consistency;
-    bool sae_enabled;
     uint64 index_bytes;
     ii42_am_convergent_mutation_debt debt = {0};
 
@@ -68765,7 +68651,6 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_read_meta(indexRelation, &meta);
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
-    sae_enabled = ii42_am_sae_enabled(indexRelation);
     debt.upserts = meta.pending_write_tuples;
     debt.retirements = meta.pending_delete_tuples;
     debt.records = meta.delta_record_count;
@@ -68834,21 +68719,6 @@ ii42_index_details(PG_FUNCTION_ARGS)
     {
         nulls[13] = true;
     }
-    if (!sae_enabled && consistency == II42_AM_CONSISTENCY_EVENTUAL)
-    {
-        values[14] = Int32GetDatum(
-            ii42_am_query_overlay_max_records(indexRelation)
-        );
-        values[15] = Int32GetDatum(
-            ii42_am_query_overlay_max_bytes(indexRelation)
-        );
-    }
-    else
-    {
-        nulls[14] = true;
-        nulls[15] = true;
-    }
-
     index_close(indexRelation, AccessShareLock);
     tuple = heap_form_tuple(tupdesc, values, nulls);
     PG_RETURN_DATUM(HeapTupleGetDatum(tuple));
@@ -70532,12 +70402,11 @@ ii42_am_get_background_due_candidate(
             semantic_completion_due = semantic_pending > 0 ||
                 semantic_quarantine_due;
             /*
-             * query_overlay_max_* is a foreground query budget, not a rebuild
-             * trigger. A large PubMed-like index can collect a 20MB delta that
-             * is too expensive to merge inline, but rebuilding a 12GB active
-             * generation for that small tail is worse for query stability.
-             * Use auto_rebuild_threshold / auto_rebuild_delta_bytes for
-             * background convergence pressure instead.
+             * Legacy decoded-overlay limits are private read-path guards, not
+             * rebuild triggers. A large index may collect a tail that is too
+             * expensive to materialize, but rebuilding the immutable surface
+             * solely for that read optimization is worse for stability. Use
+             * the record and byte targets for convergence pressure instead.
              */
             lexical_due = semantic_completion_due ||
                 semantic_compaction_due ||
