@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2 closed, ARCH-3 next
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2 closed, ARCH-3 active
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -721,6 +721,48 @@ Closes CSG-I113 after ARCH-1 and ARCH-2 establish the sole product contract.
 
 Gate: a production build contains one installed query/mutation lifecycle, while
 the independent oracle can still detect score and ordering regressions.
+
+#### ARCH-3 Live Inventory And Slices
+
+The source audit separates three concepts that previously shared legacy names:
+
+- The installed `ii42_search_semantic_internal` reads generation-status JSON
+  and dynamically chooses between two SQL-visible C scorers. This is a real
+  product authority split and must be removed.
+- `ii42.test_legacy_v2_build` can still create generation-delta storage in a
+  normal product binary. Its writer, reader, query, maintenance, preload, and
+  telemetry branches are experimental-v2 product code, not a supported
+  migration boundary.
+- The current v3 full-overlay test mode and linked-L0 record decoder are not
+  legacy storage. They independently recompute the checked v3 snapshot and
+  remain required correctness oracles. Their current `unified_delta` names
+  must not justify retaining the decoded generation-delta cache or a second
+  lifecycle.
+
+ARCH-3 proceeds in independently reviewable contract slices:
+
+1. [ ] Freeze checked, repository-owned v3 golden fixtures for numeric and text
+   BM25, model-backed scoring, MVCC replacement, deterministic zero-score
+   ordering, prefix/phrase/boolean queries, and linked-L0 overlays. The fixture
+   must compare exact IDs/order and bounded float scores without invoking v2.
+2. [ ] Replace semantic SQL dynamic dispatch with one direct call to the native
+   scorer. The native C entry reads and validates the checked v3 metapage/root;
+   SQL must not infer storage authority from status JSON or function names.
+3. [ ] Remove the installed legacy scorer and `ii42.test_legacy_v2_build`.
+   Convert still-relevant lifecycle tests to v3 or the frozen fixture; archive
+   only evidence that exists solely to prove unsupported-v2 compatibility.
+4. [ ] Delete generation-delta build/query/mutation/maintenance/preload and
+   decoded-cache telemetry from the product binary. Preserve only typed v3
+   linked-L0 decoding, query-bounded overlay scratch, and the full-overlay
+   oracle, with names and interfaces that describe those authorities.
+5. [ ] Prove that installed SQL, exported symbols, GUCs, status, preload, tests,
+   and current docs contain no v2 runtime fallback. Retain only the supported
+   `psql_bm25s` migration input and explicit v3 `REINDEX` behavior.
+
+Stop and diagnose if any slice changes result IDs/order, score tolerance, root
+bytes, lock/WAL order, backend RSS, shared-runtime ownership, or the BM25
+baseline. Do not hide a product behavior change inside v2 deletion or the
+later ARCH-4 mechanical extraction.
 
 ### ARCH-4: Modularize The Access Method
 
