@@ -524,8 +524,7 @@ def setup_semantic(
         USING ii42 (body)
         WITH (
             sae = true,
-            model_path = '{escaped_path}',
-            consistency = manual
+            model_path = '{escaped_path}'
         )
     """)
     cur.execute('SELECT ii42_runtime_service_status()')

@@ -1400,6 +1400,7 @@ typedef struct ii42_am_convergent_semantic_row
     ii42_document_cow_record source;
     char *input_text;
     ii42_l0_semantic_atom *semantic_atoms;
+    uint32 lexical_atom_count;
     uint32 semantic_atom_count;
 } ii42_am_convergent_semantic_row;
 
@@ -17237,6 +17238,31 @@ ii42_am_semantic_pair_weight_cmp(const void *left, const void *right)
     return ii42_am_semantic_pair_cmp(left, right);
 }
 
+static uint32
+ii42_am_semantic_document_keep_count(
+    uint32 lexical_count,
+    uint32 semantic_count,
+    double semantic_budget_ratio
+)
+{
+    double requested;
+
+    if (semantic_count == 0)
+    {
+        return 0;
+    }
+    if (!isfinite(semantic_budget_ratio) ||
+        semantic_budget_ratio <= 0.0)
+    {
+        ereport(ERROR, (errmsg("P2 semantic budget ratio is invalid")));
+    }
+    requested = rint((double) lexical_count * semantic_budget_ratio);
+    requested = Max(1.0, requested);
+    return requested >= (double) semantic_count
+        ? semantic_count
+        : (uint32) requested;
+}
+
 static void
 ii42_am_semantic_head_add(
     ii42_am_semantic_builder *builder,
@@ -18854,229 +18880,6 @@ ii42_am_semantic_build_lexical_rows(
     return result;
 }
 
-static uint32
-ii42_am_semantic_base_pruning_count(
-    const ii42_am_semantic_builder *builder,
-    uint32 doc_count,
-    uint32 target
-)
-{
-    uint32 low = 0;
-    uint32 high = 0;
-
-    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
-    {
-        uint32 length = builder->doc_starts[doc_ord + 1] -
-            builder->doc_starts[doc_ord];
-
-        high = Max(high, length);
-    }
-    while (low < high)
-    {
-        uint32 middle = low + (high - low + 1) / 2;
-        uint64 required = 0;
-
-        for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
-        {
-            uint32 length = builder->doc_starts[doc_ord + 1] -
-                builder->doc_starts[doc_ord];
-
-            required += Min(length, middle);
-            if (required > target)
-            {
-                break;
-            }
-        }
-        if (required <= target)
-        {
-            low = middle;
-        }
-        else
-        {
-            high = middle - 1;
-        }
-    }
-    return low;
-}
-
-static uint32 *
-ii42_am_semantic_prune_keep_counts(
-    ii42_am_semantic_builder *builder,
-    uint32 doc_count,
-    uint32 target
-)
-{
-    uint32 *keep_counts;
-    uint32 max_row_length = 0;
-    uint32 base_k;
-    uint64 base_count = 0;
-    uint32 remainder;
-    ii42_am_semantic_pair *row_pairs = NULL;
-    AttrNumber sort_attnums[3] = {1, 2, 3};
-    Oid sort_operators[3];
-    Oid sort_collations[3] = {InvalidOid, InvalidOid, InvalidOid};
-    bool nulls_first[3] = {false, false, false};
-    TupleDesc sort_desc;
-    TupleTableSlot *input_slot;
-    TupleTableSlot *output_slot;
-    Tuplesortstate *sort;
-    uint32 selected_extras = 0;
-
-    keep_counts = palloc0(sizeof(*keep_counts) * (Size) doc_count);
-    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
-    {
-        uint32 length = builder->doc_starts[doc_ord + 1] -
-            builder->doc_starts[doc_ord];
-
-        max_row_length = Max(max_row_length, length);
-        if (target >= builder->pair_len)
-        {
-            keep_counts[doc_ord] = length;
-        }
-    }
-    if (target >= builder->pair_len || target == 0)
-    {
-        return keep_counts;
-    }
-
-    base_k = ii42_am_semantic_base_pruning_count(
-        builder,
-        doc_count,
-        target
-    );
-    if (max_row_length > 0)
-    {
-        row_pairs = palloc(sizeof(*row_pairs) * (Size) max_row_length);
-    }
-    sort_desc = CreateTemplateTupleDesc(3);
-    TupleDescInitEntry(sort_desc, 1, "impact", FLOAT4OID, -1, 0);
-    TupleDescInitEntry(sort_desc, 2, "doc_ord", INT4OID, -1, 0);
-    TupleDescInitEntry(sort_desc, 3, "atom_id", INT4OID, -1, 0);
-    BlessTupleDesc(sort_desc);
-    input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
-    output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
-    get_sort_group_operators(
-        FLOAT4OID,
-        false,
-        false,
-        true,
-        NULL,
-        NULL,
-        &sort_operators[0],
-        NULL
-    );
-    get_sort_group_operators(
-        INT4OID,
-        true,
-        false,
-        false,
-        &sort_operators[1],
-        NULL,
-        NULL,
-        NULL
-    );
-    sort_operators[2] = sort_operators[1];
-    sort = tuplesort_begin_heap(
-        sort_desc,
-        3,
-        sort_attnums,
-        sort_operators,
-        sort_collations,
-        nulls_first,
-        work_mem,
-        NULL,
-        TUPLESORT_NONE
-    );
-
-    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
-    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
-    {
-        uint32 row_length = builder->doc_starts[doc_ord + 1] -
-            builder->doc_starts[doc_ord];
-        uint32 keep = Min(base_k, row_length);
-
-        for (uint32 offset = 0; offset < row_length; offset++)
-        {
-            BufFileReadExact(
-                builder->doc_pairs,
-                &row_pairs[offset],
-                sizeof(*row_pairs)
-            );
-        }
-        if (row_length > 1)
-        {
-            qsort(
-                row_pairs,
-                row_length,
-                sizeof(*row_pairs),
-                ii42_am_semantic_pair_weight_cmp
-            );
-        }
-        keep_counts[doc_ord] = keep;
-        base_count += keep;
-        if (row_length > keep)
-        {
-            const ii42_am_semantic_pair *candidate = &row_pairs[keep];
-
-            ExecClearTuple(input_slot);
-            input_slot->tts_values[0] = Float4GetDatum(candidate->impact);
-            input_slot->tts_values[1] = Int32GetDatum((int32) doc_ord);
-            input_slot->tts_values[2] = Int32GetDatum(
-                (int32) candidate->atom_id
-            );
-            input_slot->tts_isnull[0] = false;
-            input_slot->tts_isnull[1] = false;
-            input_slot->tts_isnull[2] = false;
-            ExecStoreVirtualTuple(input_slot);
-            tuplesort_puttupleslot(sort, input_slot);
-        }
-    }
-    if (base_count > target)
-    {
-        ereport(ERROR, (errmsg("P2 semantic base budget overflow")));
-    }
-    remainder = target - (uint32) base_count;
-    tuplesort_performsort(sort);
-    while (selected_extras < remainder && tuplesort_gettupleslot(
-        sort,
-        true,
-        false,
-        output_slot,
-        NULL
-    ))
-    {
-        bool doc_isnull;
-        Datum datum = slot_getattr(output_slot, 2, &doc_isnull);
-        int32 doc_ord = doc_isnull ? -1 : DatumGetInt32(datum);
-
-        if (doc_ord < 0 || (uint32) doc_ord >= doc_count ||
-            keep_counts[doc_ord] >=
-                builder->doc_starts[doc_ord + 1] -
-                builder->doc_starts[doc_ord])
-        {
-            ereport(ERROR, (errmsg("P2 semantic extra row is invalid")));
-        }
-        keep_counts[doc_ord]++;
-        selected_extras++;
-        ExecClearTuple(output_slot);
-    }
-    if (selected_extras != remainder)
-    {
-        ereport(ERROR, (errmsg("P2 semantic budget cannot be satisfied")));
-    }
-
-    tuplesort_end(sort);
-    ExecDropSingleTupleTableSlot(input_slot);
-    ExecDropSingleTupleTableSlot(output_slot);
-    FreeTupleDesc(sort_desc);
-    if (row_pairs != NULL)
-    {
-        pfree(row_pairs);
-    }
-    ii42_am_semantic_file_rewind(builder->doc_pairs, "semantic document pairs");
-    return keep_counts;
-}
-
 static void
 ii42_am_semantic_validate_document_map(
     const ii42_am_semantic_builder *builder,
@@ -19116,7 +18919,6 @@ ii42_am_semantic_merge_unified_rows(
 )
 {
     ii42_am_doc_pair_file lexical;
-    uint32 *semantic_keep;
     uint32 max_semantic_row = 0;
     ii42_am_semantic_pair *semantic_pairs = NULL;
     BufFile *semantic_source_file = builder->doc_pairs;
@@ -19128,8 +18930,7 @@ ii42_am_semantic_merge_unified_rows(
     BufFile *unified_file;
     uint32 *unified_starts;
     uint32 unified_count = 0;
-    uint32 semantic_target = 0;
-    double requested_semantic;
+    uint64 semantic_kept_count = 0;
 
     if (builder->pair_len > UINT32_MAX)
     {
@@ -19141,21 +18942,6 @@ ii42_am_semantic_merge_unified_rows(
         builder,
         lexical_index,
         doc_count
-    );
-    requested_semantic = rint(
-        (double) lexical.pair_count * builder->semantic_budget_ratio
-    );
-    if (builder->pair_len > 0)
-    {
-        requested_semantic = Max(1.0, requested_semantic);
-        semantic_target = requested_semantic >= (double) builder->pair_len
-            ? (uint32) builder->pair_len
-            : (uint32) requested_semantic;
-    }
-    semantic_keep = ii42_am_semantic_prune_keep_counts(
-        builder,
-        doc_count,
-        semantic_target
     );
     semantic_frontier_file = BufFileCreateTemp(false);
     semantic_frontier_starts = palloc0(
@@ -19197,7 +18983,11 @@ ii42_am_semantic_merge_unified_rows(
             lexical.starts[doc_ord];
         uint32 semantic_length = semantic_source_starts[doc_ord + 1] -
             semantic_source_starts[doc_ord];
-        uint32 keep = semantic_keep[doc_ord];
+        uint32 keep = ii42_am_semantic_document_keep_count(
+            lexical_length,
+            semantic_length,
+            builder->semantic_budget_ratio
+        );
 
         if (semantic_length > max_semantic_row ||
             keep > semantic_length ||
@@ -19279,13 +19069,15 @@ ii42_am_semantic_merge_unified_rows(
             builder->max_atom_id = Max(builder->max_atom_id, pair->atom_id);
             unified_count++;
         }
+        semantic_kept_count += keep;
         unified_starts[doc_ord + 1] = unified_count;
     }
     if (semantic_frontier_cursor != semantic_frontier_count)
     {
         ereport(ERROR, (errmsg("P2 semantic frontier count diverged")));
     }
-    if (unified_count != lexical.pair_count + semantic_target)
+    if (semantic_kept_count > UINT32_MAX ||
+        unified_count != lexical.pair_count + semantic_kept_count)
     {
         ereport(ERROR, (errmsg("P2 unified posting budget diverged")));
     }
@@ -19312,7 +19104,6 @@ ii42_am_semantic_merge_unified_rows(
     BufFileClose(semantic_source_file);
     pfree(semantic_source_starts);
     ii42_am_semantic_doc_pair_file_close(&lexical);
-    pfree(semantic_keep);
     if (semantic_pairs != NULL)
     {
         pfree(semantic_pairs);
@@ -38119,6 +37910,7 @@ ii42_am_try_seal_pending_l0(
                     }
                     else
                     {
+                        ii42_am_test_online_maintenance_pause();
                         ii42_segment_pages_write_cow_append(
                             index_relation,
                             &build_root,
@@ -44940,6 +44732,86 @@ ii42_am_convergent_semantic_atoms_from_arrays(
     *atom_count_out = unique_count;
 }
 
+static int
+ii42_am_convergent_semantic_atom_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_l0_semantic_atom *a = left;
+    const ii42_l0_semantic_atom *b = right;
+
+    if (a->term_id < b->term_id)
+    {
+        return -1;
+    }
+    if (a->term_id > b->term_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ii42_am_convergent_semantic_atom_weight_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_l0_semantic_atom *a = left;
+    const ii42_l0_semantic_atom *b = right;
+
+    if (a->impact > b->impact)
+    {
+        return -1;
+    }
+    if (a->impact < b->impact)
+    {
+        return 1;
+    }
+    return ii42_am_convergent_semantic_atom_cmp(left, right);
+}
+
+static void
+ii42_am_prune_convergent_semantic_atoms(
+    ii42_l0_semantic_atom *atoms,
+    uint32 *atom_count,
+    uint32 lexical_atom_count,
+    double semantic_budget_ratio
+)
+{
+    uint32 keep;
+
+    if (atom_count == NULL || (*atom_count > 0 && atoms == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic completion row")));
+    }
+    keep = ii42_am_semantic_document_keep_count(
+        lexical_atom_count,
+        *atom_count,
+        semantic_budget_ratio
+    );
+    if (*atom_count > 1)
+    {
+        qsort(
+            atoms,
+            *atom_count,
+            sizeof(*atoms),
+            ii42_am_convergent_semantic_atom_weight_cmp
+        );
+    }
+    if (keep > 1)
+    {
+        qsort(
+            atoms,
+            keep,
+            sizeof(*atoms),
+            ii42_am_convergent_semantic_atom_cmp
+        );
+    }
+    *atom_count = keep;
+}
+
 static bool
 ii42_am_append_convergent_semantic_complete(
     Relation indexRelation,
@@ -45238,6 +45110,12 @@ ii42_am_compile_convergent_semantic_subset(
                     cleanup->contract.total_dims,
                     &cleanup->atoms[row_index],
                     &cleanup->atom_counts[row_index]
+                );
+                ii42_am_prune_convergent_semantic_atoms(
+                    cleanup->atoms[row_index],
+                    &cleanup->atom_counts[row_index],
+                    rows[row_index].lexical_atom_count,
+                    cleanup->contract.semantic_budget_ratio
                 );
             }
         }
@@ -46867,9 +46745,12 @@ ii42_am_convergent_semantic_live_input(
     IndexInfo *index_info,
     int natts,
     const ii42_document_cow_record *document,
-    char **input_text_out
+    char **input_text_out,
+    uint32 *lexical_atom_count_out
 )
 {
+    ii42_am_unified_delta_lexical_parts lexical_parts = {0};
+    const ii42_am_sae_lexical_mapper *mapper;
     Datum values[INDEX_MAX_KEYS];
     bool isnull[INDEX_MAX_KEYS];
     ItemPointerData fetch_tid;
@@ -46880,7 +46761,12 @@ ii42_am_convergent_semantic_live_input(
     bool call_again = false;
     bool found;
 
+    if (input_text_out == NULL || lexical_atom_count_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic input request")));
+    }
     *input_text_out = NULL;
+    *lexical_atom_count_out = 0;
     ExecClearTuple(slot);
     ItemPointerSet(
         &fetch_tid,
@@ -46925,6 +46811,34 @@ ii42_am_convergent_semantic_live_input(
             pfree(input_text);
         }
         return false;
+    }
+    mapper = ii42_am_get_sae_lexical_mapper(indexRelation);
+    ii42_am_collect_unified_delta_lexical_parts(
+        indexRelation,
+        values,
+        isnull,
+        &mapper->contract,
+        &lexical_parts
+    );
+    if (lexical_parts.doc_length != document->version.document_length)
+    {
+        if (lexical_parts.pairs != NULL)
+        {
+            pfree(lexical_parts.pairs);
+        }
+        if (input_text != NULL)
+        {
+            pfree(input_text);
+        }
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic lexical document length changed"))
+        );
+    }
+    *lexical_atom_count_out = lexical_parts.pair_count;
+    if (lexical_parts.pairs != NULL)
+    {
+        pfree(lexical_parts.pairs);
     }
     *input_text_out = input_text;
     return true;
@@ -47242,7 +47156,10 @@ ii42_am_complete_convergent_semantic(
                     cleanup->index_info,
                     natts,
                     &source,
-                    &input_text))
+                    &input_text,
+                    &cleanup->rows[
+                        cleanup->row_count
+                    ].lexical_atom_count))
             {
                 /*
                  * The exact heap version is gone or a HOT successor replaced
@@ -47311,6 +47228,7 @@ ii42_am_complete_convergent_semantic(
                 ii42_am_semantic_completion_outcome outcome =
                     cleanup->isolation.outcomes[row_index];
                 char *current_input = NULL;
+                uint32 current_lexical_atom_count = 0;
 
                 if (!ii42_am_convergent_semantic_live_input(
                         indexRelation,
@@ -47320,7 +47238,8 @@ ii42_am_complete_convergent_semantic(
                         cleanup->index_info,
                         natts,
                         &cleanup->rows[row_index].source,
-                        &current_input))
+                        &current_input,
+                        &current_lexical_atom_count))
                 {
                     bool appended =
                         ii42_am_append_convergent_semantic_complete(
@@ -47338,6 +47257,21 @@ ii42_am_complete_convergent_semantic(
                         acted = true;
                     }
                     continue;
+                }
+                if (current_lexical_atom_count !=
+                    cleanup->rows[row_index].lexical_atom_count)
+                {
+                    if (current_input != NULL)
+                    {
+                        pfree(current_input);
+                    }
+                    ereport(
+                        ERROR,
+                        (errmsg(
+                            "ii42 semantic lexical budget changed during "
+                            "completion"
+                        ))
+                    );
                 }
                 if (current_input != NULL)
                 {
@@ -53478,6 +53412,7 @@ ii42_am_scan_init(IndexScanDesc scan, ii42_am_scan_opaque *opaque)
             )
         );
     }
+    ii42_am_require_exact_bm25_index(scan->indexRelation);
 
     if (scan->numberOfKeys > 0)
     {
@@ -74379,6 +74314,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
             cleanup->index_relation = indexRelation;
             ii42_am_require_index_relation(indexRelation);
             ii42_am_require_index_read(indexRelation);
+            ii42_am_require_exact_bm25_index(indexRelation);
             source_type = ii42_am_require_textlike_source_type(
                 indexRelation,
                 "ii42 raw queries require a text[], varchar[], text, or "

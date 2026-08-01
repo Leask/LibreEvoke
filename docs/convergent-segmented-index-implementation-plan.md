@@ -310,9 +310,9 @@ Closes CSG-I110 before any large refactor.
 - [ ] Update policy recommendations, reloption validation, status output,
   errors, README, quickstart, API, parameter, policy, migration, and operations
   documentation to state one contract.
-- [ ] Remove realtime-SAE test assumptions rather than preserving an
+- [x] Remove realtime-SAE test assumptions rather than preserving an
   unpublished transition route.
-- [ ] Add gates for default SAE, explicit eventual SAE, rejected realtime SAE,
+- [x] Add gates for default SAE, explicit eventual SAE, rejected realtime SAE,
   BM25 realtime, CRUD, same-transaction behavior, worker completion, REINDEX,
   restart, and physical standby replay.
 
@@ -354,9 +354,140 @@ Current contract-cutover evidence from one staged PG18 build:
   lifecycle passes 21/21 with the primary SAE fixture omitting consistency.
 - `/tmp/ii42-arch1-native80.json`: pure BM25/native v3 exactness and lifecycle
   remain 80/80. The product-convergence inventory and `git diff --check` pass.
+- The staged runtime-service temporary-PG smoke passes after replacing its
+  legacy identity-map/cache oracles with v3 primary-payload, dual-debt
+  convergence, runtime-idle, and reachable/physical-block assertions. It proves
+  default-SAE lexical-first CRUD, bounded worker completion, exact single-row
+  inference, segment reuse, VACUUM retirement, restart, and explicit REINDEX.
+- `/tmp/ii42-arch1-concurrent-ddl.json`: concurrent DDL, REINDEX, relation
+  rewrite, TRUNCATE, post-TRUNCATE lexical visibility, and drop pass 8/8.
 
-Physical-standby replay, removal of remaining realtime-SAE test assumptions,
-and public-document closure remain open; CSG-I110 is not yet resolved.
+Physical-standby replay and the full mutable-lifecycle gate now pass. Public
+contract documentation remains open, so CSG-I110 is not yet resolved.
+
+The active maturity-suite inventory still contained realtime-SAE fixtures in
+the mutable lifecycle, runtime service, provider matrix, concurrent DDL, and
+three unified-delta pressure/capacity scripts. They are not historical files:
+the maturity runner invokes all of them. DDL/provider fixtures will use the
+dependent default or explicit eventual policy. Tests that counted foreground
+model requests must instead prove zero foreground inference, immediate lexical
+visibility, bounded worker batching, and eventual semantic convergence. The
+unified-delta scripts remain legacy-oracle coverage until ARCH-3, but may not
+advertise or require an unsupported product consistency mode in the interim.
+
+The legacy `test_unified_delta_incremental_cache.py` gate now fails against a
+healthy page-native v3 root because it requires a complete
+`shared_unified_delta_cache_current` image even when linked L0 is empty. This is
+not an ARCH-1 regression and must not revive that cache. ARCH-2 replaces the
+maturity-suite requirement with page-native frontier, exact-root, and optional
+residency evidence; ARCH-3 then quarantines the old cache oracle.
+
+The mutable-lifecycle suite also carried a v2 transaction-batch gate that
+expected oversized document text and a post-cleanup fault hook to fail before a
+decoded delta was published. V3 has no such transaction-local semantic batch:
+foreground mutation appends bounded lexical L0 records. The active gate now
+tests savepoint rollback, bounded backend memory, immediate lexical visibility,
+active-L0/root WAL atomicity, and eventual semantic convergence. Its old helper
+is explicitly legacy and will leave the installed maturity path under ARCH-3.
+
+The next mutable-lifecycle replay exposed a second stale assumption in its
+long-snapshot audit: it required a generation switch within four maintenance
+calls while a repeatable-read snapshot still owned the replaced tuple. V3
+correctly rotated the active L0, then returned `xid_horizon` rather than sealing
+state that the old reader still needed. The active gate must therefore prove
+old/new snapshot visibility and horizon deferral first, then require complete
+generation, retirement, and semantic convergence only after the old snapshot is
+released and VACUUM supplies the deadness boundary. A legacy shared
+unified-delta-cache assertion is not part of that gate.
+
+The same replay found a v2-only frozen-delta-XID fault probe. V3 intentionally
+retains transaction identity in active/pending linked L0 until the safe horizon;
+forcing every visible record to look frozen before seal contradicts CSG-I40 and
+correctly fails closed. The product gate instead requires exact MVCC queryability
+while the active L0 is pinned, followed by zero L0 and semantic debt after the
+normal horizon-aware maintenance chain.
+
+Semantic-completion observability also no longer exposes the retired single
+chronological `frontier` object. The v3 contract is the exact COW pending count,
+sealed/unsealed actionable summaries, linked-L0 bytes/records, and bounded
+runtime telemetry. Mutable-lifecycle gates must consume those authorities;
+backlog limits remain covered by the separate hard-admission regression.
+
+The mutable suite's 4,096-record decoded-delta backpressure and complete
+unified-delta preload checks are also v2 contracts. V3 ingress is bounded by
+active/pending linked-L0 rotation and its fixed hard frontier, while preload
+warms checked relation pages and records an exact-root marker. The active suite
+will retain immediate L0 visibility, hard-frontier coverage from the native
+lifecycle matrix, root-snapshot race safety, and generation-replacement
+prewarm, but will require zero complete unified-delta entries.
+
+The BM25 maintenance race gate still expected the retired v2
+`lightweight_delta_fold` to reject a concurrent append with `meta_changed`.
+That is the wrong v3 invariant. A pending L0 is already frozen, so maintenance
+must be able to seal that exact prefix while a writer appends independently to
+the active L0. The replacement gate will pause the current seal path after its
+checked snapshot, append one committed active-L0 record, require successful
+pending publication without losing either prefix, and then require bounded
+follow-up rounds to converge the remaining tail. This closes CSG-I117 without
+adding another maintenance action or generation authority.
+
+The later BM25 contract-drift gate also expected ordinary incremental
+`ii42_index_maintain()` to rebuild the complete heap after changing a tokenizer
+reloption. That conflicts with the frozen v3 rule that normal maintenance is
+input-bounded and never hides a whole-index rebuild. Contract changes must fail
+closed, then recover only through explicit `REINDEX` or refresh. The active gate
+will exercise that explicit boundary and leave the incremental selector free of
+an exceptional corpus scan.
+
+The BM25-to-SAE conversion replay then reached the new definition-time guard:
+its source index explicitly stored `consistency=realtime`, and the old gate
+enabled SAE without replacing that policy. The rejection is correct and leaves
+the relation unchanged. The conversion gate and later public migration example
+must set SAE plus `consistency=eventual` atomically; the reverse conversion may
+explicitly restore BM25 realtime. This is CSG-I110 contract closure, not a
+compatibility fallback.
+
+The completed mutable report also showed that its two shared readiness helpers
+still defined healthy storage as the v2 contiguous `identity_map` plus
+`pages>0`. Current v3 status deliberately reports COW `segment_versions`, zero
+contiguous payload pages, and nonzero checked `physical_blocks` and
+`reachable_blocks`; unified SAE reports its posting payload as the primary
+authority. These helpers will be corrected once and reused by every CRUD,
+restart, REINDEX, and conversion gate rather than weakening those gates one by
+one. The same report proves that an open writer may be safely rotated into
+pending L0; its transaction horizon, not a relation-wide lock, prevents unsafe
+seal. CSG-I117 must assert that higher-concurrency invariant.
+
+The current page-native replay also invalidates two remaining v2 test
+contracts. An aborted multi-row statement may leave one MVCC-dead physical L0
+record, just as PostgreSQL indexes may retain dead tuples until VACUUM; the
+required invariants are zero visible rows, zero pending backend memory, bounded
+physical debt, and later maintenance convergence, not an immediate byte-for-
+byte rollback of append-only pages. Likewise, repeated same-transaction reads
+now project the checked linked L0 directly and intentionally allocate no
+complete transaction-local unified-delta cache. The active gate must prove
+stable read-your-writes results and bounded zero index-sized backend state,
+without reviving the retired decoded cache or its overflow GUC semantics.
+
+Eventual completion is also a staged v3 action chain, not the former one-call
+operation. The current evidence is active rotation, pending seal, semantic
+completion, and a final generated-L0 seal. Observability must select the actual
+semantic-completion phase and require final convergence rather than assuming
+the first maintenance call performs inference. Preload similarly reports
+checked PostgreSQL buffer-cache pages plus one exact-root marker; it does not
+publish an index-sized shared image.
+
+The same replay exposed a separate P0 correctness blocker, CSG-I119. Pending
+overlay results match the independent full-overlay oracle exactly, but after
+semantic completion and after explicit REINDEX the same live corpus can receive
+materially different scores. The observed maximum deltas are about `54.28` in
+the mixed CRUD differential and `41.57` between compaction and REINDEX in the
+TID-reuse case. Membership and MVCC hiding remain correct, so this must be
+isolated across document encoding, generated-posting publication, corpus
+statistics, and the one native scorer. The release gate may not be weakened to
+rank-only equality: a converged incremental index and REINDEX over the same
+snapshot must produce the same score authority within the frozen numeric
+tolerance.
 
 ### ARCH-2: Align Page-Native Runtime And Control Semantics
 
@@ -1370,6 +1501,84 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Preserve v2 only until independent golden artifacts cover exact scoring and lifecycle differentials. Then move it behind a test-only fixture/tool and make installed dispatch select one v3 product scorer directly from checked storage authority. | Open |
 | CSG-I114 | P2 | `ii42_am.c` combines reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, folds, and legacy dispatch in one oversized authority surface. The public design is compact, but implementation review and change isolation are not. | After CSG-I110 through CSG-I113, produce a behavior-preserving split along existing authority boundaries: AM/build, v3 root/L0 publication, maintenance selection, page-native query, and legacy-oracle adapter. Do not create alternate roots, scorers, lifecycles, or public APIs. | Open |
 | CSG-I115 | P0 | The current-source 8-writer/8-reader real-model concurrency gate completed every foreground mutation and query, but concurrent VACUUM rejected a document-COW transition. The 4x4 replay proved that L0 closure rebuilt an already materialized same-sequence COW version as `L0_OWNED`; this changed ownership instead of adding retirement to the current record. Page refs, decoding, query parity, and bounded frontier replay remained valid. | L0 closure now classifies the current slot incarnation: same-version materialized records retain ownership/residency and receive retirement in place; same-version aborted placeholders become retired L0 records; stale incarnations are ignored; only unmaterialized/reusable versions become `L0_OWNED`. Final staged evidence passes 8x8 concurrency, 80 native, 11 SAE, 21 transactional, and 10 large-frontier gates. | Resolved |
+| CSG-I116 | P0 | The v3 fast path in the owner-only `ii42_query(...)` exact-BM25 diagnostic entered page-native lexical preparation before checking whether an SAE index actually owns an exact-BM25 payload. A unified SAE index therefore reached an unrelated COW lexical-lookup error instead of the frozen capability rejection. | Apply the exact-BM25 capability gate before every raw diagnostic preparation path. Keep `ii42_search(...)` as the unified product route and prove BM25 exact diagnostics remain unchanged while SAE fails with the documented `feature_not_supported` error. | Resolved |
+| CSG-I117 | P1 | The installed mutable-lifecycle gate still synchronized on the retired v2 `lightweight_delta_fold` and required a concurrent writer to invalidate a whole-generation swap. V3 seals one frozen pending L0 while writers append to an independent active L0, so the test neither exercised nor proved the current publication boundary. | Add a test-only pause after the checked pending-seal snapshot, append concurrently to active L0, require the frozen prefix to publish without rejecting or absorbing the new tail, then complete the tail through normal bounded maintenance. Remove the old `meta_changed`, decoded-delta, and generation-swap assertions. | Resolved |
+| CSG-I118 | P1 | The mutable gate changed a BM25 tokenizer reloption and then expected ordinary `ii42_index_maintain()` to perform a hidden full-heap rebuild. That contradicts the v3 contract that incremental maintenance is bounded and contract changes require an explicit rebuild. | Require status and query to fail closed on contract drift, prove incremental maintenance does not reinterpret the old root, and recover with explicit `REINDEX` or refresh. Keep full-corpus work outside the ordinary maintenance selector. | Resolved |
+| CSG-I119 | P0 | The page-native overlay is exact against the independent oracle, but worker semantic completion and explicit REINDEX can assign materially different scores to the same live rows. Mixed CRUD measured a maximum pending-to-converged delta near `54.28`; TID reuse measured a compaction-to-REINDEX delta near `41.57`. The differential localized the mismatch to semantic admission: REINDEX allocates one corpus-global semantic budget and prunes every document together, while eventual completion appends every positive atom for one document. A new row can therefore change old keep-counts, which cannot converge through bounded maintenance. | Define `document_semantic_budget_ratio` as a deterministic per-document ratio over that document's mapped lexical posting count. Full build and worker completion must apply the same impact-first, atom-id-tiebroken keep rule, then persist atom-id order. Measure the deliberate root-byte/score change against ARCH-0, require overlay-oracle, converged, restart, and REINDEX score parity, and retain bounded ordinary maintenance with no heap or whole-index scan. | Resolved |
+
+### CSG-I119 closure slices
+
+1. [x] Prove that pending page-native scoring matches the independent
+   full-overlay oracle and that MVCC retirement/TID reuse are not the source of
+   the mismatch.
+2. [x] Trace REINDEX to corpus-global `semantic_target` allocation and worker
+   completion to unpruned per-row semantic transition publication. Record that
+   exact global reallocation is incompatible with bounded convergent
+   maintenance.
+3. [x] Introduce one deterministic per-document semantic budget helper. Apply
+   it to full build and completion using the same mapped lexical pair count,
+   impact ordering, and atom-id tie/order rules.
+4. [x] Add a focused build/completion/restart/REINDEX score differential and
+   record posting counts, root bytes, and score changes against ARCH-0.
+5. [x] Re-run the complete mutable, native, SAE, transaction, concurrency, and
+   staged-package gates before closing the issue.
+
+Current CSG-I119 implementation evidence:
+
+- Full build and bounded worker completion now share one per-document keep
+  count and one impact-first/atom-id ordering rule. Completion derives the
+  lexical denominator from the same mapper contract without scanning another
+  document or the whole index.
+- The focused mixed-CRUD differential reports zero overlay-to-oracle,
+  oracle-to-converged, pending-to-converged, and converged-to-REINDEX score
+  delta at the frozen tolerance. Insert and update semantic visibility also
+  pass in the active mutable suite.
+- The remaining main-sequence REINDEX mismatch is a stale test boundary: it
+  compares an index immediately after `active_l0_rotated`, while semantic
+  completion still reports one exact sealed pending row, against a fully built
+  REINDEX. The active gate must complete the bounded rotation, seal, semantic
+  completion, and generated-L0 seal chain before comparing scores. It must not
+  make eventual mutation synchronous or weaken score parity.
+- Several other active red gates still encode retired v2 assumptions: a
+  complete backend-local decoded cache, semantic completion in the first
+  maintenance call, zero physical append after a rolled-back savepoint, and a
+  fixed generation ID across VACUUM COW publication. They will be replaced by
+  bounded page-native state, final convergence, MVCC visibility, and checked
+  root evidence before the full CSG-I119 replay.
+
+The first corrected mutable replay at
+`/tmp/ii42-arch1-p2-mutable-2.json` passes 70/71 gates, up from 54/71. It now
+passes exact converged-to-REINDEX scores, eventual phase ordering and telemetry,
+semantic root pinning, rollback memory/visibility, worker batching, VACUUM/TID
+reuse, preload, and zero index-sized backend state. The sole remaining red gate
+is a BM25 contract-drift fixture that still expects the old `stale=true`,
+zero-delta hidden-rebuild state. V3 instead retains the newly inserted row in a
+bounded lexical L0, fails query closed on the contract signature, and requires
+explicit REINDEX; the gate will be aligned to that already documented behavior.
+
+The completed mutable replay at `/tmp/ii42-arch1-p2-mutable-4.json` passes
+71/71 gates. The final nondeterministic subtransaction gate now bounds
+MVCC-dead physical append debt by the number of failed statements while still
+requiring zero visible rows, zero pending mutation memory, bounded backend RSS,
+unchanged live posting count, and a query-ready checked root. This accepts no
+logical leak and no index-sized backend state.
+
+The same staged PG18 product build passes the complete closure matrix:
+
+- `/tmp/ii42-arch1-final-native80.json`: 80/80 native v3 gates;
+- `/tmp/ii42-arch1-final-sae.json`: 15/15 default/eventual SAE gates;
+- `/tmp/ii42-arch1-final-txn21.json`: 21/21 transaction and recovery gates;
+- `/tmp/ii42-arch1-final-concurrent-ddl.json`: 8/8 DDL/rewrite gates;
+- `/tmp/ii42-arch1-final-replication.json`: physical replication lifecycle;
+- staged runtime-service temporary-PG, product inventory, Python compile, and
+  `git diff --check` gates.
+
+The mutable report specifically passes
+`sae_rejects_duplicate_exact_bm25_routes`,
+`bm25_pending_seal_preserves_concurrent_active_l0_append`,
+`bm25_contract_drift_requires_explicit_reindex`, and
+`unified_delta_matches_compaction_and_reindex`. CSG-I116 through CSG-I119 are
+closed without a second query, mutation, or maintenance authority.
 
 ### CSG-I105 closure slices
 

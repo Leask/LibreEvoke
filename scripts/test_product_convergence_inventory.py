@@ -1372,18 +1372,18 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         "generation.get('atomic') is True",
         "generation.get('contract_signature')",
         'bm25_build_options_are_generation_bound',
-        'bm25_contract_drift_forces_heap_rebuild',
+        'bm25_contract_drift_requires_explicit_reindex',
         'aborted_dml_is_hidden_with_reclaimable_delta_debt',
         'savepoint_rollback_is_hidden_with_reclaimable_delta_debt',
         'savepoint_commit_is_immediately_visible_via_delta',
-        'bulk_dml_uses_bounded_document_batches',
+        'bulk_dml_is_lexical_first_and_worker_batched',
         'failed_subtransactions_release_pending_mutation_memory',
         'ii42.test_sae_batch_error_after_cleanup',
         'vacuum_tombstone_prevents_tid_reuse_resurrection',
         'skipped_index_cleanup_preserves_mvcc_results',
-        'vacuum_normalizes_finished_delta_xids',
-        'semantic_query_pins_base_and_delta_manifest',
-        'shared_arena_accounts_small_resident_entries',
+        'vacuum_records_generation_pinned_tombstones',
+        'semantic_query_pins_checked_root',
+        'shared_arena_accounts_exact_root_marker_only',
         'nonindexed_hot_update_preserves_generation',
         'bm25_aborted_dml_is_hidden_and_converges',
         'bm25_savepoint_rollback_is_hidden_and_converges',
@@ -1397,6 +1397,28 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         if needle not in smoke:
             errors.append(
                 f'{LIFECYCLE_SMOKE_PATH.name}: missing gate {needle!r}'
+            )
+    realtime_sae_pattern = re.compile(
+        r'(?:sae\s*=\s*true[\s\S]{0,240}?'
+        r'consistency\s*=\s*realtime|'
+        r'consistency\s*=\s*realtime[\s\S]{0,240}?'
+        r'sae\s*=\s*true)',
+    )
+    realtime_sae_fixtures = (
+        LIFECYCLE_SMOKE_PATH,
+        REPO_ROOT / 'scripts/benchmark_ii42_product_path.py',
+        REPO_ROOT / 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
+        REPO_ROOT / 'scripts/test_onnxruntime_provider_matrix.py',
+        REPO_ROOT / 'scripts/test_runtime_service_temp_pg.py',
+        REPO_ROOT / 'scripts/test_unified_delta_incremental_cache.py',
+        REPO_ROOT / 'scripts/test_unified_delta_pressure_compaction.py',
+        REPO_ROOT / 'scripts/benchmark_unified_delta_incremental_capacity.py',
+    )
+    for path in realtime_sae_fixtures:
+        source = path.read_text(encoding='utf-8')
+        if realtime_sae_pattern.search(source):
+            errors.append(
+                f'{path.name}: positive SAE realtime fixture remains'
             )
     for prefix in DISALLOWED_SPLIT_API_PREFIXES:
         if f'SELECT {prefix}' in smoke:

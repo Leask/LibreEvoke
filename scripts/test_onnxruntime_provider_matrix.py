@@ -135,8 +135,7 @@ def setup_sql(model_path: Path) -> str:
     USING ii42 (body)
     WITH (
         sae = true,
-        model_path = '{escaped_path}',
-        consistency = realtime
+        model_path = '{escaped_path}'
     );
     '''
 

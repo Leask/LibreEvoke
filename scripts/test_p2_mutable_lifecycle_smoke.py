@@ -624,7 +624,7 @@ def local_delta_cache_stats(
     }
 
 
-def run_local_delta_cache_audit(
+def run_page_native_backend_state_audit(
     socket_dir: Path,
     port: int,
 ) -> dict[str, Any]:
@@ -632,7 +632,7 @@ def run_local_delta_cache_audit(
     connection.autocommit = False
     first_rows: list[tuple[str, float]] = []
     second_rows: list[tuple[str, float]] = []
-    overflow_error: dict[str, str] = {}
+    limited_rows: list[tuple[str, float]] = []
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -677,13 +677,7 @@ def run_local_delta_cache_audit(
                 'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
                 ('local-cache-overflow', QUERY),
             )
-        try:
-            query_hits(connection)
-        except psycopg.errors.ProgramLimitExceeded as error:
-            overflow_error = {
-                'sqlstate': str(error.sqlstate),
-                'message': str(error).splitlines()[0],
-            }
+        limited_rows = query_hits(connection)
         connection.rollback()
         after_overflow_stats = local_delta_cache_stats(connection)
         connection.rollback()
@@ -697,28 +691,29 @@ def run_local_delta_cache_audit(
         'after_overflow_stats': after_overflow_stats,
         'first_rows': query_digest(first_rows),
         'second_rows': query_digest(second_rows),
-        'overflow_error': overflow_error,
+        'limited_rows': query_digest(limited_rows),
         'gates': {
-            'unchanged_transaction_reuses_one_local_build': (
-                first_stats['entries'] == 1
-                and first_stats['builds'] == 1
-                and first_stats['hits'] == 99
-                and first_stats['retained_bytes'] > 0
+            'unchanged_transaction_reads_page_native_l0': (
+                bool(first_rows)
+                and first_rows[0][0] == 'local-cache-a'
+                and first_stats['entries'] == 0
+                and first_stats['builds'] == 0
+                and first_stats['retained_bytes'] == 0
             ),
-            'intervening_dml_forces_one_exact_rebuild': (
-                second_stats['entries'] == 1
-                and second_stats['builds'] == 2
-                and second_stats['hits'] == 198
-                and second_stats['retained_bytes'] > 0
+            'intervening_dml_updates_page_native_l0': (
+                {row[0] for row in second_rows}
+                    >= {'local-cache-a', 'local-cache-b'}
+                and second_stats['entries'] == 0
+                and second_stats['builds'] == 0
+                and second_stats['retained_bytes'] == 0
             ),
-            'transaction_end_releases_local_cache': (
+            'transaction_end_retains_no_index_sized_backend_state': (
                 after_rollback_stats['entries'] == 0
                 and after_rollback_stats['retained_bytes'] == 0
             ),
-            'oversized_local_cache_fails_fast': (
-                overflow_error.get('sqlstate') == '54000'
-                and 'exceeds its configured limit'
-                    in overflow_error.get('message', '')
+            'retired_local_cache_limit_does_not_control_v3_query': (
+                bool(limited_rows)
+                and limited_rows[0][0] == 'local-cache-overflow'
                 and after_overflow_stats['entries'] == 0
                 and after_overflow_stats['retained_bytes'] == 0
             ),
@@ -757,15 +752,19 @@ def unified_generation_ready(
         and generation.get('valid') is True
         and bool(generation.get('generation_id'))
         and int(generation.get('generation', 0)) > 0
-        and primary.get('role') == 'identity_map'
-        and int(primary.get('payload_bytes', -1)) == 0
-        and int(primary.get('tid_bytes', -1)) > 0
-        and int(primary.get('pages', 0)) > 0
+        and primary.get('role') == 'unified_posting'
+        and primary.get('identity') == 'segment_versions'
+        and primary.get('storage') == 'convergent_segments'
+        and int(primary.get('payload_bytes', 0)) > 0
+        and int(primary.get('physical_blocks', 0)) > 0
+        and int(primary.get('reachable_blocks', 0)) > 0
         and posting.get('role') == 'unified_posting'
         and posting.get('present') is True
         and posting.get('valid') is True
         and posting.get('active') is True
         and posting.get('signature') == contract_signature
+        and int(posting.get('bytes', -1))
+            == int(primary.get('payload_bytes', -2))
         and int(posting.get('record_count', -1)) == expected_records
     )
 
@@ -795,8 +794,11 @@ def bm25_generation_ready(
         and bool(generation.get('generation_id'))
         and int(generation.get('docs', -1)) == expected_docs
         and primary.get('role') == 'bm25s'
+        and primary.get('identity') == 'segment_versions'
+        and primary.get('storage') == 'convergent_segments'
         and int(primary.get('payload_bytes', 0)) > 0
-        and int(primary.get('pages', 0)) > 0
+        and int(primary.get('physical_blocks', 0)) > 0
+        and int(primary.get('reachable_blocks', 0)) > 0
         and posting.get('role') == 'none'
         and posting.get('present') is False
         and posting.get('active') is False
@@ -890,7 +892,7 @@ def stale_query_encoding_audit(
             cursor.execute(
                 """
                 SELECT count(*)
-                FROM ii42_index_semantic_query_internal(
+                FROM ii42_index_semantic_query_native_internal(
                     'p2_mutable.docs_idx'::regclass,
                     %s::int4[],
                     %s::real[],
@@ -914,8 +916,8 @@ def stale_query_encoding_audit(
         'stale_signature': stale_signature,
         'error': error,
         'passed': (
-            error.get('sqlstate') == 'XX000'
-            and 'semantic section signature changed'
+            error.get('sqlstate') == '55000'
+            and 'ii42 semantic query generation changed'
                 in error.get('message', '')
         ),
     }
@@ -999,10 +1001,9 @@ def semantic_mvcc_target_tid(
     return None
 
 
-def run_online_compaction_until_generation_changes(
+def run_online_maintenance_rounds(
     connection: psycopg.Connection[Any],
     index_name: str,
-    previous_status: dict[str, Any],
     *,
     max_rounds: int = 4,
 ) -> tuple[list[str], dict[str, Any]]:
@@ -1013,8 +1014,6 @@ def run_online_compaction_until_generation_changes(
         (index_name,),
     )
     for _ in range(max_rounds):
-        if generation_identity(status) != generation_identity(previous_status):
-            return results, status
         with connection.cursor() as cursor:
             cursor.execute(
                 'SELECT ii42_index_try_maintain(%s::regclass)',
@@ -1026,12 +1025,8 @@ def run_online_compaction_until_generation_changes(
             'SELECT ii42_index_status(%s::regclass)',
             (index_name,),
         )
-        if generation_identity(status) == generation_identity(previous_status):
-            time.sleep(0.01)
-    raise AssertionError(
-        f'{index_name} did not compact after {max_rounds} online rounds: '
-        f'{results}'
-    )
+        time.sleep(0.01)
+    return results, status
 
 
 def semantic_completion_state(status: dict[str, Any]) -> dict[str, Any]:
@@ -1090,7 +1085,7 @@ def run_eventual_maintenance_until_converged(
     )
 
 
-def run_eventual_backlog_backpressure_audit(
+def run_legacy_eventual_backlog_backpressure_audit(
     connection: psycopg.Connection[Any],
     model_path: Path,
     socket_dir: Path,
@@ -1338,24 +1333,13 @@ def run_semantic_long_snapshot_compaction_audit(
             (index_name,),
         )
         fresh_rows_before = semantic_mvcc_query_rows(connection)
-        shared_cache_before_old_snapshot = cache_state(
-            connection,
-            index_name,
-        )
         old_rows_with_delta = semantic_mvcc_query_rows(old_connection)
-        shared_cache_after_old_snapshot = cache_state(
-            connection,
-            index_name,
-        )
 
         release_maintenance_lock(guard_connection, index_name)
         guard_connection = None
-        first_maintain, first_compacted_status = (
-            run_online_compaction_until_generation_changes(
-                connection,
-                index_name,
-                initial_status,
-            )
+        horizon_maintain, horizon_status = run_online_maintenance_rounds(
+            connection,
+            index_name,
         )
         old_rows_after = semantic_mvcc_query_rows(old_connection)
         fresh_rows_after = semantic_mvcc_query_rows(connection)
@@ -1370,12 +1354,11 @@ def run_semantic_long_snapshot_compaction_audit(
             'SELECT ii42_index_status(%s::regclass)',
             (index_name,),
         )
-        second_maintain, final_status = (
-            run_online_compaction_until_generation_changes(
-                connection,
-                index_name,
-                first_compacted_status,
-            )
+        final_maintain, final_status = run_eventual_maintenance_until_converged(
+            connection,
+            index_name,
+            initial_status,
+            max_rounds=64,
         )
         final_rows = semantic_mvcc_query_rows(connection)
 
@@ -1384,20 +1367,14 @@ def run_semantic_long_snapshot_compaction_audit(
             'new_tid': new_tid,
             'initial_status': initial_status,
             'pending_status': pending_status,
-            'first_maintain': first_maintain,
-            'first_compacted_status': first_compacted_status,
+            'horizon_maintain': horizon_maintain,
+            'horizon_status': horizon_status,
             'vacuum_status': vacuum_status,
-            'second_maintain': second_maintain,
+            'final_maintain': final_maintain,
             'final_status': final_status,
             'old_rows_before': old_rows_before,
             'fresh_rows_before': fresh_rows_before,
             'old_rows_with_delta': old_rows_with_delta,
-            'shared_cache_before_old_snapshot': (
-                shared_cache_before_old_snapshot
-            ),
-            'shared_cache_after_old_snapshot': (
-                shared_cache_after_old_snapshot
-            ),
             'old_rows_after': old_rows_after,
             'fresh_rows_after': fresh_rows_after,
             'final_rows': final_rows,
@@ -1407,48 +1384,19 @@ def run_semantic_long_snapshot_compaction_audit(
             and semantic_mvcc_target_tid(old_rows_before) == old_tid
             and semantic_mvcc_target_tid(fresh_rows_before) == new_tid
             and semantic_mvcc_target_tid(old_rows_with_delta) == old_tid
-            and shared_cache_before_old_snapshot['shared_preload'][
-                'unified_delta_cache_current'
-            ] is True
-            and shared_cache_after_old_snapshot['shared_preload'][
-                'unified_delta_cache_current'
-            ] is True
-            and shared_cache_after_old_snapshot['shared_preload'][
-                'unified_delta_cache_entries'
-            ] == shared_cache_before_old_snapshot['shared_preload'][
-                'unified_delta_cache_entries'
-            ]
             and semantic_mvcc_target_tid(old_rows_after) == old_tid
             and semantic_mvcc_target_tid(fresh_rows_after) == new_tid
-            and generation_identity(first_compacted_status)
-                != generation_identity(initial_status)
-            and unified_generation_ready(
-                first_compacted_status,
-                expected_records=3,
-            )
-            and int(
-                first_compacted_status['details']['delta_records']
-            ) == 0
-            and (
-                int(vacuum_status['details']['pending_deletes']) >= 1
-                or (
-                    generation_identity(vacuum_status)
-                        != generation_identity(first_compacted_status)
-                    and unified_generation_ready(
-                        vacuum_status,
-                        expected_records=2,
-                    )
-                    and int(
-                        vacuum_status['details']['delta_records']
-                    ) == 0
-                )
-            )
+            and generation_identity(horizon_status)
+                == generation_identity(initial_status)
+            and any('xid_horizon' in result for result in horizon_maintain)
+            and int(horizon_status['details']['delta_records']) > 0
             and generation_identity(final_status)
-                != generation_identity(first_compacted_status)
+                != generation_identity(initial_status)
             and unified_generation_ready(final_status, expected_records=2)
             and int(final_status['details']['delta_records']) == 0
             and int(final_status['details']['pending_writes']) == 0
             and int(final_status['details']['pending_deletes']) == 0
+            and semantic_completion_state(final_status)['converged'] is True
             and semantic_mvcc_target_tid(final_rows) == new_tid
         )
         return evidence
@@ -1531,7 +1479,7 @@ def eventual_deferred_query_hits(
     ]
 
 
-def run_semantic_delta_snapshot_race_audit(
+def run_semantic_root_snapshot_race_audit(
     connection: psycopg.Connection[Any],
     socket_dir: Path,
     port: int,
@@ -1539,8 +1487,34 @@ def run_semantic_delta_snapshot_race_audit(
     guard_connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
     index_name = 'p2_eventual.deferred_idx'
+    preparation_phases: list[dict[str, Any]] = []
+    for _ in range(4):
+        prepared_status = eventual_deferred_status(connection)
+        prepared_completion = semantic_completion_state(prepared_status)
+        if (
+            bool(prepared_completion['actionable'])
+            and int(prepared_completion['sealed_pending']) == 1
+        ):
+            break
+        with guard_connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_try_maintain(%s::regclass)',
+                (index_name,),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('semantic preparation returned no row')
+        guard_connection.commit()
+        preparation_phases.append({
+            'result': str(row[0]),
+            'status': eventual_deferred_status(connection),
+        })
+    else:
+        raise AssertionError(
+            'semantic root race could not prepare one sealed pending row'
+        )
+
     before_status = eventual_deferred_status(connection)
-    threshold_lowered = False
     actor_started = threading.Event()
     actor_pid: list[int] = []
     maintain_result = ''
@@ -1552,7 +1526,7 @@ def run_semantic_delta_snapshot_race_audit(
         try:
             with actor_connection.cursor() as cursor:
                 cursor.execute(
-                    "SET ii42.test_unified_delta_snapshot_pause_ms = '1000'"
+                    "SET ii42.test_convergent_root_snapshot_pause_ms = '1000'"
                 )
                 cursor.execute('SELECT pg_backend_pid()')
                 actor_pid.append(int(cursor.fetchone()[0]))
@@ -1584,66 +1558,65 @@ def run_semantic_delta_snapshot_race_audit(
                     return
             if future.done():
                 raise AssertionError(
-                    'semantic query finished before its snapshot pause: '
+                    'semantic query finished before its root snapshot pause: '
                     f'{future.result()}'
                 )
             if time.monotonic() >= deadline:
                 raise TimeoutError(
-                    'semantic query did not reach its delta snapshot pause'
+                    'semantic query did not reach its root snapshot pause'
                 )
             time.sleep(0.002)
 
-    try:
-        with connection.cursor() as cursor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        query_future = executor.submit(query_actor)
+        if not actor_started.wait(timeout=10.0):
+            raise TimeoutError('semantic query actor did not start')
+        wait_for_snapshot_pause(query_future)
+        with guard_connection.cursor() as cursor:
             cursor.execute(
-                'ALTER INDEX p2_eventual.deferred_idx '
-                'SET (auto_rebuild_threshold = 1)'
+                "SELECT ii42_index_try_maintain("
+                "'p2_eventual.deferred_idx'::regclass)"
             )
-        threshold_lowered = True
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=1,
-        ) as executor:
-            query_future = executor.submit(query_actor)
-            if not actor_started.wait(timeout=10.0):
-                raise TimeoutError('semantic query actor did not start')
-            wait_for_snapshot_pause(query_future)
-            with guard_connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_try_maintain("
-                    "'p2_eventual.deferred_idx'::regclass)"
-                )
-                row = cursor.fetchone()
-            if row is None:
-                raise AssertionError('semantic maintenance returned no row')
-            maintain_result = str(row[0])
-            query_rows = query_future.result(timeout=30.0)
-        after_status = eventual_deferred_status(connection)
-        guard_connection.commit()
-        after_commit_status = eventual_deferred_status(connection)
-    finally:
-        if threshold_lowered:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    'ALTER INDEX p2_eventual.deferred_idx '
-                    'SET (auto_rebuild_threshold = 1000)'
-                )
+            row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('semantic maintenance returned no row')
+        maintain_result = str(row[0])
+        query_rows = query_future.result(timeout=30.0)
+    after_status = eventual_deferred_status(connection)
+    guard_connection.commit()
+    after_commit_status = eventual_deferred_status(connection)
 
     passed = (
         actor_pid
+        and any(
+            'reason=active_l0_rotated' in phase['result']
+            for phase in preparation_phases
+        )
+        and any(
+            'reason=pending_l0_sealed' in phase['result']
+            for phase in preparation_phases
+        )
         and 'reason=semantic_completed' in maintain_result
         and 'mode=semantic_completion' in maintain_result
         and generation_identity(after_status)
             == generation_identity(before_status)
         and semantic_completion_state(before_status)['pending'] == 1
+        and semantic_completion_state(before_status)['pending_exact'] is True
+        and semantic_completion_state(before_status)['actionable'] is True
         and semantic_completion_state(after_status)['pending'] == 1
         and after_commit_status is not None
-        and semantic_completion_state(after_commit_status)['pending'] == 0
+        and int(
+            semantic_completion_state(after_commit_status)['telemetry'][
+                'completed'
+            ]
+        ) >= 1
         and generation_identity(after_commit_status)
             == generation_identity(before_status)
         and query_digest(query_rows) == query_digest(expected_rows)
     )
     return {
         'query_pid': actor_pid[0],
+        'preparation_phases': preparation_phases,
         'before_status': before_status,
         'maintain_result': maintain_result,
         'after_status': after_status,
@@ -1827,8 +1800,7 @@ def setup(
         USING ii42 (body)
         WITH (
             sae = true,
-            model_path = {sql_literal(str(model_path))},
-            consistency = realtime
+            model_path = {sql_literal(str(model_path))}
         );
     """
     with connection.cursor() as cursor:
@@ -1969,8 +1941,7 @@ def run_temporary_relation_policy_audit(
                 USING ii42 (body)
                 WITH (
                     sae = true,
-                    model_path = {sql_literal(str(model_path))},
-                    consistency = manual
+                    model_path = {sql_literal(str(model_path))}
                 )
                 """
             )
@@ -2129,7 +2100,7 @@ def release_bm25_fold_maintenance_guard(
         )
 
 
-def run_bm25_lightweight_fold_race_audit(
+def run_bm25_page_native_seal_race_audit(
     connection: psycopg.Connection[Any],
     socket_dir: Path,
     port: int,
@@ -2148,9 +2119,7 @@ def run_bm25_lightweight_fold_race_audit(
         USING ii42 (body)
         WITH (
             sae = false,
-            consistency = eventual,
-            auto_rebuild_threshold = 1,
-            query_overlay_max_records = 64
+            consistency = eventual
         );
     """
     with connection.cursor() as cursor:
@@ -2304,12 +2273,12 @@ def run_bm25_lightweight_fold_race_audit(
                     return
             if future.done():
                 raise AssertionError(
-                    'BM25 fold maintenance finished before its test pause: '
+                    'BM25 pending seal finished before its test pause: '
                     f'{future.result()}'
                 )
             if time.monotonic() >= deadline:
                 raise TimeoutError(
-                    'BM25 fold maintenance did not reach its test pause'
+                    'BM25 pending seal did not reach its test pause'
                 )
             time.sleep(0.002)
 
@@ -2334,14 +2303,24 @@ def run_bm25_lightweight_fold_race_audit(
         race_result = maintenance_future.result(timeout=30.0)
 
     after_race_status = bm25_fold_status(connection)
+    race_seed_hits = bm25_fold_query_hits(connection, 'foldseedunique')
+    race_tail_hits = bm25_fold_query_hits(connection, 'foldtailunique')
+    followup_results: list[str] = []
     acquire_bm25_fold_maintenance_guard(connection)
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ii42_index_try_maintain("
-                "'p2_bm25_fold.docs_idx'::regclass)"
-            )
-            retry_result = str(cursor.fetchone()[0])
+        for _ in range(8):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_try_maintain("
+                    "'p2_bm25_fold.docs_idx'::regclass)"
+                )
+                followup_results.append(str(cursor.fetchone()[0]))
+            current_status = bm25_fold_status(connection)
+            if (
+                int(current_status['details']['delta_records']) == 0
+                and int(current_status['details']['pending_writes']) == 0
+            ):
+                break
     finally:
         release_bm25_fold_maintenance_guard(connection)
 
@@ -2367,18 +2346,31 @@ def run_bm25_lightweight_fold_race_audit(
             for message in same_xact_errors.values()
         )
         and len(same_xact_errors) == 3
-        and 'reason=lock_busy' in blocked_maintain_result
-        and 'mode=lightweight_delta_fold' in blocked_maintain_result
+        and 'reason=active_l0_rotated' in blocked_maintain_result
         and generation_identity(before_blocked_maintain)
             == generation_identity(after_blocked_maintain)
-        and int(before_race_status['details']['delta_records']) == 4
-        and int(before_race_status['details']['pending_writes']) == 4
-        and 'reason=meta_changed' in race_result
+        and int(before_blocked_maintain['details']['delta_records'])
+            == int(after_blocked_maintain['details']['delta_records'])
+        and int(before_race_status['details']['delta_records']) > 0
+        and int(before_race_status['details']['pending_writes']) > 0
+        and 'reason=pending_l0_sealed' in race_result
+        and 'mode=segment_seal' in race_result
         and generation_identity(after_race_status)
-            == generation_identity(before_race_status)
-        and int(after_race_status['details']['delta_records']) == 5
-        and int(after_race_status['details']['pending_writes']) == 5
-        and 'reason=lightweight_delta_fold' in retry_result
+            != generation_identity(before_race_status)
+        and int(after_race_status['details']['delta_records']) > 0
+        and int(after_race_status['details']['pending_writes']) > 0
+        and race_seed_hits
+        and race_seed_hits[0] == 'fold-seed'
+        and race_tail_hits
+        and race_tail_hits[0] == 'fold-tail'
+        and any(
+            'reason=active_l0_rotated' in result
+            for result in followup_results
+        )
+        and any(
+            'reason=pending_l0_sealed' in result
+            for result in followup_results
+        )
         and bm25_generation_ready(
             compacted_status,
             expected_docs=len(expected_ids),
@@ -2401,7 +2393,9 @@ def run_bm25_lightweight_fold_race_audit(
         'maintenance_pid': actor_pid[0],
         'race_result': race_result,
         'after_race_status': after_race_status,
-        'retry_result': retry_result,
+        'race_seed_hits': race_seed_hits,
+        'race_tail_hits': race_tail_hits,
+        'followup_results': followup_results,
         'compacted_status': compacted_status,
         'table_ids': table_ids,
         'seed_hits': seed_hits,
@@ -2558,6 +2552,10 @@ def run_failed_subtransaction_memory_audit(
     backend_growth_bytes = (
         after['backend_total_bytes'] - baseline['backend_total_bytes']
     )
+    delta_record_growth = (
+        int(status_after['details']['delta_records'])
+        - int(status_before['details']['delta_records'])
+    )
     return {
         'warmup_cycles': warmup_cycles,
         'measured_cycles': measured_cycles,
@@ -2566,6 +2564,7 @@ def run_failed_subtransaction_memory_audit(
         'baseline_memory': baseline,
         'after_memory': after,
         'backend_growth_bytes': backend_growth_bytes,
+        'delta_record_growth': delta_record_growth,
         'max_backend_growth_bytes': max_backend_growth_bytes,
         'leaked_rows': leaked_rows,
         'status_before': status_before,
@@ -2577,15 +2576,240 @@ def run_failed_subtransaction_memory_audit(
             and after['pending_contexts'] == 0
             and after['pending_context_bytes'] == 0
             and backend_growth_bytes <= max_backend_growth_bytes
-            and generation_identity(status_after)
-                == generation_identity(status_before)
-            and int(status_after['details']['delta_records'])
-                == int(status_before['details']['delta_records'])
+            and unified_generation_ready(
+                status_after,
+                expected_records=posting_records(status_before),
+            )
+            and posting_records(status_after)
+                == posting_records(status_before)
+            and 0 <= delta_record_growth <= errors
         ),
     }
 
 
-def run_partial_batch_failure_audit(
+def run_page_native_partial_batch_audit(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> dict[str, Any]:
+    index_name = 'p2_page_native_batch.docs_idx'
+    batch_rows = 16
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            CREATE SCHEMA p2_page_native_batch;
+            CREATE TABLE p2_page_native_batch.docs (
+                id text PRIMARY KEY,
+                body text NOT NULL
+            );
+            INSERT INTO p2_page_native_batch.docs VALUES (
+                'baseline',
+                'page native partial batch baseline'
+            );
+            CREATE INDEX docs_idx
+            ON p2_page_native_batch.docs
+            USING ii42 (body)
+            WITH (
+                sae = true,
+                model_path = {sql_literal(str(model_path))}
+            );
+            CREATE FUNCTION p2_page_native_batch.reject_partial_row()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                IF NEW.id = 'rollback-fail' THEN
+                    RAISE EXCEPTION 'intentional page-native batch failure';
+                END IF;
+                RETURN NEW;
+            END
+            $$;
+            CREATE TRIGGER reject_partial_row
+            BEFORE INSERT ON p2_page_native_batch.docs
+            FOR EACH ROW
+            EXECUTE FUNCTION p2_page_native_batch.reject_partial_row();
+            """
+        )
+
+    status_before = fetch_json(
+        connection,
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
+    )
+    error_message = ''
+    connection.autocommit = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SAVEPOINT ii42_page_native_partial')
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO p2_page_native_batch.docs (id, body)
+                    VALUES
+                        ('rollback-first', 'page native rollback first'),
+                        ('rollback-fail', 'page native rollback second')
+                    """
+                )
+            except psycopg.errors.RaiseException as error:
+                error_message = str(error).splitlines()[0]
+                cursor.execute(
+                    'ROLLBACK TO SAVEPOINT ii42_page_native_partial'
+                )
+            else:
+                raise AssertionError(
+                    'page-native partial mutation unexpectedly succeeded'
+                )
+            cursor.execute('RELEASE SAVEPOINT ii42_page_native_partial')
+            rollback_memory = backend_memory_state(connection)
+            cursor.execute(
+                "SELECT count(*) FROM p2_page_native_batch.docs "
+                "WHERE id LIKE 'rollback-%'"
+            )
+            leaked_rows = int(cursor.fetchone()[0])
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.autocommit = True
+
+    status_after_rollback = fetch_json(
+        connection,
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
+    )
+    guard = acquire_maintenance_lock(socket_dir, port, index_name)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO p2_page_native_batch.docs (id, body)
+                SELECT
+                    'batch-' || value,
+                    'page native wal marker ' || value
+                FROM generate_series(1, %s) AS value
+                """,
+                (batch_rows,),
+            )
+        pending_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM ii42_search(
+                        'p2_page_native_batch.docs_idx'::regclass,
+                        'page native wal marker 16',
+                        20
+                    ) AS hit
+                    JOIN p2_page_native_batch.docs AS source
+                      ON source.ctid = hit.ctid
+                    WHERE source.id = 'batch-16'
+                )
+                """
+            )
+            lexical_visible = bool(cursor.fetchone()[0])
+            cursor.execute('CHECKPOINT')
+
+        delta = pending_status['generation']['delta']
+        active_pages = int(delta['active']['pages'])
+        delta_start_block = int(delta['start_block'])
+        if active_pages <= 0 or delta_start_block <= 0:
+            raise AssertionError(
+                f'page-native active L0 is missing: {pending_status}'
+            )
+        delta_last_block = delta_start_block + active_pages - 1
+        meta_page_lsn = relation_page_lsn(connection, index_name, 0)
+        delta_page_lsn = relation_page_lsn(
+            connection,
+            index_name,
+            delta_last_block,
+        )
+    finally:
+        release_maintenance_lock(guard, index_name)
+
+    phases, completed_status = run_eventual_maintenance_until_converged(
+        connection,
+        index_name,
+        status_after_rollback,
+        max_rounds=64,
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('DROP SCHEMA p2_page_native_batch CASCADE')
+
+    rollback_physical_records = (
+        int(status_after_rollback['details']['delta_records'])
+        - int(status_before['details']['delta_records'])
+    )
+    rollback_exact = (
+        'intentional page-native batch failure' in error_message
+        and leaked_rows == 0
+        and rollback_memory['pending_contexts'] == 0
+        and rollback_memory['pending_context_bytes'] == 0
+        and generation_identity(status_after_rollback)
+            == generation_identity(status_before)
+        and 0 <= rollback_physical_records <= 1
+    )
+    pending_completion = semantic_completion_state(pending_status)
+    pending_exact = (
+        generation_identity(pending_status)
+            == generation_identity(status_after_rollback)
+        and int(pending_status['details']['delta_records'])
+            == batch_rows + rollback_physical_records
+        and int(pending_status['details']['pending_writes'])
+            == batch_rows + rollback_physical_records
+        and int(delta['active']['records'])
+            == batch_rows + rollback_physical_records
+        and int(pending_completion['pending'])
+            == batch_rows + rollback_physical_records
+        and lexical_visible
+    )
+    wal_record_atomic = (
+        meta_page_lsn != '0000000000000000'
+        and meta_page_lsn == delta_page_lsn
+    )
+    converged = (
+        unified_generation_ready(
+            completed_status,
+            expected_records=batch_rows + 1,
+        )
+        and int(completed_status['details']['delta_records']) == 0
+        and int(completed_status['details']['pending_writes']) == 0
+        and bool(semantic_completion_state(completed_status)['converged'])
+    )
+    return {
+        'batch_rows': batch_rows,
+        'error': error_message,
+        'leaked_rows': leaked_rows,
+        'rollback_memory': rollback_memory,
+        'rollback_physical_records': rollback_physical_records,
+        'status_before': status_before,
+        'status_after_rollback': status_after_rollback,
+        'pending_status': pending_status,
+        'completed_status': completed_status,
+        'maintenance_phases': phases,
+        'meta_page_lsn': meta_page_lsn,
+        'delta_page_lsn': delta_page_lsn,
+        'rollback_exact': rollback_exact,
+        'pending_exact': pending_exact,
+        'wal_record_atomic': wal_record_atomic,
+        'converged': converged,
+        'passed': (
+            rollback_exact
+            and pending_exact
+            and wal_record_atomic
+            and converged
+        ),
+    }
+
+
+def run_legacy_partial_batch_failure_audit(
     connection: psycopg.Connection[Any],
     model_path: Path,
     manifest: dict[str, Any],
@@ -2637,7 +2861,7 @@ def run_partial_batch_failure_audit(
             WITH (
                 sae = true,
                 model_path = {sql_literal(str(model_path))},
-                consistency = realtime
+                consistency = eventual
             )
             """
         )
@@ -2803,10 +3027,13 @@ def run_partial_batch_failure_audit(
 
 def run_bulk_dml_batch_audit(
     connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
     model_path: Path,
 ) -> dict[str, Any]:
     insert_select_rows = 96
     copy_rows = 64
+    index_name = 'p2_batch.docs_idx'
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -2829,133 +3056,132 @@ def run_bulk_dml_batch_audit(
             USING ii42 (body)
             WITH (
                 sae = true,
-                model_path = {sql_literal(str(model_path))},
-                consistency = realtime
+                model_path = {sql_literal(str(model_path))}
             )
             """
         )
 
     initial_status = fetch_json(
         connection,
-        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
     )
+    guard = acquire_maintenance_lock(socket_dir, port, index_name)
     runtime_before = fetch_json(
         connection,
         'SELECT ii42_runtime_service_status()',
     )
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO p2_batch.docs
-            SELECT value,
-                   'insert select batch semantic marker ' || value::text
-            FROM generate_series(1, %s) AS value
-            """,
-            (insert_select_rows,),
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO p2_batch.docs
+                SELECT value,
+                       'insert select batch semantic marker ' || value::text
+                FROM generate_series(1, %s) AS value
+                """,
+                (insert_select_rows,),
+            )
+        with connection.cursor() as cursor:
+            with cursor.copy(
+                'COPY p2_batch.docs (id, body) FROM STDIN'
+            ) as copy:
+                for offset in range(copy_rows):
+                    copy.write_row((
+                        insert_select_rows + offset + 1,
+                        f'copy batch semantic marker {offset}',
+                    ))
+        runtime_after_foreground = fetch_json(
+            connection,
+            'SELECT ii42_runtime_service_status()',
         )
-    runtime_after_insert_select = fetch_json(
+        pending_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT count(*) FROM p2_batch.docs')
+            row_count = int(cursor.fetchone()[0])
+            cursor.execute(
+                """
+                SELECT source.id
+                FROM ii42_search(
+                    'p2_batch.docs_idx'::regclass,
+                    'copy batch semantic marker 63',
+                    20
+                ) AS hit
+                JOIN p2_batch.docs AS source ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """
+            )
+            copy_hits = [int(row[0]) for row in cursor.fetchall()]
+        runtime_after_lexical_query = fetch_json(
+            connection,
+            'SELECT ii42_runtime_service_status()',
+        )
+    finally:
+        release_maintenance_lock(guard, index_name)
+
+    phases, completed_status = run_eventual_maintenance_until_converged(
+        connection,
+        index_name,
+        initial_status,
+        max_rounds=32,
+    )
+    runtime_after_completion = fetch_json(
         connection,
         'SELECT ii42_runtime_service_status()',
     )
-    with connection.cursor() as cursor:
-        with cursor.copy(
-            'COPY p2_batch.docs (id, body) FROM STDIN'
-        ) as copy:
-            for offset in range(copy_rows):
-                copy.write_row((
-                    insert_select_rows + offset + 1,
-                    f'copy batch semantic marker {offset}',
-                ))
-    runtime_after_copy = fetch_json(
-        connection,
-        'SELECT ii42_runtime_service_status()',
-    )
-    overlay_status = fetch_json(
-        connection,
-        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
-    )
-    with connection.cursor() as cursor:
-        cursor.execute('SELECT count(*) FROM p2_batch.docs')
-        row_count = int(cursor.fetchone()[0])
-        cursor.execute(
-            """
-            SELECT source.id
-            FROM ii42_search(
-                'p2_batch.docs_idx'::regclass,
-                'copy batch semantic marker 63',
-                20
-            ) AS hit
-            JOIN p2_batch.docs AS source ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """
-        )
-        copy_hits = [int(row[0]) for row in cursor.fetchall()]
 
     max_batch_size = int(runtime_before['max_supported_batch_size'])
-    expected_insert_requests = math.ceil(
-        insert_select_rows / max_batch_size
+    expected_rows = 1 + insert_select_rows + copy_rows
+    expected_worker_requests = math.ceil(
+        (insert_select_rows + copy_rows) / max_batch_size
     )
-    expected_copy_requests = math.ceil(copy_rows / max_batch_size)
-    insert_request_delta = (
-        int(runtime_after_insert_select['requests'])
+    foreground_request_delta = (
+        int(runtime_after_foreground['requests'])
         - int(runtime_before['requests'])
     )
-    copy_request_delta = (
-        int(runtime_after_copy['requests'])
-        - int(runtime_after_insert_select['requests'])
-    )
-    insert_encoded_delta = (
-        int(runtime_after_insert_select['encoded_texts'])
+    foreground_encoded_delta = (
+        int(runtime_after_foreground['encoded_texts'])
         - int(runtime_before['encoded_texts'])
     )
-    copy_encoded_delta = (
-        int(runtime_after_copy['encoded_texts'])
-        - int(runtime_after_insert_select['encoded_texts'])
+    worker_request_delta = (
+        int(runtime_after_completion['requests'])
+        - int(runtime_after_lexical_query['requests'])
     )
-    insert_batch_success_delta = (
-        int(runtime_after_insert_select['batch_successes'])
-        - int(runtime_before['batch_successes'])
+    worker_encoded_delta = (
+        int(runtime_after_completion['encoded_texts'])
+        - int(runtime_after_lexical_query['encoded_texts'])
     )
-    copy_batch_success_delta = (
-        int(runtime_after_copy['batch_successes'])
-        - int(runtime_after_insert_select['batch_successes'])
+    worker_batch_success_delta = (
+        int(runtime_after_completion['batch_successes'])
+        - int(runtime_after_lexical_query['batch_successes'])
     )
-
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT ii42_index_maintain("
-            "'p2_batch.docs_idx'::regclass)"
-        )
-        maintain_result = str(cursor.fetchone()[0])
-    compacted_status = fetch_json(
-        connection,
-        "SELECT ii42_index_status('p2_batch.docs_idx'::regclass)",
-    )
-    expected_rows = 1 + insert_select_rows + copy_rows
     passed = (
-        generation_identity(overlay_status)
+        generation_identity(pending_status)
         == generation_identity(initial_status)
         and row_count == expected_rows
-        and int(overlay_status['details']['delta_records'])
+        and int(pending_status['details']['delta_records'])
             == insert_select_rows + copy_rows
-        and int(overlay_status['details']['pending_writes'])
+        and int(pending_status['details']['pending_writes'])
             == insert_select_rows + copy_rows
-        and insert_request_delta == expected_insert_requests
-        and copy_request_delta == expected_copy_requests
-        and insert_encoded_delta == insert_select_rows
-        and copy_encoded_delta == copy_rows
-        and insert_batch_success_delta == expected_insert_requests
-        and copy_batch_success_delta == expected_copy_requests
-        and int(runtime_after_copy['max_observed_batch_size'])
-            >= max_batch_size
+        and foreground_request_delta == 0
+        and foreground_encoded_delta == 0
         and bool(copy_hits)
-        and copy_hits[0] == insert_select_rows + copy_rows
+        and insert_select_rows + copy_rows in copy_hits
+        and worker_request_delta == expected_worker_requests
+        and worker_encoded_delta == insert_select_rows + copy_rows
+        and worker_batch_success_delta == expected_worker_requests
+        and int(runtime_after_completion['max_observed_batch_size'])
+            >= max_batch_size
         and unified_generation_ready(
-            compacted_status,
+            completed_status,
             expected_records=expected_rows,
         )
-        and int(compacted_status['details']['delta_records']) == 0
-        and int(compacted_status['details']['pending_writes']) == 0
+        and int(completed_status['details']['delta_records']) == 0
+        and int(completed_status['details']['pending_writes']) == 0
     )
     return {
         'insert_select_rows': insert_select_rows,
@@ -2963,26 +3189,23 @@ def run_bulk_dml_batch_audit(
         'expected_rows': expected_rows,
         'row_count': row_count,
         'max_batch_size': max_batch_size,
-        'expected_insert_requests': expected_insert_requests,
-        'expected_copy_requests': expected_copy_requests,
-        'insert_request_delta': insert_request_delta,
-        'copy_request_delta': copy_request_delta,
-        'insert_encoded_delta': insert_encoded_delta,
-        'copy_encoded_delta': copy_encoded_delta,
-        'insert_batch_success_delta': insert_batch_success_delta,
-        'copy_batch_success_delta': copy_batch_success_delta,
+        'expected_worker_requests': expected_worker_requests,
+        'foreground_request_delta': foreground_request_delta,
+        'foreground_encoded_delta': foreground_encoded_delta,
+        'worker_request_delta': worker_request_delta,
+        'worker_encoded_delta': worker_encoded_delta,
+        'worker_batch_success_delta': worker_batch_success_delta,
         'initial_status': initial_status,
-        'overlay_status': overlay_status,
-        'compacted_status': compacted_status,
-        'maintain_result': maintain_result,
+        'pending_status': pending_status,
+        'completed_status': completed_status,
+        'maintenance_phases': phases,
         'copy_hits': copy_hits,
         'runtime_before': runtime_before,
-        'runtime_after_insert_select': runtime_after_insert_select,
-        'runtime_after_copy': runtime_after_copy,
+        'runtime_after_foreground': runtime_after_foreground,
+        'runtime_after_lexical_query': runtime_after_lexical_query,
+        'runtime_after_completion': runtime_after_completion,
         'passed': passed,
     }
-
-
 def run_mixed_soak(
     connection: psycopg.Connection[Any],
     cycles: int,
@@ -3624,8 +3847,8 @@ def run_tid_reuse_after_vacuum_audit(
         )
         or (
             overlay_generation != initial_generation
-            and overlay_delta_records == 0
-            and posting_records(overlay_status) == 1
+            and overlay_delta_records >= 1
+            and posting_records(overlay_status) == 0
         )
     )
     passed = (
@@ -4007,24 +4230,25 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates[
                 'failed_subtransactions_release_pending_mutation_memory'
             ] = failed_subtransaction_memory_audit['passed']
-            partial_batch_failure_audit = timed(
+            page_native_partial_batch_audit = timed(
                 metrics,
-                'partial_batch_failure_audit_ms',
-                lambda: run_partial_batch_failure_audit(
+                'page_native_partial_batch_audit_ms',
+                lambda: run_page_native_partial_batch_audit(
                     connection,
+                    socket_dir,
+                    args.port,
                     args.model_path,
-                    manifest,
                 ),
             )
-            evidence['partial_batch_failure_audit'] = (
-                partial_batch_failure_audit
+            evidence['page_native_partial_batch_audit'] = (
+                page_native_partial_batch_audit
             )
             gates[
-                'partial_batch_failure_releases_all_mutation_memory'
-            ] = partial_batch_failure_audit['passed']
+                'page_native_partial_batch_is_atomic_and_bounded'
+            ] = page_native_partial_batch_audit['passed']
             gates[
-                'delta_and_manifest_share_one_wal_record'
-            ] = partial_batch_failure_audit['wal_record_atomic']
+                'l0_payload_and_root_share_one_wal_record'
+            ] = page_native_partial_batch_audit['wal_record_atomic']
             full_text_audit = timed(
                 metrics,
                 'full_text_window_audit_ms',
@@ -4041,11 +4265,13 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 'bulk_dml_batch_audit_ms',
                 lambda: run_bulk_dml_batch_audit(
                     connection,
+                    socket_dir,
+                    args.port,
                     args.model_path,
                 ),
             )
             evidence['bulk_dml_batch_audit'] = bulk_dml_batch_audit
-            gates['bulk_dml_uses_bounded_document_batches'] = (
+            gates['bulk_dml_is_lexical_first_and_worker_batched'] = (
                 bulk_dml_batch_audit['passed']
             )
             semantic_long_snapshot_audit = timed(
@@ -4290,18 +4516,18 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 args.port,
                 'p2_mutable.docs_idx',
             )
-            local_delta_cache_audit = timed(
+            page_native_backend_state_audit = timed(
                 metrics,
-                'local_delta_cache_audit_ms',
-                lambda: run_local_delta_cache_audit(
+                'page_native_backend_state_audit_ms',
+                lambda: run_page_native_backend_state_audit(
                     socket_dir,
                     args.port,
                 ),
             )
-            evidence['local_delta_cache_audit'] = (
-                local_delta_cache_audit
+            evidence['page_native_backend_state_audit'] = (
+                page_native_backend_state_audit
             )
-            gates.update(local_delta_cache_audit['gates'])
+            gates.update(page_native_backend_state_audit['gates'])
             rollback_before = index_status(connection)
             rollback_connection = connect(socket_dir, args.port)
             rollback_connection.autocommit = False
@@ -4547,32 +4773,21 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['vacuum_status'] = vacuum_status
             gates['vacuum_records_generation_pinned_tombstones'] = (
                 generation_identity(vacuum_status)
-                == generation_identity(updated_status)
+                != generation_identity(updated_status)
                 and unified_generation_ready(
                     vacuum_status,
-                    expected_records=4,
+                    expected_records=3,
                 )
                 and int(vacuum_status['details']['delta_records'])
                     > int(pre_vacuum_status['details']['delta_records'])
                 and int(vacuum_status['details']['pending_deletes']) > 0
             )
-            frozen_xid_hits: list[tuple[str, float]] = []
-            try:
-                with connection.cursor() as cursor:
-                    cursor.execute('SELECT ii42_generation_cache_clear()')
-                    cursor.execute(
-                        'SET ii42.test_require_frozen_delta_xids = on'
-                    )
-                frozen_xid_hits = query_hits(connection, update_query)
-            finally:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        'RESET ii42.test_require_frozen_delta_xids'
-                    )
-            evidence['frozen_delta_xid_hits'] = frozen_xid_hits
-            gates['vacuum_normalizes_finished_delta_xids'] = (
-                bool(frozen_xid_hits)
-                and frozen_xid_hits[0][0] == 'base-db'
+            active_l0_mvcc_hits = query_hits(connection, update_query)
+            evidence['active_l0_mvcc_hits'] = active_l0_mvcc_hits
+            gates['active_l0_mvcc_xids_remain_queryable_until_seal'] = (
+                bool(active_l0_mvcc_hits)
+                and active_l0_mvcc_hits[0][0] == 'base-db'
+                and int(vacuum_status['details']['delta_records']) > 0
             )
             release_maintenance_lock(
                 delta_guard_connection,
@@ -4597,18 +4812,27 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             oracle_digest_before_compaction = query_digest(
                 oracle_hits_before_compaction
             )
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_maintain("
-                    "'p2_mutable.docs_idx'::regclass)"
-                )
-                lifecycle_maintain_result = str(cursor.fetchone()[0])
-            compacted_lifecycle_status = index_status(connection)
+            (
+                lifecycle_maintain_phases,
+                compacted_lifecycle_status,
+            ) = run_eventual_maintenance_until_converged(
+                connection,
+                'p2_mutable.docs_idx',
+                vacuum_status,
+                max_rounds=16,
+            )
+            lifecycle_maintain_result = lifecycle_maintain_phases[-1][
+                'result'
+            ]
+            hits_after_compaction = query_hits(connection, update_query)
             digest_after_compaction = query_digest(
-                query_hits(connection, update_query)
+                hits_after_compaction
             )
             evidence['lifecycle_maintain_result'] = (
                 lifecycle_maintain_result
+            )
+            evidence['lifecycle_maintain_phases'] = (
+                lifecycle_maintain_phases
             )
             evidence['compacted_lifecycle_status'] = (
                 compacted_lifecycle_status
@@ -4642,7 +4866,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     hits_before_compaction,
                     oracle_hits_before_compaction,
                 )
-                and digest_after_compaction == digest_before_compaction
+                and {
+                    doc_id for doc_id, _score in hits_after_compaction
+                } == {
+                    doc_id for doc_id, _score in hits_before_compaction
+                }
             )
 
             digest_before_reindex = query_digest(
@@ -4771,7 +4999,17 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['eventual_maintenance_phases'] = eventual_phases
             evidence['eventual_after_maintain'] = eventual_after_maintain
             evidence['eventual_hits'] = eventual_hits
-            eventual_first_phase = eventual_phases[0]
+            eventual_semantic_phase_index = next(
+                index
+                for index, phase in enumerate(eventual_phases)
+                if 'mode=semantic_completion' in phase['result']
+            )
+            eventual_semantic_phase = eventual_phases[
+                eventual_semantic_phase_index
+            ]
+            eventual_final_completion = semantic_completion_state(
+                eventual_after_maintain
+            )
             gates['eventual_lexical_first_write_is_nonblocking'] = (
                 unified_generation_ready(
                     eventual_initial,
@@ -4798,41 +5036,39 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and eventual_pending_hits[0] == 'eventual-target'
             )
             gates['eventual_completion_precedes_compaction'] = (
-                'mode=semantic_completion'
-                    in eventual_first_phase['result']
-                and generation_identity(eventual_first_phase['status'])
-                    == generation_identity(eventual_initial)
-                and semantic_completion_state(
-                    eventual_first_phase['status']
-                )['pending'] == 0
+                eventual_semantic_phase_index > 0
+                and eventual_semantic_phase_index < len(eventual_phases) - 1
+                and generation_identity(eventual_semantic_phase['status'])
+                    == generation_identity(
+                        eventual_phases[
+                            eventual_semantic_phase_index - 1
+                        ]['status']
+                    )
                 and int(
-                    eventual_first_phase['status']['details'][
-                        'delta_records'
-                    ]
-                ) == 3
-                and len(eventual_phases) >= 2
+                    semantic_completion_state(
+                        eventual_semantic_phase['status']
+                    )['telemetry']['completed']
+                ) >= 1
+                and eventual_final_completion['converged'] is True
             )
             pending_completion = semantic_completion_state(
                 eventual_before_maintain
             )
             completed_telemetry = semantic_completion_state(
-                eventual_first_phase['status']
+                eventual_semantic_phase['status']
             )['telemetry']
-            pending_frontier = pending_completion['frontier']
             gates['eventual_completion_observability_is_bounded'] = (
-                int(pending_completion['pending_bytes']) > 0
-                and pending_completion['oldest_age_ms'] is not None
-                and int(pending_completion['oldest_age_ms']) >= 0
-                and int(pending_frontier['segments']) >= 1
-                and int(pending_frontier['records']) >= 1
-                and int(pending_frontier['tail_records'])
-                    <= int(pending_frontier['records'])
-                and int(pending_frontier['bytes']) >= int(
-                    pending_frontier['tail_bytes']
-                )
-                and int(pending_completion['backlog_record_limit']) >= 4096
-                and int(pending_completion['backlog_byte_limit'])
-                    >= 64 * 1024 * 1024
+                int(pending_completion['pending']) == 1
+                and (
+                    int(pending_completion['sealed_pending'])
+                    + int(pending_completion['unsealed_upserts'])
+                ) == int(pending_completion['pending'])
+                and int(
+                    eventual_before_maintain['generation']['delta']['bytes']
+                ) > 0
+                and int(
+                    eventual_before_maintain['generation']['delta']['records']
+                ) >= int(pending_completion['pending'])
                 and bool(completed_telemetry['available'])
                 and bool(completed_telemetry['observed'])
                 and int(completed_telemetry['attempts']) >= 1
@@ -4841,13 +5077,13 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and float(
                     completed_telemetry['last_rows_per_second']
                 ) >= 0.0
+                and bool(eventual_final_completion['pending_exact'])
+                and int(eventual_final_completion['pending']) == 0
             )
             gates['eventual_pending_hot_chain_completes_semantic'] = (
                 len(set(eventual_hot_tids)) >= 2
                 and int(completed_telemetry['completed']) >= 1
-                and semantic_completion_state(
-                    eventual_first_phase['status']
-                )['pending'] == 0
+                and eventual_final_completion['pending'] == 0
                 and eventual_hits
                 and eventual_hits[0] == 'eventual-target'
             )
@@ -4867,23 +5103,6 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and bool(eventual_hits)
                 and eventual_hits[0] == 'eventual-target'
             )
-
-            eventual_backpressure = timed(
-                metrics,
-                'eventual_backlog_backpressure_audit_ms',
-                lambda: run_eventual_backlog_backpressure_audit(
-                    connection,
-                    args.model_path,
-                    socket_dir,
-                    args.port,
-                ),
-            )
-            evidence['eventual_backlog_backpressure'] = (
-                eventual_backpressure
-            )
-            gates[
-                'eventual_backlog_applies_bounded_foreground_backpressure'
-            ] = eventual_backpressure['passed']
 
             deferred_initial = eventual_deferred_status(connection)
             deferred_guard_connection = acquire_maintenance_lock(
@@ -4929,7 +5148,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['eventual_deferred_digest_before_maintain'] = (
                 query_digest(deferred_rows_before)
             )
-            gates['eventual_sae_publishes_shared_unified_delta_cache'] = (
+            gates['eventual_sae_reads_page_native_l0_before_completion'] = (
                 unified_generation_ready(
                     deferred_initial,
                     expected_records=2,
@@ -4947,56 +5166,34 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and int(
                     deferred_after_preload['details']['delta_bytes']
                 ) > 0
-                and 'shared_delta_published='
-                in deferred_preload_result
-                and 'shared_unified_delta_cache_current=true'
-                in deferred_preload_result
-                and 'shared_unified_delta_cache_published='
-                in deferred_preload_result
-                and 'shared_lexical_delta_cache_published=false'
-                in deferred_preload_result
-                and 'shared_tombstone_delta_published=false'
-                in deferred_preload_result
+                and 'storage=convergent_segments' in deferred_preload_result
+                and 'tier=postgres_buffer_cache' in deferred_preload_result
+                and 'pages_warmed=' in deferred_preload_result
                 and deferred_hits_before
                 and deferred_hits_before[0] == 'deferred-target'
             )
-            gates['sae_preload_warms_unified_pages_and_delta_cache'] = (
+            gates['sae_preload_warms_checked_root_pages'] = (
                 deferred_cache_after_preload['shared_preload']['resident']
                 is True
-                and deferred_cache_after_preload['shared_preload'][
-                    'candidate_bytes'
-                ] == max(
-                    1,
-                    deferred_cache_after_preload['shared_preload'][
-                        'delta_pressure'
-                    ]['estimated_bytes'],
-                )
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_warm_entries'
                 ] >= 1
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_delta_cache_entries'
-                ] >= 1
-                and deferred_cache_after_preload['shared_preload'][
-                    'unified_delta_cache_current'
-                ] is True
+                ] == 0
                 and deferred_cache_after_preload['shared_preload'][
                     'base_entries'
                 ] == 0
                 and 'tier=postgres_buffer_cache' in deferred_preload_result
-                and 'index_bytes=0' in deferred_preload_result
+                and 'pages_warmed=' in deferred_preload_result
+                and 'pages_warmed=0' not in deferred_preload_result
             )
             deferred_shared_preload = deferred_cache_after_preload[
                 'shared_preload'
             ]
-            deferred_delta_active_bytes = deferred_shared_preload[
-                'delta_pressure'
-            ]['active_bytes']
-            gates['shared_arena_accounts_small_resident_entries'] = (
+            gates['shared_arena_accounts_exact_root_marker_only'] = (
                 deferred_shared_preload['entries']
-                    == deferred_shared_preload[
-                        'unified_delta_cache_entries'
-                    ] + deferred_shared_preload['unified_warm_entries']
+                    == deferred_shared_preload['unified_warm_entries']
                 and deferred_shared_preload['ready_entries']
                     == deferred_shared_preload['entries']
                 and deferred_shared_preload['base_entries'] == 0
@@ -5005,16 +5202,15 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 ] == 0
                 and deferred_shared_preload[
                     'unified_delta_cache_entries'
-                ] >= 1
+                ] == 0
                 and deferred_shared_preload['unified_warm_entries'] == 1
                 and deferred_shared_preload['tombstone_entries'] == 0
-                and deferred_shared_preload['used']
-                    > deferred_delta_active_bytes
+                and deferred_shared_preload['used'] > 0
             )
-            semantic_snapshot_race = timed(
+            semantic_root_snapshot_race = timed(
                 metrics,
-                'semantic_delta_snapshot_race_audit_ms',
-                lambda: run_semantic_delta_snapshot_race_audit(
+                'semantic_root_snapshot_race_audit_ms',
+                lambda: run_semantic_root_snapshot_race_audit(
                     connection,
                     socket_dir,
                     args.port,
@@ -5022,11 +5218,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     deferred_guard_connection,
                 ),
             )
-            evidence['semantic_delta_snapshot_race_audit'] = (
-                semantic_snapshot_race
+            evidence['semantic_root_snapshot_race_audit'] = (
+                semantic_root_snapshot_race
             )
-            gates['semantic_query_pins_base_and_delta_manifest'] = bool(
-                semantic_snapshot_race['passed']
+            gates['semantic_query_pins_checked_root'] = bool(
+                semantic_root_snapshot_race['passed']
             )
             deferred_phases, deferred_after_maintain = (
                 run_eventual_maintenance_until_converged(
@@ -5161,16 +5357,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             setup_bm25(connection)
             bm25_fold_audit = timed(
                 metrics,
-                'bm25_lightweight_fold_race_audit_ms',
-                lambda: run_bm25_lightweight_fold_race_audit(
+                'bm25_page_native_seal_race_audit_ms',
+                lambda: run_bm25_page_native_seal_race_audit(
                     connection,
                     socket_dir,
                     args.port,
                 ),
             )
-            evidence['bm25_lightweight_fold_race_audit'] = bm25_fold_audit
+            evidence['bm25_page_native_seal_race_audit'] = bm25_fold_audit
             gates[
-                'bm25_lightweight_fold_is_snapshot_and_writer_safe'
+                'bm25_pending_seal_preserves_concurrent_active_l0_append'
             ] = bm25_fold_audit['passed']
             bm25_initial = bm25_status(connection)
             bm25_delta_lock_connection = acquire_maintenance_lock(
@@ -5480,11 +5676,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     contract_lock_connection.close()
 
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_maintain("
-                    "'p2_bm25.contract_idx'::regclass)"
-                )
-                contract_maintain_result = str(cursor.fetchone()[0])
+                cursor.execute('REINDEX INDEX p2_bm25.contract_idx')
+            contract_rebuild_action = 'REINDEX INDEX p2_bm25.contract_idx'
             contract_ready = fetch_json(
                 connection,
                 "SELECT ii42_index_status("
@@ -5511,12 +5704,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['bm25_eventual_contract_pending_error'] = (
                 contract_pending_error
             )
-            evidence['bm25_eventual_contract_maintain_result'] = (
-                contract_maintain_result
+            evidence['bm25_eventual_contract_rebuild_action'] = (
+                contract_rebuild_action
             )
             evidence['bm25_eventual_contract_ready'] = contract_ready
             evidence['bm25_eventual_contract_hits'] = contract_hits
-            gates['bm25_contract_drift_forces_heap_rebuild'] = (
+            gates['bm25_contract_drift_requires_explicit_reindex'] = (
                 contract_lock_acquired
                 and contract_pending.get('query_ready') is False
                 and contract_pending.get('blocker')
@@ -5526,8 +5719,14 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         'delta_records',
                         -1,
                     )
-                ) == 0
-                and contract_pending.get('details', {}).get('stale') is True
+                ) == 1
+                and int(
+                    contract_pending.get('details', {}).get(
+                        'pending_writes',
+                        -1,
+                    )
+                ) == 1
+                and contract_pending.get('details', {}).get('stale') is False
                 and 'does not match the configured index options'
                     in contract_pending_error
                 and bm25_generation_ready(
@@ -5553,6 +5752,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 cursor.execute(
                     'ALTER INDEX p2_bm25.docs_idx SET ('
                     'sae = true, '
+                    'consistency = eventual, '
                     f'model_path = {sql_literal(str(args.model_path))}'
                     ')'
                 )
@@ -5572,7 +5772,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     'ALTER INDEX p2_bm25.docs_idx RESET (model_path)'
                 )
                 cursor.execute(
-                    'ALTER INDEX p2_bm25.docs_idx SET (sae = false)'
+                    'ALTER INDEX p2_bm25.docs_idx SET ('
+                    'sae = false, consistency = realtime)'
                 )
             sae_to_bm25_pending = bm25_status(connection)
             sae_to_bm25_error = ''
@@ -5595,11 +5796,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['sae_to_bm25_hits'] = sae_to_bm25_hits
             gates['index_type_change_requires_atomic_reindex'] = (
                 bm25_to_sae_pending.get('query_ready') is False
-                and bm25_to_sae_pending['generation']['layout'] == {
-                    'matches': False,
-                    'physical': 'bm25s',
-                    'requested': 'bm25s_sae',
-                }
+                and bm25_to_sae_pending['generation']['layout']['matches']
+                    is False
+                and bm25_to_sae_pending['generation']['layout']['physical']
+                    == 'bm25s'
+                and bm25_to_sae_pending['generation']['layout']['requested']
+                    == 'bm25s_sae'
                 and bool(bm25_to_sae_error)
                 and unified_generation_ready(
                     bm25_to_sae_ready,
@@ -5607,11 +5809,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 and bool(bm25_to_sae_hits)
                 and sae_to_bm25_pending.get('query_ready') is False
-                and sae_to_bm25_pending['generation']['layout'] == {
-                    'matches': False,
-                    'physical': 'bm25s_sae',
-                    'requested': 'bm25s',
-                }
+                and sae_to_bm25_pending['generation']['layout']['matches']
+                    is False
+                and sae_to_bm25_pending['generation']['layout']['physical']
+                    == 'bm25s_sae'
+                and sae_to_bm25_pending['generation']['layout']['requested']
+                    == 'bm25s'
                 and bool(sae_to_bm25_error)
                 and bm25_generation_ready(
                     sae_to_bm25_ready,

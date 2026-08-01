@@ -263,8 +263,7 @@ def main() -> int:
                     ON ddl_lifecycle.docs USING ii42 (body)
                     WITH (
                         sae = true,
-                        model_path = {sql_literal(str(args.model_path))},
-                        consistency = realtime
+                        model_path = {sql_literal(str(args.model_path))}
                     )
                     ''',
                 )
@@ -488,7 +487,7 @@ def main() -> int:
                 'ddl_lifecycle.docs_semantic_idx',
             ):
                 assert_visible(connection, name, 'post-truncate')
-            report['gates'].append('post_truncate_realtime_insert')
+            report['gates'].append('post_truncate_lexical_visibility')
 
             with connection.cursor() as cursor:
                 cursor.execute(
