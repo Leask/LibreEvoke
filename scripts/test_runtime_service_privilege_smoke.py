@@ -351,7 +351,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_index_semantic_query_internal(
+        FROM ii42_index_semantic_query_native_internal(
             'docs_body_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],
@@ -369,24 +369,63 @@ def privilege_sql(model_path: Path) -> str:
 
     SET ROLE ii42_product_app;
 
-    SET ii42.test_unified_overlay_oracle = 'on';
-
     DO $$
+    DECLARE
+        normal_rows jsonb;
+        oracle_requested_rows jsonb;
     BEGIN
-        PERFORM *
+        PERFORM set_config(
+            'ii42.test_unified_overlay_oracle',
+            'off',
+            true
+        );
+        SELECT coalesce(
+            jsonb_agg(
+                jsonb_build_array(
+                    hit.ctid::text,
+                    hit.doc_id,
+                    hit.score
+                ) ORDER BY hit.ordinality
+            ),
+            '[]'::jsonb
+        )
+        INTO normal_rows
         FROM ii42_search(
             'docs_body_idx'::regclass,
-            'application role must not enable the full overlay oracle',
+            'application role oracle isolation',
             3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, ordinality);
+
+        PERFORM set_config(
+            'ii42.test_unified_overlay_oracle',
+            'on',
+            true
         );
-        RAISE EXCEPTION
-            'application role should not reach the full overlay oracle';
-    EXCEPTION WHEN insufficient_privilege THEN
-        NULL;
+        SELECT coalesce(
+            jsonb_agg(
+                jsonb_build_array(
+                    hit.ctid::text,
+                    hit.doc_id,
+                    hit.score
+                ) ORDER BY hit.ordinality
+            ),
+            '[]'::jsonb
+        )
+        INTO oracle_requested_rows
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'application role oracle isolation',
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, ordinality);
+
+        IF oracle_requested_rows IS DISTINCT FROM normal_rows THEN
+            RAISE EXCEPTION
+                'test oracle GUC changed page-native product results: % vs %',
+                normal_rows,
+                oracle_requested_rows;
+        END IF;
     END;
     $$;
-
-    SET ii42.test_unified_overlay_oracle = 'off';
 
     DO $$
     DECLARE
@@ -409,6 +448,8 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
             'ii42_index_semantic_query_internal('
+                || 'regclass,integer[],real[],integer,text)',
+            'ii42_index_semantic_query_native_internal('
                 || 'regclass,integer[],real[],integer,text)',
             'ii42_search_semantic_internal(regclass,text,integer)',
             'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
@@ -784,20 +825,21 @@ def privilege_sql(model_path: Path) -> str:
     CREATE INDEX docs_bm25_idx
     ON app_owned.docs USING ii42 (body);
 
+    SELECT ii42_index_refresh(
+        'app_owned.docs_bm25_idx'::regclass
+    );
+    SELECT ii42_index_maintain(
+        'app_owned.docs_bm25_idx'::regclass
+    );
+    SELECT ii42_index_try_maintain(
+        'app_owned.docs_bm25_idx'::regclass
+    );
+
     DO $$
     DECLARE
         drop_status jsonb;
         hit_count int;
     BEGIN
-        PERFORM ii42_index_refresh(
-            'app_owned.docs_bm25_idx'::regclass
-        );
-        PERFORM ii42_index_maintain(
-            'app_owned.docs_bm25_idx'::regclass
-        );
-        PERFORM ii42_index_try_maintain(
-            'app_owned.docs_bm25_idx'::regclass
-        );
         SELECT count(*)
         INTO hit_count
         FROM ii42_search(

@@ -4471,8 +4471,6 @@ DECLARE
     query_weights real[];
     expected_generation_signature text;
     source_table regclass;
-    generation jsonb;
-    semantic_executor text;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 semantic query k must be positive';
@@ -4503,13 +4501,6 @@ BEGIN
         RAISE EXCEPTION 'ii42 indexed relation could not be resolved for %',
             index_name;
     END IF;
-    generation := ii42_index_generation_status_internal(index_name);
-    semantic_executor := CASE
-        WHEN generation #>> '{primary,storage}' = 'convergent_segments'
-            THEN 'ii42_index_semantic_query_native_internal'
-        ELSE 'ii42_index_semantic_query_internal'
-    END;
-
     RETURN QUERY EXECUTE format(
         'SELECT '
         || 'q.rank, q.ctid, q.doc_ord, q.score, q.selected_terms, '
@@ -4522,11 +4513,10 @@ BEGIN
         || 'q.overlay_delta_docs_scanned, q.delta_cache_builds, '
         || 'q.delta_cache_hits, q.delta_cache_misses, '
         || 'q.delta_cache_decoded_postings '
-        || 'FROM %I('
+        || 'FROM ii42_index_semantic_query_native_internal('
         || '$1, $2, $3, $4, $5) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
-        semantic_executor,
         source_table
     ) USING
         index_name,
@@ -4545,10 +4535,9 @@ COMMENT ON FUNCTION ii42_search_semantic_internal(
 $ii42_comment$
 Internal model-backed executor for ii42_search. Encoding, unified posting payload,
 document ordinals, and physical TIDs all come from the active ii42 index
-generation. Convergent storage uses the native mixed-extent scorer; legacy
-storage keeps the generation payload scorer. Joining the source relation by ctid
-filters rows deleted since the last eventual rebuild without a separate identity
-or overlay lifecycle.
+generation. The checked page-native root is the sole scorer authority. Joining
+the source relation by ctid filters rows deleted since the last eventual rebuild
+without a separate identity or overlay lifecycle.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_status(index_name regclass)

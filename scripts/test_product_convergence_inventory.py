@@ -508,8 +508,7 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_index_semantic_query_native_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
-        "THEN 'ii42_index_semantic_query_native_internal'",
-        "ELSE 'ii42_index_semantic_query_internal'",
+        'FROM ii42_index_semantic_query_native_internal(',
         'LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE',
         'PERFORM ii42_index_options(index_name);',
     )
@@ -534,6 +533,32 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{CURRENT_SQL_PATH.name}: checkout encoding guard is '
                 f'missing {contract!r}'
             )
+
+    semantic_dispatch_start = sql.find(
+        'CREATE FUNCTION ii42_search_semantic_internal('
+    )
+    semantic_dispatch_end = sql.find(
+        'COMMENT ON FUNCTION ii42_search_semantic_internal(',
+        semantic_dispatch_start,
+    )
+    if semantic_dispatch_start < 0 or semantic_dispatch_end < 0:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: semantic dispatch block is missing'
+        )
+    else:
+        semantic_dispatch = sql[
+            semantic_dispatch_start:semantic_dispatch_end
+        ]
+        for forbidden in (
+            'ii42_index_generation_status_internal(index_name)',
+            'semantic_executor',
+            "ELSE 'ii42_index_semantic_query_internal'",
+        ):
+            if forbidden in semantic_dispatch:
+                errors.append(
+                    f'{CURRENT_SQL_PATH.name}: semantic dispatch retains '
+                    f'legacy storage authority {forbidden!r}'
+                )
 
     compact = compact_sql(sql)
     for signature in RESTRICTED_QUERY_SIGNATURES:

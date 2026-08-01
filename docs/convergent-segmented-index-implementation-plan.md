@@ -745,7 +745,7 @@ ARCH-3 proceeds in independently reviewable contract slices:
    BM25, model-backed scoring, MVCC replacement, deterministic zero-score
    ordering, prefix/phrase/boolean queries, and linked-L0 overlays. The fixture
    must compare exact IDs/order and bounded float scores without invoking v2.
-2. [ ] Replace semantic SQL dynamic dispatch with one direct call to the native
+2. [x] Replace semantic SQL dynamic dispatch with one direct call to the native
    scorer. The native C entry reads and validates the checked v3 metapage/root;
    SQL must not infer storage authority from status JSON or function names.
 3. [ ] Remove the installed legacy scorer and `ii42.test_legacy_v2_build`.
@@ -782,6 +782,41 @@ ARCH-3 slice 1 closure evidence:
   surface with exact IDs/order and `2e-6` relative/absolute score tolerance:
   `/tmp/ii42-arch3-page-native-golden-current-run3.json` and
   `/tmp/ii42-arch3-page-native-golden-current-run4.json`.
+
+ARCH-3 slice 2 active diagnosis:
+
+- Direct native dispatch passes the isolated SQL regression and the independent
+  page-native golden fixture. The only initial failure was a stale privilege
+  assertion that expected `ii42.test_unified_overlay_oracle` to redirect product
+  search into the legacy generation-payload scorer.
+- The GUC is consumed only by that legacy scorer. The page-native scorer has no
+  oracle branch, so restoring the old error would recreate test-controlled
+  product dispatch. The replacement privilege gate must prove that an
+  application role cannot execute the native scorer directly and that setting
+  the test GUC leaves ordered product IDs and scores unchanged.
+- Reaching the remainder of the privilege fixture exposed an unrelated stale
+  transaction shape: it invoked refresh and maintenance in one `DO` block even
+  though refresh modifies the same index. Owner capability checks must use
+  separate transactions and preserve the writer/maintenance exclusion rule;
+  that rule must not be weakened to make an ACL fixture pass.
+
+ARCH-3 slice 2 closure evidence:
+
+- Installed semantic search now calls
+  `ii42_index_semantic_query_native_internal` directly. PL/pgSQL no longer reads
+  generation-status JSON or constructs a scorer function name; the native C
+  entry validates the checked metapage storage and runtime signature.
+- `/tmp/ii42-arch3-direct-dispatch-regression-rerun` passes the isolated SQL
+  regression `1/1`. `/tmp/ii42-arch3-direct-dispatch-golden-rerun.json` passes
+  every frozen BM25, predicate, linked-L0, MVCC, and semantic surface.
+- The staged runtime-service privilege smoke passes with the native scorer
+  explicitly denied to the application role and with identical ordered product
+  results before and after an attempted test-oracle GUC enable. Owner refresh,
+  maintenance, and try-maintenance are verified in separate transactions.
+- The full staged runtime-service temporary-PG smoke passes lexical-first CRUD,
+  semantic completion, restart-sensitive runtime ownership, and native query
+  behavior. Modified-script `py_compile`, the product inventory, and
+  `git diff --check` pass.
 
 ### ARCH-4: Modularize The Access Method
 
