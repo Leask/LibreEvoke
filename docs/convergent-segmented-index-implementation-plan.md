@@ -818,6 +818,48 @@ ARCH-3 slice 2 closure evidence:
   behavior. Modified-script `py_compile`, the product inventory, and
   `git diff --check` pass.
 
+ARCH-3 slice 3 execution split:
+
+1. Remove the SQL-visible legacy semantic scorer and move every current ACL,
+   schema, RLS, and model-lifecycle diagnostic to the native scorer. Keep the C
+   implementation temporarily unreachable so this installed-contract change is
+   not mixed with mechanical legacy-code deletion.
+2. Remove `ii42.test_legacy_v2_build` and make CREATE INDEX/REINDEX publication
+   unconditionally page-native. Convert current v3 lifecycle and performance
+   tests to a page-native baseline; remove legacy decoded-cache/waiter programs
+   from executable product validation while retaining checked historical reports.
+3. Only after both contract slices pass, delete the unreachable scorer and
+   generation-delta implementation under slice 4. No current benchmark may use
+   an unsupported-v2 index as its correctness or performance baseline.
+
+The installed-scorer replay reached a stale active maturity assertion in
+`test_model_lifecycle_medium_perf.py`: it still required v2 `identity_map`
+pages and assumed one maintenance call completed an eventual SAE mutation.
+The replacement gate must run the staged package, execute one bounded action per
+transaction until a fixed round limit, and require a checked
+`convergent_segments` root with positive reachable/physical blocks and zero
+linked-L0 and semantic debt. It must not turn one maintenance call into an
+unbounded operation.
+
+ARCH-3 slice 3 installed-scorer closure evidence:
+
+- Installed SQL no longer creates or grants any legacy generation-payload
+  scorer. Schema-placement, privilege, RLS, and medium-lifecycle diagnostics all
+  use the one native scorer; the product inventory rejects reinstallation of the
+  legacy function.
+- The staged package passes isolated SQL regression `1/1`, non-public schema
+  placement, application-role privilege isolation, and every independent golden
+  surface. The native scorer remains internal and test-oracle GUC requests do not
+  alter product results.
+- `/tmp/ii42-arch3-native-medium-lifecycle-v3.json` passes a 1,000-document
+  model-backed CRUD lifecycle. Two independent bounded maintenance transactions
+  converge the mutation, linked-L0 and semantic debt reach zero, native query
+  diagnostics return 20 joined rows, explicit REINDEX passes, and drop leaves no
+  sidecar relation.
+- The old C scorer remains deliberately unreachable in this contract commit. It
+  leaves with generation-delta implementation deletion, not through a mixed SQL
+  contract/mechanical-code change.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

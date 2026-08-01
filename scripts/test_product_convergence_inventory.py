@@ -504,7 +504,6 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(',
-        'REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(',
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_index_semantic_query_native_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
@@ -533,6 +532,11 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{CURRENT_SQL_PATH.name}: checkout encoding guard is '
                 f'missing {contract!r}'
             )
+
+    if 'CREATE FUNCTION ii42_index_semantic_query_internal(' in sql:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: legacy semantic scorer is installed'
+        )
 
     semantic_dispatch_start = sql.find(
         'CREATE FUNCTION ii42_search_semantic_internal('

@@ -447,8 +447,6 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_generation_status_internal(regclass)',
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
-            'ii42_index_semantic_query_internal('
-                || 'regclass,integer[],real[],integer,text)',
             'ii42_index_semantic_query_native_internal('
                 || 'regclass,integer[],real[],integer,text)',
             'ii42_search_semantic_internal(regclass,text,integer)',
@@ -721,7 +719,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_index_semantic_query_internal(
+        FROM ii42_index_semantic_query_native_internal(
             'rls_model_docs_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],

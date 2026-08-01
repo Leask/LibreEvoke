@@ -11,8 +11,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+MAX_MAINTENANCE_ROUNDS = 32
 
 
 def parse_args() -> argparse.Namespace:
@@ -35,6 +38,15 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         required=True,
         help='Current production model checkout.',
+    )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
     )
     parser.add_argument(
         '--output',
@@ -186,7 +198,7 @@ def query_diagnostics_sql(
     raw AS MATERIALIZED (
         SELECT candidate.*
         FROM atoms,
-             ii42_index_semantic_query_internal(
+             ii42_index_semantic_query_native_internal(
                  'medium.docs_body_idx'::regclass,
                  atoms.dims,
                  atoms.weights,
@@ -254,15 +266,26 @@ def assert_health_sql(docs: int) -> str:
             OR status->>'blocker' <> 'none'
             OR (generation->>'atomic')::boolean IS DISTINCT FROM true
             OR (generation->>'valid')::boolean IS DISTINCT FROM true
-            OR generation#>>'{{primary,role}}' <> 'identity_map'
-            OR (generation#>>'{{primary,payload_bytes}}')::int8 <> 0
-            OR (generation#>>'{{primary,pages}}')::int <= 0
+            OR generation#>>'{{layout,storage}}'
+                <> 'convergent_segments'
+            OR generation#>>'{{primary,role}}' <> 'unified_posting'
+            OR generation#>>'{{primary,storage}}'
+                <> 'convergent_segments'
+            OR (generation#>>'{{primary,physical_blocks}}')::int <= 0
+            OR (generation#>>'{{primary,reachable_blocks}}')::int <= 0
             OR generation#>>'{{posting,role}}' <> 'unified_posting'
             OR (generation#>>'{{posting,active}}')::boolean
                 IS DISTINCT FROM true
             OR (generation#>>'{{posting,record_count}}')::int <> {docs}
-            OR (status#>>'{{details,pending_writes}}')::int <> 0
-            OR (status#>>'{{details,pending_deletes}}')::int <> 0 THEN
+            OR (generation#>>'{{delta,records}}')::int <> 0
+            OR (generation#>>'{{delta,active,records}}')::int <> 0
+            OR (generation#>>'{{delta,pending,records}}')::int <> 0
+            OR (
+                generation#>>'{{delta,semantic_completion,pending}}'
+            )::int <> 0
+            OR (
+                generation#>>'{{delta,semantic_completion,converged}}'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'native lifecycle is not converged: %', status;
         END IF;
 
@@ -290,6 +313,69 @@ def scalar_json(output: str) -> dict[str, Any]:
     return json.loads(lines[-1])
 
 
+def index_status(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    return scalar_json(psql(
+        psql_bin,
+        socket_dir,
+        port,
+        "SELECT ii42_index_status('medium.docs_body_idx'::regclass);",
+    ))
+
+
+def page_native_converged(status: dict[str, Any]) -> bool:
+    generation = status.get('generation') or {}
+    delta = generation.get('delta') or {}
+    active = delta.get('active') or {}
+    pending = delta.get('pending') or {}
+    semantic = delta.get('semantic_completion') or {}
+    return (
+        status.get('query_ready') is True
+        and status.get('blocker') == 'none'
+        and generation.get('valid') is True
+        and generation.get('atomic') is True
+        and int(delta.get('records') or 0) == 0
+        and int(active.get('records') or 0) == 0
+        and int(pending.get('records') or 0) == 0
+        and int(semantic.get('pending') or 0) == 0
+        and semantic.get('converged') is True
+    )
+
+
+def maintain_until_converged(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    actions: list[str] = []
+    for _ in range(MAX_MAINTENANCE_ROUNDS):
+        status = index_status(psql_bin, socket_dir, port)
+        if page_native_converged(status):
+            return {
+                'actions': actions,
+                'rounds': len(actions),
+                'status': status,
+            }
+        action = psql(
+            psql_bin,
+            socket_dir,
+            port,
+            "SELECT ii42_index_maintain("
+            "'medium.docs_body_idx'::regclass);",
+        )
+        actions.append(action)
+
+    status = index_status(psql_bin, socket_dir, port)
+    raise AssertionError(
+        'bounded page-native maintenance did not converge after '
+        f'{MAX_MAINTENANCE_ROUNDS} rounds: '
+        f'{json.dumps(status, sort_keys=True)}'
+    )
+
+
 def require_query_rows(
     label: str,
     query_result: dict[str, Any],
@@ -308,6 +394,19 @@ def main() -> None:
     args = parse_args()
     if args.docs < 1_000:
         raise ValueError('--docs should be at least 1000 for medium smoke')
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
 
     pg_bin = Path(args.pg_bin)
     initdb = pg_bin / 'initdb'
@@ -343,6 +442,22 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
+            if args.extension_libdir is not None:
+                libdir = str(args.extension_libdir).replace("'", "''")
+                f.write(
+                    "dynamic_library_path = '"
+                    f'{libdir}:$libdir'
+                    "'\n"
+                )
+            if args.extension_control_dir is not None:
+                control_dir = str(
+                    args.extension_control_dir
+                ).replace("'", "''")
+                f.write(
+                    "extension_control_path = '"
+                    f'{control_dir}:$system'
+                    "'\n"
+                )
             f.write("ii42.shared_generation_cache_size = '256MB'\n")
             f.write("listen_addresses = ''\n")
             f.write('max_worker_processes = 16\n')
@@ -415,14 +530,15 @@ def main() -> None:
                 args.port,
                 mutation_sql(args.docs),
             )
-            maintain_result = timed(
-                metrics,
-                'unified_maintain',
+            maintain_started = time.perf_counter()
+            maintain_result = maintain_until_converged(
                 psql_bin,
                 socket_dir,
                 args.port,
-                "SELECT ii42_index_maintain("
-                "'medium.docs_body_idx'::regclass);",
+            )
+            metrics['unified_maintain_ms'] = round(
+                (time.perf_counter() - maintain_started) * 1000,
+                3,
             )
             post_mutation_query = timed(
                 metrics,

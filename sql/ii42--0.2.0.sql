@@ -4347,49 +4347,6 @@ $$;
 COMMENT ON FUNCTION ii42_encode_document_batch_internal(regclass, text[]) IS
 'Internal bounded document batch encoder used by ii42 build, REINDEX, lifecycle rebuild, and mutable SAE DML.';
 
-CREATE FUNCTION ii42_index_semantic_query_internal(
-    index_name regclass,
-    query_atoms int4[],
-    query_weights real[],
-    k int4,
-    expected_generation_signature text
-)
-RETURNS TABLE(
-    rank int4,
-    ctid tid,
-    doc_ord int4,
-    score float8,
-    selected_terms int4,
-    candidate_docs int4,
-    scored_docs int4,
-    generator_entry_visits int8,
-    generator_decoded_postings int8,
-    candidate_postings int8,
-    rerank_binary_steps int8,
-    rerank_slice_hits int8,
-    rerank_score_terms int8,
-    rerank_doc_terms int8,
-    memory_bytes int8,
-    overlay_full_scan_calls int8,
-    overlay_base_docs_scanned int8,
-    overlay_delta_docs_scanned int8,
-    delta_cache_builds int8,
-    delta_cache_hits int8,
-    delta_cache_misses int8,
-    delta_cache_decoded_postings int8
-)
-AS 'MODULE_PATHNAME', 'ii42_index_semantic_query_internal'
-LANGUAGE C VOLATILE PARALLEL UNSAFE;
-
-COMMENT ON FUNCTION ii42_index_semantic_query_internal(
-    regclass,
-    int4[],
-    real[],
-    int4,
-    text
-) IS
-'Internal scorer over the unified posting payload, pinned to the generation signature used to encode the query.';
-
 CREATE FUNCTION ii42_index_semantic_query_native_internal(
     index_name regclass,
     query_atoms int4[],
@@ -5131,9 +5088,6 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(regclass, text)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
     regclass, text[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_internal(
-    regclass, int4[], real[], int4, text
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
     regclass, int4[], real[], int4, text
