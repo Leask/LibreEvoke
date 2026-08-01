@@ -577,51 +577,53 @@ def cache_state(
     )
 
 
-def local_delta_cache_stats(
+def page_native_backend_memory_state(
     connection: psycopg.Connection[Any],
 ) -> dict[str, int]:
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            WITH state AS (
-                SELECT ii42_generation_cache_state(
-                    'p2_mutable.docs_idx'::regclass
-                ) AS value
-            )
             SELECT
-                ((regexp_match(
-                    value,
-                    'local_delta_cache_entries=([0-9]+)'
-                ))[1])::int8,
-                ((regexp_match(
-                    value,
-                    'local_delta_cache_retained_bytes=([0-9]+)'
-                ))[1])::int8,
-                ((regexp_match(
-                    value,
-                    'local_delta_cache_hits=([0-9]+)'
-                ))[1])::int8,
-                ((regexp_match(
-                    value,
-                    'local_delta_cache_builds=([0-9]+)'
-                ))[1])::int8,
-                ((regexp_match(
-                    value,
-                    'local_delta_cache_evictions=([0-9]+)'
-                ))[1])::int8
-            FROM state
+                count(*) FILTER (
+                    WHERE name = 'ii42 transaction-local SAE delta cache'
+                )::int8,
+                COALESCE(
+                    sum(total_bytes) FILTER (
+                        WHERE name =
+                            'ii42 transaction-local SAE delta cache'
+                    ),
+                    0
+                )::int8,
+                COALESCE(sum(total_bytes), 0)::int8
+            FROM pg_backend_memory_contexts
             """
         )
         row = cursor.fetchone()
     if row is None or any(value is None for value in row):
-        raise AssertionError('local delta cache diagnostics are incomplete')
+        raise AssertionError('backend memory diagnostics are incomplete')
     return {
-        'entries': int(row[0]),
-        'retained_bytes': int(row[1]),
-        'hits': int(row[2]),
-        'builds': int(row[3]),
-        'evictions': int(row[4]),
+        'legacy_cache_contexts': int(row[0]),
+        'legacy_cache_bytes': int(row[1]),
+        'backend_total_bytes': int(row[2]),
     }
+
+
+def backend_rss_kib(connection: psycopg.Connection[Any]) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_backend_pid()')
+        backend_pid = int(cursor.fetchone()[0])
+    result = subprocess.run(
+        ['ps', '-o', 'rss=', '-p', str(backend_pid)],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError(
+            f'could not read RSS for PostgreSQL backend {backend_pid}: '
+            f'{result.stderr.strip()}'
+        )
+    return int(result.stdout.strip())
 
 
 def run_page_native_backend_state_audit(
@@ -632,7 +634,6 @@ def run_page_native_backend_state_audit(
     connection.autocommit = False
     first_rows: list[tuple[str, float]] = []
     second_rows: list[tuple[str, float]] = []
-    limited_rows: list[tuple[str, float]] = []
     try:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -643,12 +644,17 @@ def run_page_native_backend_state_audit(
                 ('local-cache-a', QUERY),
             )
         first_rows = query_hits(connection)
+        first_status = index_status(connection)
+        first_memory = page_native_backend_memory_state(connection)
+        first_rss_kib = backend_rss_kib(connection)
         for _ in range(99):
             if not query_rows_match(first_rows, query_hits(connection)):
                 raise AssertionError(
-                    'transaction-local cache changed unchanged query rows'
+                    'page-native L0 changed unchanged query rows'
                 )
-        first_stats = local_delta_cache_stats(connection)
+        repeated_status = index_status(connection)
+        repeated_memory = page_native_backend_memory_state(connection)
+        repeated_rss_kib = backend_rss_kib(connection)
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -659,63 +665,66 @@ def run_page_native_backend_state_audit(
         for _ in range(99):
             if not query_rows_match(second_rows, query_hits(connection)):
                 raise AssertionError(
-                    'rebuilt transaction-local cache changed query rows'
+                    'page-native L0 changed post-DML query rows'
                 )
-        second_stats = local_delta_cache_stats(connection)
+        second_status = index_status(connection)
+        second_memory = page_native_backend_memory_state(connection)
         connection.rollback()
-        after_rollback_stats = local_delta_cache_stats(connection)
-        connection.rollback()
-
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
-            )
-            cursor.execute(
-                "SET LOCAL ii42.sae_local_delta_cache_max_records = 1"
-            )
-            cursor.execute(
-                'INSERT INTO p2_mutable.docs (id, body) VALUES (%s, %s)',
-                ('local-cache-overflow', QUERY),
-            )
-        limited_rows = query_hits(connection)
-        connection.rollback()
-        after_overflow_stats = local_delta_cache_stats(connection)
-        connection.rollback()
+        after_rollback_memory = page_native_backend_memory_state(connection)
+        after_rollback_pending = backend_memory_state(connection)
     finally:
         connection.close()
 
+    repeated_memory_growth = max(
+        0,
+        repeated_memory['backend_total_bytes']
+            - first_memory['backend_total_bytes'],
+    )
+    repeated_rss_growth_kib = max(0, repeated_rss_kib - first_rss_kib)
     return {
-        'first_stats': first_stats,
-        'second_stats': second_stats,
-        'after_rollback_stats': after_rollback_stats,
-        'after_overflow_stats': after_overflow_stats,
+        'first_status': first_status,
+        'repeated_status': repeated_status,
+        'second_status': second_status,
+        'first_memory': first_memory,
+        'repeated_memory': repeated_memory,
+        'second_memory': second_memory,
+        'after_rollback_memory': after_rollback_memory,
+        'after_rollback_pending': after_rollback_pending,
+        'first_rss_kib': first_rss_kib,
+        'repeated_rss_kib': repeated_rss_kib,
+        'repeated_memory_growth_bytes': repeated_memory_growth,
+        'repeated_rss_growth_kib': repeated_rss_growth_kib,
         'first_rows': query_digest(first_rows),
         'second_rows': query_digest(second_rows),
-        'limited_rows': query_digest(limited_rows),
         'gates': {
             'unchanged_transaction_reads_page_native_l0': (
                 bool(first_rows)
                 and first_rows[0][0] == 'local-cache-a'
-                and first_stats['entries'] == 0
-                and first_stats['builds'] == 0
-                and first_stats['retained_bytes'] == 0
+                and int(first_status['details']['delta_records']) > 0
+                and first_memory['legacy_cache_contexts'] == 0
+                and first_memory['legacy_cache_bytes'] == 0
+            ),
+            'repeated_page_native_queries_keep_root_and_memory_bounded': (
+                generation_identity(first_status)
+                    == generation_identity(repeated_status)
+                and repeated_memory['legacy_cache_contexts'] == 0
+                and repeated_memory['legacy_cache_bytes'] == 0
+                and repeated_memory_growth <= 8 * 1024 * 1024
+                and repeated_rss_growth_kib <= 16 * 1024
             ),
             'intervening_dml_updates_page_native_l0': (
                 {row[0] for row in second_rows}
                     >= {'local-cache-a', 'local-cache-b'}
-                and second_stats['entries'] == 0
-                and second_stats['builds'] == 0
-                and second_stats['retained_bytes'] == 0
+                and int(second_status['details']['delta_records'])
+                    >= int(first_status['details']['delta_records'])
+                and second_memory['legacy_cache_contexts'] == 0
+                and second_memory['legacy_cache_bytes'] == 0
             ),
             'transaction_end_retains_no_index_sized_backend_state': (
-                after_rollback_stats['entries'] == 0
-                and after_rollback_stats['retained_bytes'] == 0
-            ),
-            'retired_local_cache_limit_does_not_control_v3_query': (
-                bool(limited_rows)
-                and limited_rows[0][0] == 'local-cache-overflow'
-                and after_overflow_stats['entries'] == 0
-                and after_overflow_stats['retained_bytes'] == 0
+                after_rollback_memory['legacy_cache_contexts'] == 0
+                and after_rollback_memory['legacy_cache_bytes'] == 0
+                and after_rollback_pending['pending_contexts'] == 0
+                and after_rollback_pending['pending_context_bytes'] == 0
             ),
         },
     }

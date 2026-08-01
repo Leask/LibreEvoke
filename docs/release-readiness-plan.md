@@ -401,32 +401,20 @@ Churn, nine evictions,
 
 ### SAE-CAP-4 Implementation Evidence
 
-The current tree now treats private semantic visibility as a bounded,
-transaction-local exception rather than rebuilding a statement-local view on
-every search:
+The current page-native path projects snapshot-visible linked-L0 records into
+bounded query scratch. It does not build or retain a complete transaction-local
+semantic index image. The focused `REPEATABLE READ` gate performs 100 unchanged
+`ii42_search(...)` calls, verifies stable rows and checked-root identity, then
+adds another row and proves immediate L0 visibility. It records backend memory
+and RSS after warmup, rejects growth beyond the fixed gate, and proves rollback
+leaves no pending mutation or decoded-cache context.
 
-- a complete durable-delta identity and exact MVCC visibility fingerprint key
-  each reusable entry;
-- local DML invalidates the affected index, while abort, prepare, transaction
-  end, and explicit cache clear release retained state;
-- read-only internal subtransactions do not invalidate an otherwise unchanged
-  parent-transaction view;
-- nested DML safely retires a pinned entry and destroys it after the active
-  reader releases its pin;
-- at most four entries are retained and their aggregate allocation is bounded
-  by `ii42.sae_local_delta_cache_max_bytes`;
-- record and byte admission limits fail with SQLSTATE `54000` before private
-  state can be published.
-
-The focused `REPEATABLE READ` gate performs 100 unchanged product
-`ii42_search(...)` calls with one build and 99 hits. Intervening DML produces
-exactly one additional build followed by 99 additional hits. Rollback releases
-all entries and retained bytes; a one-record test budget fails deterministically
-with no retained entry. The complete mutable lifecycle currently passes 80/80
-gates. The accepted 1K/10K/100K capacity matrix performs one build and 99 hits
-for each unchanged identity, then one rebuild and 99 hits after DML. At 100K,
-the retained view is approximately 344.6 MB and 100 repeated searches add only
-8 KiB of backend memory. Commit releases all entries and retained bytes.
+The separate many-index transaction gate applies one large mutation across 24
+SAE indexes. It verifies the shared transaction budget, read-your-writes parity
+against the independent oracle, bounded RSS growth, savepoint/late-failure/2PC
+cleanup, durable L0 publication, and zero pending contexts after completion.
+Legacy decoded-cache capacity matrices remain historical oracle evidence, not
+product release gates.
 
 ### SAE-CAP-5 Implementation Evidence
 

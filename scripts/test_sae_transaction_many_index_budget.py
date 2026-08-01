@@ -146,11 +146,6 @@ def set_budget(
             "'ii42.sae_transaction_mutation_max_bytes', %s, false)",
             (str(budget_bytes),),
         )
-        cursor.execute(
-            'SELECT set_config('
-            "'ii42.sae_local_delta_cache_max_bytes', %s, false)",
-            (str(64 * 1024 * 1024),),
-        )
 
 
 def total_delta_records(

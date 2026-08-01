@@ -539,17 +539,13 @@ def main() -> int:
                 'scripts/test_maintenance_concurrency_families.py',
                 'scripts/test_same_index_writer_concurrency_temp_pg.py',
                 'scripts/test_transactional_delta_lifecycle.py',
-                'scripts/test_generation_waiter_temp_pg.py',
-                'scripts/test_unified_delta_incremental_cache.py',
-                'scripts/test_unified_delta_pressure_compaction.py',
                 'scripts/test_eventual_semantic_quarantine.py',
                 'scripts/test_cache_failure_safety_temp_pg.py',
-                'scripts/benchmark_local_delta_cache_capacity.py',
                 'scripts/benchmark_shared_generation_registry.py',
-                'scripts/benchmark_unified_delta_incremental_capacity.py',
                 'scripts/benchmark_maintenance_discovery_scale.py',
                 'scripts/test_payload_health_corruption_smoke.py',
                 'scripts/test_p2_mutable_lifecycle_smoke.py',
+                'scripts/test_sae_transaction_many_index_budget.py',
                 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
                 'scripts/test_onnxruntime_resource_soak.py',
                 'scripts/test_runtime_service_required_smoke.py',
@@ -676,43 +672,17 @@ def main() -> int:
             ],
         ),
         (
-            'generation-keyed mutable-cache waiter smoke',
+            'SAE page-native transaction memory and RSS smoke',
             [
                 sys.executable,
-                'scripts/test_generation_waiter_temp_pg.py',
-                '--pg-bin',
-                args.pg_bin,
-                '--model-path',
-                args.model_path,
-            ],
-        ),
-        (
-            'incremental unified-delta cache smoke',
-            [
-                sys.executable,
-                'scripts/test_unified_delta_incremental_cache.py',
+                'scripts/test_sae_transaction_many_index_budget.py',
                 '--pg-bin',
                 args.pg_bin,
                 '--model-path',
                 args.model_path,
                 '--output',
                 args.output.with_name(
-                    f'{args.output.stem}.incremental-delta.json'
-                ),
-            ],
-        ),
-        (
-            'unified-delta pressure and forward-progress smoke',
-            [
-                sys.executable,
-                'scripts/test_unified_delta_pressure_compaction.py',
-                '--pg-bin',
-                args.pg_bin,
-                '--model-path',
-                args.model_path,
-                '--output',
-                args.output.with_name(
-                    f'{args.output.stem}.delta-pressure.json'
+                    f'{args.output.stem}.sae-transaction-memory.json'
                 ),
             ],
         ),

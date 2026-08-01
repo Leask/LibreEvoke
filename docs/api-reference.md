@@ -407,10 +407,9 @@ The reported admission targets are respectively the larger of 4,096 or four
 times the effective record threshold, and 64 MiB or four times the effective
 byte threshold. Admission is serialized at the physical append boundary, so
 concurrent writers may exceed a limit only by the documented one-batch bound.
-For SAE indexes, its top-level `delta_pressure` object reports the same
-per-index estimate, aggregate active bytes, projected aggregate bytes,
-watermarks, projected headroom, and pressure state used by automatic
-compaction. BM25-only and unsupported partition-parent statuses return null.
+`ii42_index_status(...)` reports these durable linked-L0 and semantic-backlog
+authorities directly. It does not expose decoded-cache pressure as a v3
+maintenance or capacity signal.
 For SAE indexes, status also performs a deep checkout artifact audit. It emits
 `model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a
 declared model artifact is missing or its SHA-256 digest differs; search then
@@ -466,9 +465,10 @@ the metapage switch leaves the previous root and valid L0 surface authoritative.
 ARCH-2/3 isolate the legacy decoded-cache oracle. Current v3 readiness comes
 from the checked root, physical/reachable page closure, linked active/pending
 L0, COW semantic debt, optional exact-root/HOT_FOLD residency, and runtime
-health. Fields named `*_delta_cache_*`, `shared_holder_effective`, or
-`delta_pressure` describe legacy-v2 telemetry only; they do not authorize a v3
-query, maintenance action, or readiness decision.
+health. Remaining fields named `*_delta_cache_*` or
+`shared_holder_effective` are legacy-v2 differential telemetry only; they do
+not authorize a v3 query, maintenance action, or readiness decision. Decoded
+cache-pressure telemetry is no longer returned by structured product status.
 
 Ordinary v3 semantic readers require the shared runtime for query encoding, but
 score relation pages directly through PostgreSQL shared buffers and bounded

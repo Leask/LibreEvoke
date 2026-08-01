@@ -327,8 +327,6 @@ Global maintenance GUCs:
 | `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
-| `ii42.sae_delta_cache_wait_timeout` | `30000ms` | Legacy-v2 differential-cache control retained during ARCH-2/3 isolation; it is not a page-native v3 query contract. |
-
 These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
 reloptions and are not meant to be adjusted per query session.

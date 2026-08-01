@@ -357,6 +357,13 @@ RETIRED_PRODUCT_RELOPTIONS = (
     'query_overlay_max_bytes',
 )
 
+RETIRED_PRODUCT_GUCS = (
+    'ii42.sae_delta_cache_wait_timeout',
+    'ii42.sae_delta_cache_headroom_percent',
+    'ii42.sae_local_delta_cache_max_records',
+    'ii42.sae_local_delta_cache_max_bytes',
+)
+
 ROOT_RESEARCH_ARTIFACT_RE = re.compile(
     r'(?:ii42-m.*\.(?:json|jsonl|md|sha256|txt)|m[0-9].*\.json)'
 )
@@ -551,6 +558,17 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{CURRENT_SQL_PATH.name}: retired reloption remains: '
                 f'{option}'
             )
+    for guc in RETIRED_PRODUCT_GUCS:
+        if guc in sql:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: retired product GUC remains: '
+                f'{guc}'
+            )
+    if "'delta_pressure'" in sql:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: legacy decoded-cache pressure remains '
+            'in structured product status'
+        )
 
     options_block = function_block(
         sql,
@@ -1407,6 +1425,12 @@ def check_c_contract(errors: list[str]) -> None:
                     f'matching {retired_internal_pattern!r}'
                 )
 
+        for guc in RETIRED_PRODUCT_GUCS:
+            if guc in implementation_source:
+                errors.append(
+                    f'{path.name}: retired product GUC remains: {guc}'
+                )
+
     relopt_table = re.search(
         r'static const relopt_parse_elt ii42_relopt_elems\[\][\s\S]*?\n\};',
         source,
@@ -1551,6 +1575,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_convergent_vacuum_frontier_smoke.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_transactional_delta_lifecycle.py',
+        'scripts/test_sae_transaction_many_index_budget.py',
         'scripts/test_cache_failure_safety_temp_pg.py',
         'scripts/test_replication_lifecycle_smoke.py',
         'scripts/test_payload_health_corruption_smoke.py',
@@ -1562,6 +1587,18 @@ def check_maturity_suite(errors: list[str]) -> None:
         if needle not in suite:
             errors.append(
                 f'{MATURITY_SUITE_PATH.name}: missing product gate {needle!r}'
+            )
+    for legacy_gate in (
+        'scripts/test_generation_waiter_temp_pg.py',
+        'scripts/test_unified_delta_incremental_cache.py',
+        'scripts/test_unified_delta_pressure_compaction.py',
+        'scripts/benchmark_local_delta_cache_capacity.py',
+        'scripts/benchmark_unified_delta_incremental_capacity.py',
+    ):
+        if legacy_gate in suite:
+            errors.append(
+                f'{MATURITY_SUITE_PATH.name}: legacy decoded-cache gate '
+                f'remains active: {legacy_gate}'
             )
     if re.search(r'\bupgrade\b', suite, re.IGNORECASE):
         errors.append(
@@ -1704,6 +1741,22 @@ def check_product_docs(errors: list[str]) -> None:
             if f'`{option}`' in text or f'{option} =' in text:
                 errors.append(
                     f'{relative}: documents retired reloption {option}'
+                )
+        for guc in RETIRED_PRODUCT_GUCS:
+            if guc in text:
+                errors.append(
+                    f'{relative}: documents retired product GUC {guc}'
+                )
+
+    for relative in set(CURRENT_CONTRACT_DOCS + PAGE_NATIVE_V3_DOCS):
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding='utf-8')
+        for guc in RETIRED_PRODUCT_GUCS:
+            if guc in text:
+                errors.append(
+                    f'{relative}: documents retired product GUC {guc}'
                 )
 
     for relative in CURRENT_LIFECYCLE_DOCS:

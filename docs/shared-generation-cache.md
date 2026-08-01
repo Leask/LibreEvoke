@@ -133,10 +133,11 @@ Current privileged diagnostics include:
 
 For v3, readiness and maintenance decisions come from the checked root,
 physical/reachable page closure, linked active/pending L0, COW semantic debt,
-runtime health, and optional exact-root/HOT_FOLD state. Fields named
-`*_delta_cache_*`, `shared_holder_effective`, or `delta_pressure` are legacy-v2
-differential telemetry until ARCH-2/3 removes or isolates them. They are not v3
-readiness authority and may remain zero for a healthy index.
+runtime health, and optional exact-root/HOT_FOLD state. Remaining fields named
+`*_delta_cache_*` or `shared_holder_effective` are legacy-v2 differential
+telemetry until ARCH-3 isolates them. They are not v3 readiness authority and
+may remain zero for a healthy index. Structured status no longer exposes
+decoded-cache pressure.
 
 `ii42_generation_cache_clear()` clears volatile compatibility caches,
 descriptors, exact-root markers, and HOT_FOLD projections. It does not modify

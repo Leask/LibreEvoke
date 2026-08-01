@@ -401,72 +401,6 @@ AS $$
                         'shared_preload_candidate_bytes=([0-9]+)'
                     )
                 )[1]::int8,
-            'delta_pressure',
-                jsonb_build_object(
-                    'estimated_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_estimated_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'active_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_active_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'additional_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_additional_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'projected_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_projected_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'headroom_percent',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_headroom_percent=([0-9]+)'
-                            )
-                        )[1]::int4,
-                    'low_watermark_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_low_watermark_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'high_watermark_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_high_watermark_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'projected_headroom_bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_projected_headroom_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'state',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_unified_delta_pressure_state=([^,]+)'
-                            )
-                        )[1]
-                ),
             'registry',
                 jsonb_build_object(
                     'entry_capacity',
@@ -1395,7 +1329,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
-'Return structured generation, mutable lexical cache, and shared-preload state for operator checks and schedulers.';
+'Return structured generation and shared-runtime diagnostics. Legacy decoded-cache fields remain test-only until the independent oracle is isolated.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
 RETURNS boolean
@@ -4687,7 +4621,6 @@ DECLARE
     options jsonb;
     details jsonb;
     generation jsonb;
-    cache_state jsonb;
     caller_name name;
     relation_kind "char";
     access_method name;
@@ -4806,7 +4739,6 @@ BEGIN
                 'child_indexes', partition_children
             ),
             'generation', NULL,
-            'delta_pressure', NULL,
             'runtime_signature', NULL,
             'runtime_signature_matches', false,
             'status_error',
@@ -4875,14 +4807,6 @@ BEGIN
                 )
         );
     END IF;
-    IF COALESCE((options->>'sae_enabled')::boolean, false) THEN
-        BEGIN
-            cache_state := ii42_generation_cache_state_json(index_name);
-        EXCEPTION WHEN others THEN
-            cache_state := NULL;
-        END;
-    END IF;
-
     runtime_signature := options->>'runtime_signature';
     runtime_signature_error := options->>'semantic_configuration_error';
     signature_matches := runtime_signature IS NOT NULL
@@ -4959,8 +4883,6 @@ BEGIN
         'options', options,
         'details', details,
         'generation', generation,
-        'delta_pressure',
-            cache_state#>'{shared_preload,delta_pressure}',
         'runtime_signature', runtime_signature,
         'runtime_signature_matches', signature_matches,
         'model_artifacts_valid', CASE

@@ -121,14 +121,7 @@
     (256 * 1024 * 1024)
 #define II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS 50000
 #define II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES (16 * 1024 * 1024)
-#define II42_AM_DEFAULT_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS 30000
-#define II42_AM_MAX_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS 300000
-#define II42_AM_DEFAULT_SAE_LOCAL_DELTA_CACHE_MAX_RECORDS 100000
-#define II42_AM_DEFAULT_SAE_LOCAL_DELTA_CACHE_MAX_BYTES \
-    (256 * 1024 * 1024)
-#define II42_AM_DEFAULT_SAE_DELTA_CACHE_HEADROOM_PERCENT 25
-#define II42_AM_MIN_SAE_DELTA_CACHE_HEADROOM_PERCENT 5
-#define II42_AM_MAX_SAE_DELTA_CACHE_HEADROOM_PERCENT 45
+#define II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT 25
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER 12
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
 #define II42_AM_DML_BATCH_MAX_ROWS 256
@@ -2558,8 +2551,6 @@ static int ii42_preload_timer_interval_ms =
     II42_AM_DEFAULT_PRELOAD_TIMER_INTERVAL_MS;
 static int ii42_maintenance_rebuild_memory_budget_mb =
     II42_AM_DEFAULT_REBUILD_MEMORY_BUDGET_MB;
-static int ii42_unified_delta_cache_headroom_percent =
-    II42_AM_DEFAULT_SAE_DELTA_CACHE_HEADROOM_PERCENT;
 static int ii42_workspace_cache_bytes =
     II42_AM_DEFAULT_WORKSPACE_CACHE_BYTES;
 static int ii42_workspace_idle_timeout_ms =
@@ -4136,7 +4127,7 @@ ii42_am_sae_delta_cache_high_watermark(Size arena_size)
 {
     return ii42_am_percent_size(
         arena_size,
-        100 - ii42_unified_delta_cache_headroom_percent
+        100 - II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT
     );
 }
 
@@ -4145,7 +4136,7 @@ ii42_am_sae_delta_cache_low_watermark(Size arena_size)
 {
     return ii42_am_percent_size(
         arena_size,
-        100 - (2 * ii42_unified_delta_cache_headroom_percent)
+        100 - (2 * II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT)
     );
 }
 
@@ -15156,74 +15147,6 @@ ii42_am_init_gucs(void)
             INT_MAX,
             PGC_SIGHUP,
             GUC_UNIT_MB,
-            NULL,
-            NULL,
-            NULL
-        );
-        DefineCustomIntVariable(
-            "ii42.sae_delta_cache_wait_timeout",
-            "Sets the SAE query wait limit for shared delta publication.",
-            "When no safe insert-only shared prefix exists, an SAE query "
-            "wakes a bounded publisher worker and waits for the exact shared "
-            "delta cache. The query fails closed after this interval instead "
-            "of building a large cache in the foreground backend.",
-            &ii42_unified_delta_cache_wait_timeout_ms,
-            II42_AM_DEFAULT_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS,
-            1,
-            II42_AM_MAX_SAE_DELTA_CACHE_WAIT_TIMEOUT_MS,
-            PGC_USERSET,
-            GUC_UNIT_MS,
-            NULL,
-            NULL,
-            NULL
-        );
-        DefineCustomIntVariable(
-            "ii42.sae_delta_cache_headroom_percent",
-            "Reserves shared-arena headroom for SAE delta-cache growth.",
-            "The engine sums active unified-delta segments across indexes, "
-            "estimates the current index's missing tail, and schedules "
-            "spill-backed incremental compaction at the derived high "
-            "watermark. The low watermark is twice this reserved headroom and "
-            "is exposed for capacity diagnostics. Estimates only schedule "
-            "maintenance; exact serialized bytes decide admission.",
-            &ii42_unified_delta_cache_headroom_percent,
-            II42_AM_DEFAULT_SAE_DELTA_CACHE_HEADROOM_PERCENT,
-            II42_AM_MIN_SAE_DELTA_CACHE_HEADROOM_PERCENT,
-            II42_AM_MAX_SAE_DELTA_CACHE_HEADROOM_PERCENT,
-            PGC_SIGHUP,
-            0,
-            NULL,
-            NULL,
-            NULL
-        );
-        DefineCustomIntVariable(
-            "ii42.sae_local_delta_cache_max_records",
-            "Sets the transaction-local SAE delta cache record limit.",
-            "Read-your-writes and older MVCC snapshots may retain one exact "
-            "compiled delta view per unchanged visibility identity. A view "
-            "above this limit fails before materialization.",
-            &ii42_unified_local_delta_cache_max_records,
-            II42_AM_DEFAULT_SAE_LOCAL_DELTA_CACHE_MAX_RECORDS,
-            0,
-            INT_MAX,
-            PGC_USERSET,
-            0,
-            NULL,
-            NULL,
-            NULL
-        );
-        DefineCustomIntVariable(
-            "ii42.sae_local_delta_cache_max_bytes",
-            "Sets the transaction-local SAE delta cache byte budget.",
-            "The bounded backend-local LRU retains at most this many compiled "
-            "delta and MVCC fingerprint bytes. Oversized private views fail "
-            "closed and are never published.",
-            &ii42_unified_local_delta_cache_max_bytes,
-            II42_AM_DEFAULT_SAE_LOCAL_DELTA_CACHE_MAX_BYTES,
-            0,
-            INT_MAX,
-            PGC_USERSET,
-            GUC_UNIT_BYTE,
             NULL,
             NULL,
             NULL
@@ -65046,7 +64969,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (size_t) unified_delta_active_bytes,
         (size_t) unified_delta_additional_bytes,
         (size_t) unified_delta_projected_bytes,
-        ii42_unified_delta_cache_headroom_percent,
+        II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT,
         (size_t) unified_delta_low_watermark_bytes,
         (size_t) unified_delta_high_watermark_bytes,
         (size_t) unified_delta_projected_headroom_bytes,

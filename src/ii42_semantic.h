@@ -391,8 +391,4 @@ void ii42_unified_local_delta_cache_stats(
     uint64 *evictions_out
 );
 
-extern int ii42_unified_delta_cache_wait_timeout_ms;
-extern int ii42_unified_local_delta_cache_max_records;
-extern int ii42_unified_local_delta_cache_max_bytes;
-
 #endif

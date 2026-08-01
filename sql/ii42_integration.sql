@@ -843,6 +843,17 @@ BEGIN
 END;
 $$;
 
+COPY (
+    SELECT count(*) = 0
+    FROM pg_catalog.pg_settings
+    WHERE name = ANY (ARRAY[
+        'ii42.sae_delta_cache_wait_timeout',
+        'ii42.sae_delta_cache_headroom_percent',
+        'ii42.sae_local_delta_cache_max_records',
+        'ii42.sae_local_delta_cache_max_bytes'
+    ])
+) TO STDOUT;
+
 CREATE INDEX docs_text_scalar_params_bm25_idx
     ON docs_text_scalar_default USING ii42 (content)
     WITH (k1 = 8.0, b = 1.0, delta = 1000.0);

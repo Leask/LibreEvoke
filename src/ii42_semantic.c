@@ -73,6 +73,9 @@
 #define SAE_UNIFIED_DELTA_CACHE_MAGIC UINT32_C(0x55444348)
 #define SAE_UNIFIED_DELTA_CACHE_VERSION 9u
 #define SAE_UNIFIED_LOCAL_DELTA_CACHE_MAX_ENTRIES 4u
+#define SAE_LEGACY_UNIFIED_DELTA_WAIT_TIMEOUT_MS 30000
+#define SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_RECORDS 100000
+#define SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES (256 * 1024 * 1024)
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
@@ -81,9 +84,6 @@ int ii42_onnxruntime_intra_op_threads = 0;
 int ii42_runtime_worker_count = 2;
 int ii42_runtime_liveness_timeout_ms = 300000;
 char *ii42_control_database = NULL;
-int ii42_unified_delta_cache_wait_timeout_ms = 30000;
-int ii42_unified_local_delta_cache_max_records = 100000;
-int ii42_unified_local_delta_cache_max_bytes = 256 * 1024 * 1024;
 
 static uint32 ii42_runtime_service_configured_workers(void);
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -12808,7 +12808,7 @@ sae_unified_local_delta_cache_pin(
 static bool
 sae_unified_local_delta_cache_make_room(uint64 retained_bytes)
 {
-    uint64 max_bytes = (uint64) ii42_unified_local_delta_cache_max_bytes;
+    uint64 max_bytes = SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES;
 
     while (sae_local_delta_cache_entry_count >=
                SAE_UNIFIED_LOCAL_DELTA_CACHE_MAX_ENTRIES ||
@@ -12844,23 +12844,21 @@ sae_unified_local_delta_cache_limit_error(
         (
             errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
             errmsg(
-                "ii42 transaction-local SAE delta cache exceeds its "
-                "configured limit"
+                "ii42 legacy transaction-local SAE delta cache exceeds its "
+                "internal safety limit"
             ),
             errdetail(
                 "Index %u requires delta_records=%u and at least %llu bytes; "
-                "limits are %d records and %d bytes.",
+                "internal limits are %u records and %u bytes.",
                 index_oid,
                 record_count,
                 (unsigned long long) required_bytes,
-                ii42_unified_local_delta_cache_max_records,
-                ii42_unified_local_delta_cache_max_bytes
+                (unsigned int) SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_RECORDS,
+                (unsigned int) SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES
             ),
             errhint(
-                "Commit local writes or compact the index delta. For a "
-                "trusted session with sufficient memory, raise "
-                "ii42.sae_local_delta_cache_max_records or "
-                "ii42.sae_local_delta_cache_max_bytes."
+                "Use the page-native v3 query path. Legacy oracle runs must "
+                "commit local writes or compact the index delta."
             )
         )
     );
@@ -12902,9 +12900,9 @@ sae_unified_delta_cache_acquire_local(
 
     trace->delta_cache_misses++;
     if (identity_out->delta_record_count >
-            (uint32) ii42_unified_local_delta_cache_max_records ||
+            SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_RECORDS ||
         identity_out->delta_bytes_len >
-            (uint64) ii42_unified_local_delta_cache_max_bytes)
+            SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES)
     {
         sae_unified_local_delta_cache_limit_error(
             index_oid,
@@ -12944,9 +12942,9 @@ sae_unified_delta_cache_acquire_local(
             *payload_bytes_out = delta.payload_bytes;
         }
         if (delta.identity.delta_record_count >
-                (uint32) ii42_unified_local_delta_cache_max_records ||
+                SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_RECORDS ||
             delta.payload_bytes >
-                (uint64) ii42_unified_local_delta_cache_max_bytes)
+                SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES)
         {
             sae_unified_local_delta_cache_limit_error(
                 index_oid,
@@ -12983,7 +12981,7 @@ sae_unified_delta_cache_acquire_local(
         (uint64) built.block_size +
         snapshot_bytes;
     if (retained_bytes >
-            (uint64) ii42_unified_local_delta_cache_max_bytes ||
+            SAE_LEGACY_LOCAL_DELTA_CACHE_MAX_BYTES ||
         !sae_unified_local_delta_cache_make_room(retained_bytes))
     {
         MemoryContextDelete(build_context);
@@ -13380,7 +13378,7 @@ sae_unified_delta_cache_acquire(
                     now
                 );
                 remaining_ms =
-                    (long) ii42_unified_delta_cache_wait_timeout_ms -
+                    (long) SAE_LEGACY_UNIFIED_DELTA_WAIT_TIMEOUT_MS -
                     elapsed_ms;
                 if (remaining_ms <= 0)
                 {
@@ -13396,7 +13394,7 @@ sae_unified_delta_cache_acquire(
                                 "within %d ms.",
                                 index_oid,
                                 identity_out->delta_record_count,
-                                ii42_unified_delta_cache_wait_timeout_ms
+                                SAE_LEGACY_UNIFIED_DELTA_WAIT_TIMEOUT_MS
                             ),
                             errhint(
                                 "Commit any writes in the current "

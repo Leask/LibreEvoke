@@ -134,10 +134,9 @@ separately bounds source text retained before lexical L0 serialization.
 Same-transaction reads project only matching linked-L0 records under the
 current snapshot and do not retain a complete private index image.
 
-The registered `ii42.sae_local_delta_cache_*` and
-`ii42.sae_delta_cache_headroom_percent` controls belong to the legacy-v2
-differential-cache implementation. They are not page-native v3 sizing or
-correctness controls and are under ARCH-2 removal/restriction audit.
+Legacy decoded-delta caches use fixed private safety limits only while the
+ARCH-3 differential oracle remains in tree. They have no product GUCs and do
+not size page-native v3 correctness or query memory.
 
 ## Shared Runtime And Residency
 

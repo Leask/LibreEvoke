@@ -550,7 +550,7 @@ ARCH-2 is split so one failure has one cause:
 2. [x] Remove v2-only query-overlay reloptions from the v3 product contract; keep
    any oracle limit private and prove page-native linked-L0 exactness is
    unchanged.
-3. [ ] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
+3. [x] Unregister the four v2-only SAE cache GUCs, remove their current status/docs,
    and replace active maturity gates with page-native root/L0/RSS evidence.
 4. [ ] Decouple SAE byte targeting from shared-arena size and add focused record-
    and byte-target gates around semantic-prefix compaction and backlog safety.
@@ -591,6 +591,29 @@ ARCH-2 slice 2 closure evidence:
   from the intentional two-field status contraction.
 - PGXS build, modified-script `py_compile`, product inventory, and
   `git diff --check` pass.
+
+ARCH-2 slice 3 closure evidence:
+
+- The four v2-only SAE decoded-cache GUCs are no longer registered or exported
+  by product C code. Installed structured status and current operator guidance
+  no longer expose decoded-delta pressure, headroom, wait, or backend-cache
+  tuning as v3 controls. The product inventory rejects their return.
+- The active maturity runner now exercises page-native transaction memory and
+  RSS behavior instead of decoded-cache capacity/pressure scripts. A staged
+  real-model mutable lifecycle passes `71/71`: 100 repeated queries keep the
+  root stable, grow backend-accounted memory by only 217,088 bytes and RSS by
+  2,016 KiB, and observe linked-L0 records `1 -> 2` across intervening DML.
+- The staged 24-index transaction/RSS gate preserves exact query/oracle parity,
+  savepoint, late-failure, and 2PC cleanup with 3,280 KiB RSS growth against a
+  98,304 KiB cap and zero pending cache contexts after transaction end.
+- The isolated staged PG18 integration suite passes `1/1`, including explicit
+  absence of all four retired GUCs. Native v3 read parity passes `80/80` and
+  transaction, 2PC, crash/restart, and reclamation lifecycle passes `21/21`.
+- The remaining unified-delta pressure calculation is confined to the legacy
+  non-v3 oracle/scheduler branch. It is neither parsed by structured product
+  status nor reachable from convergent v3 maintenance, and will be removed
+  with that entire runtime route under ARCH-3 rather than mixed into this
+  contract-only slice.
 
 ### ARCH-3: Isolate The Legacy Oracle
 
