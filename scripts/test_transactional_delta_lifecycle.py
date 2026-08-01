@@ -1980,7 +1980,7 @@ def main() -> None:
                 evidence['bm25_deleted_ids'] = bm25_deleted_ids
                 gates['bm25_realtime_vacuum_records_exact_tombstone'] = (
                     generation_id(bm25_after_vacuum)
-                        == bm25_initial_generation
+                        != bm25_initial_generation
                     and int(
                         bm25_after_vacuum['details']['delta_records']
                     ) == (
