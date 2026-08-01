@@ -952,8 +952,9 @@ ARCH-3 slice 4 deletion boundary:
      preload branch, installed status/SQL fields, and current validation
      claims while leaving the implementation unreachable;
    - then mechanically remove `SaeUnifiedDeltaCache`, backend-local decoded
-     snapshots, shared decoded-payload publication/waiting, waiter CVs,
-     cache-only shared-registry kind, telemetry storage, and header APIs.
+     snapshots, shared decoded-payload publication/waiting, decoded-cache
+     wait APIs, cache-only shared-registry kind, telemetry storage, and header
+     APIs.
    Page-native exact-root markers, PostgreSQL buffer-cache prewarm, lexical
    delta cache, tombstones, unified-warm markers, and HOT_FOLD residency remain;
    none owns a decoded index snapshot.
@@ -1005,11 +1006,15 @@ ARCH-3 slice 4b decoded-cache authority inventory:
   preload branches reached only by unsupported non-convergent storage, and
   installed status/SQL telemetry. Those branches must leave before the cache
   implementation so contract and mechanical deletion remain reviewable.
-- `II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE`, generation wait CVs,
-  oversized identities, incremental-chain publication counters, and the
-  backend-local decoded snapshot cache are cache-only state. They are not used
-  by page-native root markers, lexical mini-index residency, tombstone cache,
-  unified-warm state, HOT_FOLD, model-runtime ownership, or linked-L0 storage.
+- `II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE`, oversized identities,
+  incremental-chain publication counters, and the backend-local decoded
+  snapshot cache are cache-only state. The generic generation-wait CV stripes
+  and counters are not: current base auto-preload uses them while a foreground
+  query waits for an ordinary shared generation. Slice 4b removes only the
+  decoded-cache wait APIs and preserves that current base-wait owner. None of
+  the cache-only state is used by page-native root markers, lexical mini-index
+  residency, tombstone cache, unified-warm state, HOT_FOLD, model-runtime
+  ownership, or linked-L0 storage.
 - `ii42_am_meta_uses_generation_delta_storage()` and the generation-payload
   reader/writer remain a separate slice 4c authority. Removing them in 4b would
   mix cache retirement with storage-format dispatch and obscure regressions.
