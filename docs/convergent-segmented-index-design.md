@@ -1,19 +1,18 @@
 # Convergent Segmented Index Design
 
-Status: target product architecture  
-Design version: 1.49
+Status: implemented and beta-qualified product architecture
+Design version: 1.52
 Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
-This document defines the next II-42 storage architecture. It is the design
+This document defines the II-42 storage architecture. It is the design
 authority for the migration from one base generation plus a mutable delta to a
-convergent segmented inverted index. The current implementation remains
-described by [Architecture And Design](architecture-and-design.md) until each
-phase in the
+convergent segmented inverted index. The public architecture and operations
+documentation describe the same implemented product, while the
 [implementation plan](convergent-segmented-index-implementation-plan.md)
-passes its acceptance gates.
+records its completed acceptance evidence.
 
-Implementation status for version 1.49: the first workload-convergence and
-physical-reclamation slices are native. Successful segmented queries retain
+Implementation status for version 1.52: workload convergence, physical
+reclamation, and ordered text lookup are native. Successful segmented queries retain
 at most 64 posting keys in a
 backend-local table and merge one batch after 32 queries into a volatile,
 four-way, 4,096-entry shared heavy-hitter table. Excess keys are deliberately
@@ -35,15 +34,19 @@ the two disjoint checked intervals without reopening source segments or
 consuming raw extents.
 
 Manifest v11 authenticates at most 64 canonical retired block ranges emitted
-by COW transitions. Optional compaction and fold may reuse those ranges only
-after obtaining a nonblocking relation `AccessExclusiveLock`, draining every
-reader that could hold an older root, and revalidating the root and relation
-size. The replacement manifest itself is always append-only so retirement
-evidence cannot name a page consumed after serialization. Failure to obtain
-the fence is a zero-blocking append fallback, not maintenance failure. Reused
-pages receive Generic WAL full-page images. The bounded ranges are advisory
-transition evidence, not a complete free list or second storage lifecycle;
-complete reachability remains the diagnostic and explicit scrub oracle.
+by COW transitions. Optional compaction, fold, and thresholded clean-state
+reclamation may consume those ranges only after obtaining a nonblocking
+relation `AccessExclusiveLock`, draining every reader that could hold an older
+root, and revalidating the root and relation size. A rewriting transition
+keeps its replacement manifest append-only so retirement evidence cannot name
+a page consumed after serialization. A clean-state reclamation transition
+publishes an identity descendant manifest and hands off the prior ranges; it
+does not read posting payloads, enumerate terms, scan documents, or run model
+inference. Failure to obtain the fence is a zero-blocking deferral, not
+maintenance failure. Reused pages receive Generic WAL full-page images. The
+bounded ranges are advisory transition evidence, not a complete free list or
+second storage lifecycle; complete reachability remains the diagnostic and
+explicit scrub oracle.
 The native producer now also covers every successfully superseded term,
 document, and lexical-lookup COW object plus every consumed linked-L0 page.
 A no-failure lifecycle gate requires retired hints to equal the complete
@@ -59,15 +62,55 @@ is now bounded at roughly `1,248 / 1,888-1,976` bytes. A selected range that
 contains no remaining posting or metadata event publishes one checked history
 barrier, preserving sequence coverage without retaining dead payload history.
 
-The remaining `76 -> 79` growth occurs exactly at cycles 16, 31, and 46: one
-new document-COW leaf per 16 permanently monotonic tuple-version slots. This
-is not a page-FSM or posting-history defect. CSG-I92 therefore replaces
-permanent slot uniqueness with root-relative safe reuse. A descendant root may
-reuse a retired score slot only after PostgreSQL's removal horizon and after
-every current active, pending, immutable, and semantic reference has been
+The earlier `76 -> 79` growth occurred exactly at cycles 16, 31, and 46: one
+new document-COW leaf per 16 permanently reserved tuple-version slots. This was
+not a page-FSM or posting-history defect. CSG-I92 replaced permanent slot
+uniqueness with root-relative safe reuse. A descendant root may reuse a retired
+score slot only after PostgreSQL's removal horizon and after every current
+active, pending, immutable, fold, retirement, and semantic reference has been
 evacuated. Old roots continue to bind the prior incarnation. The manifest
 remains the only durable publication authority throughout both page and slot
-reuse.
+reuse. A 48-cycle fixed-live gate now plateaus at slot high watermark seven and
+page high watermark 82 while preserving exact v2/v3 rows and scores.
+
+The read root defines a logical linked-L0 prefix, not exclusive ownership of
+the physical tail page. A later append may legally add checked whole records to
+that page or link a complete successor chain after an older root was captured.
+An old-root reader validates every newer suffix frame and link but excludes
+records beyond its published record/sequence frontier. It must never interpret
+a valid later append as page-order corruption or expose that append through the
+old snapshot.
+
+A deterministic native race now freezes a reader after root decode. An inline
+append retained one physical frontier page and a later oversized append grew
+the linked frontier from one to eight pages. In both cases the old reader
+returned exactly its pre-append rows while a new reader observed the committed
+row. Linked page identity is therefore ordered by checked chain ordinal and
+`next_block`, never by numerical block order; FSM reuse may legally produce a
+tail block below its head block.
+
+Real-model fixed-live churn exposed a second bounded-history requirement. Even
+when semantic completion, L0 sealing, compaction, and query results were exact,
+retirement ranges could accumulate while the clean maintenance path returned
+`no_pending`. Once the range threshold is reached, maintenance therefore
+attempts one bounded reclamation-only root transition. The descendant preserves
+the complete query contract, segment descriptors, COW directories, folds,
+statistics, and active/pending L0 frontiers. It removes the fenced retirement
+ranges from durable authority, publishes one new manifest, retains only the
+superseded manifest as new retirement evidence, and marks the handed-off pages
+recyclable after publication. A threshold below the format cap provides
+headroom and prevents one-manifest reclaim loops.
+
+Reclamation also closes the physical allocation loop. Linked-L0 writers claim
+individual verified recyclable pages, so a noncontiguous free surface can
+still host a successor chain. Multi-page COW claims probe a bounded number of
+FSM runs, temporarily hide undersized fragments, restore them after selection,
+and refresh the FSM search state before the next claim. No foreground path
+inventories the relation. In a 24-cycle fixed-representation real-model churn
+gate, the complete second half held exactly 1,418 pages and 11,616,256 bytes;
+8 writers, 8 readers, explicit maintenance, and concurrent VACUUM completed
+288/288 mutations with native/full-overlay parity, zero runtime failures, and
+zero busy rejections.
 
 The CSG-I90 handoff is an ownership transition, not a second free-page
 catalog. A block moves through exactly these states:
@@ -108,19 +151,18 @@ A focused native 40,000-document matrix gives direct evidence for the
 three-state performance contract. The v2 gate interleaves the convergent index
 with a one-segment control, requires byte-identical top-100 scores, and rejects
 mean/p50/p95 latency above `1.05x`, p99 above `1.10x`, or QPS below `0.95x`.
-The latest dual-fold run passed with mean/p50/p95/p99 ratios of
-`0.987x`/`0.980x`/`0.958x`/`1.019x` and QPS `1.013x`. This is local structural
-evidence, not qualification-host release evidence; active-L0, mixed-workload,
-larger-corpus, SAE, CPU, and I/O matrices remain open.
+The final 40,000- and 250,000-document paired matrices preserve byte-identical
+top-100 ids and scores and pass every declared mean, percentile, and QPS gate.
+Active-L0, mixed BM25/SAE workload, concurrent writer/reader, replication,
+restart, backend-memory, and bounded seal-I/O matrices also pass.
 
-This first policy is intentionally narrower than the final design. It selects
-one key per worker action and does not yet colocate a multi-key bundle. Fold
-publication now deserializes and validates the newly written object before the
-root switch, which also warms those exact pages in PostgreSQL shared buffers;
-cache residency remains disposable. Admission still uses query-associated
-block-pruning exposure rather than exact per-term pruning slack. Those
-refinements and the complete qualification-host matrix remain
-implementation-plan work, not properties already claimed by this document.
+The final beta policy deliberately selects one posting key per worker action
+and stores one immutable fold object per key. Multi-key physical bundling was
+rejected because it couples invalidation, reclamation, and rewrite scheduling
+without a measured performance benefit. Fold publication deserializes and
+validates the newly written object before the root switch, which also warms
+those exact pages in PostgreSQL shared buffers; cache residency remains
+disposable. Admission remains benefit-driven and bounded per key.
 
 Ordinary pending-seal publication now compiles the changed lexical rows
 directly from sparse `(term_id, local_document_id, tf)` entries. It sorts only
@@ -147,6 +189,18 @@ manifest lifecycle. The cold worker now uses this bounded lookup directly.
 With two changed terms, seal medians at 2,000, 20,000, and 100,000 existing
 terms are `1.29 ms`, `1.51 ms`, and `1.93 ms`; the former catalog reconstruction
 path measured `9.2 ms`, `86.7 ms`, and `452.9 ms`.
+
+Manifest v12 additionally owns a checksummed ordered prefix-COW tree. Packed
+leaves store exact normalized term bytes and stable ids in byte order; internal
+children store their maximum key and complete immutable page reference. Exact
+lookup continues to use the hash-COW tree, while prefix expansion performs one
+bounded range seek instead of scanning the vocabulary. New terms are a strict
+catalog suffix, so publication path-copies only the affected right-edge leaves
+and ancestors. Parent construction balances every level and never emits a
+singleton node; the 47/48/49-child boundary is a permanent regression gate.
+The ordered tree is reconstructible from the catalog, but while present it is
+part of the same manifest, recursive reachability, reader fence, reclamation,
+WAL, restart, and replication lifecycle and fails closed on mismatch.
 
 Optional compaction now consumes only the manifest-authenticated retirement
 ranges. With four fixed 416-byte input segments and two changed terms per
@@ -213,9 +267,11 @@ The product has one lifecycle and one manifest, but four independent progress
 clocks. Keeping them separate prevents optional optimization from blocking
 availability:
 
-1. **Lexical visibility** advances at commit. The active L0 is an exact,
-   durable query surface; no model inference or fold is on the foreground
-   write path.
+1. **Lexical visibility** advances at commit. The active L0 is a durable query
+   surface for an inserted or replacement version; no model inference or fold
+   is on the foreground write path. PostgreSQL MVCC hides superseded and
+   deleted heap versions immediately. Their contribution to corpus statistics
+   is removed when VACUUM publishes the exact retirement.
 2. **Semantic freshness** advances when the shared worker completes or
    quarantines exact document-version fingerprints. A model backlog may reduce
    semantic freshness, but cannot hide committed lexical evidence.
@@ -233,12 +289,24 @@ and consumes one logical posting stream. Until a hot prefix is folded, the
 stream is represented by bounded immutable extents; after publication it is
 represented by one compiled prefix plus the exact tail.
 
-Global query dependencies are never eventual correctness state. Visible
-document count, total field length, per-term raw document frequency, and
+After VACUUM has materialized every globally dead indexed tuple, visible
+document count, total field length, per-term live document frequency, and
 retirement correction are exact in the pinned manifest, COW directories, and
-linked-L0 overlay. Only a faster representation of those facts may be delayed.
-Consequently, a statistics change immediately selects neutral exact BM25
-scoring and merely makes an old impact-specialized image ineligible.
+linked-L0 overlay. Only a faster representation of those facts may then be
+delayed. Before that retirement boundary, heap MVCC still makes returned rows
+exact, but a superseded or deleted version can temporarily contribute to BM25
+corpus statistics and therefore to scores and rank. The v3 operator contract
+reports this as `retirement_statistics = vacuum_convergent`.
+
+This boundary follows PostgreSQL's
+[index access-method API](https://www.postgresql.org/docs/18/index-api.html):
+`aminsert` receives the replacement tuple and its new TID, but not the old
+indexed tuple, while `ambulkdelete` receives exact globally dead TIDs during
+VACUUM. II-42 does not recover the missing predecessor through a heap-wide
+foreground scan, an executor-private hook, or an automatically installed
+trigger. Once the retirement is present, a statistics change selects neutral
+exact BM25 scoring and merely makes an old impact-specialized image
+ineligible.
 
 ## Non-Goals
 
@@ -495,11 +563,13 @@ visible_postings(t, S, M)
     - visible_retirements(t, S)
 ```
 
-Each live document version contributes at most one effective posting per term.
-An update cannot score both the retired and replacement document version.
-When no minor fold exists, `minor_coverage == major_coverage` and its term is
-empty. Every nonempty component spans a disjoint sequence interval ending at a
-complete immutable-extent boundary.
+Each live document version contributes at most one returned posting per term.
+Heap MVCC cannot return both a superseded and replacement document version.
+After VACUUM retirement closure, only the replacement contributes to live
+corpus statistics as well. When no minor fold exists,
+`minor_coverage == major_coverage` and its term is empty. Every nonempty
+component spans a disjoint sequence interval ending at a complete
+immutable-extent boundary.
 
 ### Fold invariant
 
@@ -583,11 +653,21 @@ An ordinary mutation performs work proportional to the changed row and its
 lexical postings. It does not scan existing index segments, run model
 inference in eventual mode, or wait for compaction.
 
+Reusable document-slot allocation obeys the same bound. The read root stores a
+monotonic `reusable_document_slot_cursor`; one foreground UPSERT reads the
+current maintenance manifest and follows at most one fixed-depth document-COW
+path at or above that cursor. It never materializes either linked-L0 frontier
+or scans reusable capacity. A successful claim advances the cursor in the same
+root transition as the active-L0 append.
+
 ### Semantic completion invariant
 
 A semantic completion applies only to the exact still-live mutation identity
 and semantic-input fingerprint. A superseding update or delete retires it.
-Completion never re-encodes unchanged rows.
+Completion never re-encodes unchanged rows. Inference runs outside the append
+lock, but publication reloads and compares the complete source COW record under
+that lock, so slot reincarnation or another state transition causes a bounded
+defer rather than stale publication.
 
 ### Bounded read amplification invariant
 
@@ -604,6 +684,7 @@ ii42 index relation
   |     active_manifest_ref
   |     active_l0_id
   |     active_l0_head/tail/frontier
+  |     reusable_document_slot_cursor
   |     published_block_high_watermark
   |     storage_version
   |     statistics_epoch
@@ -704,8 +785,10 @@ The immutable manifest lists the exact sealed segment set. The metapage is the
 single read root: one snapshot binds that manifest reference to an optional
 immutable pending L0 plus the writable active L0 and their exact
 record/sequence frontiers. It also owns a monotonic segment-id allocator.
+It also owns the monotonic reusable-slot cursor used by foreground allocation.
 Foreground appends therefore update only the bounded active tail and metapage
-frontier; they do not rewrite the manifest.
+frontier; they do not rewrite the manifest or materialize the linked-L0
+frontiers.
 
 A descendant manifest may reference an unchanged immutable payload owned by an
 ancestor manifest. The segment descriptor binds the payload block range,
@@ -786,8 +869,8 @@ The logical global term directory is derived from these runs and is
 independently checksummed. Physically it is a persistent paged copy-on-write
 map. A leaf owns a bounded term-id range and stores each term's exact raw
 physical document frequency, bounded extent chain, and optional term-local
-fold references and coverage. Fold bundles are reached through those entries,
-not through one manifest-wide fold slot. Extents identify immutable payloads
+fold references and coverage. Independent fold objects are reached through
+those entries, not through one manifest-wide fold slot. Extents identify immutable payloads
 by stable segment/object identity, never by a position that shifts when the
 manifest segment array changes. Appending or compacting a payload rewrites only
 the leaves and root path touched by that payload's terms. It does not inspect
@@ -812,10 +895,10 @@ catalog writer. Existing catalog bytes and the stable scorer/model contract
 are never cloned for this publication.
 
 This removes persistent and transient `O(vocabulary)` work from mandatory
-seal. Query attachment may still construct a disposable complete vocabulary,
-but maintenance never uses that path to resolve changed terms. Query cache
-state is therefore neither publication authority nor a prerequisite for
-bounded writes.
+seal. Explicit rebuild, scrub, and test-oracle paths may still construct a
+disposable complete vocabulary, but ordinary query and maintenance paths do
+not. Query cache state is therefore neither publication authority nor a
+prerequisite for bounded writes.
 
 Text manifests therefore own one checksummed copy-on-write lexical lookup
 accelerator. It maps normalized term bytes to stable term ids, is updated in
@@ -850,7 +933,7 @@ proved cold-restart lookup, full recursive closure, a bounded external suffix
 patch, simultaneous old/new-root readability, and fail-closed payload/ref
 corruption after the original in-memory trees were freed.
 
-Manifest v10 now persists the lookup root and immutable hash seed under an
+Manifest v10 introduced the lookup root and immutable hash seed under an
 explicit flag. The canonical codec, object-kind/owner checks, page-range
 overlap checks, published-high-watermark closure, and manifest checksum all
 cover the new root. An absent lookup requires both a zero seed and an absent
@@ -863,6 +946,24 @@ path-copy, no-new-term append, compaction, fold, restart, and REINDEX all retain
 one lookup lineage. The pending-seal worker issues one bounded lookup per
 unique changed term and fails closed on missing or mismatched lookup metadata.
 
+Manifest v12 adds a second reconstructible accelerator for ordered prefix
+expansion. Its leaves contain at most 128 exact normalized term bytes and
+stable ids in byte order. Internal nodes contain at most 48 child references
+and each child's exact maximum key. Prefix queries seek the first possible
+leaf, emit only matching entries up to the caller's explicit expansion budget,
+and stop as soon as the ordered key range leaves the prefix. A zero-match
+lookup therefore reads at most tree depth rather than scanning the vocabulary.
+
+New lexical terms are admitted only as one contiguous catalog-id suffix. The
+ordered tree can consequently append by loading the right-edge path, merging
+the bounded suffix, and path-copying changed leaves and ancestors. Parent
+levels distribute children evenly and never leave a singleton node; the
+47/48/49-child boundary must form legal balanced groups such as 24/25. Full
+build, suffix patch, restart validation, recursive reachability, reclamation,
+and physical replication all use the same checked object references. Missing
+or corrupt prefix metadata fails closed and requires explicit reconstruction;
+ordinary queries never fall back to an `O(vocabulary)` scan.
+
 The original fixed-change benchmark isolated a second source of global work:
 preparing the reader-fenced reuse arena recursively inventories every current
 term, document, payload, catalog, fold, and lookup object. Keeping that step in
@@ -873,8 +974,8 @@ only that optional reclamation step produced `1.29 ms`, `1.51 ms`, and
 may pay for exact reader-fenced reuse when their own benefit justifies the
 maintenance work; failure to reclaim never delays lexical publication.
 
-The current flat `term_offsets + extents` object is a transitional
-representation oracle. Retaining it as the publication authority would make
+The flat `term_offsets + extents` object remains only an internal differential
+oracle. Retaining it as the publication authority would make
 every seal allocate and serialize `O(vocabulary + extents)` metadata even
 though posting payloads are copy-on-write. It may survive only as an optional
 derived read image after the paged directory is authoritative.
@@ -891,18 +992,15 @@ The root is published only after recursive closure validation succeeds.
 
 Term-fold references obey the same rule as COW child and lexical-catalog
 references. Each COW term record stores the complete immutable page-chain
-reference for its fold bundle, not only a logical object id. Cold attach and
+reference for its fold object, not only a logical object id. Cold attach and
 recursive reachability therefore remain exact without a second fold catalog
 or object-id locator.
 
-The physical storage gate writes every leaf and parent into real
-WAL-protected PostgreSQL relation pages, then resolves one term by reading one
-five-node radix path and its leaf. The same root resolves after PostgreSQL
-restart while the normal v3 query surfaces remain unchanged. This proves the
-locator representation and bounded cold path; it does not make the probe root
-publication authority. Production cutover still requires a manifest format
-that names the COW root explicitly and validates recursively retained
-ancestor-owned children.
+Physical publication writes every leaf and parent into real WAL-protected
+PostgreSQL relation pages, then resolves one term through one bounded radix
+path and its leaf. The same roots resolve after PostgreSQL restart. Manifest
+v12 names both exact hash-COW and ordered prefix-COW roots explicitly and
+validates all recursively retained ancestor-owned children before publication.
 
 A canonical value array avoids duplicating TF and impact storage, while the
 scorer selects its source once per extent so the inner posting loop remains
@@ -938,9 +1036,9 @@ term_id -> [
 ```
 
 The chain is ordered by stable document identity or another scorer-compatible
-order. A fold bundle may contain several selected terms to amortize object and
-WAL overhead, but every term entry has its own coverage sequence and run
-offset. `scoring_kind` is explicit: lexical-neutral extents apply current
+order. Each posting key owns an independent immutable fold object and coverage
+sequence. This avoids coupling unrelated keys during rewrite, invalidation,
+or reclamation. `scoring_kind` is explicit: lexical-neutral extents apply current
 global BM25 statistics, semantic-impact extents add model weights directly,
 and an epoch-valid lexical-impact fold may use the specialized hot loop. The
 kind is part of the checksummed directory contract; it is not inferred from a
@@ -986,8 +1084,8 @@ Physical TIDs remain the returned PostgreSQL identity, but segment correctness
 requires a stable logical document-version slot:
 
 - insert allocates a new version identity;
-- update publishes the replacement and retires the old identity;
-- delete publishes retirement;
+- update publishes the replacement; VACUUM retires the old identity;
+- delete is hidden by heap MVCC and VACUUM publishes retirement;
 - HOT-chain resolution follows PostgreSQL visibility and the indexed-input
   fingerprint;
 - CTID reuse cannot revive an old posting;
@@ -995,11 +1093,13 @@ requires a stable logical document-version slot:
 
 The canonical identity is one score slot per immutable heap tuple version
 within a checked published root. A foreground update never immediately reuses
-the old slot: it appends a replacement slot and a transaction-owned retirement
-for the old slot. A delete appends only the retirement. Records carry the
-physical TID, mutation sequence, transaction identity, document length,
-semantic state, and indexed-input fingerprint. Ordinary compaction may move
-those records but may not renumber live slots.
+the old slot: it appends a replacement slot. PostgreSQL later identifies the
+globally dead predecessor through VACUUM, when II-42 appends its exact
+transaction-owned retirement; DELETE follows the same retirement path without
+an `aminsert` callback. Records carry the physical TID, mutation sequence,
+transaction identity, document length, semantic state, and indexed-input
+fingerprint. Ordinary compaction may move those records but may not renumber
+live slots.
 
 Permanent global uniqueness is neither required nor acceptable for a
 fixed-live-set product. A later descendant root may reuse a numeric score slot
@@ -1018,6 +1118,35 @@ integer alone. An old reader retains the old root, COW record, postings, and
 TID for the prior incarnation while a new reader may see the replacement at
 the same numeric slot. A single current root must never expose two
 incarnations of one slot.
+
+Top-k tie order follows the owning `born_sequence`, not the reusable numeric
+slot. A v3 read snapshot therefore derives one disposable generation-local
+array of current valid slots ordered by `(born_sequence, slot)` from the
+checked document COW authority and the visible L0 overlay. Aborted holes and
+snapshot-invisible incarnations have no valid TID and do not enter the array;
+its cardinality must equal the snapshot's visible document count. The array is
+read-cache state, not persistent authority and not a second lifecycle.
+
+Positive scores still come from the single global scorer. If fewer than `k`
+positive scores exist, MVCC zero-score completion walks only the required
+prefix of this live order, skipping candidates already selected. The all-zero
+path for an empty or unknown query atom uses the same bounded prefix. It must
+never scan `document_slot_count` merely to reproduce tie order. Legacy v2
+roots, which cannot reuse slots and have no owning-sequence array, retain their
+existing numeric-slot order. Generation-attachment cost and cache residency
+remain subject to the full 40k/250k performance and RSS gates.
+
+Foreground claims are serialized by the append lock and a root-persisted
+monotonic cursor. A claim performs one current-manifest read and one bounded
+document-COW lookup starting at the cursor. The owning UPSERT then advances the
+cursor beyond its claimed slot in the same read-root publication. Rotation and
+maintenance preserve that cursor while either active or pending L0 can contain
+an unsealed claim. A descendant root resets it to zero only after both linked
+frontiers are empty. Resetting does not scan slots: zero is only the origin for
+the COW radix summaries' next bounded reusable lookup. This may temporarily
+skip a lower slot that became reusable after the cursor passed it, but
+convergence reopens that capacity without permitting two live claims or making
+foreground work depend on delta size.
 
 Slot reservation precedes transaction outcome, so an aborted insert or update
 can leave an identity hole. Sealing persists that reservation as a strict
@@ -1050,7 +1179,9 @@ One leaf record contains:
   indexed-input fingerprint;
 - the latest exact semantic transition sequence, state, failure count, error,
   and retry deadline;
-- retirement identity required by VACUUM and snapshot-safe query attachment.
+- retirement identity required by VACUUM and snapshot-safe query attachment;
+- exact lexical, semantic, and metadata-event residency counts used to prove
+  that a retired incarnation has been completely evacuated.
 
 An aborted reservation remains a strict hole record. A semantic completion or
 quarantine updates only the existing slot record and never creates a second
@@ -1093,15 +1224,18 @@ The manifest stores only corpus-wide scalar statistics:
 Each term-directory leaf stores that term's raw physical document frequency
 before retirement correction. Updating a row changes only leaves for terms in
 the lexical mutation; the manifest never serializes an `O(vocabulary)` DF
-array. Raw document frequency is bounded by the manifest's score-slot capacity,
-not by the current visible document count. Query attachment derives exact live
-document frequency by subtracting the bounded immutable and L0 retirement
-intersection for each queried term. The derived live value must not exceed
-`visible_document_count`. This distinction lets ordinary sealing carry
-retirement statistics without reopening or rewriting ancestor posting runs;
-selective compaction later removes retired postings and lowers raw frequency.
+array. Raw document frequency is bounded by the current root's score-slot
+capacity, not by the current visible document count. After VACUUM retirement
+closure, query attachment derives exact live document frequency by subtracting
+the bounded immutable and L0 retirement intersection for each queried term.
+The derived live value must not exceed `visible_document_count`. Before
+closure, the raw statistics are conservative with respect to dead versions
+even though heap MVCC already excludes those versions from returned rows. This
+distinction lets ordinary sealing carry retirement statistics without
+reopening or rewriting ancestor posting runs; selective compaction later
+removes retired postings and lowers raw frequency.
 
-At query time, exact BM25 is:
+After retirement closure, exact BM25 is:
 
 ```text
 idf(t, epoch) * tf_norm(tf, doc_length, avg_length(epoch))
@@ -1197,6 +1331,14 @@ the maintenance transaction commits, recovery keeps the prior semantic debt
 authoritative and ignores the aborted transition. A later worker retry may
 encode and publish the same immutable owner exactly once through normal MVCC
 visibility; no separate completion journal or repair scan is required.
+
+The final append is a compare-and-append operation against the complete source
+COW record, not only its numeric slot or fingerprint. While holding the same
+append lock that publishes the L0 root, the writer loads the current manifest
+and follows one fixed-depth COW path to the slot. Owner sequence, TID,
+fingerprint, semantic transition, retirement, and residency must all still
+match. The lookup opens at most `II42_DOCUMENT_COW_RADIX_LEVELS + 1` immutable
+objects and is independent of corpus cardinality.
 
 Compaction preserves one version owner. If a selected range contains both the
 owner and its final transition, it may materialize the final state into the
@@ -1334,7 +1476,7 @@ Sealing one pending L0 writes that segment in term-major order. Posting blocks
 for the same key are colocated within the sealed payload where practical, and
 each block records enough checked metadata for bounded seek and pruning:
 
-- first and last global document slot;
+- first and last root-relative document slot;
 - posting count and payload byte range;
 - maximum direct semantic impact;
 - conservative lexical upper-bound ingredients for the neutral BM25 path;
@@ -1349,13 +1491,13 @@ their block bounds.
 Block identity is global, not segment-local:
 
 ```text
-block_id = immutable_document_slot >> block_shift
+block_id = root_relative_document_slot >> block_shift
 ```
 
 `block_shift` belongs to the checked query/storage contract and changes only
-through explicit rebuild or migration. Every segment run, neutral fold, and
-impact specialization therefore describes the same document-slot ranges.
-Mapped runs must remain strictly increasing in global document-slot order.
+through explicit rebuild or migration. Every object reachable from one root
+therefore describes the same document-slot incarnation ranges. Mapped runs must
+remain strictly increasing in that root-relative document-slot order.
 This lets query planning add the bounds from major/minor folds, multiple tail
 extents, and semantic transitions into one block upper bound without opening
 one result heap per segment. A segment-local block ordinal would make those
@@ -1369,7 +1511,8 @@ for every term:
 - the existing COW document/version directory carries conservative
   minimum/maximum document-length summaries on every subtree reference;
 - direct semantic and lexical-impact blocks store minimum/maximum impact;
-- every block stores its posting range and first/last global document slot.
+- every block stores its posting range and first/last root-relative document
+  slot.
 
 The query derives one global document-block range from those persisted subtree
 summaries. This is a logical document-block directory, not a second physical
@@ -1446,19 +1589,14 @@ switch, and leaves the prior major/minor/tail plan authoritative after any
 failure.
 
 For each selected term, a fold action reduces only the complete globally safe
-immutable interval chosen for that term. It may batch many selected terms into
-one immutable fold bundle, but it does not scan or rewrite unselected terms.
-The fold is a reconstructible persistent projection inside the same relation
-and manifest, not a second authority.
-
-Physical bundling may use decayed posting-key co-access statistics to place a
-small set of independently selected hot terms or atoms in one immutable
-object. This is a locality optimization, not a query cache: every key retains
-its own coverage watermark, validity, block bounds, and COW directory
-reference. A later update may advance or invalidate one key without rebuilding
-the other keys in that bundle, and no query string, candidate set, rank list,
-or top-k result becomes persistent index state. This keeps the FIII locality
-benefit while avoiding query-specific authority or a second lifecycle.
+immutable interval chosen for that term. It writes one independent immutable
+fold object and does not scan or rewrite unselected terms. The fold is a
+reconstructible persistent projection inside the same relation and manifest,
+not a second authority. Co-access may influence scheduling and volatile page
+warming, but never couples multiple keys into one durable object. A later
+update can therefore advance or invalidate one key without rebuilding any
+other key, and no query string, candidate set, rank list, or top-k result
+becomes persistent index state.
 
 There are two admission modes:
 
@@ -1520,7 +1658,7 @@ Source extents remain immutable and may still serve unrelated terms. The new
 COW term record selects the fold first and the post-coverage tail second;
 covered extents are omitted from that term's read plan but are not reclaimed
 merely because a fold exists. Recursive manifest reachability keeps the fold
-bundle alive, while ordinary segment compaction and snapshot horizons remain
+object alive, while ordinary segment compaction and snapshot horizons remain
 the only authority for reclaiming source pages.
 
 Retirements or semantic completions after coverage are ordinary tail events.
@@ -1547,7 +1685,7 @@ terms may continue to use those source segments. Segment reclamation remains
 governed by structural compaction and snapshot reachability, not by hot-fold
 publication.
 
-Fold bundles and term-local coverage persist across restart and physical
+Fold objects and term-local coverage persist across restart and physical
 replication. Volatile heat counters may be lost; correctness and previously
 materialized locality may not. Existing fold descriptors also provide a
 bounded preload list for the shared cache after restart.
@@ -1576,6 +1714,24 @@ reach the same scorer shape as a static index without requiring a
 complete-corpus fold. During sustained writes they use the same mathematical
 input through a bounded major/minor/tail path and may pay only the documented
 read-amplification penalty.
+
+For the narrow single-positive-term shape, the worker may additionally compile
+the current persistent lexical-impact fold into one bounded score-sorted shared
+projection. This is volatile layer-3 state, keyed by the complete read-root
+identity and statistics epoch. It is built only by maintenance, never by a
+query. The fast path is admitted only when there is no active or pending L0,
+the requested term is resident, enough entries are available for `k`, and
+every returned TID is visible to the query snapshot. Any failed condition
+falls back to the exact page-native impact scorer.
+
+Cache clear, capacity eviction, and restart therefore do not invalidate the
+persistent layer-2 impact fold. Observation of a missing exact-root projection
+creates bounded republish debt for the worker. Successful publication clears
+that debt; root replacement invalidates it. An optional hot projection may
+yield arena capacity to another required generation for the same index because
+the durable fold remains an exact fallback. This keeps peak performance
+recoverable without making query correctness, availability, or backend memory
+depend on volatile residency.
 
 Static-peak recovery is qualified on a frozen observed hot set, not inferred
 from fold count. After semantic debt and mandatory structural debt reach zero,
@@ -1646,11 +1802,10 @@ correctness, MVCC visibility, or ranking from depending on query-log retention
 or cache residency.
 
 The heat model may additionally count adjacent-key transitions and repeated
-co-access so the fold builder can colocate a bounded group of keys. Admission
-still occurs per key from measured fragment cost and rewrite benefit. A large
-or unstable query cannot force every key it mentions into one rewrite, and a
-bundle is publishable only when each included key independently satisfies its
-coverage and exactness proof.
+co-access to prioritize nearby page warming. Durable admission and fold
+publication still occur independently per key from measured fragment cost and
+rewrite benefit. A large or unstable query cannot force every key it mentions
+into one rewrite.
 
 Global BM25 dependencies are not allowed to become eventual. Visible document
 count, total field length, live document frequency, and retirement correction
@@ -1713,7 +1868,7 @@ After a neutral term interval is folded, an idle worker may derive exact
 current-statistics impacts for that hot term. This object is a disposable
 compiled read image, not posting or statistics authority. It covers the
 complete effective neutral prefix, meaning the stable major plus the current
-minor when present. Semantic-impact runs remain in those neutral bundles and
+minor when present. Semantic-impact runs remain in those neutral fold objects and
 are accumulated independently; the specialized object replaces only the
 covered lexical-neutral runs with lexical-impact values.
 
@@ -1831,6 +1986,20 @@ semantics:
 - read-only standby workers derive volatile caches but never publish relation
   state.
 
+The per-index maintenance publication lock is transaction-scoped. A worker
+keeps that ownership until transaction end so another maintenance transaction
+cannot build from a root that is only buffer-visible. Active-to-pending
+rotation and immutable COW publication also flush the final root WAL record
+before reporting successful maintenance. This flush applies to physical
+maintenance commit points, not to ordinary foreground L0 appends; foreground
+transactions retain normal PostgreSQL commit and group-commit behavior.
+
+The final root WAL record orders every immutable object written before it.
+Therefore an immediate crash after a successful maintenance call recovers the
+same manifest and linked-L0 frontiers observed by that caller. A failure before
+that root becomes durable leaves the prior root authoritative and any staged
+objects unreachable.
+
 Cleanup is idempotent. Relation extension without manifest reachability is
 recoverable garbage, not visible data. Recovery may truncate a provably
 unreachable trailing range. Active-L0 and COW object appends may interleave,
@@ -1852,8 +2021,9 @@ root, then truncates only blocks at or above that root's published high-water
 mark. A foreground reader therefore makes cleanup yield rather than wait.
 
 Interior reuse uses the same nonblocking fence but remains separate from tail
-truncation and from mandatory L0 sealing. It is attempted only by optional or
-already-rewriting compaction/fold work:
+truncation and from mandatory L0 sealing. It is attempted by optional or
+already-rewriting compaction/fold work, or by one thresholded clean-state
+reclamation transition:
 
 1. under the per-index maintenance publication lock, load the bounded retired
    ranges authenticated by the build manifest;
@@ -1866,6 +2036,13 @@ already-rewriting compaction/fold work:
 7. carry every unused range, add the replaced manifest and known replaced
    payload ranges, normalize the set to its hard bound, and publish a new
    append-only manifest through the normal latest-root compare-and-switch.
+
+For reclamation-only publication there are no replacement payloads or COW
+patches. The in-memory allocator is consumed only as an ownership handoff, the
+identity descendant manifest is written outside those ranges, and its sole new
+retirement is the superseded manifest object. The operation is proportional to
+the bounded retirement metadata and manifest descriptor array, never corpus or
+vocabulary size.
 
 The fence drains readers that could still reference an ancestor root. Readers
 starting after the fence see the unchanged current root, which cannot reference
@@ -1929,8 +2106,8 @@ repeat count as the current baseline.
   catalog/directory COW pages; it does not serialize the complete vocabulary
   or complete extent directory;
 - ordinary seal does not inventory global page reachability or reclaim
-  interior pages. Reclamation is deferred to compaction/fold or explicit
-  maintenance.
+  interior pages. Reclamation is deferred to compaction/fold, thresholded
+  clean-state metadata maintenance, or explicit scrub.
 
 ### Dynamic query surface
 

@@ -15,26 +15,34 @@ the extension version from `ii42.control` as its release version.
 - Expanded package-bound maturity coverage for schema placement, source-table
   migration, CRUD, restart and crash recovery, physical replication,
   concurrent DDL, model-backed lifecycle, and resource stability.
+- Replaced whole-generation automatic rebuilds with one manifest-owned
+  convergent segmented index. Committed lexical events enter linked L0
+  immediately; workers perform bounded seal, selective compaction, term-local
+  fold, semantic completion, and reader-safe reclamation without scanning or
+  re-encoding unchanged corpus rows.
+- Added COW term, document, exact-lexicon, and ordered-prefix directories.
+  Ordinary publication rewrites only changed paths, and prefix expansion uses
+  a bounded ordered range seek instead of scanning the vocabulary.
 - Required the shared runtime worker and a positive shared generation arena
   for `sae = true`, eliminating per-backend model and mutable unified-cache
   ownership. Foreground semantic queries attach an exact shared cache, use a
   bounded targeted publisher when needed, and fail closed at the configured
-  timeout; they never accept a stale prefix, build privately, or full-scan the
-  unified delta locally.
-- Added arena-pressure diagnostics and automatic delta compaction when a
+  timeout; they never accept a stale prefix, build privately, or scan the
+  corpus locally.
+- Added arena-pressure diagnostics and bounded structural convergence when a
   mutable unified cache cannot be admitted. The PostgreSQL 18 image now
   provisions a 64 MB starter arena.
 - Made eventual SAE writes lexical-first: foreground transactions append an
   exact lexical-pending record without model inference, and bounded background
   maintenance publishes semantic completion or quarantine state into the same
-  relation-owned delta before compaction.
-- Serialized physical-delta admission with the per-index append fence. Under
+  relation-owned linked L0 before sealing or compaction.
+- Serialized linked-L0 admission with the per-index append fence. Under
   concurrent writers, accepted debt can cross a configured limit by at most
   one bounded mutation batch; later writers fail closed until maintenance
   restores headroom.
-- Added healthy `incremental_unified` SAE compaction so automatic maintenance
-  rebuilds from persisted posting rows without rescanning source text or
-  re-encoding unchanged documents.
+- Added exact major/minor posting folds, bounded raw tails, impact
+  specialization, and workload warming. Quiescent hot paths retain the static
+  performance matrix while mutations incur only bounded temporary fanout.
 
 ## [0.2.0] - 2026-07-23
 

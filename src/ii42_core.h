@@ -83,6 +83,22 @@ typedef struct ii42_topk_result
     size_t len;
 } ii42_topk_result;
 
+typedef struct ii42_topk_item
+{
+    float score;
+    uint32_t doc_id;
+    uint64_t tie_break_key;
+} ii42_topk_item;
+
+/* One-shot streaming top-k state whose allocation is proportional to k. */
+typedef struct ii42_topk_accumulator
+{
+    ii42_topk_item *heap;
+    size_t len;
+    size_t capacity;
+    bool finalized;
+} ii42_topk_accumulator;
+
 typedef enum ii42_posting_extent_kind
 {
     II42_POSTING_EXTENT_LEXICAL_NEUTRAL = 1,
@@ -175,6 +191,7 @@ typedef struct ii42_blockmax_stats
     uint64_t blocks_scored;
     uint64_t blocks_skipped;
     uint64_t postings_scored;
+    uint64_t zero_score_documents_considered;
 } ii42_blockmax_stats;
 
 typedef struct ii42_corpus_stats
@@ -435,11 +452,42 @@ ii42_status ii42_topk_from_weighted_ids_mixed_retired_blockmax(
     ii42_blockmax_stats *blockmax_stats_out
 );
 
+ii42_status
+ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const ii42_document_block_extrema *document_blocks,
+    size_t document_block_count,
+    uint32_t block_shift,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint64_t *tie_break_keys,
+    const uint32_t *tie_break_order,
+    size_t tie_break_order_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *blockmax_stats_out
+);
+
 ii42_status ii42_topk(
     const float *scores,
     size_t num_scores,
     size_t k,
     bool sorted,
+    ii42_topk_result *result_out
+);
+
+ii42_status ii42_topk_with_tie_breaks(
+    const float *scores,
+    size_t num_scores,
+    size_t k,
+    bool sorted,
+    const uint64_t *tie_break_keys,
     ii42_topk_result *result_out
 );
 
@@ -451,6 +499,39 @@ ii42_status ii42_topk_subset(
     bool sorted,
     bool positive_only,
     ii42_topk_result *result_out
+);
+
+ii42_status ii42_topk_subset_with_tie_breaks(
+    const float *scores,
+    const uint32_t *candidate_doc_ids,
+    size_t num_candidate_doc_ids,
+    size_t k,
+    bool sorted,
+    bool positive_only,
+    const uint64_t *tie_break_keys,
+    ii42_topk_result *result_out
+);
+
+ii42_status ii42_topk_accumulator_init(
+    ii42_topk_accumulator *accumulator,
+    size_t capacity
+);
+
+ii42_status ii42_topk_accumulator_offer(
+    ii42_topk_accumulator *accumulator,
+    float score,
+    uint32_t doc_id,
+    uint64_t tie_break_key
+);
+
+ii42_status ii42_topk_accumulator_finish(
+    ii42_topk_accumulator *accumulator,
+    bool sorted,
+    ii42_topk_result *result_out
+);
+
+void ii42_topk_accumulator_free(
+    ii42_topk_accumulator *accumulator
 );
 
 #endif

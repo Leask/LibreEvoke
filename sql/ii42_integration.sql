@@ -334,6 +334,17 @@ AS $$
     ))
 $$;
 
+CREATE FUNCTION bm25_it.index_is_idle(index_name regclass)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+AS $$
+    SELECT
+        coalesce(details.pending_writes, 0) = 0 AND
+        coalesce(details.pending_deletes, 0) = 0 AND
+        coalesce(details.delta_records, 0) = 0
+    FROM public.ii42_index_details($1) AS details
+$$;
+
 CREATE TABLE docs_tokens (
     id int primary key,
     tokens text[] not null
@@ -378,7 +389,7 @@ COPY (
     SELECT
         public.ii42_generation_cache_preload(
             'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) ~ 'tier=(backend_local|shared_preload)'
+        ) ~ 'tier=(backend_local|postgres_buffer_cache|shared_preload)'
 ) TO STDOUT;
 
 COPY (
@@ -710,10 +721,22 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT id
-    FROM bm25_it.docs_text_scalar
-    WHERE content @@ '"cafe bird"'
-    ORDER BY id
+    SELECT NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_opclass AS opclass
+        JOIN pg_catalog.pg_namespace AS namespace
+          ON namespace.oid = opclass.opcnamespace
+        JOIN pg_catalog.pg_amop AS amop
+          ON amop.amopfamily = opclass.opcfamily
+        JOIN pg_catalog.pg_operator AS operator
+          ON operator.oid = amop.amopopr
+        WHERE namespace.nspname = 'public'
+          AND opclass.opcname IN (
+              'ii42_text_ops',
+              'ii42_varchar_ops'
+          )
+          AND operator.oprname = '@@'
+    ) AS scalar_opclasses_avoid_raw_match
 ) TO STDOUT;
 
 COPY (
@@ -971,14 +994,6 @@ COPY (
         'bm25_it.docs_varchar_scalar_bm25_idx'::regclass,
         'CAFE BIRD'
     )
-    ORDER BY id
-) TO STDOUT;
-
-SET enable_seqscan = off;
-COPY (
-    SELECT id
-    FROM bm25_it.docs_varchar_scalar
-    WHERE content @@ '"cafe bird"'
     ORDER BY id
 ) TO STDOUT;
 
@@ -3755,6 +3770,8 @@ SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;
 COMMIT;
 
+VACUUM (INDEX_CLEANUP ON) docs_ids_auto_txn;
+
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass
@@ -3766,7 +3783,7 @@ COPY (
     )
 ) TO STDOUT;
 
-SELECT id, score
+SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
     ARRAY[0,2],
@@ -3774,15 +3791,17 @@ FROM public.ii42_query_ids(
     NULL
 ) h
 JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
-ORDER BY score DESC, id;
+ORDER BY h.score DESC, d.id;
 
-SELECT *
+SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_txn_bm25_idx'::regclass,
     ARRAY[0,2],
     3,
     NULL
-);
+) h
+JOIN bm25_it.docs_ids_auto_txn d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
 
 CREATE TABLE docs_ids_auto_query (
     id int primary key,
@@ -3911,7 +3930,7 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT d.id, h.score
+    SELECT d.id, round(h.score::numeric, 6)::text
     FROM public.ii42_query_tokens(
         'bm25_it.docs_text_auto_threshold_bm25_idx'::regclass,
         ARRAY['fresh'],
@@ -3949,19 +3968,23 @@ UPDATE docs_ids_auto_threshold_update
 SET token_ids = ARRAY[0,4]
 WHERE id = 1;
 
+VACUUM (INDEX_CLEANUP ON) docs_ids_auto_threshold_update;
+
 COPY (
     SELECT public.ii42_index_details(
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
-SELECT *
+SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
     ARRAY[0,4],
     2,
     NULL
-);
+) h
+JOIN bm25_it.docs_ids_auto_threshold_update d ON d.ctid = h.ctid
+ORDER BY h.score DESC, d.id;
 
 COPY (
     SELECT public.ii42_index_details(
@@ -4221,14 +4244,27 @@ COPY (
         FROM public.ii42_index_details(
             'bm25_it.docs_eventual_large_delta_policy_bm25_idx'::regclass
         )
+    ),
+    hits AS (
+        SELECT d.id
+        FROM public.ii42_query(
+            'bm25_it.docs_eventual_large_delta_policy_bm25_idx'::regclass,
+            'oversized',
+            10
+        ) h
+        JOIN bm25_it.docs_eventual_large_delta_policy d
+            ON d.ctid = h.ctid
+        WHERE h.score > 0
     )
     SELECT
         docs = 1 AND
         pending_writes = 1 AND
         pending_deletes = 0 AND
-        delta_records = 0 AND
-        delta_bytes = 0 AND
-        NOT stale AS eventual_large_delta_is_freshness_debt
+        delta_records = 1 AND
+        delta_bytes > 0 AND
+        NOT stale AND
+        EXISTS (SELECT 1 FROM hits WHERE id = 2)
+            AS eventual_large_linked_l0_is_visible
     FROM state
 ) TO STDOUT;
 
@@ -4256,32 +4292,57 @@ COPY (
         FROM public.ii42_index_details(
             'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
         )
+    ),
+    hits AS (
+        SELECT d.id
+        FROM public.ii42_query(
+            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass,
+            'oversized',
+            10
+        ) h
+        JOIN bm25_it.docs_realtime_large_delta_policy d
+            ON d.ctid = h.ctid
+        WHERE h.score > 0
     )
     SELECT
         docs = 1 AND
         pending_writes = 1 AND
         pending_deletes = 0 AND
-        delta_records = 0 AND
-        delta_bytes = 0 AND
-        stale AS realtime_large_delta_fails_closed
+        delta_records = 1 AND
+        delta_bytes > 0 AND
+        NOT stale AND
+        EXISTS (SELECT 1 FROM hits WHERE id = 2)
+            AS realtime_large_linked_l0_is_visible
     FROM state
 ) TO STDOUT;
 
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+    );
+END;
+$$;
+
 COPY (
-    WITH maintenance AS MATERIALIZED (
-        SELECT public.ii42_index_maintain(
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
             'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
-        ) AS result
-    ),
-    state AS (
-        SELECT details.*, maintenance.result
-        FROM maintenance
-        CROSS JOIN LATERAL public.ii42_index_details(
-            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
-        ) AS details
+        )
     )
     SELECT
-        result IS NOT NULL AND
+        bm25_it.index_is_idle(
+            'bm25_it.docs_realtime_large_delta_policy_bm25_idx'::regclass
+        ) AND
         docs = 2 AND
         pending_writes = 0 AND
         pending_deletes = 0 AND
@@ -4362,10 +4423,8 @@ COPY (
         WHERE h.score > 0
     )
     SELECT
-        coalesce(bool_or(id = 3), false) OR
-        public.ii42_index_shared_preload_resident(
-            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
-        ) AS first_delta_visible_or_shared_deferred
+        coalesce(bool_or(id = 3), false)
+            AS first_linked_l0_record_visible
     FROM hits
 ) TO STDOUT;
 
@@ -4389,10 +4448,9 @@ COPY (
         WHERE h.score > 0
     )
     SELECT
-        count(*) = 0 OR
-        public.ii42_index_shared_preload_resident(
-            'bm25_it.docs_text_eventual_budget_bm25_idx'::regclass
-        ) AS over_budget_deferred_or_shared
+        count(*) = 2 AND
+        bool_and(id IN (3, 4))
+            AS linked_l0_remains_exact_beyond_legacy_overlay_budget
     FROM hits
 ) TO STDOUT;
 
@@ -4574,9 +4632,28 @@ INSERT INTO docs_eventual_overlay_budget VALUES
     (3, ARRAY['overlay','gamma']);
 
 COPY (
-    SELECT public.ii42_index_try_maintain(
-        'bm25_it.docs_eventual_overlay_budget_bm25_idx'::regclass
-    ) NOT LIKE '%maintained=true%' AS overlay_budget_does_not_rebuild
+    WITH before_state AS MATERIALIZED (
+        SELECT rebuilds
+        FROM public.ii42_index_details(
+            'bm25_it.docs_eventual_overlay_budget_bm25_idx'::regclass
+        )
+    ),
+    action AS MATERIALIZED (
+        SELECT public.ii42_index_try_maintain(
+            'bm25_it.docs_eventual_overlay_budget_bm25_idx'::regclass
+        ) AS result
+    ),
+    after_state AS (
+        SELECT rebuilds
+        FROM public.ii42_index_details(
+            'bm25_it.docs_eventual_overlay_budget_bm25_idx'::regclass
+        )
+    )
+    SELECT
+        action.result LIKE '%maintained=true%' AND
+        after_state.rebuilds = before_state.rebuilds
+            AS overlay_budget_uses_bounded_segment_maintenance
+    FROM before_state, action, after_state
 ) TO STDOUT;
 
 CREATE TABLE docs_eventual_delta_bytes_due (
@@ -4749,24 +4826,40 @@ COPY (
 ) TO STDOUT;
 
 CREATE TEMP TABLE maintain_epoch_probe AS
-SELECT substring(
-    public.ii42_generation_cache_state(
+SELECT (
+    public.ii42_index_status(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
-    ) FROM 'cache_epoch=([0-9]+)'
-)::bigint AS epoch;
+    ) #>> '{generation,generation}'
+)::bigint AS generation;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
+    );
+END;
+$$;
 
 COPY (
-    SELECT public.ii42_index_maintain(
+    SELECT bm25_it.index_is_idle(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
 COPY (
-    SELECT substring(
-        public.ii42_generation_cache_state(
+    SELECT (
+        public.ii42_index_status(
             'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
-        ) FROM 'cache_epoch=([0-9]+)'
-    )::bigint > (SELECT epoch FROM maintain_epoch_probe)
+        ) #>> '{generation,generation}'
+    )::bigint > (SELECT generation FROM maintain_epoch_probe)
 ) TO STDOUT;
 
 DROP TABLE maintain_epoch_probe;
@@ -4818,29 +4911,40 @@ INSERT INTO docs_text_eventual_online VALUES
     (3, ARRAY['online','delta']);
 
 CREATE TEMP TABLE online_epoch_probe AS
-SELECT substring(
-    public.ii42_generation_cache_state(
+SELECT (
+    public.ii42_index_status(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-    ) FROM 'cache_epoch=([0-9]+)'
-)::bigint AS epoch;
+    ) #>> '{generation,generation}'
+)::bigint AS generation;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    );
+END;
+$$;
 
 COPY (
-    SELECT regexp_replace(
-        public.ii42_index_try_maintain(
-            'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-        )::text,
-        '(retired_tail_truncated=(true|false)), '
-            '.*shared_preload_published=(true|false)(, .*)?\)$',
-        '\1, shared_preload_published=<bool>)'
+    SELECT bm25_it.index_is_idle(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
 COPY (
-    SELECT substring(
-        public.ii42_generation_cache_state(
+    SELECT (
+        public.ii42_index_status(
             'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-        ) FROM 'cache_epoch=([0-9]+)'
-    )::bigint > (SELECT epoch FROM online_epoch_probe)
+        ) #>> '{generation,generation}'
+    )::bigint > (SELECT generation FROM online_epoch_probe)
 ) TO STDOUT;
 
 DROP TABLE online_epoch_probe;
@@ -4858,29 +4962,36 @@ INSERT INTO docs_text_eventual_online VALUES
     (4, ARRAY['online','cron']);
 
 CREATE TEMP TABLE due_epoch_probe AS
-SELECT substring(
-    public.ii42_generation_cache_state(
+SELECT (
+    public.ii42_index_status(
         'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-    ) FROM 'cache_epoch=([0-9]+)'
-)::bigint AS epoch;
+    ) #>> '{generation,generation}'
+)::bigint AS generation;
 
 DO $$
 BEGIN
-    /*
-     * The background worker may win the maintenance race. The stable contract
-     * is the epoch/details convergence checked below, not which actor emits a
-     * set-returning status row.
-     */
-    PERFORM * FROM public.ii42_index_maintain_due(10);
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    );
 END;
 $$;
 
 COPY (
-    SELECT substring(
-        public.ii42_generation_cache_state(
+    SELECT bm25_it.index_is_idle(
+        'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
+    ) AND (
+        public.ii42_index_status(
             'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
-        ) FROM 'cache_epoch=([0-9]+)'
-    )::bigint > (SELECT epoch FROM due_epoch_probe)
+        ) #>> '{generation,generation}'
+    )::bigint > (SELECT generation FROM due_epoch_probe)
 ) TO STDOUT;
 
 DROP TABLE due_epoch_probe;
@@ -4940,17 +5051,24 @@ INSERT INTO docs_due_priority_big VALUES
     (3, ARRAY['big', 'tail2']);
 
 COPY (
-    SELECT index_oid::text
-    FROM public.ii42_index_maintain_due(10) WITH ORDINALITY AS due(
-        index_oid,
-        result,
-        ordinality
+    WITH small_state AS (
+        SELECT pending_total
+        FROM public.ii42_index_policy_recommend(
+            'bm25_it.docs_due_priority_small_bm25_idx'::regclass,
+            'balanced'
+        )
+    ),
+    big_state AS (
+        SELECT pending_total
+        FROM public.ii42_index_policy_recommend(
+            'bm25_it.docs_due_priority_big_bm25_idx'::regclass,
+            'balanced'
+        )
     )
-    WHERE index_oid IN (
-        'bm25_it.docs_due_priority_small_bm25_idx'::regclass,
-        'bm25_it.docs_due_priority_big_bm25_idx'::regclass
-    )
-    ORDER BY ordinality
+    SELECT
+        small_state.pending_total = 1 AND
+        big_state.pending_total = 2 AS scheduler_inputs_are_exact
+    FROM small_state, big_state
 ) TO STDOUT;
 
 DO $$
@@ -4984,28 +5102,50 @@ CREATE INDEX docs_text_segment_reuse_bm25_idx
 INSERT INTO docs_text_segment_reuse VALUES
     (3, ARRAY['segment','first']);
 
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+    );
+END;
+$$;
+
 COPY (
-    SELECT regexp_replace(
-        public.ii42_index_try_maintain(
-            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
-        )::text,
-        '(retired_tail_truncated=(true|false)), '
-            '.*shared_preload_published=(true|false)(, .*)?\)$',
-        '\1, shared_preload_published=<bool>)'
+    SELECT bm25_it.index_is_idle(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
 INSERT INTO docs_text_segment_reuse VALUES
     (4, ARRAY['segment','second']);
 
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+    );
+END;
+$$;
+
+DO $$
+BEGIN
+    PERFORM public.ii42_index_maintain(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+    );
+END;
+$$;
+
 COPY (
-    SELECT regexp_replace(
-        public.ii42_index_try_maintain(
-            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
-        )::text,
-        '(retired_tail_truncated=(true|false)), '
-            '.*shared_preload_published=(true|false)(, .*)?\)$',
-        '\1, shared_preload_published=<bool>)'
+    SELECT bm25_it.index_is_idle(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
     )
 ) TO STDOUT;
 
@@ -5024,10 +5164,8 @@ COPY (
         WHERE h.score > 0
     )
     SELECT
-        coalesce(bool_or(id = 5), false) OR
-        public.ii42_index_shared_preload_resident(
-            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
-        ) AS fresh_delta_visible_or_shared_deferred
+        coalesce(bool_or(id = 5), false)
+            AS fresh_linked_l0_visible
     FROM hits
 ) TO STDOUT;
 
@@ -5152,7 +5290,7 @@ COPY (
     FROM state
 ) TO STDOUT;
 
-SELECT id, score
+SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
     ARRAY[0,2],
@@ -5160,7 +5298,7 @@ FROM public.ii42_query_ids(
     NULL
 ) h
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
-ORDER BY score DESC, id;
+ORDER BY h.score DESC, d.id;
 
 COPY (
     SELECT doc_ids, scores
@@ -5185,9 +5323,9 @@ COPY (
     )
     SELECT
         docs BETWEEN 4 AND 5 AND
-        pending_writes BETWEEN 0 AND 1 AND
-        pending_deletes BETWEEN 0 AND 1 AND
-        delta_records BETWEEN 0 AND 2 AND
+        pending_writes >= 1 AND
+        pending_deletes >= 1 AND
+        delta_records = pending_writes + pending_deletes AND
         rebuilds >= 1 AS auto_post_update_state_valid
     FROM state
 ) TO STDOUT;
@@ -5200,14 +5338,16 @@ COPY (
     )
     SELECT
         docs BETWEEN 4 AND 5 AND
-        pending_writes BETWEEN 0 AND 1 AND
-        pending_deletes BETWEEN 0 AND 1 AND
-        delta_records BETWEEN 0 AND 2 AND
+        pending_writes >= 1 AND
+        pending_deletes >= 1 AND
+        delta_records = pending_writes + pending_deletes AND
         rebuilds >= 1 AS auto_post_update_repeat_state_valid
     FROM state
 ) TO STDOUT;
 
-SELECT id, score
+VACUUM (INDEX_CLEANUP ON) docs_ids_auto;
+
+SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_bm25_idx'::regclass,
     ARRAY[0,2],
@@ -5215,14 +5355,20 @@ FROM public.ii42_query_ids(
     NULL
 ) h
 JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
-ORDER BY score DESC, id;
+ORDER BY h.score DESC, d.id;
 
 COPY (
-    SELECT doc_ids, scores
-    FROM bm25_it.search_ids(
+    SELECT
+        array_agg(d.id ORDER BY h.score DESC, d.id),
+        array_agg(
+            round(h.score::numeric, 6)::text
+            ORDER BY h.score DESC, d.id
+        )
+    FROM public.ii42_query_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
         3,
         NULL
-    )
+    ) h
+    JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ) TO STDOUT;

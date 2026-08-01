@@ -24,6 +24,7 @@ from test_convergent_segment_read_smoke import (
     assert_rows_close,
     configure_cluster,
     connect,
+    fetch_generation_cache_state,
     fetch_ids,
     fetch_status,
     maintenance_guard_is_held,
@@ -45,6 +46,7 @@ QUERY_LIMIT = 100
 LATENCY_EQUIVALENCE_LIMIT = 1.05
 P99_EQUIVALENCE_LIMIT = 1.10
 QPS_EQUIVALENCE_FLOOR = 0.95
+POSTING_HEAT_BENEFIT_BYTES = 65_536
 QUERY_SQL = (
     'SELECT doc_id, score::float8 '
     'FROM ii42_query_ids(%s::regclass, %s::int4[], %s)'
@@ -203,15 +205,11 @@ def create_convergent_index(
     index_name: str,
 ) -> None:
     with connection.cursor() as cursor:
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
-        try:
-            cursor.execute(
-                f'CREATE INDEX {index_name} '
-                'ON bench.documents USING ii42 (tokens) '
-                'WITH (sae=false, consistency=realtime)'
-            )
-        finally:
-            cursor.execute('RESET ii42.test_convergent_segment_build')
+        cursor.execute(
+            f'CREATE INDEX {index_name} '
+            'ON bench.documents USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
 
 
 def create_materialized_index(
@@ -219,11 +217,15 @@ def create_materialized_index(
     index_name: str,
 ) -> None:
     with connection.cursor() as cursor:
-        cursor.execute(
-            f'CREATE INDEX {index_name} '
-            'ON bench.documents USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
-        )
+        cursor.execute('SET ii42.test_legacy_v2_build = true')
+        try:
+            cursor.execute(
+                f'CREATE INDEX {index_name} '
+                'ON bench.documents USING ii42 (tokens) '
+                'WITH (sae=false, consistency=realtime)'
+            )
+        finally:
+            cursor.execute('RESET ii42.test_legacy_v2_build')
 
 
 def drain_l0(
@@ -509,12 +511,17 @@ def ensure_workload_candidate(
     connection: psycopg.Connection[Any],
     index_name: str,
     expected: list[tuple[int, float]],
+    *,
+    minimum_root_heat: int = 32,
 ) -> tuple[dict[str, Any], int]:
     additional_queries = 0
-    while additional_queries <= 512:
+    while additional_queries <= 2048:
         status = fetch_status(connection, index_name)
         candidate = status['generation']['workload_fold']
-        if candidate['candidate'] is True:
+        if (
+            candidate['candidate'] is True
+            and int(candidate['root_heat']) >= minimum_root_heat
+        ):
             return status, additional_queries
         with connection.cursor() as cursor:
             for _ in range(32):
@@ -527,6 +534,78 @@ def ensure_workload_candidate(
                 additional_queries += 1
     raise AssertionError(
         f'workload fold did not become eligible for {index_name}'
+    )
+
+
+def maintain_until_workload_action(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    expected: list[tuple[int, float]],
+    *,
+    target_mode: str,
+    target_reason: str,
+    minimum_root_heat: int = 32,
+) -> tuple[
+    str,
+    dict[str, str],
+    list[str],
+    int,
+    list[dict[str, Any]],
+]:
+    actions: list[str] = []
+    admission_queries = 0
+    candidates: list[dict[str, Any]] = []
+
+    for _ in range(64):
+        status, observed_queries = ensure_workload_candidate(
+            connection,
+            index_name,
+            expected,
+            minimum_root_heat=minimum_root_heat,
+        )
+        admission_queries += observed_queries
+        candidate = status['generation']['workload_fold']
+        candidates.append({
+            'generation': status['generation']['generation'],
+            'term_id': candidate['term_id'],
+            'query_heat': candidate['query_heat'],
+            'root_heat': candidate['root_heat'],
+            'extents': candidate['extents'],
+            'postings': candidate['postings'],
+            'impact_specialization_ready': (
+                candidate['impact_specialization_ready']
+            ),
+            'hot_cache_republish_ready': (
+                candidate['hot_cache_republish_ready']
+            ),
+        })
+        result = try_maintain(connection, index_name)
+        fields = maintenance_result_fields(result)
+        actions.append(result)
+        if (
+            fields.get('maintained') == 'true'
+            and fields.get('mode') == target_mode
+            and fields.get('reason') == target_reason
+        ):
+            return (
+                result,
+                fields,
+                actions,
+                admission_queries,
+                candidates,
+            )
+        if fields.get('maintained') == 'true':
+            continue
+        if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+            time.sleep(0.05)
+            continue
+        raise AssertionError(
+            f'maintenance stopped before {target_mode}: {actions}; '
+            f'candidates={candidates}'
+        )
+    raise AssertionError(
+        f'maintenance did not reach {target_mode}: {actions}; '
+        f'candidates={candidates}'
     )
 
 
@@ -622,6 +701,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             fragmented_index,
         )
         minimum_expected_segments = 1 + args.delta_batches
+        total_docs = (
+            args.base_docs + args.delta_docs * args.delta_batches
+        )
+        fold_minimum_root_heat = 32
         observed_segments = fragmented_status[
             'generation'
         ]['primary']['segment_count']
@@ -687,6 +770,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             fragmented_index,
             expected,
+            minimum_root_heat=fold_minimum_root_heat,
         )
         candidate = candidate_status['generation']['workload_fold']
         if candidate['extents'] < observed_segments:
@@ -694,8 +778,21 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'workload candidate did not observe every segment: '
                 f'{candidate}'
             )
-        fold_result = try_maintain(connection, fragmented_index)
-        fold_fields = maintenance_result_fields(fold_result)
+        (
+            fold_result,
+            fold_fields,
+            fold_actions,
+            fold_extra_admission_queries,
+            fold_candidates,
+        ) = maintain_until_workload_action(
+            connection,
+            fragmented_index,
+            expected,
+            target_mode='term_workload_fold',
+            target_reason='workload_heat',
+            minimum_root_heat=fold_minimum_root_heat,
+        )
+        admission_queries += fold_extra_admission_queries
         if (
             fold_fields.get('maintained') != 'true'
             or fold_fields.get('mode') != 'term_workload_fold'
@@ -755,8 +852,20 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'folded term was not eligible for impact specialization: '
                 f'{impact_candidate}'
             )
-        impact_result = try_maintain(connection, fragmented_index)
-        impact_fields = maintenance_result_fields(impact_result)
+        (
+            impact_result,
+            impact_fields,
+            impact_actions,
+            impact_extra_admission_queries,
+            impact_candidates,
+        ) = maintain_until_workload_action(
+            connection,
+            fragmented_index,
+            expected,
+            target_mode='term_impact_specialization',
+            target_reason='impact_specialization',
+        )
+        impact_admission_queries += impact_extra_admission_queries
         if (
             impact_fields.get('maintained') != 'true'
             or impact_fields.get('mode')
@@ -766,6 +875,15 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'impact specialization was not published: '
                 f'{impact_result}'
+            )
+        impact_cache_state = fetch_generation_cache_state(
+            connection,
+            fragmented_index,
+        )
+        if 'shared_hot_fold_current=true' not in impact_cache_state:
+            raise AssertionError(
+                'impact specialization did not publish its exact-root '
+                f'shared hot fold: {impact_cache_state}'
             )
         impact_status = fetch_status(connection, fragmented_index)
         impact_rows = fetch_ids(
@@ -814,6 +932,14 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             impact_benchmark,
             materialized_benchmark,
         )
+        fold_input_bytes = int(fold_fields['input_bytes'])
+        fold_surface_reduction = int(fold_fields['surface_reduction'])
+        byte_only_denominator = (
+            fold_surface_reduction * POSTING_HEAT_BENEFIT_BYTES
+        )
+        byte_only_required_root_heat = (
+            fold_input_bytes + byte_only_denominator - 1
+        ) // byte_only_denominator
 
         gates = {
             'static_is_one_segment': (
@@ -831,10 +957,18 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 int(fold_fields['surface_reduction'])
                 >= args.delta_batches
             ),
+            'observed_work_improves_byte_only_admission': (
+                byte_only_required_root_heat <= fold_minimum_root_heat
+                or int(fold_fields['root_heat'])
+                < byte_only_required_root_heat
+            ),
             'static_folded_rows_and_scores_match': True,
             'materialized_impact_rows_and_scores_match': True,
             'impact_specialization_was_admitted': (
                 impact_candidate['impact_specialization_ready'] is True
+            ),
+            'impact_hot_fold_is_exact_root_resident': (
+                'shared_hot_fold_current=true' in impact_cache_state
             ),
             'maintenance_guard_remained_held': (
                 maintenance_guard_is_held(
@@ -901,9 +1035,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'delta_batches': args.delta_batches,
                 'minimum_expected_segments': minimum_expected_segments,
                 'observed_fragmented_segments': observed_segments,
-                'total_docs': (
-                    args.base_docs
-                    + args.delta_docs * args.delta_batches
+                'total_docs': total_docs,
+                'fold_minimum_root_heat': fold_minimum_root_heat,
+                'byte_only_required_root_heat': (
+                    byte_only_required_root_heat
                 ),
                 'tokens_per_document': 4,
                 'query': [QUERY_TERM],
@@ -952,6 +1087,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     'status_after_publication': compact_status(
                         impact_status
                     ),
+                    'generation_cache_state': impact_cache_state,
                     'status_after_benchmark': compact_status(final_status),
                     'performance': impact_benchmark,
                 },
@@ -987,10 +1123,14 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'setup': maintenance,
                 'admission_queries': admission_queries,
                 'candidate': candidate,
+                'fold_actions': fold_actions,
+                'fold_candidates': fold_candidates,
                 'fold_result': fold_result,
                 'fold_fields': fold_fields,
                 'impact_admission_queries': impact_admission_queries,
                 'impact_candidate': impact_candidate,
+                'impact_actions': impact_actions,
+                'impact_candidates': impact_candidates,
                 'impact_result': impact_result,
                 'impact_fields': impact_fields,
             },

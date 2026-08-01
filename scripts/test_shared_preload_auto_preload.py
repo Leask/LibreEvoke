@@ -12,6 +12,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANY_INDEX_COUNT = 130
@@ -42,6 +44,15 @@ def parse_args() -> argparse.Namespace:
         '--keep',
         action='store_true',
         help='Keep the temporary cluster for debugging.',
+    )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
     )
     return parser.parse_args()
 
@@ -104,6 +115,22 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     ])
     with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
         conf.write("\nlisten_addresses = ''\n")
+        if args.extension_libdir is not None:
+            libdir = str(args.extension_libdir).replace("'", "''")
+            conf.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if args.extension_control_dir is not None:
+            control_dir = str(
+                args.extension_control_dir
+            ).replace("'", "''")
+            conf.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
@@ -354,6 +381,20 @@ def wait_for_many_preload(
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
+
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_shared_auto_preload_',
         dir='/tmp',

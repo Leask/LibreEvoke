@@ -198,10 +198,10 @@ application traffic reaches the index. This is an optional warmup hook: if a
 share-capable index is first queried before manual warmup, ii42 still uses
 shared publication instead of privately loading one copy per backend.
 Without shared-preload, BM25 generations can use DSM or backend-local cache.
-SAE cannot be created or queried without shared-preload. Its base generations
-stay in PostgreSQL's shared buffer cache; preload scans the identity and unified
-posting pages, records a generation marker, and publishes exact reconstructible
-mutable delta state in the mandatory arena. Freshness is tracked by the same
+SAE cannot be created or queried without shared-preload. Its manifest-owned
+segments, folds, and COW metadata stay in PostgreSQL's shared buffer cache;
+preload scans the required relation pages, records an exact-root marker, and
+publishes reconstructible mutable-tail state in the mandatory arena. Freshness is tracked by the same
 index pending counters and maintenance scheduler as BM25, not by a separate SQL
 ledger or corpus-generation object.
 

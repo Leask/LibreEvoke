@@ -9,36 +9,36 @@ For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
 
 ## Exact-BM25 Consistency Policies
 
-This table describes `sae=false`, where exact lexical and tombstone delta
-layers can preserve committed BM25 behavior before consolidation.
+This table describes `sae=false`. Automatic policies append lexical and
+retirement events to the same linked L0 used by the convergent manifest.
 
 | Policy | Best Fit | Query Contract | Write And Convergence | Optional Parameters |
 | --- | --- | --- | --- | --- |
-| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact committed BM25 semantics through snapshot-filtered base-plus-delta reads.<br>Unrepresentable same-transaction state fails closed. | Appends exact delta/debt in transaction callbacks; replacement is post-transaction maintenance.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Read/write latency matters more than immediate BM25 freshness. | Query-first and responsive.<br>May return stable base-index results while maintenance catches up. | Records durable debt.<br>Bounded workers or schedulers converge the index later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
-| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the current base index.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
+| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`auto_rebuild_churn_ratio` |
+| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. | `auto_rebuild_threshold`<br>`auto_rebuild_delta_bytes`<br>`query_overlay_max_records`<br>`query_overlay_max_bytes` |
+| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance. | Usually none.<br>Use explicit maintenance APIs or an external scheduler. |
 
 ## Semantic-Enabled Policy Specialization
 
-`sae=true` uses the same three `consistency` values, relation, tombstones,
-manifest, generation state, and maintenance APIs. Automatic policies use the
-same relation-owned unified delta. Realtime records are complete when appended;
+`sae=true` uses the same three `consistency` values, relation, retirements,
+manifest, linked L0, and maintenance APIs. Automatic policies use the same
+relation-owned event stream. Realtime records are complete when appended;
 eventual records progress from lexical-pending to a matching semantic
 completion. Neither policy creates a semantic side delta:
 
 | Policy | Semantic-enabled contract | Valid maintenance parameters |
 | --- | --- | --- |
-| `realtime` | A changed row is compiled into one complete unified delta record. Committed records are immediately exact through heap-MVCC-filtered base-plus-delta reads; bounded background maintenance compacts them without re-encoding. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
-| `eventual` | A changed row appends an exact lexical-pending record without model inference. Lexical results are query-visible after commit; the worker completes semantic postings in bounded batches, then compacts base, delta, and tombstones into one generation. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
-| `manual` | Like manual BM25, writes mark the generation stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
+| `realtime` | A changed row is compiled into one complete unified delta record. Heap-MVCC-filtered row visibility is immediate; retirement-dependent corpus statistics converge after `VACUUM`. Bounded background maintenance compacts records without re-encoding. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
+| `eventual` | A changed row appends an exact lexical-pending record without model inference. Lexical results are query-visible after commit; the worker completes semantic postings in bounded batches, then seals or compacts one eligible interval. | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes` |
+| `manual` | Like manual BM25, writes mark the manifest stale without storing a query overlay. Explicit maintenance rebuilds the complete index. | none |
 
-When the active SAE generation is healthy and its runtime contract still
-matches, automatic compaction reads the immutable base, unified delta, and
-tombstones directly. It does not scan source text or invoke the document
-encoder again. The compactor still rebuilds corpus-derived IDF, semantic
-budget, impact-head, rank, and inverted-posting structures from the persisted
-per-document rows. Explicit full rebuilds and recovery from stale, corrupt, or
-contract-incompatible state use the heap and infer every live document.
+When the active SAE manifest is healthy and its runtime contract still
+matches, automatic maintenance reads only the selected immutable segments,
+linked-L0 interval, COW metadata, and retirements. It does not scan source text,
+re-encode unchanged documents, or rebuild unrelated postings. Exact global
+statistics are carried in the same descendant manifest. Explicit `REINDEX` and
+recovery from stale, corrupt, or contract-incompatible state use the heap and
+infer every live document.
 
 Semantic candidate traversal validates physical TIDs against the active PostgreSQL
 snapshot. A committed delete therefore cannot consume a returned top-k slot
@@ -54,10 +54,11 @@ immediately. This is the default and is closest to PostgreSQL's usual index
 freshness expectation.
 
 Internally, the index appends exact mutation records and maintenance debt.
-`PRE_COMMIT` and `PRE_PREPARE` never publish a replacement generation.
-Canonical reads apply the statement snapshot to base plus delta, then perform
-replacement-chain pruning. Ordinary post-transaction maintenance publishes
-shared delta layers or folds committed debt. If a text-like payload cannot fit
+`PRE_COMMIT` and `PRE_PREPARE` never publish a descendant manifest.
+Canonical reads apply the statement snapshot to inherited folds, immutable
+extents, and linked L0, then perform replacement-chain pruning. Ordinary
+post-transaction maintenance publishes shared dynamic-tail caches or performs
+bounded seal, compaction, and fold work. If a text-like payload cannot fit
 the compact BM25 delta format, the transaction records stale counter debt. A
 same-transaction query cannot reconstruct that state exactly and fails closed;
 after commit, maintenance rebuilds it from the heap.
@@ -66,9 +67,9 @@ For `sae=true, consistency=realtime`, the write path first compiles one
 complete unified posting record. For `sae=true, consistency=eventual`, it
 instead appends an exact lexical-pending record and leaves semantic encoding to
 maintenance. In both modes, committed records become externally visible
-through the exact shared unified delta; uncommitted, aborted, and prepared
-records remain hidden by heap MVCC. Foreground commits never rewrite the full
-generation.
+through the exact shared unified dynamic-tail cache; uncommitted, aborted, and prepared
+records remain hidden by heap MVCC. Foreground commits never rewrite the
+manifest-owned immutable surface.
 
 `INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
 maintenance. Repeated writes in one top-level transaction are encoded in
@@ -84,26 +85,24 @@ Use `eventual` for large RAG and AI knowledge-base tables where foreground
 read/write latency matters more than immediate compaction.
 
 Internally, the index is query-first. Writes record durable maintenance debt,
-but foreground queries and writers do not perform long rebuilds. Small pending
-deltas can be overlaid; larger or unstable pending state returns the stable
-base index and converges later. For `sae=false`, if one changed row is too
-large for the delta page format, `eventual` skips that exact payload, marks the
-index stale, and leaves convergence to background or explicit maintenance.
+but foreground queries and writers do not perform long rebuilds. Exact pending
+events remain queryable through linked L0 regardless of whether a volatile
+cache is warm. A mutation that cannot be represented by the current event
+format fails closed rather than committing an invisible lexical change.
 
-Queries stay responsive by design. They use bounded overlays when cheap and
-otherwise return base-index results with maintenance debt left for convergence.
-`query_overlay_max_records` and `query_overlay_max_bytes` are foreground query
-budgets only; exceeding them does not by itself trigger a full background
-rebuild. Use `auto_rebuild_threshold` and `auto_rebuild_delta_bytes` to control
-when background workers should consolidate the durable delta. Short-term stale
-BM25 results are allowed.
+Queries stay responsive by design. Shared or statement-local caches may reduce
+decode work within `query_overlay_max_records` and
+`query_overlay_max_bytes`; larger state uses bounded page-native traversal
+instead of an unbounded backend cache. Use `auto_rebuild_threshold` and
+`auto_rebuild_delta_bytes` to control when workers seal and compact the linked
+L0. These options affect read shape, not committed lexical correctness.
 
-That base-only fallback applies to `sae=false`. For `sae=true`, every committed
-lexical-pending record, semantic completion, and tombstone is part of the
+For `sae=true`, every committed lexical-pending record, semantic completion,
+and retirement is part of the
 current progressive query surface. Queries traverse an exact shared unified
-delta cache and never silently drop that declared state or scan the complete
-base corpus. Every insert, delete, update, or completion requires the complete
-current delta identity; an older prefix is never accepted as current. A miss
+dynamic-tail cache and never silently drop that declared state or scan the
+complete corpus. Every insert, delete, update, or completion requires the
+complete current L0 identity; an older prefix is never accepted as current. A miss
 wakes a targeted bounded publisher and waits up to
 `ii42.sae_delta_cache_wait_timeout`, then fails closed instead of building a
 backend-local copy.
@@ -128,8 +127,8 @@ debt intact.
 
 For `sae=true`, every changed text value appends its exact lexical posting map
 and a semantic-pending identity before commit, without invoking the document
-model. Queries score the active base plus visible lexical-pending records,
-matching semantic completions, and tombstones. The worker drains pending
+model. Queries score inherited folds, immutable extents, visible
+lexical-pending records, matching semantic completions, and retirements. The worker drains pending
 semantic work first; larger compaction runs only after the eligible prefix is
 complete and may require a later committed maintenance phase. An obsolete
 completion is retired rather than attached to a newer tuple version.
@@ -150,10 +149,10 @@ deployments that refresh indexes explicitly.
 
 Internally, writes do not record queryable delta payloads or delete tombstones.
 `INSERT` and `UPDATE` mark the index stale and may increment lightweight
-pending-write counters. `VACUUM` marks stale for deletes. The base index remains
-readable until an explicit maintenance job rebuilds it.
+pending-write counters. `VACUUM` marks stale for deletes. The pinned manifest
+remains readable until an explicit maintenance job rebuilds it.
 
-Queries return the current base-index result and emit a stale-index `NOTICE`
+Queries return the current pinned-root result and emit a stale-index `NOTICE`
 when the index has pending stale state. Results are usable, but they are not
 fresh until maintenance runs.
 
@@ -204,11 +203,11 @@ The default eventual overlay limits are intentionally conservative:
 - `query_overlay_max_records = 50000`
 - `query_overlay_max_bytes = 16777216`
 
-For `sae=false`, these defaults allow bounded committed deltas to stay searchable before
-convergence and bound foreground query work by record and byte size. The
-rebuild thresholds are deliberately separate from the query overlay limits so
-large indexes do not rebuild a multi-gigabyte active generation merely because
-a small delta became too expensive to merge inline. Global maintenance scheduling is
+For `sae=false`, these defaults keep bounded committed L0 events searchable
+before convergence and bound optional cache work by record and byte size. The
+seal/compaction thresholds are deliberately separate from query-cache limits,
+so large indexes do not rebuild a multi-gigabyte immutable surface merely
+because a small tail became too expensive to cache. Global maintenance scheduling is
 controlled by `ii42.maintenance_worker_limit` and
 `ii42.maintenance_timer_interval_ms`; shared-preload startup warmup is
 controlled separately by `ii42.preload_timer_interval_ms` so maintenance
@@ -260,26 +259,26 @@ Every index stores maintenance metadata on its metapage:
 - `stale`
 - `rebuild_count`
 
-Realtime and eventual policies may also store exact relation-owned delta
-payloads. BM25-only records contain the source representation needed for an
-exact lexical overlay. Semantic-enabled realtime records contain complete
+Realtime and eventual policies store exact relation-owned linked-L0 records.
+BM25-only records contain the source representation needed for exact lexical
+scoring. Semantic-enabled realtime records contain complete
 lexical-plus-semantic posting maps. Eventual records progress through exact
 lexical-pending, semantic-completion, quarantine, and retirement states. All
-use the same outer delta pages, tombstones, counters, and generation ownership.
+use the same linked pages, retirement state, counters, and manifest ownership.
 Manual policy does not store queryable delta payloads or materialize delete
 tombstones; its counters are only stale-state signals for explicit refresh
 tooling.
 
-Each automatic-policy append updates the delta page and metapage counters in
+Each automatic-policy append updates the linked-L0 page and metapage counters in
 one PostgreSQL Generic WAL record. Their matching page LSN is a lifecycle gate:
-crash recovery cannot expose delta bytes without the corresponding extent,
+crash recovery cannot expose event bytes without the corresponding frontier,
 record count, byte count, and maintenance debt.
 
 Query acceleration does not change this ownership. BM25 may derive a
 `LEXICAL_DELTA_CACHE`; semantic-enabled indexes derive a
 `UNIFIED_DELTA_CACHE` containing lexical and semantic postings together. These
-immutable local/shared values are keyed by the exact relation generation and
-delta identity, contain mutation-proportional data, and are discarded across
+immutable local/shared values are keyed by the exact relation root and L0
+identity, contain mutation-proportional data, and are discarded across
 restart. They are not relations, WAL state, scheduler targets, or independent
 publication generations.
 
@@ -295,14 +294,11 @@ check candidate TIDs against the current snapshot immediately, so deleted rows
 cannot consume top-k slots before VACUUM materializes the tombstone. In manual
 policy, VACUUM marks the index stale.
 
-The VACUUM callback reads only the generation's ordinal-to-TID identity prefix
-and existing tombstone identifiers. It does not decode the BM25 payload,
-unified posting pages, or allocate a corpus-sized deleted-row bitmap. The
-identity pass is still O(indexed documents), so delete-heavy, very large
-indexes should budget autovacuum time accordingly and use eventual maintenance
-to keep foreground compaction out of the write path. VACUUM pins the generation
-writer barrier before reading that identity prefix and keeps it through
-tombstone publication. PostgreSQL cannot recycle a dead tuple's TID before the
+The VACUUM callback receives globally dead TIDs from PostgreSQL, resolves only
+their fixed-depth COW document paths, and appends exact retirements. It does not
+decode posting payloads, allocate a corpus-sized deleted-row bitmap, or scan all
+indexed documents. VACUUM pins the root writer barrier through retirement
+publication. PostgreSQL cannot recycle a dead tuple's TID before the
 corresponding old posting is hidden.
 
 ## Parameters
@@ -406,22 +402,25 @@ ALTER INDEX docs_bm25_idx SET (auto_preload = 1);
 fresher or change scoring. Rebuild eligibility still comes from stale/pending
 maintenance state plus the automatic builder admission rules below.
 
-## Automatic Builder Selection
+## Full-Rebuild Builder Selection
 
-`maintenance_rebuild_memory_budget` deliberately prefers query stability over
-automatic convergence. Automatic maintenance evaluates builders in this order:
+Normal convergent maintenance does not use this ladder; it performs bounded
+manifest transitions described below. `maintenance_rebuild_memory_budget`
+applies only when explicit refresh, manual policy, unsupported storage, or a
+contract change requires a complete rebuild. Those paths evaluate builders in
+this order:
 
 | Builder | Automatic admission condition | Operational intent |
 | --- | --- | --- |
-| `incremental_unified` | The SAE base is healthy, complete, and compatible with the current runtime contract. | Rebuilds one generation from persisted base rows, delta rows, tombstones, and MVCC TID visibility. It performs no document inference or source-text scan. |
+| `incremental_unified` | A compatible retained legacy SAE payload is healthy and complete. | Migrates persisted rows and events without document inference or a source-text scan. Current convergent roots use bounded maintenance instead. |
 | `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget. | Unified posting pairs, impact-head starts, sort runs, and compact payload use PostgreSQL temporary files; publication is page-streamed. |
 | `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
 | `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
 | `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
-| skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable resident generation and report `reason=memory_budget`. |
+| skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable current root and report `reason=memory_budget`. |
 
 `incremental_unified` uses the same bounded semantic-stream workspace admission
-but consumes persisted posting rows instead of encoder output.
+but consumes retained persisted posting rows instead of encoder output.
 `semantic_stream` is selected independently of the BM25 builder ladder. The
 standard and compact payload caps are hard-coded safety rails in addition
 to the budget headroom. They prevent large payloads from entering builders with
@@ -492,11 +491,11 @@ maintaining an index.
 Maintenance API results include the same builder name when a rebuild actually
 runs.
 
-Online publish distinguishes true stale data from heap-TID freshness debt.
+Online convergence distinguishes true stale data from heap-TID freshness debt.
 Concurrent `indexUnchanged` updates can advance pending counters without
 materialized delta text because the indexed values did not change. Automatic
-SAE compaction resolves the old base TID through its HOT chain and folds that
-counter-only debt into the replacement without source-text inference.
+SAE maintenance resolves the old TID through its HOT chain and records the
+result in the descendant COW document directory without source-text inference.
 BM25-only eventual indexes may also carry oversized text payloads as pending
 freshness debt for the next threshold-driven rebuild. SAE changes never use
 that lossy fallback: realtime must durably append the complete unified record,
@@ -533,47 +532,36 @@ semantic-pending identity before commit.
 - `ii42_generation_cache_preload(regclass)` warms the best available
   generation-cache tier for one index before application traffic arrives.
 
-For query-first eventual indexes, `ii42_index_try_maintain(...)` uses staged
-generation maintenance. BM25 and SAE recovery/full-rebuild paths derive the
-replacement from a normal MVCC heap snapshot. A healthy compatible SAE index
-instead derives it from the persisted immutable generation plus the starting
-unified delta, using the snapshot only to resolve live TIDs and tombstones.
-Both paths stage the new generation in PostgreSQL-managed relation pages and
-publish it with a small metapage switch. A crash before publish keeps the old
-generation active; a crash after publish sees a complete new generation.
-Maintenance first tries to reuse retired front pages behind a non-blocking
-`AccessExclusiveLock` fence. Only this fenced retired prefix may receive a
-replacement before the publication locks are acquired. If the fence is busy,
-maintenance writes no staged pages; after obtaining the publication and
-writer-barrier locks it uses the locked replacement path instead. Losing a
-later non-blocking publication lock therefore cannot orphan an appended
-replacement tail. The locked path writes the complete replacement and carried
-tail before one manifest switch; it does not publish a base and then replay
-tail records. Tail records, bytes, and pending debt consequently become visible
-once and are not double-counted. If uncommitted writer deltas already exist, maintenance
-skips and retries later so the build snapshot cannot accidentally clear
-invisible delta records. If concurrent writes arrive during the build, online
-maintenance carries the segmented delta tail forward when it can map the
-records safely. The new base then remains non-stale and queries use the normal
-bounded overlay. If tail mapping is not safe, the published base is marked
-stale and a later full pass repairs it.
+For convergent indexes, `ii42_index_try_maintain(...)` performs one bounded
+action selected from semantic completion, pending seal, selective compaction,
+term-local fold, impact specialization, or reclamation. It builds new immutable
+objects outside the current root, validates their recursive closure, then
+publishes one descendant manifest through a small metapage switch. A crash
+before the switch leaves the old root authoritative; a crash after it sees the
+complete descendant.
 
-The same tail-handoff fence applies to semantic-enabled indexes. Realtime
-unified records plus eventual lexical-pending, semantic-completion, quarantine,
-retirement, and tombstone records that arrived after the replacement snapshot
-are carried after the new base when they can be mapped safely. The metapage
-switch publishes the identity map, unified posting base, carried delta,
-tombstones, and metadata together. Unsafe or incompatible tails make the
-attempt retryable or fail closed; they are never split into lexical and
-semantic generations.
+Optional page reuse requires a non-blocking `AccessExclusiveLock` fence, old
+reader drainage, and exact root revalidation. If the fence is busy, work
+defers or uses append-only allocation; it never blocks foreground traffic or
+trusts an unfenced free page. A concurrent root change makes publication
+retryable. New commits remain in the linked L0 and are not consumed by a worker
+that captured an earlier frontier, so records, bytes, and pending debt become
+visible exactly once.
+
+Semantic-enabled indexes use the identical manifest and L0 lifecycle.
+Lexical-pending, semantic-completion, quarantine, retirement, and realtime
+unified events are ordered records for exact document versions. Maintenance
+may consume only a complete eligible interval and must preserve later events.
+Unsafe or incompatible state retries or fails closed; lexical and semantic
+postings are never published as independent generations.
 
 ## Shared Generation Cache
 
-Large immutable BM25 payloads may be decoded into a server-wide DSM-backed
-generation cache. SAE base postings remain relation-owned and use PostgreSQL
-shared buffers; their reconstructible mutable unified-delta cache and model
-runtime use the postmaster-owned shared arena. The durable source of truth
-always remains the PostgreSQL index relation.
+Current convergent BM25 and SAE roots remain relation-owned and use PostgreSQL
+shared buffers. Selected BM25 compatibility payloads may use DSM or a bounded
+backend cache. SAE reconstructible mutable-tail caches and model runtime use
+the postmaster-owned shared arena. The durable source of truth always remains
+the PostgreSQL index relation.
 
 For the full deployment model, connection-pool guidance, DSM behavior, and the
 `shared_preload_libraries` arena, see
@@ -586,22 +574,21 @@ The generation key includes:
 - relfilenode locator
 - index metapage version and flags
 - `cache_epoch`
-- payload sizes, document counts, pending-delta counters, and exact delta page
-  extent
+- manifest root, document count, pending counters, and exact linked-L0 frontier
 - runtime contract signature for semantic-enabled payloads
 
 Backends attach to a shared generation only when the current metapage still
 matches the descriptor. BM25-only small indexes may use a selected
 backend-local path when no shared-preload arena is configured. DSM-eligible
-large BM25 generations are share-required and never silently multiply private
+large BM25 compatibility generations are share-required and never silently multiply private
 copies across a connection pool. SAE is stricter: creation and query require a
-postmaster-owned shared runtime and positive shared arena. Its base posting
-pages use shared buffers, and its mutable unified-delta cache has no
+postmaster-owned shared runtime and positive shared arena. Its manifest-owned
+pages use shared buffers, and its mutable unified-tail cache has no
 ordinary backend-local or DSM fallback. A modifying transaction may construct
 one exact non-published local read-your-writes view because a shared publisher
 cannot see that transaction's uncommitted heap tuple.
 
-Unified delta cache publication is single-flight per exact identity. A bounded
+Unified tail-cache publication is single-flight per exact identity. A bounded
 background publisher briefly fences append-only writers while it builds one
 shared payload. Foreground queries attach that exact identity; if an append
 advanced their prefix while they were waiting, they refresh the identity under
@@ -611,21 +598,20 @@ older prefix, build a private semantic cache, or scan the corpus. The accepted
 scans.
 
 An SAE reader opens the relation, acquires the shared generation barrier, and
-only then reads the base manifest and exact delta identity. It retains that
-barrier through cache acquisition. Online replacement follows the same lock
-order and retries when the generation barrier is busy, so no query can combine
-an old base with a new delta manifest. VACUUM XID normalization also tries this
+only then reads the manifest root and exact linked-L0 identity. It retains that
+barrier through cache acquisition. Descendant publication follows the same
+lock order and retries when the generation barrier is busy, so no query can
+combine objects from different roots. VACUUM XID normalization also tries this
 barrier without waiting and safely defers when readers are active.
 
-`REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
-eventual maintenance all publish a new observable generation key. Existing
-readers keep using the generation they already attached to; new readers attach
-the latest valid generation. BM25-only readers may reconstruct an eligible
-local view from the relation. SAE readers use the relation-owned base pages and
-an exact shared mutable cache. When shared-preload is enabled for BM25, or
-required for SAE, old resident entries are retired after a rebuild and the
+`REINDEX`, `ii42_index_refresh(...)`, and successful bounded maintenance publish
+a new observable root key. Existing readers keep using the root they already
+attached to; new readers attach the latest valid root. BM25-only readers may
+reconstruct an eligible bounded local view from the relation. SAE readers use
+relation-owned pages and an exact shared mutable cache. When shared-preload is
+enabled for BM25, or required for SAE, old resident entries are retired and the
 background worker warms marked `auto_preload` indexes again on a later preload
-cycle. Standby servers use the same preload path for replicated generations,
+cycle. Standby servers use the same preload path for replicated roots,
 but skip durable maintenance while in recovery. In recovery,
 `ii42_index_refresh(...)`,
 `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
@@ -640,14 +626,14 @@ Operational notes:
 
 - BM25 uses shared caching automatically for sufficiently large payloads;
   small BM25 indexes may retain the selected local path.
-- SAE always requires shared-preload. Its relation-owned base remains in shared
-  buffers, while mutable unified-delta entries occupy the bounded arena.
+- SAE always requires shared-preload. Its relation-owned root remains in shared
+  buffers, while mutable unified-tail entries occupy the bounded arena.
 - `ii42_generation_cache_state(...)` is for diagnostics and tests; it is
   not needed in normal query paths.
 - `ii42_generation_cache_state_json(...)` is the preferred scheduler and ops
   surface. Its `shared_holder_effective.*_covered` and
   `shared_holder_effective.*_publish_due` fields distinguish debt already
-  served by current shared delta/tombstone generations from debt that still
+  served by current shared tail/retirement caches from debt that still
   needs maintenance publication.
 - For SAE, monitor `unified_delta_admission_misses`,
   `unified_delta_admission_miss_bytes`, and
@@ -655,11 +641,11 @@ Operational notes:
   it never enables a private-cache or full-scan fallback.
 - Field-aware multicolumn indexes created with `field_aware = true` follow the
   same eventual shared-holder rules as ordinary token indexes. A hot resident
-  field-aware base can serve weighted queries through the current shared
-  lexical delta cache and tombstone entries. Uncovered debt wakes maintenance;
+  field-aware root can serve weighted queries through the current shared
+  lexical tail cache and retirement entries. Uncovered debt wakes maintenance;
   if it remains within `query_overlay_max_*`, the current statement may also
   build one bounded lexical mini-index while the reusable shared cache
-  publishes. Larger debt stays on the stable base path.
+  publishes. Larger debt uses the bounded page-native path.
 - `ii42_generation_cache_preload(...)` is useful in deployment hooks,
   rolling restarts, or scheduled warmup jobs for large connection pools.
 - `ii42_generation_cache_clear()` is an operational cleanup tool. It can

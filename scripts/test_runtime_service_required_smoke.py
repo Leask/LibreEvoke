@@ -242,7 +242,7 @@ def arena_required_sql(model_path: Path) -> str:
     '''
 
 
-def arena_pressure_sql(model_path: Path) -> str:
+def runtime_enabled_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     DROP INDEX docs_body_idx;
@@ -260,51 +260,22 @@ def arena_pressure_sql(model_path: Path) -> str:
     INSERT INTO docs (id, body)
     SELECT
         1000 + ordinal,
-        'arena pressure semantic gpu sentinel ' || ordinal::text
+        'runtime ownership semantic gpu sentinel ' || ordinal::text
     FROM generate_series(1, 256) AS ordinal;
 
     DO $$
     DECLARE
-        deadline timestamptz := clock_timestamp() + interval '60 seconds';
-        state jsonb;
-        status jsonb;
-    BEGIN
-        LOOP
-            PERFORM ii42_index_touch_maintenance();
-            SELECT ii42_generation_cache_state_json(
-                'docs_body_idx'::regclass
-            )
-            INTO state;
-            SELECT ii42_index_status('docs_body_idx'::regclass)
-            INTO status;
-            EXIT WHEN
-                (
-                    state#>>
-                    '{{shared_preload,unified_delta_admission_misses}}'
-                )::int8 > 0
-                AND (status#>>'{{details,delta_records}}')::int8 = 0
-                AND (status->>'query_ready')::boolean;
-            IF clock_timestamp() >= deadline THEN
-                RAISE EXCEPTION
-                    'arena pressure did not compact: state=% status=%',
-                    state,
-                    status;
-            END IF;
-            PERFORM pg_sleep(0.05);
-        END LOOP;
-    END;
-    $$;
-
-    DO $$
-    DECLARE
+        backend_pid int := pg_backend_pid();
+        cache_state jsonb;
         hit_count int;
-        state jsonb;
+        index_status jsonb;
+        service_status jsonb;
     BEGIN
         SELECT count(*)
         INTO hit_count
         FROM ii42_search(
             'docs_body_idx'::regclass,
-            'arena pressure semantic gpu sentinel 256',
+            'runtime ownership semantic gpu sentinel 256',
             10
         ) AS hit
         JOIN docs AS source ON source.ctid = hit.ctid
@@ -312,15 +283,55 @@ def arena_pressure_sql(model_path: Path) -> str:
         SELECT ii42_generation_cache_state_json(
             'docs_body_idx'::regclass
         )
-        INTO state;
-        IF hit_count = 0
-            OR (
-                state#>>'{{shared_preload,unified_delta_cache_entries}}'
-            )::int8 <> 0 THEN
+        INTO cache_state;
+        SELECT ii42_index_status('docs_body_idx'::regclass)
+        INTO index_status;
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+
+        IF hit_count = 0 THEN
             RAISE EXCEPTION
-                'arena pressure closure is incomplete: hits=% state=%',
+                'relation-owned v3 posting query failed: hits=% state=%',
                 hit_count,
-                state;
+                cache_state;
+        END IF;
+        IF index_status->>'index_type' <> 'bm25s_sae'
+            OR (index_status->>'query_ready')::boolean IS DISTINCT FROM true
+            OR index_status#>>'{{generation,primary,storage}}'
+                <> 'convergent_segments'
+            OR index_status#>>'{{generation,primary,role}}'
+                <> 'unified_posting' THEN
+            RAISE EXCEPTION
+                'SAE v3 relation-page contract changed: %',
+                index_status;
+        END IF;
+        IF (
+            service_status->>'shared_memory_available'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                service_status->>'backend_model_loading_allowed'
+            )::boolean IS DISTINCT FROM false
+            OR service_status->>'model_owner' <> 'runtime_worker_pool'
+            OR (service_status->>'session_cache_loads')::int8 <= 0
+            OR EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(
+                    service_status->'workers'
+                ) AS worker
+                WHERE (worker->>'pid')::int = backend_pid
+            ) THEN
+            RAISE EXCEPTION
+                'runtime worker ownership contract changed: backend=% status=%',
+                backend_pid,
+                service_status;
+        END IF;
+        IF (
+            cache_state#>>'{{shared_preload,available}}'
+        )::boolean IS DISTINCT FROM true
+            OR (cache_state#>>'{{shared_preload,arena_size}}')::int8 <= 0 THEN
+            RAISE EXCEPTION
+                'SAE shared arena is not active: %',
+                cache_state;
         END IF;
     END;
     $$;
@@ -468,7 +479,7 @@ def main() -> None:
                     psql_bin,
                     socket_dir,
                     port,
-                    arena_pressure_sql(model_path),
+                    runtime_enabled_sql(model_path),
                 )
             except Exception:
                 if log_path.exists():

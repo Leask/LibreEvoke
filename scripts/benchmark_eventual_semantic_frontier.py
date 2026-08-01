@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -25,6 +26,7 @@ from test_p2_mutable_lifecycle_smoke import (
 SCHEMA = 'eventual_frontier_bench'
 INDEX_NAME = f'{SCHEMA}.docs_idx'
 DEFAULT_LEVELS = (1000, 10000, 50000, 200000)
+MAINTENANCE_FIELD_RE = re.compile(r'([a-z_]+)=([^,)]*)')
 
 
 def parse_args() -> argparse.Namespace:
@@ -52,6 +54,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--restart-after-batches', type=int, default=2)
     parser.add_argument('--max-steady-scan-records', type=int, default=1024)
     parser.add_argument('--max-total-scan-multiplier', type=float, default=6.0)
+    parser.add_argument(
+        '--convergent',
+        action='store_true',
+        help='Build and require the convergent segmented storage route.',
+    )
     parser.add_argument('--enforce-gates', action='store_true')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--output', type=Path)
@@ -101,6 +108,13 @@ def completion_state(status: dict[str, Any]) -> dict[str, Any]:
     return dict(completion)
 
 
+def maintenance_fields(result: str) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in MAINTENANCE_FIELD_RE.findall(result)
+    }
+
+
 def acquire_guard(
     connection: psycopg.Connection[Any],
 ) -> None:
@@ -132,34 +146,46 @@ def release_guard(
 def reset_level(
     connection: psycopg.Connection[Any],
     model_path: Path,
+    *,
+    convergent: bool,
 ) -> None:
     with connection.cursor() as cursor:
-        cursor.execute(
-            f"""
-            CREATE EXTENSION IF NOT EXISTS ii42;
-            DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
-            CREATE SCHEMA {SCHEMA};
-            CREATE TABLE {SCHEMA}.docs (
-                id bigint PRIMARY KEY,
-                body text NOT NULL
-            );
-            INSERT INTO {SCHEMA}.docs VALUES (
-                -1,
-                'semantic frontier baseline document'
-            );
-            CREATE INDEX docs_idx
-            ON {SCHEMA}.docs
-            USING ii42 (body)
-            WITH (
-                sae = true,
-                model_path = {sql_literal(str(model_path))},
-                consistency = eventual,
-                auto_rebuild_threshold = 1000000,
-                auto_rebuild_delta_bytes = 2000000000,
-                auto_preload = 0
-            );
-            """
-        )
+        if not convergent:
+            cursor.execute(
+                'SET ii42.test_legacy_v2_build = true'
+            )
+        try:
+            cursor.execute(
+                f"""
+                CREATE EXTENSION IF NOT EXISTS ii42;
+                DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
+                CREATE SCHEMA {SCHEMA};
+                CREATE TABLE {SCHEMA}.docs (
+                    id bigint PRIMARY KEY,
+                    body text NOT NULL
+                );
+                INSERT INTO {SCHEMA}.docs VALUES (
+                    -1,
+                    'semantic frontier baseline document'
+                );
+                CREATE INDEX docs_idx
+                ON {SCHEMA}.docs
+                USING ii42 (body)
+                WITH (
+                    sae = true,
+                    model_path = {sql_literal(str(model_path))},
+                    consistency = eventual,
+                    auto_rebuild_threshold = 1000000,
+                    auto_rebuild_delta_bytes = 2000000000,
+                    auto_preload = 0
+                );
+                """
+            )
+        finally:
+            if not convergent:
+                cursor.execute(
+                    'RESET ii42.test_legacy_v2_build'
+                )
 
 
 def insert_pending(
@@ -245,7 +271,11 @@ def run_level(
 ]:
     model_path = args.server_model_path or args.model_path
 
-    reset_level(write_connection, model_path)
+    reset_level(
+        write_connection,
+        model_path,
+        convergent=args.convergent,
+    )
     acquire_guard(maintenance_connection)
     insert_ms = insert_pending(
         write_connection,
@@ -266,8 +296,23 @@ def run_level(
             maintenance_connection
         )
         completion = completion_state(status)
-        telemetry = dict(completion['telemetry'])
+        telemetry_value = completion.get('telemetry')
+        telemetry = (
+            dict(telemetry_value)
+            if isinstance(telemetry_value, dict)
+            else None
+        )
+        fields = maintenance_fields(result)
         semantic_call = 'mode=semantic_completion' in result
+        completed = 0
+        retired = 0
+        if semantic_call:
+            if telemetry is not None:
+                completed = int(telemetry['last_batch_completed'])
+                retired = int(telemetry['last_batch_retired'])
+            else:
+                completed = int(fields.get('semantic_completed', '0'))
+                retired = int(fields.get('semantic_retired', '0'))
         batch = {
             'result': result,
             'elapsed_ms': round(elapsed_ms, 3),
@@ -277,28 +322,21 @@ def run_level(
             'pending_lower_bound': int(completion['pending']),
             'pending_exact': bool(completion['pending_exact']),
             'semantic_call': semantic_call,
-            'completed': (
-                int(telemetry['last_batch_completed'])
-                if semantic_call
-                else 0
-            ),
-            'retired': (
-                int(telemetry['last_batch_retired'])
-                if semantic_call
-                else 0
-            ),
+            'completed': completed,
+            'retired': retired,
             'scan_records': int(
                 telemetry['last_frontier_scanned_records']
-            ) if semantic_call else 0,
+            ) if semantic_call and telemetry is not None else 0,
             'scan_bytes': int(
                 telemetry['last_frontier_scanned_bytes']
-            ) if semantic_call else 0,
+            ) if semantic_call and telemetry is not None else 0,
             'xid_lock_windows': int(
                 telemetry['last_frontier_xid_lock_windows']
-            ) if semantic_call else 0,
+            ) if semantic_call and telemetry is not None else 0,
             'reconstructed': bool(
                 telemetry['last_frontier_reconstructed']
-            ) if semantic_call else False,
+            ) if semantic_call and telemetry is not None else False,
+            'telemetry_available': telemetry is not None,
             'after_restart': restarted,
         }
         batches.append(batch)
@@ -370,7 +408,13 @@ def run_level(
         failures.append('pending query differs from full-overlay oracle')
     if final_rows != final_oracle_rows:
         failures.append('final query differs from full-overlay oracle')
-    if not semantic_batches or not semantic_batches[0]['reconstructed']:
+    if (
+        not args.convergent
+        and (
+            not semantic_batches
+            or not semantic_batches[0]['reconstructed']
+        )
+    ):
         failures.append('initial frontier reconstruction was not observed')
     if restarted and restart_reconstructed:
         failures.append('durable frontier reconstructed after restart')
@@ -378,6 +422,9 @@ def run_level(
         failures.append('steady-state batch scan exceeded its bound')
     if total_scan_records > allowed_total_scan_records:
         failures.append('total frontier scan exceeded its linear bound')
+    storage = final_status['generation']['layout'].get('storage')
+    if args.convergent and storage != 'convergent_segments':
+        failures.append('index did not use convergent segmented storage')
 
     release_guard(maintenance_connection)
     return (
@@ -544,6 +591,9 @@ def main() -> None:
             for failure in row['failures']
         ]
         report = {
+            'storage_route': (
+                'convergent_segments' if args.convergent else 'default'
+            ),
             'levels': list(levels),
             'batch_limit': 256,
             'max_steady_scan_records': args.max_steady_scan_records,

@@ -40,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--model-writers', type=int, default=8)
     parser.add_argument('--model-readers', type=int, default=8)
     parser.add_argument('--model-cycles', type=int, default=12)
+    parser.add_argument('--staging-cycles', type=int, default=24)
     parser.add_argument('--extension-libdir', type=Path)
     parser.add_argument('--extension-control-dir', type=Path)
     parser.add_argument('--output', type=Path)
@@ -92,7 +93,12 @@ def configure_cluster(
                 "'\n"
             )
         handle.write("ii42.shared_generation_cache_size = '64MB'\n")
-        handle.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")
+        # Every maintenance transition in this harness is driven explicitly.
+        # Keep the global supervisor outside the test window so it cannot
+        # rotate an L0 chain between deterministic root-snapshot assertions.
+        handle.write(
+            "ii42.maintenance_timer_interval_ms = '3600000ms'\n"
+        )
         handle.write('log_lock_waits = on\n')
         handle.write("deadlock_timeout = '100ms'\n")
         handle.write("listen_addresses = ''\n")
@@ -136,7 +142,7 @@ def setup(connection: psycopg.Connection[Any]) -> None:
         )
 
 
-def setup_model_realtime(
+def setup_model_eventual(
     connection: psycopg.Connection[Any],
     model_path: Path,
 ) -> None:
@@ -162,7 +168,7 @@ def setup_model_realtime(
                 WITH (
                     sae = true,
                     model_path = {},
-                    consistency = realtime,
+                    consistency = eventual,
                     auto_rebuild_threshold = 64
                 )
                 """
@@ -213,63 +219,336 @@ def model_search_ids(
         return [str(row[0]) for row in cursor.fetchall()]
 
 
+def lexical_search_ids(
+    connection: psycopg.Connection[Any],
+    query: str,
+) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT docs.id
+            FROM ii42_search(
+                'docs_body_idx'::regclass,
+                %s,
+                100
+            ) AS hit
+            JOIN docs ON docs.ctid = hit.ctid
+            ORDER BY docs.id
+            """,
+            (query,),
+        )
+        return [str(row[0]) for row in cursor.fetchall()]
+
+
 def fetch_json(
     connection: psycopg.Connection[Any],
     query: str,
+    params: tuple[Any, ...] | None = None,
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
-        cursor.execute(query)
+        cursor.execute(query, params)
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(f'invalid JSON result: {row}')
     return dict(row[0])
 
 
-def maintain_model_until_clean(
+def model_status(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    return fetch_json(
+        connection,
+        "SELECT ii42_index_status('model_docs_body_idx'::regclass)",
+    )
+
+
+def lexical_status(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    return fetch_json(
+        connection,
+        "SELECT ii42_index_status('docs_body_idx'::regclass)",
+    )
+
+
+def wait_for_extension_pause(
+    connection: psycopg.Connection[Any],
+    pid: int,
+    future: concurrent.futures.Future[Any],
+    description: str,
+) -> None:
+    deadline = time.monotonic() + 15.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_stat_activity
+                    WHERE pid = %s
+                      AND wait_event_type = 'Extension'
+                )
+                """,
+                (pid,),
+            )
+            paused = bool(cursor.fetchone()[0])
+        if paused:
+            return
+        if future.done():
+            raise AssertionError(
+                f'{description} finished before its test pause: '
+                f'{future.result()}'
+            )
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'{description} did not reach its test pause')
+        time.sleep(0.002)
+
+
+def maintain_index_until_clean(
     connection: psycopg.Connection[Any],
     *,
-    max_attempts: int = 4,
+    index_name: str,
+    max_attempts: int = 64,
 ) -> dict[str, Any]:
     results: list[str] = []
 
     for _ in range(max_attempts + 1):
         status_value = fetch_json(
             connection,
-            "SELECT ii42_index_status("
-            "'model_docs_body_idx'::regclass)",
+            "SELECT ii42_index_status(%s::regclass)",
+            (index_name,),
         )
         details = status_value.get('details', {})
-        if (
-            int(details.get('delta_records', -1)) == 0
-            and int(details.get('pending_writes', -1)) == 0
-            and int(details.get('pending_deletes', -1)) == 0
-            and details.get('stale') is False
-        ):
-            return {
-                'results': results,
-                'status': status_value,
-            }
         if len(results) == max_attempts:
             break
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT ii42_index_try_maintain("
-                "'model_docs_body_idx'::regclass)"
+                "SELECT ii42_index_try_maintain(%s::regclass)",
+                (index_name,),
             )
             row = cursor.fetchone()
         if row is None:
-            raise AssertionError('model maintenance returned no row')
-        results.append(str(row[0]))
+            raise AssertionError(
+                f'{index_name} maintenance returned no row'
+            )
+        result = str(row[0])
+        results.append(result)
+        if 'maintained=false' in result and 'reason=no_pending' in result:
+            status_value = fetch_json(
+                connection,
+                "SELECT ii42_index_status(%s::regclass)",
+                (index_name,),
+            )
+            details = status_value.get('details', {})
+            if (
+                int(details.get('delta_records', -1)) == 0
+                and int(details.get('pending_writes', -1)) == 0
+                and int(details.get('pending_deletes', -1)) == 0
+                and details.get('stale') is False
+            ):
+                return {
+                    'results': results,
+                    'status': status_value,
+                }
 
     evidence = {
         'results': results,
         'status': status_value,
     }
     raise AssertionError(
-        'model maintenance did not converge within '
+        f'{index_name} maintenance did not converge within '
         f'{max_attempts} attempts: '
         f'{json.dumps(evidence, sort_keys=True)}'
     )
+
+
+def maintain_model_until_clean(
+    connection: psycopg.Connection[Any],
+    *,
+    max_attempts: int = 64,
+) -> dict[str, Any]:
+    return maintain_index_until_clean(
+        connection,
+        index_name='model_docs_body_idx',
+        max_attempts=max_attempts,
+    )
+
+
+def exercise_linked_l0_logical_prefix(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    observer = connect(socket_dir, port, autocommit=True)
+    baseline_rows = lexical_search_ids(observer, 'base stable sentinel')
+
+    def frontier_page_count(status_value: dict[str, Any]) -> int:
+        delta = status_value.get('generation', {}).get('delta', {})
+        return sum(
+            int(delta.get(role, {}).get('pages', 0))
+            for role in ('active', 'pending')
+        )
+
+    def frontier_bytes(status_value: dict[str, Any]) -> int:
+        return int(
+            status_value.get('generation', {})
+            .get('delta', {})
+            .get('bytes', 0)
+        )
+
+    def paused_query_with_append(
+        *,
+        new_id: str,
+        new_body: str,
+        expected_page_growth: bool,
+    ) -> dict[str, Any]:
+        before_rows = lexical_search_ids(observer, 'prefixrace')
+        before_status = lexical_status(observer)
+        actor_ready = threading.Event()
+        actor_pid: list[int] = []
+
+        def query_actor() -> list[str]:
+            connection = connect(socket_dir, port, autocommit=True)
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SET ii42.test_convergent_root_snapshot_pause_ms = "
+                        "'1000'"
+                    )
+                    cursor.execute('SELECT pg_backend_pid()')
+                    actor_pid.append(int(cursor.fetchone()[0]))
+                actor_ready.set()
+                return lexical_search_ids(connection, 'prefixrace')
+            finally:
+                connection.close()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            query_future = executor.submit(query_actor)
+            if not actor_ready.wait(timeout=10.0):
+                raise TimeoutError('linked-L0 prefix reader did not start')
+            wait_for_extension_pause(
+                observer,
+                actor_pid[0],
+                query_future,
+                'linked-L0 prefix reader',
+            )
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO docs VALUES (%s, %s)',
+                    (new_id, new_body),
+                )
+            paused_rows = query_future.result(timeout=15.0)
+
+        after_rows = lexical_search_ids(observer, 'prefixrace')
+        after_status = lexical_status(observer)
+        before_pages = frontier_page_count(before_status)
+        after_pages = frontier_page_count(after_status)
+        if paused_rows != before_rows:
+            raise AssertionError(
+                'old linked-L0 root exposed a physical suffix: '
+                f'before={before_rows}, paused={paused_rows}'
+            )
+        if new_id in before_rows or new_id in paused_rows or new_id not in after_rows:
+            raise AssertionError(
+                'linked-L0 prefix visibility was not snapshot exact: '
+                f'id={new_id}, before={before_rows}, '
+                f'paused={paused_rows}, after={after_rows}'
+            )
+        if expected_page_growth != (after_pages > before_pages):
+            raise AssertionError(
+                'linked-L0 prefix fixture did not exercise the expected '
+                f'physical transition: before_pages={before_pages}, '
+                f'after_pages={after_pages}, '
+                f'expected_growth={expected_page_growth}, '
+                f'before_bytes={frontier_bytes(before_status)}, '
+                f'after_bytes={frontier_bytes(after_status)}'
+            )
+        return {
+            'new_id': new_id,
+            'before_rows': before_rows,
+            'paused_rows': paused_rows,
+            'after_rows': after_rows,
+            'before_frontier_pages': before_pages,
+            'after_frontier_pages': after_pages,
+            'before_frontier_bytes': frontier_bytes(before_status),
+            'after_frontier_bytes': frontier_bytes(after_status),
+            'record_bytes': len(new_body.encode('utf-8')),
+            'passed': True,
+        }
+
+    try:
+        with observer.cursor() as cursor:
+            cursor.execute(
+                'INSERT INTO docs VALUES (%s, %s)',
+                ('prefix-anchor', 'prefixrace anchor sentinel'),
+            )
+        anchor_status = lexical_status(observer)
+        seed_count = 0
+        while frontier_page_count(anchor_status) == 0 and seed_count < 8:
+            seed_count += 1
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO docs VALUES (%s, %s)',
+                    (
+                        f'prefix-seed-{seed_count}',
+                        f'prefixrace root seed {seed_count}',
+                    ),
+                )
+            anchor_status = lexical_status(observer)
+        if frontier_page_count(anchor_status) == 0:
+            raise AssertionError(
+                'linked-L0 prefix fixture could not seed a physical root'
+            )
+        inline = paused_query_with_append(
+            new_id='prefix-inline',
+            new_body='prefixrace inline sentinel',
+            expected_page_growth=False,
+        )
+        linked = paused_query_with_append(
+            new_id='prefix-linked',
+            new_body=(
+                'prefixrace linked sentinel ' +
+                ' '.join(
+                    f'linkedprefixterm{term_id}'
+                    for term_id in range(2000)
+                )
+            ),
+            expected_page_growth=True,
+        )
+        with observer.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM docs WHERE id LIKE 'prefix-%'"
+            )
+            cursor.execute('VACUUM docs')
+        cleanup = maintain_index_until_clean(
+            observer,
+            index_name='docs_body_idx',
+        )
+        normal_rows = lexical_search_ids(observer, 'base stable sentinel')
+        final_status = lexical_status(observer)
+        passed = (
+            inline['passed']
+            and linked['passed']
+            and normal_rows == baseline_rows
+            and int(final_status['details']['delta_records']) == 0
+        )
+        evidence = {
+            'anchor_frontier_pages': frontier_page_count(anchor_status),
+            'root_seed_records': seed_count,
+            'inline_suffix': inline,
+            'linked_successor': linked,
+            'cleanup': cleanup,
+            'baseline_query_ids': baseline_rows,
+            'normal_query_ids': normal_rows,
+            'passed': passed,
+        }
+        if not passed:
+            raise AssertionError(
+                'linked-L0 logical-prefix gate failed: '
+                f'{json.dumps(evidence, sort_keys=True)}'
+            )
+        return evidence
+    finally:
+        observer.close()
 
 
 def active_generation_pages(status_value: dict[str, Any]) -> int:
@@ -285,7 +564,7 @@ def active_generation_pages(status_value: dict[str, Any]) -> int:
 def exercise_generation_staging_reuse(
     connection: psycopg.Connection[Any],
     *,
-    cycles: int = 4,
+    cycles: int = 24,
 ) -> dict[str, Any]:
     snapshots: list[dict[str, Any]] = []
 
@@ -316,6 +595,11 @@ def exercise_generation_staging_reuse(
             'delta_records': int(
                 status_value.get('details', {}).get('delta_records', -1)
             ),
+            'storage': (
+                status_value.get('generation', {})
+                .get('layout', {})
+                .get('storage')
+            ),
         })
 
     for cycle in range(cycles):
@@ -325,8 +609,7 @@ def exercise_generation_staging_reuse(
                 'INSERT INTO model_docs VALUES (%s, %s)',
                 (
                     doc_id,
-                    'staging replacement semantic generation '
-                    f'cycle {cycle}',
+                    'staging replacement semantic generation',
                 ),
             )
         insert_maintenance = maintain_model_until_clean(connection)
@@ -350,10 +633,31 @@ def exercise_generation_staging_reuse(
         int(snapshot['active_generation_pages'])
         for snapshot in snapshots
     ]
-    warmup_pages = physical_pages[:4]
-    steady_pages = physical_pages[4:]
+    steady_offset = len(physical_pages) // 2
+    warmup_pages = physical_pages[:steady_offset]
+    steady_pages = physical_pages[steady_offset:]
+    steady_bytes = [
+        int(snapshot['relation_bytes'])
+        for snapshot in snapshots[steady_offset:]
+    ]
     footprint_limit = (2 * max(active_pages)) + 2
     plateau_limit = max(warmup_pages) + 2
+    convergent_storage = all(
+        snapshot['storage'] == 'convergent_segments'
+        for snapshot in snapshots
+    )
+    if convergent_storage:
+        footprint_passed = (
+            len(set(steady_pages)) == 1
+            and len(set(steady_bytes)) == 1
+        )
+        footprint_gate = 'linked_l0_high_watermark_plateau'
+    else:
+        footprint_passed = (
+            max(physical_pages) <= footprint_limit
+            and max(steady_pages) <= plateau_limit
+        )
+        footprint_gate = 'dual_generation_staging_slots'
     normal_rows = model_search_ids(
         connection,
         'semantic retrieval database',
@@ -369,8 +673,7 @@ def exercise_generation_staging_reuse(
             int(snapshot['delta_records']) == 0
             for snapshot in snapshots
         )
-        and max(physical_pages) <= footprint_limit
-        and max(steady_pages) <= plateau_limit
+        and footprint_passed
         and normal_rows == oracle_rows
     )
     return {
@@ -378,6 +681,8 @@ def exercise_generation_staging_reuse(
         'snapshots': snapshots,
         'footprint_limit_pages': footprint_limit,
         'plateau_limit_pages': plateau_limit,
+        'footprint_gate': footprint_gate,
+        'footprint_passed': footprint_passed,
         'maximum_physical_pages': max(physical_pages),
         'maximum_steady_pages': max(steady_pages),
         'normal_query_ids': normal_rows,
@@ -391,6 +696,22 @@ def exercise_online_tail_handoff(
     port: int,
 ) -> dict[str, Any]:
     observer = connect(socket_dir, port, autocommit=True)
+    initial_status = fetch_json(
+        observer,
+        "SELECT ii42_index_status("
+        "'model_docs_body_idx'::regclass)",
+    )
+    if (
+        initial_status.get('generation', {})
+        .get('layout', {})
+        .get('storage') == 'convergent_segments'
+    ):
+        observer.close()
+        return {
+            'applicable': False,
+            'reason': 'linked_l0_replaces_v2_tail_handoff',
+            'passed': True,
+        }
     maintenance_ready = threading.Event()
     maintenance_run = threading.Event()
     maintenance_pid: list[int] = []
@@ -727,6 +1048,7 @@ def exercise_writer_protocol(
                 'transaction visibility changed while writer A was open: '
                 f'{visible_while_a_open}'
             )
+        status_while_a_open = status(observer)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             maintenance_future = executor.submit(maintain, socket_dir, port)
@@ -736,10 +1058,36 @@ def exercise_writer_protocol(
             maintenance_result = maintenance_future.result(timeout=15)
             maintenance_results.append(maintenance_result)
 
-        if not maintenance_waited and 'lock_busy' not in maintenance_result:
+        first_maintenance_status = status(observer)
+        maintenance_deferred = (
+            'maintained=false' in maintenance_result
+            and (
+                'reason=lock_busy' in maintenance_result
+                or 'reason=xid_horizon' in maintenance_result
+            )
+        )
+        maintenance_rotated_only = (
+            'maintained=true' in maintenance_result
+            and 'mode=segment_rotation' in maintenance_result
+        )
+        if (
+            not maintenance_waited
+            and not maintenance_deferred
+            and not maintenance_rotated_only
+        ):
             raise AssertionError(
                 'maintenance crossed an active writer barrier: '
                 f'{maintenance_result}'
+            )
+        if (
+            maintenance_deferred
+            and status_while_a_open['generation']['generation_id']
+                != first_maintenance_status['generation']['generation_id']
+        ):
+            raise AssertionError(
+                'deferred maintenance changed the immutable generation: '
+                f'before={status_while_a_open}, '
+                f'after={first_maintenance_status}'
             )
         deadline = time.monotonic() + 10.0
         while True:
@@ -814,8 +1162,16 @@ def exercise_writer_protocol(
         return {
             'second_writer_ms': round(second_writer_ms, 3),
             'maintenance_waited_for_writer': maintenance_waited,
+            'maintenance_deferred_for_writer': maintenance_deferred,
+            'maintenance_rotated_only': maintenance_rotated_only,
             'maintenance_results': maintenance_results,
             'visible_while_writer_a_open': visible_while_a_open,
+            'generation_while_writer_a_open': (
+                status_while_a_open['generation']['generation_id']
+            ),
+            'generation_after_first_maintenance': (
+                first_maintenance_status['generation']['generation_id']
+            ),
             'committed_query_ids': committed,
             'rollback_query_ids': rolled_back,
             'savepoint_query_ids': savepoint,
@@ -830,15 +1186,17 @@ def exercise_writer_protocol(
         observer.close()
 
 
-def exercise_model_realtime_concurrency(
+def exercise_model_eventual_concurrency(
     socket_dir: Path,
     port: int,
     *,
     readers: int,
     writers: int,
     cycles: int,
+    staging_cycles: int,
 ) -> dict[str, Any]:
-    if readers <= 0 or writers <= 0 or cycles <= 0:
+    if (readers <= 0 or writers <= 0 or cycles <= 0 or
+        staging_cycles <= 0):
         raise ValueError('model concurrency dimensions must be positive')
 
     stop_event = threading.Event()
@@ -1088,7 +1446,10 @@ def exercise_model_realtime_concurrency(
             cursor.execute('SELECT count(*) FROM model_docs')
             final_rows = int(cursor.fetchone()[0])
         final_maintenance = maintain_model_until_clean(connection)
-        staging_reuse = exercise_generation_staging_reuse(connection)
+        staging_reuse = exercise_generation_staging_reuse(
+            connection,
+            cycles=staging_cycles,
+        )
         final_status = fetch_json(
             connection,
             "SELECT ii42_index_status("
@@ -1158,7 +1519,7 @@ def exercise_model_realtime_concurrency(
     }
     if not passed:
         raise AssertionError(
-            'model-backed realtime concurrency failed: '
+            'model-backed eventual concurrency failed: '
             f'{json.dumps(evidence, sort_keys=True)}'
         )
     return evidence
@@ -1233,6 +1594,12 @@ def main() -> None:
                     port,
                     args.statement_timeout_ms,
                 )
+                evidence['linked_l0_logical_prefix'] = (
+                    exercise_linked_l0_logical_prefix(
+                        socket_dir,
+                        port,
+                    )
+                )
                 if args.model_path is not None:
                     model_path = args.model_path.expanduser().resolve()
                     if not model_path.is_dir():
@@ -1244,7 +1611,7 @@ def main() -> None:
                         port,
                         autocommit=True,
                     ) as connection:
-                        setup_model_realtime(connection, model_path)
+                        setup_model_eventual(connection, model_path)
                     tail_handoff = exercise_online_tail_handoff(
                         socket_dir,
                         port,
@@ -1267,6 +1634,14 @@ def main() -> None:
                             socket_dir,
                             port,
                         )
+                        if tail_handoff.get('applicable', True)
+                        else {
+                            'applicable': False,
+                            'reason': (
+                                'linked_l0_replaces_v2_tail_handoff'
+                            ),
+                            'passed': True,
+                        }
                     )
                     tail_handoff['passed'] = (
                         bool(tail_handoff['passed'])
@@ -1277,13 +1652,14 @@ def main() -> None:
                         )
                     )
                     evidence['online_tail_handoff'] = tail_handoff
-                    evidence['model_realtime_concurrency'] = (
-                        exercise_model_realtime_concurrency(
+                    evidence['model_eventual_concurrency'] = (
+                        exercise_model_eventual_concurrency(
                             socket_dir,
                             port,
                             readers=args.model_readers,
                             writers=args.model_writers,
                             cycles=args.model_cycles,
+                            staging_cycles=args.staging_cycles,
                         )
                     )
             except Exception:

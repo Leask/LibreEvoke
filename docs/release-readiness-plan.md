@@ -1,6 +1,13 @@
 # II-42 Public Release Readiness Plan
 
-Updated: 2026-07-29
+Updated: 2026-08-01
+
+The convergent segmented implementation supersedes the historical
+base-generation and unified-delta product shape discussed in older findings
+below. The current durable authority is one manifest lineage containing
+immutable segments and folds, linked L0, COW directories, retirements, and
+semantic state. Historical names remain in evidence and selected diagnostic
+keys only; they do not imply a second lifecycle.
 
 ## Objective
 
@@ -33,7 +40,7 @@ BM25-only and model-backed indexes.
    - test rollback, savepoints, HOT update, VACUUM, REINDEX, concurrent DDL,
      restart, immediate crash, corruption, and drop;
    - test primary/standby physical replication through build, mutation,
-     maintenance, and replacement generation.
+     maintenance, and descendant-manifest publication.
 5. **Package qualification**
    - build from a clean commit with pinned ONNX Runtime;
    - bind every maturity test to the staged package;
@@ -182,7 +189,7 @@ restart, and crash recovery. With maintenance blocked, one writer can append
 reported 4,096-record / 64-MiB limits without invoking the model. The
 transaction/2PC suite passes 21/21, physical replication preserves and resumes
 pending work, and the runtime product smoke proves progressive maintenance
-instead of assuming one call always publishes a replacement generation.
+instead of assuming one call always publishes a descendant manifest.
 
 The focused adversarial gates now cover HOT update before completion, poison
 rows, concurrent threshold crossing, sustained ingress, cross-index fairness,
@@ -265,14 +272,14 @@ alter PostgreSQL lock or shared-memory contracts:
 | Area | Current finding | Disposition and acceptance |
 | --- | --- | --- |
 | Runtime request handoff | Admitted requests, responses, cancellation, and worker restart are latch-driven. Queue-full callers use interruptible 10 ms `WaitLatch` backpressure before they own a slot, not CPU polling. | Implemented. Runtime restart, privilege, required-service, provider, cancellation, concurrent-query, and 1,000-request retained-memory smokes pass. |
-| VACUUM delete discovery | Exact deletion reads only the TID identity prefix and sorted tombstone IDs; it does not decode posting payloads or allocate a document bitmap. | Implemented. CRUD, VACUUM, crash, and physical-replication gates pass. The remaining O(document count) identity scan is the documented capacity cost. |
+| VACUUM delete discovery | Exact deletion resolves each dead TID through the fixed-depth document COW directory and publishes bounded retirement records; it does not decode posting payloads or allocate a corpus-sized bitmap. | Implemented. CRUD, repeat-VACUUM idempotence, crash, and physical-replication gates pass. Work is proportional to dead TIDs times fixed tree depth, not total document count. |
 | Same-index writers | Automatic semantic writers use a transaction-long shared writer barrier and a short append mutex; they never hold the exclusive generation barrier for the complete transaction. BM25-only realtime transactions retain the exclusive writer barrier because exact corpus statistics require one committed writer boundary, but commit callbacks append only delta records and never replace a generation. Post-commit maintenance performs replacement. Snapshot readers hold the generation barrier in shared mode and do not conflict with append-only writers. | Implemented. Eight semantic writers and eight readers completed 864/864 CRUD operations while 9,613 maintenance probes, 16,538 VACUUM calls, and 1,650 reader queries ran. The second semantic writer acquired its path in 0.806 ms, and final normal/oracle results were identical. Transactional BM25 gates prove append-only commit and prepared-transaction visibility. |
 | Runtime responses | One explicit eight-request admission pool uses eight independent 4 MiB response slots and a bounded pool of two inference workers by default. Document work may occupy at most `N - 1` healthy workers and seven response slots. | Implemented. True concurrent execution, a physical query lane with reserved admission, cancellation, owner death, orphan cleanup, per-worker restart, bounded queue depth, and provider/resource smokes pass under runtime ABI version 15. Query/document role affinity prevents the default two-worker pool from repeatedly replacing hot sessions. |
 | Shared control synchronization | Runtime queue/result copies and generation-registry scans previously ran while holding process-wide spinlocks. A status call could scan every cache slot, and a response publication could copy MiBs while all backends spun. | Implemented. Two named add-in LWLocks independently protect runtime-service and generation-cache controls. Read-only snapshots use shared mode; mutation, admission, publication, cancellation, and LRU state use exclusive mode. Runtime, cache-waiter, same-index concurrency, mutable lifecycle, and physical-replication gates pass. |
 | Exact mutable-cache waits | Exact cache identities use 64 generation-keyed PostgreSQL condition-variable stripes with a one-second watchdog. | Implemented. Sixteen-way stampede, timeout, cancellation, and publisher-death gates pass. A modifying transaction or an older MVCC snapshot uses a bounded, reusable transaction-local exact view qualified by `SAE-CAP-4`. |
 | Maintenance discovery | A 4,096-entry shared work-hint ring drives ordinary cycles; a 256-database reconciliation registry and five-minute catalog authority over every non-manual index close loss, overflow, and restart cases. | Implemented. No hint overflow occurred at 10,000 indexes; catalog scan measured 12.409 ms and the complete worker cycle 453.008 ms. Restart recovery drains eventual and realtime BM25/SAE debt without foreground traffic. |
 
-These implementations preserve one relation-owned generation, fail-closed
+These implementations preserve one relation-owned manifest lineage, fail-closed
 semantic execution, standby behavior, and the existing public API. They close
 the known correctness failures, but they do not by themselves qualify the
 capacity envelope recorded below.
@@ -282,8 +289,8 @@ capacity envelope recorded below.
 The 2026-07-28 review identified five capacity and availability risks beyond
 the existing small- and medium-scale suites. The 2026-07-29 implementation and
 focused qualification close these design risks without reopening the
-single-relation architecture: durable corpus state remains one base
-generation, one unified delta, and one tombstone stream. Final release claims
+single-relation architecture: durable corpus state remains one manifest-owned
+segment/fold graph, linked L0, and retirement stream. Final release claims
 still require a clean-commit staged package and the large-corpus matrix below.
 
 | ID | Priority and finding | Proposed closure | Required acceptance |

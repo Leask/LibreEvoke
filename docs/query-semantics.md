@@ -25,11 +25,11 @@ SELECT ii42_index_maintain('docs_idx'::regclass);
 SELECT ii42_index_drop('docs_idx'::regclass);
 ```
 
-For `sae=true`, base corpus encoding occurs during `CREATE INDEX` and rebuild.
+For `sae=true`, full corpus encoding occurs during `CREATE INDEX` and rebuild.
 Realtime mutations compile complete unified rows into the same relation-owned
-delta. Eventual mutations append exact lexical-pending rows without foreground
+linked L0. Eventual mutations append exact lexical-pending rows without foreground
 model inference; bounded maintenance later appends matching semantic
-completion or quarantine state to that delta. Query encoding remains immediate
+completion or quarantine state to that L0. Query encoding remains immediate
 and there is no separately published semantic generation.
 
 ## Exact BM25 Ground-Truth Surface
@@ -140,28 +140,16 @@ It supports:
 It can participate in index-aware filtering when PostgreSQL plans a
 matching index path.
 
-For scalar `text` and `varchar`, plain `@@` outside a real index scan is
-still a local predicate over the operator's explicit query options. It
-does not discover hidden index reloptions on its own. When those text
-options matter, prefer:
+Plain `@@` is an II42 operator only for `text[]` and `varchar[]` document
+columns. PostgreSQL already defines `pg_catalog.@@(text, text)` for its own
+full-text-search semantics, so II42 deliberately does not overload raw `@@`
+for scalar `text` or `varchar`. Scalar indexes use:
 
 - `column @@@ ii42_prepared_query(...)`
 - `ii42_match_query(column, index_name, query_text, ...)`
 
-Future scalar ergonomics may add an explicit default index binding for
-plain `column @@ 'query text'`. That binding would be opt-in, attached to
-one scalar `text` or `varchar` column, and would name exactly one
-concrete `ii42` index. With such a binding, raw scalar `@@` could
-reuse the existing prepared-query path and behave like:
-
-- `column @@@ ii42_prepared_query(bound_index, 'query text')`
-
-The important design constraint is that this must not become hidden
-index guessing. The same column can have multiple `ii42` indexes
-with different text reloptions, so any future binding must reject
-ambiguous defaults, reject multicolumn fusion indexes, and remain
-catalog-visible or metadata-visible. Without an explicit binding, raw
-scalar `@@` should keep its current convenience-predicate semantics.
+This avoids hidden index guessing and prevents an operator-family binding
+from acquiring PostgreSQL's unrelated `ts_match_tt` implementation.
 
 ## @@@ Prepared Predicate
 

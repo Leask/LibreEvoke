@@ -19,6 +19,7 @@ from ii42_test_support import (
     REPO_ROOT,
     create_short_socket_root,
     ensure_temp_root,
+    extension_control_root,
 )
 
 
@@ -44,6 +45,22 @@ def parse_args() -> argparse.Namespace:
         help=(
             'DESTDIR-style, internally consistent psql_bm25s package used '
             'as the migration source.'
+        ),
+    )
+    parser.add_argument(
+        '--extension-libdir',
+        type=Path,
+        help=(
+            'Directory containing the staged current ii42 shared library. '
+            'Must be supplied with --extension-control-dir.'
+        ),
+    )
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'Staged PostgreSQL share or extension directory containing '
+            'ii42.control. Must be supplied with --extension-libdir.'
         ),
     )
     parser.add_argument(
@@ -223,6 +240,13 @@ def assert_source_rows(
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
     initdb = args.pg_bin / 'initdb'
     pg_ctl = args.pg_bin / 'pg_ctl'
     role = os.environ.get('USER') or 'postgres'
@@ -248,8 +272,42 @@ def main() -> None:
             'source psql_bm25s package is incomplete: '
             f'{source_package_root}'
         )
+    target_libdir: Path | None = None
+    target_sharedir: Path | None = None
+    if args.extension_libdir is not None:
+        target_libdir = args.extension_libdir.expanduser().resolve()
+        target_sharedir = extension_control_root(
+            args.extension_control_dir
+        )
+        target_libraries = [
+            target_libdir / name for name in ('ii42.so', 'ii42.dylib')
+        ]
+        if not any(path.is_file() for path in target_libraries):
+            raise FileNotFoundError(
+                f'current ii42 library is missing from {target_libdir}'
+            )
+        if not (
+            target_sharedir / 'extension' / 'ii42.control'
+        ).is_file():
+            raise FileNotFoundError(
+                'current ii42 control file is missing below '
+                f'{target_sharedir}'
+            )
     escaped_source_libdir = str(source_libdir).replace("'", "''")
     escaped_source_sharedir = str(source_sharedir).replace("'", "''")
+    dynamic_library_path = f'{escaped_source_libdir}:$libdir'
+    extension_control_path = f'{escaped_source_sharedir}:$system'
+    target_binding = 'installed'
+    if target_libdir is not None and target_sharedir is not None:
+        escaped_target_libdir = str(target_libdir).replace("'", "''")
+        escaped_target_sharedir = str(target_sharedir).replace("'", "''")
+        dynamic_library_path = (
+            f'{escaped_target_libdir}:{escaped_source_libdir}:$libdir'
+        )
+        extension_control_path = (
+            f'{escaped_target_sharedir}:{escaped_source_sharedir}:$system'
+        )
+        target_binding = 'staged'
     temp_root = ensure_temp_root(args.temp_root)
     root = Path(
         tempfile.mkdtemp(
@@ -308,11 +366,11 @@ def main() -> None:
                 "shared_preload_libraries = 'ii42'",
                 (
                     "dynamic_library_path = '"
-                    f"{escaped_source_libdir}:$libdir'"
+                    f"{dynamic_library_path}'"
                 ),
                 (
                     "extension_control_path = '"
-                    f"{escaped_source_sharedir}:$system'"
+                    f"{extension_control_path}'"
                 ),
                 "listen_addresses = ''",
                 f"unix_socket_directories = '{socket_dir}'",
@@ -468,6 +526,7 @@ def main() -> None:
                 'side_by_side_score_parity': True,
                 'source_rows_preserved': True,
                 'target_extension_version': new_version,
+                'target_package_binding': target_binding,
             }
             summary['passed'] = True
 

@@ -1,42 +1,70 @@
 #!/usr/bin/env python3
+
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any, Callable
 
+import psycopg
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from ii42_test_support import (
+    REPO_ROOT,
+    create_short_socket_root,
+    ensure_temp_root,
+    extension_control_root,
+)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run shared-preload standby auto-preload smoke checks.'
+        description=(
+            'Verify convergent standby replay and exact-root auto preload.'
+        ),
     )
     parser.add_argument(
-        '--bindir',
-        default='/opt/homebrew/opt/postgresql@18/bin',
-        help='PostgreSQL bin directory containing initdb, pg_ctl, and psql.',
+        '--pg-bin',
+        type=Path,
+        default=Path('/opt/homebrew/opt/postgresql@18/bin'),
     )
+    parser.add_argument('--temp-root', type=Path, default=Path('/tmp'))
+    parser.add_argument('--timeout', type=float, default=60.0)
+    parser.add_argument('--extension-libdir', type=Path)
     parser.add_argument(
-        '--timeout',
-        type=int,
-        default=45,
-        help='Seconds to wait for standby replay and auto preload.',
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
     )
-    parser.add_argument(
-        '--keep',
-        action='store_true',
-        help='Keep the temporary clusters for debugging.',
-    )
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--keep', action='store_true')
     return parser.parse_args()
+
+
+def run(
+    command: list[str],
+    *,
+    env: dict[str, str] | None = None,
+) -> str:
+    result = subprocess.run(
+        command,
+        check=True,
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        env=env,
+    )
+    return result.stdout
 
 
 def free_port() -> int:
@@ -45,418 +73,587 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def run(
-    cmd: list[str],
-    *,
-    input_sql: str | None = None,
-    check: bool = True,
-    cwd: Path = REPO_ROOT,
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd,
-        input=input_sql,
-        text=True,
-        cwd=cwd,
-        check=check,
-        capture_output=True,
-    )
+def append_lines(path: Path, lines: list[str]) -> None:
+    content = path.read_text(encoding='utf-8')
+    if not content.endswith('\n'):
+        content += '\n'
+    path.write_text(content + '\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def psql_cmd(args: argparse.Namespace, pgdata: Path, port: int) -> list[str]:
-    return [
-        str(Path(args.bindir) / 'psql'),
-        '-X',
-        '-Atq',
-        '-h',
-        str(pgdata),
-        '-p',
-        str(port),
-        '-d',
-        'postgres',
-        '-v',
-        'ON_ERROR_STOP=1',
+def wait_ready(dsn: str, timeout_s: float) -> None:
+    deadline = time.monotonic() + timeout_s
+    last_error: str | None = None
+    while time.monotonic() < deadline:
+        try:
+            with psycopg.connect(dsn) as conn:
+                conn.execute('SELECT 1')
+                return
+        except Exception as exc:  # pragma: no cover - timing dependent
+            last_error = str(exc)
+            time.sleep(0.25)
+    raise RuntimeError(f'database did not become ready: {last_error}')
+
+
+def wait_until(
+    description: str,
+    check: Callable[[], Any],
+    timeout_s: float,
+) -> Any:
+    deadline = time.monotonic() + timeout_s
+    last_error: str | None = None
+    while time.monotonic() < deadline:
+        try:
+            value = check()
+            if value:
+                return value
+        except Exception as exc:  # pragma: no cover - timing dependent
+            last_error = str(exc)
+        time.sleep(0.25)
+    raise RuntimeError(f'timeout waiting for {description}: {last_error}')
+
+
+def write_cluster_config(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    extension_libdir: Path | None,
+    extension_control_dir: Path | None,
+) -> None:
+    lines = [
+        "listen_addresses = ''",
+        f"unix_socket_directories = '{socket_dir}'",
+        f'port = {port}',
+        "shared_preload_libraries = 'ii42'",
+        'max_worker_processes = 16',
+        "wal_level = 'replica'",
+        'max_wal_senders = 5',
+        'max_replication_slots = 5',
+        'hot_standby = on',
+        "ii42.shared_generation_cache_size = '64MB'",
+        "ii42.preload_timer_interval_ms = '1000ms'",
+        "ii42.maintenance_timer_interval_ms = '1h'",
+        'ii42.maintenance_worker_limit = 1',
     ]
+    if extension_libdir is not None:
+        libdir = str(extension_libdir).replace("'", "''")
+        lines.append(f"dynamic_library_path = '{libdir}:$libdir'")
+    if extension_control_dir is not None:
+        control_dir = str(extension_control_dir).replace("'", "''")
+        lines.append(f"extension_control_path = '{control_dir}:$system'")
+    append_lines(data_dir / 'postgresql.conf', lines)
 
 
-def psql(args: argparse.Namespace, pgdata: Path, port: int, sql: str) -> str:
-    result = run(psql_cmd(args, pgdata, port), input_sql=sql)
-    return result.stdout.strip()
+def index_status(
+    conn: psycopg.Connection[Any],
+    index_name: str = 'docs_bm25_idx',
+) -> dict[str, Any]:
+    row = conn.execute(
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
+    ).fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise RuntimeError(f'index status unavailable: {index_name}')
+    status = row[0]
+    generation = status['generation']
+    if (
+        not status['index_ready']
+        or not status['query_ready']
+        or not generation['valid']
+        or generation['layout']['storage'] != 'convergent_segments'
+        or generation['primary']['storage'] != 'convergent_segments'
+    ):
+        raise RuntimeError(f'invalid convergent status: {status}')
+    return status
 
 
-def init_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
-    bindir = Path(args.bindir)
-
-    run([
-        str(bindir / 'initdb'),
-        '-D',
-        str(pgdata),
-        '-A',
-        'trust',
-        '-U',
-        os.environ.get('USER', 'postgres'),
-    ])
-    with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
-        conf.write("\nlisten_addresses = ''\n")
-        conf.write(f"unix_socket_directories = '{pgdata}'\n")
-        conf.write(f'port = {port}\n')
-        conf.write('wal_level = replica\n')
-        conf.write('max_wal_senders = 5\n')
-        conf.write('max_replication_slots = 5\n')
-        conf.write('hot_standby = on\n')
-        conf.write("shared_preload_libraries = 'ii42'\n")
-        conf.write("ii42.shared_generation_cache_size = '64MB'\n")
-        conf.write('ii42.maintenance_worker_limit = 1\n')
-        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
-
-    run([
-        str(bindir / 'pg_ctl'),
-        '-D',
-        str(pgdata),
-        '-l',
-        str(pgdata / 'postgres.log'),
-        '-w',
-        'start',
-    ])
+def cache_state(conn: psycopg.Connection[Any]) -> str:
+    row = conn.execute(
+        "SELECT ii42_generation_cache_state('docs_bm25_idx')",
+    ).fetchone()
+    if row is None:
+        raise RuntimeError('generation cache state is unavailable')
+    return str(row[0])
 
 
-def stop_cluster(args: argparse.Namespace, pgdata: Path) -> None:
+def state_value(state: str, key: str) -> str:
+    match = re.search(rf'{re.escape(key)}=([^,)]*)', state)
+    if match is None:
+        raise RuntimeError(f'missing {key} in cache state: {state}')
+    return match.group(1)
+
+
+def assert_no_legacy_delta_cache(state: str) -> None:
+    false_keys = (
+        'shared_lexical_delta_cache_current',
+        'shared_unified_delta_cache_current',
+        'shared_tombstone_current',
+    )
+    zero_keys = (
+        'shared_preload_lexical_delta_cache_entries',
+        'shared_preload_unified_delta_cache_entries',
+        'shared_preload_tombstone_entries',
+    )
+    for key in false_keys:
+        if state_value(state, key) != 'false':
+            raise RuntimeError(f'legacy cache became current: {state}')
+    for key in zero_keys:
+        if state_value(state, key) != '0':
+            raise RuntimeError(f'legacy cache entry was published: {state}')
+
+
+def cached_relation_blocks(conn: psycopg.Connection[Any]) -> int:
+    row = conn.execute(
+        '''
+        SELECT count(DISTINCT relblocknumber)
+        FROM pg_buffercache
+        WHERE reldatabase = (
+            SELECT oid FROM pg_database WHERE datname = current_database()
+        )
+        AND relfilenode = pg_relation_filenode('docs_bm25_idx')
+        AND relforknumber = 0
+        AND relblocknumber IS NOT NULL
+        ''',
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+def query_ids(conn: psycopg.Connection[Any], query: str) -> list[int]:
+    rows = conn.execute(
+        '''
+        SELECT docs.id
+        FROM ii42_search('docs_bm25_idx'::regclass, %s, 20) AS hit
+        JOIN docs ON docs.ctid = hit.ctid
+        ORDER BY hit.score DESC, docs.id
+        ''',
+        (query,),
+    ).fetchall()
+    return [int(row[0]) for row in rows]
+
+
+def generation_id(status: dict[str, Any]) -> int:
+    return int(status['generation']['generation'])
+
+
+def reachable_blocks(status: dict[str, Any]) -> int:
+    return int(status['generation']['primary']['reachable_blocks'])
+
+
+def wait_for_replay(
+    dsn: str,
+    expected_generation: int,
+    timeout_s: float,
+) -> dict[str, Any]:
+    def check() -> dict[str, Any] | None:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            status = index_status(conn)
+            if generation_id(status) < expected_generation:
+                return None
+            return status
+
+    return wait_until('standby generation replay', check, timeout_s)
+
+
+def wait_for_auto_preload(
+    dsn: str,
+    expected_generation: int,
+    timeout_s: float,
+) -> dict[str, Any]:
+    def check() -> dict[str, Any] | None:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            status = index_status(conn)
+            if generation_id(status) < expected_generation:
+                return None
+            row = conn.execute(
+                "SELECT ii42_index_shared_preload_resident("
+                "'docs_bm25_idx')",
+            ).fetchone()
+            if row is None or row[0] is not True:
+                return None
+            state = cache_state(conn)
+            assert_no_legacy_delta_cache(state)
+            cached = cached_relation_blocks(conn)
+            wanted = reachable_blocks(status)
+            if cached < wanted:
+                return None
+            return {
+                'generation': generation_id(status),
+                'reachable_blocks': wanted,
+                'cached_blocks': cached,
+                'cache_state': state,
+                'status': status,
+            }
+
+    return wait_until('standby exact-root auto preload', check, timeout_s)
+
+
+def verify_standby_maintenance_noops(dsn: str) -> list[str]:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        rows = conn.execute(
+            '''
+            SELECT pg_is_in_recovery()::text
+            UNION ALL
+            SELECT ii42_index_try_maintain('docs_bm25_idx')::text
+            UNION ALL
+            SELECT ii42_index_maintain('docs_bm25_idx')::text
+            UNION ALL
+            SELECT ii42_index_refresh('docs_bm25_idx')::text
+            UNION ALL
+            SELECT count(*)::text FROM ii42_index_maintain_due(10)
+            ''',
+        ).fetchall()
+    values = [str(row[0]) for row in rows]
+    if values[0] != 'true':
+        raise RuntimeError(f'standby is not in recovery: {values}')
+    if any('reason=recovery' not in value for value in values[1:4]):
+        raise RuntimeError(f'standby maintenance did not no-op: {values}')
+    if values[4] != '0':
+        raise RuntimeError(f'standby maintain_due returned work: {values}')
+    return values
+
+
+def maintain_primary(dsn: str) -> dict[str, Any]:
+    results: list[str] = []
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO docs VALUES (3001, 'standby updated replacement')",
+        )
+        for _ in range(16):
+            status = index_status(conn)
+            delta = status['generation']['delta']
+            if (
+                int(delta['records']) == 0
+                and int(delta['active']['records']) == 0
+                and int(delta['pending']['records']) == 0
+            ):
+                conn.execute('CHECKPOINT')
+                return {'results': results, 'status': status}
+            row = conn.execute(
+                "SELECT ii42_index_maintain('docs_bm25_idx')",
+            ).fetchone()
+            if row is None:
+                raise RuntimeError('primary maintenance returned no result')
+            results.append(str(row[0]))
+    raise RuntimeError(f'primary did not converge: {results}')
+
+
+def explicit_exact_preload(dsn: str) -> dict[str, Any]:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        status = index_status(conn)
+        wanted = reachable_blocks(status)
+        lock_row = conn.execute(
+            "SELECT ii42_index_try_maintenance_lock("
+            "'docs_bm25_idx')",
+        ).fetchone()
+        if lock_row is None or lock_row[0] is not True:
+            raise RuntimeError('could not lock standby preload probe')
+        try:
+            conn.execute('SELECT ii42_generation_cache_clear()')
+            evicted = conn.execute(
+                "SELECT * FROM pg_buffercache_evict_relation("
+                "'docs_bm25_idx')",
+            ).fetchone()
+            preload_row = conn.execute(
+                "SELECT ii42_generation_cache_preload("
+                "'docs_bm25_idx')",
+            ).fetchone()
+            if preload_row is None:
+                raise RuntimeError('explicit preload returned no result')
+            preload_state = str(preload_row[0])
+            warmed_match = re.search(
+                r'pages_warmed=([0-9]+)',
+                preload_state,
+            )
+            if warmed_match is None:
+                raise RuntimeError(
+                    f'explicit preload omitted page count: {preload_state}'
+                )
+            pages_warmed = int(warmed_match.group(1))
+            cached = cached_relation_blocks(conn)
+            resident_row = conn.execute(
+                "SELECT ii42_index_shared_preload_resident("
+                "'docs_bm25_idx')",
+            ).fetchone()
+            state = cache_state(conn)
+            assert_no_legacy_delta_cache(state)
+            if pages_warmed != wanted or cached != wanted:
+                raise RuntimeError(
+                    'explicit preload did not warm the exact reachable set: '
+                    f'wanted={wanted}, warmed={pages_warmed}, cached={cached}, '
+                    f'evicted={evicted}, result={preload_state}'
+                )
+            if resident_row is None or resident_row[0] is not True:
+                raise RuntimeError('explicit preload did not publish marker')
+            return {
+                'reachable_blocks': wanted,
+                'pages_warmed': pages_warmed,
+                'cached_blocks': cached,
+                'eviction': None if evicted is None else list(evicted),
+                'result': preload_state,
+                'cache_state': state,
+            }
+        finally:
+            conn.execute(
+                "SELECT ii42_index_maintenance_unlock("
+                "'docs_bm25_idx')",
+            )
+
+
+def stop_cluster(pg_ctl: Path, data_dir: Path) -> None:
     subprocess.run(
         [
-            str(Path(args.bindir) / 'pg_ctl'),
+            str(pg_ctl),
             '-D',
-            str(pgdata),
+            str(data_dir),
             '-m',
             'fast',
             '-w',
             'stop',
         ],
-        text=True,
-        cwd=REPO_ROOT,
         check=False,
         capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
     )
-
-
-def setup_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
-    psql(
-        args,
-        pgdata,
-        port,
-        '''
-        CREATE EXTENSION ii42;
-        CREATE TABLE docs (
-            id int primary key,
-            tokens text[] not null
-        );
-        INSERT INTO docs
-        SELECT gs, ARRAY['standby', 'preload', gs::text]
-        FROM generate_series(1, 2000) gs;
-        CREATE INDEX docs_bm25_idx
-            ON docs USING ii42 (tokens)
-            WITH (
-                consistency = 'eventual',
-                auto_rebuild_threshold = 1000000,
-                auto_preload = 1
-            );
-        INSERT INTO docs
-        VALUES
-            (2001, ARRAY['standby', 'freshdelta', 'replay']),
-            (2002, ARRAY['standby', 'doomeddelta', 'replay']);
-        DELETE FROM docs WHERE id = 2002;
-        VACUUM docs;
-        CHECKPOINT;
-        ''',
-    )
-
-
-def start_standby(
-    args: argparse.Namespace,
-    primary_pgdata: Path,
-    primary_port: int,
-    standby_pgdata: Path,
-    standby_port: int,
-) -> None:
-    bindir = Path(args.bindir)
-
-    run([
-        str(bindir / 'pg_basebackup'),
-        '-D',
-        str(standby_pgdata),
-        '-h',
-        str(primary_pgdata),
-        '-p',
-        str(primary_port),
-        '-U',
-        os.environ.get('USER', 'postgres'),
-        '-X',
-        'stream',
-        '-R',
-    ])
-    with (standby_pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
-        conf.write(f"\nport = {standby_port}\n")
-        conf.write(f"unix_socket_directories = '{standby_pgdata}'\n")
-        conf.write('hot_standby = on\n')
-        conf.write('ii42.maintenance_worker_limit = 1\n')
-        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
-
-    run([
-        str(bindir / 'pg_ctl'),
-        '-D',
-        str(standby_pgdata),
-        '-l',
-        str(standby_pgdata / 'postgres.log'),
-        '-w',
-        'start',
-    ])
-
-
-def state_value(cache_state: str, key: str) -> str:
-    match = re.search(rf'{re.escape(key)}=([^,)]*)', cache_state)
-    if match is None:
-        raise AssertionError(f'missing {key} in state: {cache_state}')
-    return match.group(1)
-
-
-def cache_state(args: argparse.Namespace, pgdata: Path, port: int) -> str:
-    return psql(
-        args,
-        pgdata,
-        port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
-    )
-
-
-def wait_for_standby_resident(
-    args: argparse.Namespace,
-    standby_pgdata: Path,
-    standby_port: int,
-    expected_epoch: int,
-) -> str:
-    deadline = time.monotonic() + args.timeout
-    last_state = ''
-
-    while time.monotonic() < deadline:
-        try:
-            last_state = cache_state(args, standby_pgdata, standby_port)
-            epoch = int(state_value(last_state, 'cache_epoch'))
-            resident = state_value(last_state, 'shared_preload_resident')
-            obsolete = state_value(last_state, 'shared_preload_obsolete_entries')
-            if epoch >= expected_epoch and resident == 'true' and obsolete == '0':
-                return last_state
-        except subprocess.CalledProcessError:
-            pass
-        time.sleep(0.5)
-
-    raise AssertionError(
-        'standby did not auto-preload the expected generation: '
-        f'expected_epoch={expected_epoch} last_state={last_state}'
-    )
-
-
-def wait_for_standby_shared_delta(
-    args: argparse.Namespace,
-    standby_pgdata: Path,
-    standby_port: int,
-) -> str:
-    deadline = time.monotonic() + args.timeout
-    last_state = ''
-
-    while time.monotonic() < deadline:
-        try:
-            last_state = cache_state(args, standby_pgdata, standby_port)
-            lexical_cache_current = state_value(
-                last_state,
-                'shared_lexical_delta_cache_current',
-            )
-            tombstone_current = state_value(
-                last_state,
-                'shared_tombstone_current',
-            )
-            if (
-                lexical_cache_current == 'true'
-                and tombstone_current == 'true'
-            ):
-                return last_state
-        except subprocess.CalledProcessError:
-            pass
-
-        psql(
-            args,
-            standby_pgdata,
-            standby_port,
-            "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
-        )
-        time.sleep(0.5)
-
-    raise AssertionError(
-        'standby did not publish shared delta/tombstone generations: '
-        f'last_state={last_state}'
-    )
-
-
-def verify_standby_shared_delta_query(
-    args: argparse.Namespace,
-    standby_pgdata: Path,
-    standby_port: int,
-) -> str:
-    result = psql(
-        args,
-        standby_pgdata,
-        standby_port,
-        '''
-        SELECT coalesce(array_agg(d.id ORDER BY h.score DESC, d.id), '{}')
-        FROM public.ii42_query_tokens(
-            'docs_bm25_idx'::regclass,
-            ARRAY['freshdelta'],
-            10,
-            NULL
-        ) AS h
-        JOIN docs AS d ON d.ctid = h.ctid;
-        SELECT coalesce(array_agg(d.id ORDER BY h.score DESC, d.id), '{}')
-        FROM public.ii42_query_tokens(
-            'docs_bm25_idx'::regclass,
-            ARRAY['doomeddelta'],
-            10,
-            NULL
-        ) AS h
-        JOIN docs AS d ON d.ctid = h.ctid;
-        ''',
-    ).splitlines()
-
-    if '2001' not in result[0].strip('{}').split(','):
-        raise AssertionError(
-            'standby shared lexical delta cache did not return fresh row: '
-            f'{result}'
-        )
-    if '2002' in result[1].strip('{}').split(','):
-        raise AssertionError(
-            'standby shared tombstone did not suppress deleted row: '
-            f'{result}'
-        )
-    return '|'.join(result)
-
-
-def primary_epoch(args: argparse.Namespace, pgdata: Path, port: int) -> int:
-    return int(state_value(cache_state(args, pgdata, port), 'cache_epoch'))
-
-
-def verify_standby_maintenance_noops(
-    args: argparse.Namespace,
-    standby_pgdata: Path,
-    standby_port: int,
-) -> str:
-    result = psql(
-        args,
-        standby_pgdata,
-        standby_port,
-        '''
-        SELECT pg_is_in_recovery();
-        SELECT public.ii42_index_try_maintain('docs_bm25_idx');
-        SELECT public.ii42_index_maintain('docs_bm25_idx');
-        SELECT public.ii42_index_refresh('docs_bm25_idx');
-        SELECT count(*) FROM public.ii42_index_maintain_due(10);
-        ''',
-    ).splitlines()
-
-    if result[0] != 't':
-        raise AssertionError(f'standby is not in recovery: {result}')
-    for line in result[1:4]:
-        if 'reason=recovery' not in line:
-            raise AssertionError(
-                'standby maintenance did not no-op with recovery reason: '
-                f'{result}'
-            )
-    if result[4] != '0':
-        raise AssertionError(
-            'standby maintain_due returned maintenance rows: '
-            f'{result}'
-        )
-    return '|'.join(result[1:])
-
-
-def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int:
-    psql(
-        args,
-        pgdata,
-        port,
-        '''
-        ALTER INDEX docs_bm25_idx SET (auto_rebuild_threshold = 1);
-        INSERT INTO docs VALUES (3001, ARRAY['standby','preload','updated']);
-        SELECT public.ii42_index_maintain('docs_bm25_idx');
-        CHECKPOINT;
-        ''',
-    )
-    return primary_epoch(args, pgdata, port)
 
 
 def main() -> None:
     args = parse_args()
-    workdir = Path(tempfile.mkdtemp(
-        prefix='ii42_shared_standby_',
-        dir='/tmp',
-    ))
-    primary_pgdata = workdir / 'primary'
-    standby_pgdata = workdir / 'standby'
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
+
+    pg_bin = args.pg_bin.resolve()
+    initdb = pg_bin / 'initdb'
+    pg_ctl = pg_bin / 'pg_ctl'
+    pg_basebackup = pg_bin / 'pg_basebackup'
+    role = os.environ.get('USER') or 'postgres'
+    env = os.environ.copy()
+    env.setdefault('LC_ALL', 'C')
+    temp_root = ensure_temp_root(args.temp_root)
+    root = Path(
+        tempfile.mkdtemp(prefix='ii42_v3_preload_', dir=temp_root)
+    )
+    socket_root = create_short_socket_root('ii42_v3_preload_socket_')
+    primary_data = root / 'primary'
+    standby_data = root / 'standby'
+    primary_socket = socket_root / 'p'
+    standby_socket = socket_root / 's'
+    primary_socket.mkdir()
+    standby_socket.mkdir()
     primary_port = free_port()
     standby_port = free_port()
+    primary_dsn = (
+        f'dbname=postgres user={role} host={primary_socket} '
+        f'port={primary_port}'
+    )
+    standby_dsn = (
+        f'dbname=postgres user={role} host={standby_socket} '
+        f'port={standby_port}'
+    )
+    primary_started = False
+    standby_started = False
+    summary: dict[str, Any] = {
+        'api_version': 'ii42_index_v1',
+        'suite': 'convergent_standby_auto_preload',
+        'checks': {},
+    }
 
     try:
-        init_primary(args, primary_pgdata, primary_port)
-        setup_primary(args, primary_pgdata, primary_port)
-        start_standby(
-            args,
-            primary_pgdata,
+        run(
+            [
+                str(initdb),
+                '-D',
+                str(primary_data),
+                '-A',
+                'trust',
+                '-U',
+                role,
+            ],
+            env=env,
+        )
+        write_cluster_config(
+            primary_data,
+            primary_socket,
             primary_port,
-            standby_pgdata,
-            standby_port,
+            args.extension_libdir,
+            args.extension_control_dir,
         )
-        initial_epoch = primary_epoch(args, primary_pgdata, primary_port)
-        initial_state = wait_for_standby_resident(
-            args,
-            standby_pgdata,
-            standby_port,
-            initial_epoch,
+        run(
+            [
+                str(pg_ctl),
+                '-D',
+                str(primary_data),
+                '-l',
+                str(root / 'primary.log'),
+                '-w',
+                'start',
+            ],
+            env=env,
         )
-        initial_delta_state = wait_for_standby_shared_delta(
-            args,
-            standby_pgdata,
-            standby_port,
+        primary_started = True
+        wait_ready(primary_dsn, args.timeout)
+
+        with psycopg.connect(primary_dsn, autocommit=True) as conn:
+            conn.execute('CREATE EXTENSION ii42')
+            conn.execute('CREATE EXTENSION pg_buffercache')
+            conn.execute(
+                'CREATE TABLE docs (id int PRIMARY KEY, body text NOT NULL)'
+            )
+            conn.execute(
+                '''
+                INSERT INTO docs
+                SELECT value, 'standby preload document ' || value::text
+                FROM generate_series(1, 2000) AS value
+                ''',
+            )
+            conn.execute(
+                '''
+                CREATE INDEX docs_bm25_idx
+                ON docs USING ii42 (body)
+                WITH (
+                    consistency = 'eventual',
+                    auto_rebuild_threshold = 1000000,
+                    auto_preload = 1
+                )
+                ''',
+            )
+            conn.execute(
+                "INSERT INTO docs VALUES "
+                "(2001, 'standby freshdelta replay'), "
+                "(2002, 'standby doomeddelta replay')",
+            )
+            conn.execute('DELETE FROM docs WHERE id = 2002')
+            conn.execute('VACUUM docs')
+            conn.execute('CHECKPOINT')
+            initial_primary_status = index_status(conn)
+            initial_generation = generation_id(initial_primary_status)
+
+        run(
+            [
+                str(pg_basebackup),
+                '-D',
+                str(standby_data),
+                '-h',
+                str(primary_socket),
+                '-p',
+                str(primary_port),
+                '-U',
+                role,
+                '-X',
+                'stream',
+                '-R',
+            ],
+            env=env,
         )
-        initial_delta_query = verify_standby_shared_delta_query(
-            args,
-            standby_pgdata,
-            standby_port,
+        append_lines(
+            standby_data / 'postgresql.conf',
+            [
+                f"unix_socket_directories = '{standby_socket}'",
+                f'port = {standby_port}',
+                'hot_standby = on',
+            ],
         )
-        standby_noop_state = verify_standby_maintenance_noops(
-            args,
-            standby_pgdata,
-            standby_port,
+        run(
+            [
+                str(pg_ctl),
+                '-D',
+                str(standby_data),
+                '-l',
+                str(root / 'standby.log'),
+                '-w',
+                'start',
+            ],
+            env=env,
         )
-        updated_epoch = rebuild_on_primary(args, primary_pgdata, primary_port)
-        updated_state = wait_for_standby_resident(
-            args,
-            standby_pgdata,
-            standby_port,
-            updated_epoch,
+        standby_started = True
+        wait_ready(standby_dsn, args.timeout)
+
+        initial_warm = wait_for_auto_preload(
+            standby_dsn,
+            initial_generation,
+            args.timeout,
         )
-        print('initial_standby_state=' + initial_state)
-        print('initial_standby_delta_state=' + initial_delta_state)
-        print('initial_standby_delta_query=' + initial_delta_query)
-        print('standby_maintenance_noops=' + standby_noop_state)
-        print('updated_standby_state=' + updated_state)
-        print('shared preload standby auto_preload smoke passed')
+        with psycopg.connect(standby_dsn, autocommit=True) as conn:
+            fresh_ids = query_ids(conn, 'freshdelta')
+            doomed_ids = query_ids(conn, 'doomeddelta')
+        if 2001 not in fresh_ids or 2002 in doomed_ids:
+            raise RuntimeError(
+                'standby active L0 replay is not query-correct: '
+                f'fresh={fresh_ids}, doomed={doomed_ids}'
+            )
+        summary['checks']['initial_replay_and_auto_preload'] = {
+            'primary_generation': initial_generation,
+            'fresh_ids': fresh_ids,
+            'doomed_ids': doomed_ids,
+            'warm': initial_warm,
+        }
+        summary['checks']['standby_maintenance_noops'] = (
+            verify_standby_maintenance_noops(standby_dsn)
+        )
+
+        primary_maintenance = maintain_primary(primary_dsn)
+        updated_status = primary_maintenance['status']
+        updated_generation = generation_id(updated_status)
+        if updated_generation <= initial_generation:
+            raise RuntimeError(
+                'primary maintenance did not replace the checked root: '
+                f'{initial_generation} -> {updated_generation}'
+            )
+        wait_for_replay(standby_dsn, updated_generation, args.timeout)
+        updated_warm = wait_for_auto_preload(
+            standby_dsn,
+            updated_generation,
+            args.timeout,
+        )
+        with psycopg.connect(standby_dsn, autocommit=True) as conn:
+            updated_ids = query_ids(conn, 'updated replacement')
+        if 3001 not in updated_ids:
+            raise RuntimeError(
+                f'updated root query missed replayed row: {updated_ids}'
+            )
+        summary['checks']['replacement_replay_and_auto_preload'] = {
+            'maintenance': primary_maintenance['results'],
+            'generation': updated_generation,
+            'updated_ids': updated_ids,
+            'warm': updated_warm,
+        }
+        summary['checks']['explicit_exact_preload'] = explicit_exact_preload(
+            standby_dsn
+        )
+        summary['passed'] = True
+
+        encoded = json.dumps(summary, indent=2, sort_keys=True)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(encoded + '\n', encoding='utf-8')
+        print(encoded)
+        print('convergent standby auto preload smoke passed')
     finally:
-        stop_cluster(args, standby_pgdata)
-        stop_cluster(args, primary_pgdata)
-        if not args.keep:
-            shutil.rmtree(workdir, ignore_errors=True)
+        if standby_started:
+            stop_cluster(pg_ctl, standby_data)
+        if primary_started:
+            stop_cluster(pg_ctl, primary_data)
+        if args.keep:
+            print(f'kept temporary clusters at {root}')
+            print(f'kept socket root at {socket_root}')
         else:
-            print(f'kept temporary clusters at {workdir}')
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(socket_root, ignore_errors=True)
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception as exc:
-        print(f'ERROR: {exc}', file=sys.stderr)
-        sys.exit(1)
+        print(f'ERROR: {exc}', file=os.sys.stderr)
+        raise

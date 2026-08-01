@@ -12,6 +12,8 @@ from typing import Any
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
@@ -33,6 +35,19 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         required=True,
         help='Production model checkout using the current runtime contract.',
+    )
+    parser.add_argument(
+        '--extension-libdir',
+        type=Path,
+        help='Directory containing the staged ii42 shared library.',
+    )
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share root containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
     )
     parser.add_argument('--port', type=int, default=55443)
     parser.add_argument('--output', type=Path)
@@ -59,7 +74,31 @@ def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def configure_cluster(data_dir: Path, socket_dir: Path, port: int) -> None:
+def pg_config_value(pg_bin: Path, option: str) -> Path:
+    result = subprocess.run(
+        [str(pg_bin / 'pg_config'), option],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    return Path(result.stdout.strip()).resolve()
+
+
+def quote_config(value: Path) -> str:
+    return str(value).replace("'", "''")
+
+
+def configure_cluster(
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    *,
+    extension_libdir: Path,
+    system_libdir: Path,
+    extension_control_dir: Path,
+    system_sharedir: Path,
+) -> None:
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
@@ -69,6 +108,16 @@ def configure_cluster(data_dir: Path, socket_dir: Path, port: int) -> None:
         handle.write(f'port = {port}\n')
         handle.write('max_worker_processes = 16\n')
         handle.write("ii42.maintenance_timer_interval_ms = '100ms'\n")
+        handle.write(
+            "dynamic_library_path = '"
+            f'{quote_config(extension_libdir)}:'
+            f"{quote_config(system_libdir)}'\n"
+        )
+        handle.write(
+            "extension_control_path = '"
+            f'{quote_config(extension_control_dir)}:'
+            f"{quote_config(system_sharedir)}'\n"
+        )
 
 
 def start_cluster(pg_ctl: Path, data_dir: Path, log_path: Path) -> None:
@@ -139,9 +188,14 @@ def generation_ready(
     generation = status.get('generation')
     if not isinstance(generation, dict):
         return False
+    layout = generation.get('layout')
     primary = generation.get('primary')
     posting = generation.get('posting')
-    if not isinstance(primary, dict) or not isinstance(posting, dict):
+    if (
+        not isinstance(layout, dict)
+        or not isinstance(primary, dict)
+        or not isinstance(posting, dict)
+    ):
         return False
     base_ready = (
         status.get('query_ready') is True
@@ -149,27 +203,22 @@ def generation_ready(
         and generation.get('atomic') is True
         and generation.get('valid') is True
         and int(generation.get('docs', -1)) == expected_docs
+        and layout.get('storage') == 'convergent_segments'
+        and layout.get('matches') is True
+        and primary.get('storage') == 'convergent_segments'
     )
     if not base_ready:
         return False
     if not sae:
         return (
             primary.get('role') == 'bm25s'
-            and int(primary.get('payload_bytes', 0)) > 0
-            and int(primary.get('pages', 0)) > 0
             and posting.get('role') == 'none'
             and posting.get('present') is False
             and posting.get('active') is False
             and int(posting.get('record_count', -1)) == 0
         )
     return (
-        primary.get('role') == 'identity_map'
-        and int(primary.get('payload_bytes', -1)) == 0
-        and (
-            int(primary.get('pages', -1)) > 0
-            if expected_docs > 0
-            else int(primary.get('pages', -1)) == 0
-        )
+        primary.get('role') == 'unified_posting'
         and posting.get('role') == 'unified_posting'
         and posting.get('present') is True
         and posting.get('valid') is True
@@ -250,7 +299,7 @@ def setup(
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
-            consistency = realtime
+            consistency = eventual
         );
 
         CREATE UNLOGGED TABLE lifecycle.unlogged_bm25 (
@@ -276,7 +325,7 @@ def setup(
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
-            consistency = realtime
+            consistency = eventual
         );
     """
     with connection.cursor() as cursor:
@@ -327,8 +376,28 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'II-42 model contract: '
                 f'{manifest_path}'
             )
+        system_libdir = pg_config_value(args.pg_bin, '--pkglibdir')
+        system_sharedir = pg_config_value(args.pg_bin, '--sharedir')
+        extension_libdir = (
+            args.extension_libdir.expanduser().resolve()
+            if args.extension_libdir is not None
+            else system_libdir
+        )
+        extension_control_dir = extension_control_root(
+            args.extension_control_dir
+            if args.extension_control_dir is not None
+            else system_sharedir
+        )
         run([str(initdb), '-D', str(data_dir), '-A', 'trust', '-U', 'postgres'])
-        configure_cluster(data_dir, socket_dir, args.port)
+        configure_cluster(
+            data_dir,
+            socket_dir,
+            args.port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
         started = False
         connection: psycopg.Connection[Any] | None = None
         try:

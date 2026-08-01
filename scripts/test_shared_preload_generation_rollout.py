@@ -14,6 +14,8 @@ from pathlib import Path
 
 import psycopg
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -34,6 +36,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--idle-connections', type=int, default=3)
     parser.add_argument('--holder-connections', type=int, default=2)
     parser.add_argument('--keep', action='store_true')
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share directory containing extension/ii42.control, '
+            'or the extension directory itself.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -111,6 +122,22 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     ])
     with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
         conf.write("\nlisten_addresses = ''\n")
+        if args.extension_libdir is not None:
+            libdir = str(args.extension_libdir).replace("'", "''")
+            conf.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if args.extension_control_dir is not None:
+            control_dir = str(
+                args.extension_control_dir
+            ).replace("'", "''")
+            conf.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
@@ -190,6 +217,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             ]
         FROM generate_series(1, {args.row_count}) g;
 
+        SET ii42.test_legacy_v2_build = true;
         CREATE INDEX docs_bm25_idx
             ON docs USING ii42 (tokens)
             WITH (
@@ -197,6 +225,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
                 auto_rebuild_threshold = 1,
                 auto_preload = 1
             );
+        RESET ii42.test_legacy_v2_build;
 
         SELECT public.ii42_generation_cache_preload('docs_bm25_idx');
         """,
@@ -528,6 +557,20 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.resolve()
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
+
     tmpdir = tempfile.mkdtemp(
         prefix='ii42_generation_rollout_',
         dir='/tmp',

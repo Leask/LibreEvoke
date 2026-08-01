@@ -26,6 +26,7 @@ typedef struct ii42_posting_heat_observation
     uint32_t last_extent_count;
     uint32_t last_block_count;
     bool impact_specialization_ready;
+    bool hot_cache_republish_ready;
     uint64_t observed_at_ms;
 } ii42_posting_heat_observation;
 
@@ -37,7 +38,8 @@ typedef struct ii42_posting_heat_entry
     uint32_t last_extent_count;
     uint32_t last_block_count;
     bool impact_specialization_ready;
-    uint8_t reserved[3];
+    bool hot_cache_republish_ready;
+    uint8_t reserved[2];
     uint64_t root_id;
     uint64_t query_heat;
     uint64_t root_heat;
@@ -105,6 +107,15 @@ bool ii42_posting_heat_note_attempt(
     uint32_t term_id,
     uint64_t root_id,
     uint64_t attempted_at_ms
+);
+
+bool ii42_posting_heat_note_hot_cache_resident(
+    ii42_posting_heat_entry *entries,
+    size_t capacity,
+    uint32_t database_id,
+    uint32_t index_id,
+    uint32_t term_id,
+    uint64_t root_id
 );
 
 void ii42_posting_heat_summarize(

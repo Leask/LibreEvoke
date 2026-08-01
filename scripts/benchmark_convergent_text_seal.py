@@ -106,7 +106,6 @@ def create_index(
             'FROM generate_series(1, %s) AS terms(g)',
             (vocabulary_size,),
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         started_at = time.perf_counter()
         cursor.execute(
             f'CREATE INDEX docs_{vocabulary_size}_idx '
@@ -114,7 +113,6 @@ def create_index(
             'WITH (sae=false, consistency=realtime)'
         )
         build_seconds = time.perf_counter() - started_at
-        cursor.execute('RESET ii42.test_convergent_segment_build')
     return index_name, build_seconds
 
 
@@ -192,6 +190,45 @@ def assert_term_visible(
         raise AssertionError(f'sealed term is not searchable: {term}')
 
 
+def capture_storage(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, int | str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT pg_relation_size(%s::regclass)::bigint, '
+            'details.index_bytes::bigint, details.pages::bigint, '
+            'pg_current_wal_insert_lsn()::text '
+            'FROM ii42_index_details(%s::regclass) AS details',
+            (index_name, index_name),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise AssertionError('missing ii42 storage measurement')
+    return {
+        'relation_bytes': int(row[0]),
+        'logical_index_bytes': int(row[1]),
+        'relation_pages': int(row[2]),
+        'wal_lsn': str(row[3]),
+    }
+
+
+def wal_bytes_between(
+    connection: psycopg.Connection[Any],
+    before_lsn: str,
+    after_lsn: str,
+) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT pg_wal_lsn_diff(%s::pg_lsn, %s::pg_lsn)::bigint',
+            (after_lsn, before_lsn),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise AssertionError('missing ii42 WAL measurement')
+    return int(row[0])
+
+
 def summarize(samples: list[float]) -> dict[str, float]:
     ordered = sorted(samples)
     return {
@@ -247,6 +284,15 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             extension_control_dir=extension_control_dir,
             system_sharedir=pg_config_value(args.pg_bin, '--sharedir'),
         )
+        with (data_dir / 'postgresql.conf').open(
+            'a',
+            encoding='utf-8',
+        ) as handle:
+            handle.write("\nshared_preload_libraries = ''\n")
+            handle.write('max_worker_processes = 0\n')
+            handle.write(
+                'ii42.maintenance_timer_interval_ms = 2147483647\n'
+            )
         start_cluster(pg_ctl, data_dir, log_path)
         started = True
         connection = connect(socket_dir, port)
@@ -259,7 +305,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 connection,
                 vocabulary_size,
             )
+            build_storage = capture_storage(connection, index_name)
             seal_samples: list[float] = []
+            relation_byte_deltas: list[int] = []
+            logical_byte_deltas: list[int] = []
+            relation_page_deltas: list[int] = []
+            wal_byte_deltas: list[int] = []
             maintenance: list[list[dict[str, str]]] = []
             for repeat in range(args.repeats):
                 new_term = append_pending_row(
@@ -269,20 +320,54 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 connection.close()
                 connection = connect(socket_dir, port)
+                storage_before = capture_storage(connection, index_name)
                 seal_seconds, results = maintain_until_sealed(
                     connection,
                     index_name,
                 )
                 assert_term_visible(connection, index_name, new_term)
+                storage_after = capture_storage(connection, index_name)
                 seal_samples.append(seal_seconds)
+                relation_byte_deltas.append(
+                    int(storage_after['relation_bytes']) -
+                    int(storage_before['relation_bytes'])
+                )
+                logical_byte_deltas.append(
+                    int(storage_after['logical_index_bytes']) -
+                    int(storage_before['logical_index_bytes'])
+                )
+                relation_page_deltas.append(
+                    int(storage_after['relation_pages']) -
+                    int(storage_before['relation_pages'])
+                )
+                wal_byte_deltas.append(wal_bytes_between(
+                    connection,
+                    str(storage_before['wal_lsn']),
+                    str(storage_after['wal_lsn']),
+                ))
                 maintenance.append(results)
             rows.append(
                 {
                     'vocabulary_size': vocabulary_size,
                     'changed_terms_per_seal': 2,
                     'build_seconds': build_seconds,
+                    'build_storage': build_storage,
                     'seal_seconds': seal_samples,
                     'seal_summary': summarize(seal_samples),
+                    'relation_byte_deltas': relation_byte_deltas,
+                    'relation_byte_delta_summary': summarize(
+                        relation_byte_deltas
+                    ),
+                    'logical_byte_deltas': logical_byte_deltas,
+                    'logical_byte_delta_summary': summarize(
+                        logical_byte_deltas
+                    ),
+                    'relation_page_deltas': relation_page_deltas,
+                    'relation_page_delta_summary': summarize(
+                        relation_page_deltas
+                    ),
+                    'wal_byte_deltas': wal_byte_deltas,
+                    'wal_byte_delta_summary': summarize(wal_byte_deltas),
                     'maintenance': maintenance,
                 }
             )

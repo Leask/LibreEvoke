@@ -115,18 +115,19 @@ surrounding SQL does not use a real index scan.
 
 For hot shared-holder eventual indexes, raw phrase/boolean retrieval also
 participates in the same foreground delta contract as token retrieval. When
-current shared lexical delta cache or tombstone entries are resident, raw
+current shared lexical dynamic-tail cache or tombstone entries are resident, raw
 queries attach them and merge/filter results before returning top-k hits. If
 uncovered BM25 debt is not yet published into the shared holder, the foreground
-query wakes maintenance. Debt within `query_overlay_max_*` also uses one
+query wakes maintenance. Debt within `query_overlay_max_*` may also use one
 mutation-proportional local lexical mini-index for the current statement;
-larger debt returns the stable base instead of building an unbounded cache.
+larger debt remains available through bounded page-native L0 traversal instead
+of building an unbounded backend cache.
 
-When a query supplies `weight_mask`, the mask is defined over the leased base
-generation's document ids. Fresh delta documents do not have safe mask entries
-yet, so masked queries do not merge write-delta hits. They still apply a current
-shared tombstone layer and wake maintenance for write debt, allowing background
-convergence to produce a new base generation that callers can mask explicitly.
+When a query supplies `weight_mask`, the mask is defined over the pinned read
+root's document-slot domain. Later L0 slots do not have safe mask entries yet,
+so masked queries omit those slots. They still apply current retirement state
+and wake maintenance, allowing background convergence to publish a descendant
+root whose expanded slot domain callers can mask explicitly.
 
 `ii42_ranked_query(...)` packages:
 
@@ -284,7 +285,6 @@ retrieval. Use `score` only after benchmarking a normalization strategy.
 Document predicate:
 
 - `tokens @@ 'query text'`
-- `column @@ 'query text'`
 
 Ordered retrieval surface:
 
@@ -303,12 +303,13 @@ Owner-only prepared-query operator diagnostics:
 Important:
 
 - `@@` is a boolean document-match predicate
+- raw `@@` is exposed only for `text[]` and `varchar[]`; scalar `text` and
+  `varchar` use `@@@ ii42_prepared_query(...)` because PostgreSQL already
+  owns `text @@ text`
 - `@@@` is the owner-only prepared-query boolean predicate
 - if you want prepared-query filtering and SQL-native ranking together,
   use `@@@` plus `ii42_order_tokens(prepared_query)`
 - `@@` is useful for filtering, not for ranking
-- for scalar `text` and `varchar`, raw `@@` outside a real index scan
-  does not discover hidden index reloptions on its own
 - for scalar `text` and `varchar`, `@@@ ii42_prepared_query(...)`
   inherits omitted query options from the named index reloptions
 - `<=>` is only true BM25 ordering when PostgreSQL chooses a real
@@ -382,6 +383,10 @@ scorer, tokenizer, index type, or model checkout does not match the physical
 generation.
 On convergent segmented storage, `generation.docs_scope` is
 `sealed_generation`; `generation.sealed_docs` is the immutable live count.
+`generation.retirement_statistics` is `vacuum_convergent`: statement-snapshot
+row visibility is immediate, but superseded and deleted tuple versions stop
+contributing to corpus statistics after `VACUUM (INDEX_CLEANUP ON)` publishes
+their retirement to the access method.
 The linked mutation layer is reported independently through exact
 `delta.records`, `delta.bytes`, `delta.upserts`, and `delta.retirements`, with
 the same debt reflected by `details.pending_*` and `details.delta_*`.
@@ -416,8 +421,9 @@ server-local audit only after enforcing the caller's source-table ACL and RLS
 gates. The arbitrary-path validator remains unavailable to application roles.
 `ii42_index_drop(...)` is the common teardown operation; no sidecar cleanup is
 required for SAE indexes. Its `payloads_dropped` result includes the primary
-payload, relation-owned mutable delta, tombstones, and the unified posting
-section when `sae=true`.
+payload, relation-owned mutable and retirement sections, and the unified
+posting section when `sae=true`. These compatibility labels describe logical
+sections in the one index relation, not separately managed objects.
 
 `ii42_index_maintain(...)` is intended for scheduled convergence of pending or
 stale indexes. It no-ops when no maintenance is needed. For SAE eventual
@@ -426,15 +432,13 @@ may publish or compact the now-complete eligible prefix; callers must inspect
 the result or status rather than assume one call always advances the generation.
 
 `ii42_index_try_maintain(...)` is the non-blocking scheduler primitive.
-For query-first eventual indexes, it builds a replacement payload first and
-takes only a short non-blocking swap lock. If the lock is busy, it returns a
-retryable no-op result. For BM25, append-only delta records created while the
-replacement was building are carried forward after the swap;
-non-tail-compatible concurrent changes still return a retryable no-op result.
-For `sae=true`, lexical-pending records, matching semantic completions, and
-tombstones use the same tail-handoff fence while both physical base sections
-are staged as one replacement generation. Semantic completion is prioritized
-before that larger replacement build.
+For convergent indexes, it prepares one bounded seal, compaction, fold, or
+reclamation transition and takes only a short non-blocking publication fence.
+If the root changed or the fence is busy, it returns a retryable no-op rather
+than mixing roots. For `sae=true`, lexical-pending records, matching semantic
+completions, and retirements use the same linked-L0 and descendant-manifest
+lifecycle. Semantic completion is prioritized before structural convergence
+work.
 
 `ii42_index_maintain_due(...)` scans automatic-policy (`realtime` and
 `eventual`) indexes owned by the current role, then calls the same
@@ -548,13 +552,20 @@ entry counts and loading/current state. A current unified cache identity covers
 the exact relfilenode locator, generation, cache epoch, delta page extent and
 counters, and runtime contract signature. These fields are observations of
 volatile acceleration state, not a second index lifecycle.
+Convergent-v3 diagnostics likewise report current/loading state and entry
+counts for the optional shared hot-fold projection. That projection is keyed
+by the exact read root and is reconstructed only by maintenance from the
+durable lexical-impact fold. A missing projection means exact page-native
+fallback, not stale or incomplete index contents.
 
 `ii42_generation_cache_clear()` clears BM25 backend-local cache state and
-best-effort volatile shared-generation descriptors, failure markers,
-interrupted temp descriptors, old lock files, and shared-preload registry
-entries. It does not modify durable index contents. SAE queries republish
-required mutable state through the bounded shared publisher; they do not
-rebuild it in an application backend.
+best-effort volatile shared-generation descriptors, hot-fold projections,
+failure markers, interrupted temp descriptors, old lock files, and
+shared-preload registry entries. It does not modify durable index contents.
+SAE queries republish required mutable state through the bounded shared
+publisher; convergent lexical queries expose maintenance debt for worker-only
+hot-fold republication. Neither route rebuilds shared state in an application
+backend.
 It is restricted to superusers because it affects every ii42 index in the
 current PostgreSQL cluster.
 

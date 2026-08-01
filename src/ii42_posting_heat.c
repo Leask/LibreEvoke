@@ -188,6 +188,8 @@ ii42_posting_heat_merge(
     size_t bucket_start;
     uint64_t prior_heat = 0;
     uint64_t prior_root_heat = 0;
+    bool prior_hot_cache_republish_ready = false;
+    bool observation_is_current = false;
 
     if (entries == NULL || observation == NULL ||
         !ii42_posting_heat_table_valid(capacity) ||
@@ -265,46 +267,31 @@ ii42_posting_heat_merge(
         );
         prior_heat = entry->query_heat;
         prior_root_heat = entry->root_heat;
+        prior_hot_cache_republish_ready =
+            entry->hot_cache_republish_ready;
     }
 
     entry->query_heat = ii42_posting_heat_add_saturating(
         entry->query_heat,
         observation->query_count
     );
-    entry->extent_transition_work = ii42_posting_heat_add_saturating(
-        entry->extent_transition_work,
-        observation->extent_transition_work
-    );
-    entry->posting_work = ii42_posting_heat_add_saturating(
-        entry->posting_work,
-        observation->posting_work
-    );
-    entry->block_work = ii42_posting_heat_add_saturating(
-        entry->block_work,
-        observation->block_work
-    );
-    entry->blocks_considered = ii42_posting_heat_add_saturating(
-        entry->blocks_considered,
-        observation->blocks_considered
-    );
-    entry->blocks_scored = ii42_posting_heat_add_saturating(
-        entry->blocks_scored,
-        observation->blocks_scored
-    );
-    entry->blocks_skipped = ii42_posting_heat_add_saturating(
-        entry->blocks_skipped,
-        observation->blocks_skipped
-    );
-    entry->postings_scored = ii42_posting_heat_add_saturating(
-        entry->postings_scored,
-        observation->postings_scored
-    );
 
     if (observation->root_id > entry->root_id)
     {
         entry->root_id = observation->root_id;
         entry->root_heat = observation->root_query_count;
+        entry->extent_transition_work = 0;
+        entry->posting_work = 0;
+        entry->block_work = 0;
+        entry->blocks_considered = 0;
+        entry->blocks_scored = 0;
+        entry->blocks_skipped = 0;
+        entry->postings_scored = 0;
+        entry->impact_specialization_ready = false;
+        entry->hot_cache_republish_ready = false;
         prior_root_heat = 0;
+        prior_hot_cache_republish_ready = false;
+        observation_is_current = true;
     }
     else if (observation->root_id == entry->root_id)
     {
@@ -312,8 +299,41 @@ ii42_posting_heat_merge(
             entry->root_heat,
             observation->root_query_count
         );
+        observation_is_current = true;
     }
-    if (observation->root_id >= entry->root_id &&
+    if (observation_is_current)
+    {
+        entry->extent_transition_work =
+            ii42_posting_heat_add_saturating(
+                entry->extent_transition_work,
+                observation->extent_transition_work
+            );
+        entry->posting_work = ii42_posting_heat_add_saturating(
+            entry->posting_work,
+            observation->posting_work
+        );
+        entry->block_work = ii42_posting_heat_add_saturating(
+            entry->block_work,
+            observation->block_work
+        );
+        entry->blocks_considered = ii42_posting_heat_add_saturating(
+            entry->blocks_considered,
+            observation->blocks_considered
+        );
+        entry->blocks_scored = ii42_posting_heat_add_saturating(
+            entry->blocks_scored,
+            observation->blocks_scored
+        );
+        entry->blocks_skipped = ii42_posting_heat_add_saturating(
+            entry->blocks_skipped,
+            observation->blocks_skipped
+        );
+        entry->postings_scored = ii42_posting_heat_add_saturating(
+            entry->postings_scored,
+            observation->postings_scored
+        );
+    }
+    if (observation_is_current &&
         observation->observed_at_ms >= entry->last_seen_ms)
     {
         entry->last_extent_count = observation->last_extent_count;
@@ -321,6 +341,14 @@ ii42_posting_heat_merge(
         entry->last_posting_count = observation->last_posting_count;
         entry->impact_specialization_ready =
             observation->impact_specialization_ready;
+        entry->hot_cache_republish_ready =
+            observation->hot_cache_republish_ready;
+        if (entry->hot_cache_republish_ready &&
+            !prior_hot_cache_republish_ready)
+        {
+            entry->last_attempt_root_id = 0;
+            entry->last_attempt_ms = 0;
+        }
     }
     entry->last_seen_ms =
         observation->observed_at_ms > entry->last_seen_ms
@@ -332,7 +360,8 @@ ii42_posting_heat_merge(
     result.root_heat = entry->root_heat;
     result.became_candidate =
         (entry->last_extent_count > 1 ||
-         entry->impact_specialization_ready) &&
+         entry->impact_specialization_ready ||
+         entry->hot_cache_republish_ready) &&
         entry->query_heat >= candidate_heat &&
         entry->root_heat >= candidate_root_heat &&
         (prior_heat < candidate_heat ||
@@ -426,7 +455,8 @@ ii42_posting_heat_select(
             entry->query_heat < minimum_heat ||
             entry->root_heat < minimum_root_heat ||
             (entry->last_extent_count < 2 &&
-             !entry->impact_specialization_ready))
+             !entry->impact_specialization_ready &&
+             !entry->hot_cache_republish_ready))
         {
             continue;
         }
@@ -474,6 +504,32 @@ ii42_posting_heat_note_attempt(
     }
     entry->last_attempt_root_id = root_id;
     entry->last_attempt_ms = attempted_at_ms;
+    return true;
+}
+
+bool
+ii42_posting_heat_note_hot_cache_resident(
+    ii42_posting_heat_entry *entries,
+    size_t capacity,
+    uint32_t database_id,
+    uint32_t index_id,
+    uint32_t term_id,
+    uint64_t root_id
+)
+{
+    ii42_posting_heat_entry *entry = ii42_posting_heat_find(
+        entries,
+        capacity,
+        database_id,
+        index_id,
+        term_id
+    );
+
+    if (entry == NULL || entry->root_id != root_id)
+    {
+        return false;
+    }
+    entry->hot_cache_republish_ready = false;
     return true;
 }
 

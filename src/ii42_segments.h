@@ -7,7 +7,7 @@
 #include "ii42_block_ranges.h"
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(11)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(12)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
 #define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
@@ -17,6 +17,11 @@
 #define II42_ACTIVE_L0_PAGE_HEADER_SIZE 64U
 #define II42_L0_RECORD_HEADER_SIZE 96U
 #define II42_L0_FRAME_HEADER_SIZE 40U
+#define II42_TERM_FOLD_HEADER_SIZE 128U
+#define II42_TERM_FOLD_RUN_SIZE 48U
+#define II42_SEGMENT_PAYLOAD_HEADER_SIZE 176U
+#define II42_SEGMENT_TERM_RUN_SIZE 40U
+#define II42_POSTING_BLOCK_RECORD_SIZE 48U
 #define II42_ACTIVE_L0_MAX_PAGES UINT32_C(1024)
 #define II42_ACTIVE_L0_MAX_RECORDS UINT32_C(131072)
 #define II42_ACTIVE_L0_ROTATION_PAGES \
@@ -34,6 +39,7 @@
 #define II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY UINT32_C(0x0010)
 #define II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY UINT32_C(0x0020)
 #define II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP UINT32_C(0x0040)
+#define II42_SEGMENT_MANIFEST_FLAG_PREFIX_LOOKUP UINT32_C(0x0080)
 
 #define II42_SEGMENT_FLAG_SEALED UINT32_C(0x0002)
 #define II42_SEGMENT_FLAG_LEXICAL UINT32_C(0x0004)
@@ -73,7 +79,8 @@ typedef enum ii42_segment_object_kind
     II42_SEGMENT_OBJECT_QUERY_CONTRACT = 6,
     II42_SEGMENT_OBJECT_LEXICAL_CATALOG = 7,
     II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY = 8,
-    II42_SEGMENT_OBJECT_LEXICON_LOOKUP = 9
+    II42_SEGMENT_OBJECT_LEXICON_LOOKUP = 9,
+    II42_SEGMENT_OBJECT_PREFIX_LOOKUP = 10
 } ii42_segment_object_kind;
 
 typedef enum ii42_l0_record_kind
@@ -107,6 +114,7 @@ typedef struct ii42_segment_page_header
     uint32_t ordinal;
     uint32_t page_count;
     uint32_t used_bytes;
+    uint32_t payload_checksum;
 } ii42_segment_page_header;
 
 typedef struct ii42_segment_object_ref
@@ -151,7 +159,8 @@ typedef struct ii42_segment_read_root
     uint64_t next_document_slot;
     uint64_t next_segment_id;
     uint32_t published_block_high_watermark;
-    uint32_t reserved;
+    /* Lowest COW slot not already claimed by either linked L0 frontier. */
+    uint32_t reusable_document_slot_cursor;
     ii42_segment_object_ref manifest;
     ii42_active_l0_frontier active_l0;
     ii42_active_l0_frontier pending_l0;
@@ -272,6 +281,7 @@ typedef struct ii42_segment_manifest
     ii42_segment_object_ref impact_fold;
     ii42_segment_object_ref document_directory;
     ii42_segment_object_ref lexicon_lookup;
+    ii42_segment_object_ref prefix_lookup;
     uint64_t lexicon_hash_seed;
     uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     ii42_block_range *retired_ranges;
@@ -388,9 +398,9 @@ typedef struct ii42_term_fold_read_plan
 } ii42_term_fold_read_plan;
 
 /*
- * A document slot identifies one immutable heap tuple version. UPDATE allocates
- * a new slot and retires the old slot; ordinary maintenance never renumbers
- * an existing slot.
+ * A document slot identifies one immutable heap tuple version while that
+ * incarnation remains reachable. UPDATE retires the old incarnation; a fully
+ * drained retired slot may later be reused with a strictly newer born sequence.
  */
 typedef struct ii42_document_version_record
 {
@@ -474,6 +484,53 @@ typedef struct ii42_segment_payload_view
     uint32_t local_document_count;
 } ii42_segment_payload_view;
 
+/*
+ * Checked fixed-width metadata used by page-native readers. These structures
+ * describe serialized offsets only; they never own posting payload memory.
+ */
+typedef struct ii42_segment_payload_disk_header
+{
+    uint32_t flags;
+    uint32_t vocab_size;
+    uint32_t local_document_count;
+    uint32_t run_count;
+    uint64_t segment_id;
+    uint64_t posting_count;
+    uint32_t version_count;
+    uint32_t retirement_count;
+    uint32_t document_id_base;
+    uint32_t semantic_state_count;
+    uint32_t block_count;
+    uint32_t block_shift;
+    uint64_t runs_offset;
+    uint64_t blocks_offset;
+    uint64_t indices_offset;
+    uint64_t values_offset;
+    uint64_t document_map_offset;
+    uint64_t versions_offset;
+    uint64_t retirements_offset;
+    uint64_t semantic_states_offset;
+    uint64_t total_size;
+    uint64_t internal_checksum;
+} ii42_segment_payload_disk_header;
+
+typedef struct ii42_term_fold_disk_header
+{
+    ii42_segment_object_kind object_kind;
+    uint32_t run_count;
+    uint32_t block_count;
+    uint64_t owner_manifest_id;
+    uint64_t statistics_epoch;
+    uint64_t posting_count;
+    uint32_t block_shift;
+    uint64_t runs_offset;
+    uint64_t blocks_offset;
+    uint64_t document_slots_offset;
+    uint64_t values_offset;
+    uint64_t total_size;
+    uint64_t internal_checksum;
+} ii42_term_fold_disk_header;
+
 typedef struct ii42_segment_read_view
 {
     ii42_term_extent_list *terms;
@@ -483,6 +540,11 @@ typedef struct ii42_segment_read_view
 } ii42_segment_read_view;
 
 uint64_t ii42_segment_blob_checksum(const uint8_t *bytes, size_t size);
+
+uint32_t ii42_segment_page_payload_checksum(
+    const uint8_t *bytes,
+    size_t size
+);
 
 ii42_status ii42_segment_page_count_required(
     size_t object_bytes,
@@ -502,6 +564,12 @@ ii42_status ii42_segment_page_header_deserialize(
     size_t size,
     size_t page_content_bytes,
     ii42_segment_page_header *header_out
+);
+
+ii42_status ii42_segment_page_payload_validate(
+    const ii42_segment_page_header *header,
+    const uint8_t *payload,
+    size_t payload_size
 );
 
 ii42_status ii42_active_l0_page_header_serialize(
@@ -943,6 +1011,23 @@ ii42_status ii42_term_fold_bundle_deserialize(
     ii42_term_fold_bundle *bundle_out
 );
 
+/*
+ * Decode fixed-width metadata after the caller has checked the containing
+ * immutable page envelope. Full-object deserializers remain responsible for
+ * recomputing the end-to-end object checksum during scrub and maintenance.
+ */
+ii42_status ii42_term_fold_disk_header_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_term_fold_disk_header *header_out
+);
+
+ii42_status ii42_term_fold_run_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_term_fold_run *run_out
+);
+
 void ii42_segment_payload_init(ii42_segment_payload *payload);
 void ii42_segment_payload_free(ii42_segment_payload *payload);
 
@@ -975,6 +1060,18 @@ ii42_status ii42_segment_payload_build_lexical_entries(
     uint32_t vocab_size,
     uint64_t segment_id,
     uint32_t document_id_base,
+    const ii42_document_version_record *versions,
+    size_t version_count,
+    ii42_segment_payload *payload_out
+);
+
+/* Build a canonical lexical payload over sorted root-relative slots. */
+ii42_status ii42_segment_payload_build_lexical_mapped_entries(
+    const ii42_term_entry *entries,
+    size_t entry_count,
+    uint32_t vocab_size,
+    uint64_t segment_id,
+    const uint32_t *document_id_map,
     const ii42_document_version_record *versions,
     size_t version_count,
     ii42_segment_payload *payload_out
@@ -1070,6 +1167,26 @@ ii42_status ii42_segment_payload_deserialize(
     const ii42_segment_manifest *manifest,
     const ii42_segment_descriptor *segment,
     ii42_segment_payload *payload_out
+);
+
+ii42_status ii42_segment_payload_disk_header_decode(
+    const uint8_t *bytes,
+    size_t size,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_descriptor *segment,
+    ii42_segment_payload_disk_header *header_out
+);
+
+ii42_status ii42_segment_term_run_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_segment_term_run *run_out
+);
+
+ii42_status ii42_posting_block_record_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_posting_block_record *record_out
 );
 
 void ii42_segment_payload_as_view(

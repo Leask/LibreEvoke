@@ -1,0 +1,170 @@
+#ifndef II42_PAGE_QUERY_H
+#define II42_PAGE_QUERY_H
+
+#include "postgres.h"
+
+#include "utils/rel.h"
+
+#include "ii42_core.h"
+#include "ii42_segment_pages.h"
+
+typedef struct ii42_page_query_stats
+{
+    uint64 posting_block_reads;
+    uint64 document_block_reads;
+    uint64 postings_examined;
+    uint64 documents_examined;
+    uint64 positive_document_count;
+    uint64 zero_score_documents_added;
+    uint64 zero_score_cow_objects_loaded;
+    uint64 zero_score_cow_records_examined;
+    uint64 zero_score_heap_peak;
+    uint32 query_term_count;
+    uint32 query_run_count;
+    uint32 max_document_block_records;
+    float nonoccurrence_base_score;
+    bool positive_topk_complete;
+    bool topk_complete;
+} ii42_page_query_stats;
+
+#define II42_PAGE_QUERY_L0_VISIBILITY_INCLUDE UINT8_C(0x01)
+#define II42_PAGE_QUERY_L0_VISIBILITY_SNAPSHOT_SENSITIVE UINT8_C(0x02)
+
+typedef struct ii42_page_query_l0_input
+{
+    const uint32_t *query_ids;
+    const char *const *query_tokens;
+    const bool *query_prefixes;
+    size_t query_len;
+    bool numeric_source;
+} ii42_page_query_l0_input;
+
+typedef struct ii42_page_query_l0_term_stats
+{
+    uint32 lexical_document_frequency;
+    bool lexical_seen;
+    bool semantic_seen;
+} ii42_page_query_l0_term_stats;
+
+typedef struct ii42_page_query_l0_contribution
+{
+    uint32 query_index;
+    ii42_posting_extent_kind kind;
+    ii42_posting_value value;
+} ii42_page_query_l0_contribution;
+
+typedef struct ii42_page_query_l0_document
+{
+    uint32 document_slot;
+    uint32 document_length;
+    uint64 born_sequence;
+    uint32 heap_block;
+    uint16 heap_offset;
+    bool live;
+    bool shadows_immutable;
+    size_t first_contribution;
+    size_t contribution_count;
+} ii42_page_query_l0_document;
+
+/*
+ * Query-local linked-L0 state. Memory is proportional to L0 records plus
+ * atoms matching this query, never the sealed corpus or complete L0 payload.
+ */
+typedef struct ii42_page_query_l0_projection
+{
+    uint64 visible_document_count;
+    uint64 total_document_length;
+    ii42_page_query_l0_term_stats *terms;
+    size_t term_count;
+    ii42_page_query_l0_document *documents;
+    size_t document_count;
+    ii42_page_query_l0_contribution *contributions;
+    size_t contribution_count;
+    uint32 visited_record_count;
+    uint32 visible_record_count;
+    bool snapshot_sensitive;
+} ii42_page_query_l0_projection;
+
+typedef void (*ii42_page_query_l0_visibility_resolver)(
+    void *context,
+    const uint32_t *record_xids,
+    uint8_t *visibility_out,
+    uint32 record_count
+);
+
+void ii42_page_query_l0_projection_init(
+    ii42_page_query_l0_projection *projection
+);
+
+void ii42_page_query_l0_projection_free(
+    ii42_page_query_l0_projection *projection
+);
+
+void ii42_page_query_build_l0_projection(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_input *input,
+    ii42_page_query_l0_visibility_resolver visibility_resolver,
+    void *visibility_context,
+    ii42_page_query_l0_projection *projection_out
+);
+
+const ii42_page_query_l0_document *
+ii42_page_query_l0_find_document(
+    const ii42_page_query_l0_projection *projection,
+    uint32 document_slot
+);
+
+/*
+ * Produce exact positive-score top-k candidates from immutable v3 runs.
+ * Memory is proportional to query runs plus k, never corpus cardinality.
+ * A false positive_topk_complete means zero-score authority is still needed.
+ */
+ii42_status ii42_page_query_positive_topk(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
+ii42_status ii42_page_query_positive_topk_projected(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
+/* Exact positive ranking plus bounded born-sequence zero-score completion. */
+ii42_status ii42_page_query_topk(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
+ii42_status ii42_page_query_topk_projected(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
+#endif

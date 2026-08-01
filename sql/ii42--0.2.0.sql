@@ -1573,7 +1573,7 @@ AS $$
                 'index_name', $1::text,
                 'access_method', access_method,
                 'doc_type', doc_type,
-                'supports_plain_match', true,
+                'supports_plain_match', false,
                 'supports_prepared_match', true,
                 'supports_ordering', true,
                 'supports_filtered_ranked', true,
@@ -1584,12 +1584,11 @@ AS $$
                 'recommended_order',
                     'ORDER BY column <=> ii42_order_tokens(index_name, query_text, ...) ASC LIMIT k',
                 'notes', to_jsonb(ARRAY[
-                    '@@ is available for plain-text filtering on scalar text and varchar indexes.',
-                    '@@@ is the structured prepared-query predicate and is preferred when text options matter.',
+                    'Scalar text and varchar do not expose raw @@ because PostgreSQL already defines text @@ text with full-text-search semantics.',
+                    '@@@ is the unambiguous structured prepared-query predicate.',
                     '<=> aligns to BM25 ordering only when PostgreSQL uses a real ii42 index scan.',
-                    'Outside a real index scan, scalar text and varchar operators use explicit query options, not hidden index reloptions.',
                     'ii42_prepared_query(index_name, ...) resolves omitted scalar text options from the named index reloptions.',
-                    'When text options matter outside index scans, prefer ii42_match_query(...), ii42_score_query(...), or explicit ii42_prepared_query(...) and ii42_order_tokens(...).',
+                    'For public retrieval use ii42_search(...); for owner diagnostics use ii42_match_query(...), ii42_score_query(...), or explicit ii42_prepared_query(...) and ii42_order_tokens(...).',
                     'Phrase and verified retrieval retokenize heap values with the index text options.'
                 ]::text[])
             )
@@ -1964,34 +1963,6 @@ AS $$
     END
 $$;
 
-CREATE FUNCTION ii42_op_match_query_scalar(
-    doc_text text,
-    query_text text
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT ii42_op_match_query_tokens(
-        ii42_tokenize_text($1, true, NULL, false, false),
-        $2
-    )
-$$;
-
-CREATE FUNCTION ii42_op_match_query_scalar(
-    doc_text varchar,
-    query_text text
-)
-RETURNS boolean
-LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-SET search_path FROM CURRENT
-AS $$
-    SELECT ii42_op_match_query_tokens(
-        ii42_tokenize_text($1::text, true, NULL, false, false),
-        $2
-    )
-$$;
-
 CREATE OPERATOR <=> (
     LEFTARG = int4[],
     RIGHTARG = int4[],
@@ -2058,18 +2029,6 @@ CREATE OPERATOR @@ (
     PROCEDURE = ii42_op_match_query_tokens
 );
 
-CREATE OPERATOR @@ (
-    LEFTARG = text,
-    RIGHTARG = text,
-    PROCEDURE = ii42_op_match_query_scalar
-);
-
-CREATE OPERATOR @@ (
-    LEFTARG = varchar,
-    RIGHTARG = text,
-    PROCEDURE = ii42_op_match_query_scalar
-);
-
 CREATE OPERATOR CLASS ii42_text_array_ops
 DEFAULT FOR TYPE text[] USING ii42 AS
     OPERATOR 1 @@ (text[], text),
@@ -2084,13 +2043,11 @@ DEFAULT FOR TYPE varchar[] USING ii42 AS
 
 CREATE OPERATOR CLASS ii42_text_ops
 DEFAULT FOR TYPE text USING ii42 AS
-    OPERATOR 1 @@ (text, text),
     OPERATOR 1 <=> (text, text[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE text;
 
 CREATE OPERATOR CLASS ii42_varchar_ops
 DEFAULT FOR TYPE varchar USING ii42 AS
-    OPERATOR 1 @@ (varchar, text),
     OPERATOR 1 <=> (varchar, text[]) FOR ORDER BY pg_catalog.float_ops,
     STORAGE varchar;
 
@@ -4897,7 +4854,9 @@ BEGIN
             'sealed_docs',
                 COALESCE((generation->>'docs')::int8, 0),
             'docs_scope',
-                'sealed_generation'
+                'sealed_generation',
+            'retirement_statistics',
+                'vacuum_convergent'
         );
         generation := jsonb_set(
             generation,

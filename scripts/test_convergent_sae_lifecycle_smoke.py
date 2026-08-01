@@ -592,7 +592,6 @@ def setup(
             'INSERT INTO convergent_sae.docs (id, body) VALUES (%s, %s)',
             INITIAL_ROWS,
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX docs_idx ON convergent_sae.docs '
             'USING ii42 (body) WITH ('
@@ -602,7 +601,6 @@ def setup(
             'auto_rebuild_threshold = 1000'
             ')'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
 
 def run_smoke(args: argparse.Namespace) -> dict[str, Any]:

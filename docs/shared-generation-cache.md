@@ -19,6 +19,31 @@ queries. The transaction that modified an SAE index may construct one exact,
 non-published local read-your-writes view because a shared publisher cannot see
 its uncommitted heap tuple; transaction cleanup destroys that view.
 
+## Memory Ownership Contract
+
+The production memory boundary is intentionally strict:
+
+- relation-owned v3 base postings, manifests, and COW metadata are read through
+  PostgreSQL shared buffers;
+- the model runtime, exact-root registry, and reconstructible mutable unified
+  cache are postmaster-owned shared-preload state;
+- an ordinary backend may retain only bounded query workspace, lightweight
+  handles, and a bounded transaction-local read-your-writes exception;
+- no ordinary BM25 or SAE query may decode and retain a complete v3 generation,
+  document table, vocabulary, or posting surface in backend-private memory;
+- no SAE query may create a backend-local model session.
+
+This is a correctness and availability contract, not only a performance goal.
+Per-backend `O(index)` state multiplies with connection-pool size and can make an
+otherwise correct index unusable.
+
+Convergent-v3 foreground attach follows this contract. Public queries load a
+checked bounded context and stream relation-owned posting, document, prefix,
+and linked-L0 pages through fixed-size cursors. The complete decoded snapshot
+loader is restricted to maintenance, diagnostics, and differential-test
+oracles. Increasing-corpus and multi-backend RSS gates qualify the public path;
+an exact-root marker alone is not accepted as proof of bounded private memory.
+
 ## Why This Matters For Connection Pools
 
 Large RAG and knowledge-base deployments often have:
@@ -159,21 +184,21 @@ considered. This lets startup drain marked indexes quickly even when
 rebuild/catch-up is throttled by
 `ii42.maintenance_timer_interval_ms`. Workers skip indexes that are
 already resident, currently loading, locked, physically corrupt, or too large
-for the remaining arena. A stale but physically readable generation is still
-preloaded first; the next maintenance cycle can then rebuild and publish a
-clean generation without forcing queries into a cold path. Startup and
+for the remaining arena. A stale but physically readable legacy generation is
+still preloaded first; the next maintenance cycle can then rebuild it into the
+current layout without forcing queries into a cold path. Startup and
 catch-up cycles prioritize preload before maintenance so marked indexes reach
 the low-latency query path before background rebuild work starts. After
-maintenance publishes a new generation, the old resident generation is retired
-and the rebuild worker publishes the replacement into shared-preload when
-it still has the finished index in memory. A later preload cycle is the fallback
-when direct shared-preload publish is not possible.
+maintenance publishes a descendant root, the old exact-root marker is retired
+and the worker prewarms the replacement relation pages. A later preload cycle
+is the fallback when direct prewarm is not possible.
 
 For eventual-consistency indexes, the auto-preload worker also warms bounded
-segmented delta pages from the PostgreSQL index relation when those delta
-records remain eligible for query-time traversal. The immutable base generation
-may live in the shared arena, but the durable delta tail remains in the index
-relation. For `sae=false`, the acceleration payload is a lexical delta cache.
+linked-L0 and immutable-segment pages from the PostgreSQL index relation when
+those records remain eligible for query-time traversal. Current convergent
+roots stay relation-owned and use PostgreSQL shared buffers; only test-only
+legacy decoded generations may occupy the II-42 arena. For `sae=false`, the
+dynamic acceleration payload is a lexical delta cache.
 For `sae=true`, one unified delta cache contains both lexical and semantic
 postings. Warming relation pages and publishing the exact reconstructible cache
 keeps foreground queries from paying cold `DataFileRead` and decode latency
@@ -249,8 +274,10 @@ distinguish warmup from true index maintenance.
 
 Standby servers run the same preload-only path. They never rebuild an index
 while in recovery, but when WAL replay makes a newer generation visible, the
-standby can retire its old resident generation and preload the replicated
-current generation into its own shared-memory arena. Because WAL replay does
+standby can retire its old resident identity and preload the replicated current
+generation into the appropriate local tier. Convergent v3 relation pages are
+prewarmed through PostgreSQL shared buffers and represented by a small exact-root
+marker; legacy v2 decoded payloads use the II-42 arena. Because WAL replay does
 not execute foreground preload-hint hooks, a standby performs a bounded
 catalog-only reconciliation at the greater of five seconds and
 `ii42.preload_timer_interval_ms`; it does not scan source rows or publish
@@ -261,8 +288,9 @@ Properties:
 - optional for BM25-only indexes and required for SAE creation and query;
 - best fit for large indexes and many PostgreSQL backends;
 - requires PostgreSQL configuration and restart;
-- cache size is bounded by configured shared memory;
-- when the arena is active, immutable generations first try the
+- mutable caches and legacy decoded generations are bounded by configured shared
+  memory; convergent v3 base pages use PostgreSQL's buffer cache;
+- for legacy v2 storage, immutable generations first try the
   shared-preload tier. DSM-eligible large generations are still share-required
   and error if no shared tier can publish them. Small non-DSM generations may
   fall back to a backend-local decode only when attach/wait/publish plus
@@ -271,10 +299,36 @@ Properties:
 For SAE, relation-owned base posting pages remain in PostgreSQL shared buffers;
 the arena holds only runtime state, generation markers, and reconstructible
 mutable unified-delta entries. It is not a private or second durable index.
+For eligible hot lexical terms, the worker may also publish one bounded,
+exact-root score-sorted projection of an authoritative persistent impact fold.
+This volatile projection is an accelerator only: it is neither a durable fold
+nor an independent index.
 
 ## Lookup Order
 
-The BM25 production lookup order is:
+The required convergent-root lookup order does not decode a second base-generation
+image. Checked manifest and posting pages remain relation-owned, normal reads
+use PostgreSQL shared buffers, and preload records one exact-root marker after
+prewarming those pages. The arena remains authoritative only for
+reconstructible mutable lexical/unified caches and their exact identities.
+
+Foreground convergent queries use bounded page-native lookup. The full loader remains
+available only for maintenance, scrub, diagnostics, and test oracles. A simple
+positive one-term query may attach an exact-root shared hot-fold projection
+when all of its eligibility checks pass. Complex, weighted, stale-root,
+active-L0, nonpositive, or visibility-sensitive shapes use the same exact
+page-native scorer instead of materializing a private generation.
+
+Queries never construct the hot-fold projection. Publication is worker-only
+and requires the matching persistent impact fold, statistics epoch, read root,
+and empty active/pending L0. Cache clear, eviction, or postmaster restart leaves
+the persistent fold authoritative and creates observable republish debt. A
+later bounded maintenance action reconstructs the shared projection. Until
+then, or when arena admission lacks capacity, queries remain exact through the
+page-native impact path and may only be slower. A root transition immediately
+invalidates the prior projection identity.
+
+The legacy v2 BM25 lookup order is:
 
 1. Try the optional shared-preload arena when it is configured and the
    generation is resident.
@@ -353,25 +407,27 @@ Current diagnostics:
   immediately reusable; blocks with live backend-local views are marked
   obsolete and reclaimed when those backends release them.
 - `ii42_generation_cache_preload(index regclass)` warms the best
-  available cache tier for one index. In a configured shared-preload
-  deployment, it can populate the main shared-memory arena before application
-  traffic reaches the connection pool. Model-backed indexes warm only their
-  active unified generation and exact unified delta cache. They never publish a
-  semantic-only delta. Eventual pending mutations remain relation-owned
-  lexical-pending records until bounded background encoding appends matching
-  semantic completions to the same delta. Normal maintenance later folds the
-  completed eligible prefix into the next generation; shared descriptors are
-  disposable acceleration state, not another mutation lifecycle.
+  available tier for one index. For convergent v3 it prewarms relation-owned
+  pages through PostgreSQL's buffer cache and records a small exact-root marker;
+  it does not copy the base payload into the II-42 arena. Legacy v2 payloads can
+  still populate the arena before application traffic reaches the connection
+  pool. Model-backed indexes warm only their active unified generation and exact
+  unified delta cache. They never publish a semantic-only delta. Eventual
+  pending mutations remain relation-owned lexical-pending records until bounded
+  background encoding appends matching semantic completions to the same delta.
+  Normal maintenance later seals or folds the completed eligible prefix into a
+  descendant manifest; shared descriptors are disposable acceleration state, not another
+  mutation lifecycle.
 
-Unified delta caches are immutable and single-flight per exact identity. A
-generation or delta change makes an old entry ineligible, while active leases
+Unified tail caches are immutable and single-flight per exact identity. A
+root or L0 change makes an old entry ineligible, while active leases
 keep its memory valid until readers release it. PostgreSQL restart and physical
 replication preserve only relation pages; a primary or standby reconstructs the
 cache on first use. Readers acquire the relation and shared generation barrier
-before reading the base manifest and exact delta identity, then keep that
+before reading the manifest root and exact linked-L0 identity, then keep that
 barrier through cache acquisition. Append-only identity changes are refreshed
 in place; the single-flight publisher briefly fences appends for one exact
-build. Replacement publication uses the same relation-before-barrier order.
+build. Descendant publication uses the same relation-before-barrier order.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps
@@ -441,11 +497,11 @@ python3 scripts/test_shared_preload_generation_cache.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
 ```
 
-The smoke starts a temporary PostgreSQL cluster with `ii42` in
-`shared_preload_libraries`, configures a bounded main shared-memory arena,
-builds a small BM25 index, prewarms it, runs queries from independent `psql`
-backends, and asserts that the shared-preload arena has one ready resident
-generation.
+The generation-cache smoke explicitly creates a test-only legacy v2 BM25 index.
+It validates decoded payload publication, independent backend attachment,
+pressure eviction, pinning, and replacement-generation reclamation in the
+legacy compatibility tier. Fresh product indexes are v3 and are covered by the
+exact-root lifecycle and auto-preload tests below.
 
 Current cache-lifecycle regression bundle:
 
@@ -463,11 +519,11 @@ python3 scripts/test_generation_cache_smoke.py \
 
 These checks cover:
 
-- deterministic oversized `auto_preload` admission-miss diagnostics;
-- bounded warning logging for marked indexes that cannot fit the arena;
-- foreground pressure eviction into shared-preload before an eligible
-  BM25-only local decode;
-- high-priority marked residents surviving lower-priority foreground churn;
-- active shared-preload references staying pinned during pressure;
-- generation rollout while old pinned residents become obsolete and reusable;
-- required-share large generations not silently becoming backend-local copies.
+- a convergent v3 payload larger than the II-42 arena using PostgreSQL
+  buffer-cache prewarm plus one exact-root marker, with no DSM admission miss;
+- marked v3 roots warming in priority order while unmarked foreground reads do
+  not pollute the preload registry or evict marked roots;
+- explicit legacy v2 decoded-payload pressure eviction and pinning;
+- legacy v2 generation rollout while old pinned residents become obsolete and
+  reusable;
+- required-share legacy generations not silently becoming backend-local copies.

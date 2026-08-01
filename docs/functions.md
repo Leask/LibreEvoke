@@ -88,6 +88,10 @@ primary has `payload_bytes = 0` because no duplicate exact-BM25 index exists.
 or the configured digest-validated SAE checkout, match that active generation.
 For convergent segmented storage, `generation.docs` and
 `generation.sealed_docs` are explicitly scoped to the sealed generation.
+`generation.retirement_statistics = "vacuum_convergent"` means returned rows
+follow heap MVCC immediately, while corpus length and document-frequency
+contributions from superseded or deleted tuple versions become exact when
+`VACUUM (INDEX_CLEANUP ON)` reports those versions to the index access method.
 `generation.delta.upserts`, `generation.delta.retirements`, and the matching
 `details.pending_*`/`details.delta_*` fields report the exact bounded linked-L0
 physical debt. Query visibility still follows PostgreSQL transaction and heap
@@ -123,9 +127,9 @@ ii42_index_drop(index_name regclass) -> jsonb
 ```
 
 The physical index relation owns every corpus payload. PostgreSQL `DROP INDEX`
-is also complete; the wrapper reports the primary payload, mutable delta, and
-tombstones that were removed. SAE indexes additionally report their unified
-posting section.
+is also complete; the wrapper's compatibility labels report the logical BM25,
+mutable, retirement, and unified-posting sections removed from that one
+relation. They are not separate indexes, relations, or lifecycles.
 
 ## Exact BM25 Support
 
@@ -161,7 +165,9 @@ the extension owner or an explicit per-function grant.
 
 ## SQL Operators
 
-- `@@` is a document-local raw query predicate.
+- `@@` is a document-local raw query predicate for `text[]` and
+  `varchar[]`. Scalar `text` and `varchar` use `@@@` because PostgreSQL
+  already defines `text @@ text` with unrelated full-text-search semantics.
 - `@@@` is owner-only and accepts an explicit prepared query constructed by
   diagnostic helpers.
 - `<=>` is an ordered retrieval surface when PostgreSQL uses an ii42 index.

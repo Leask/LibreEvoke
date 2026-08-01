@@ -109,13 +109,11 @@ def create_index(
             'FROM generate_series(1, %s) AS terms(g)',
             (vocabulary_size,),
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             f'CREATE INDEX docs_{suffix}_idx '
             f'ON {table_name} USING ii42 (body) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
     return table_name, index_name
 
 

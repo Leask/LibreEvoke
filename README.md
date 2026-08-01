@@ -40,7 +40,7 @@ Current mainline capabilities:
   - `ii42_query_tokens(...)`
   - `ii42_query_ids(...)`
 - planner/operator integration:
-  - `tokens @@ 'query text'`
+  - `tokens @@ 'query text'` for `text[]` and `varchar[]`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
   - `ORDER BY token_ids <=> ... ASC LIMIT k`
 - owner-only prepared-query diagnostics:
@@ -53,8 +53,9 @@ Current mainline capabilities:
   - optional Latin-diacritic folding
 - token-stream and raw-text highlight and snippet helpers
 - automatic mutable-workload maintenance:
-  - exact `INSERT` / `UPDATE`
-  - exact delete cleanup through PostgreSQL heap cleanup and index
+  - immediate heap-visible `INSERT` / indexed-column `UPDATE`
+  - immediate MVCC filtering of superseded or deleted rows
+  - exact retirement statistics after PostgreSQL heap cleanup and index
     maintenance
   - bounded BM25 deferred overlays for lower write cost
 - maintenance introspection and recommendation helpers
@@ -341,7 +342,7 @@ cross-index application route selector:
    - `ii42_query(...)`
    - `ii42_query_prepared(...)`
 3. Exact-BM25 planner/operator integration
-   - `@@`
+   - array-document `@@`
    - `<=>`
 
 `ii42_search(...)` dispatches from the index contract established by
@@ -356,7 +357,8 @@ route.
 
 Important semantic boundaries:
 
-- `@@` is a document-match predicate, not a ranking API
+- `@@` is an array-document match predicate, not a ranking API; scalar
+  `text` and `varchar` use `@@@ ii42_prepared_query(...)`
 - `<=>` aligns with true BM25 ordering only when PostgreSQL executes a
   real `ii42` index scan
 - raw-query retrieval is exact for the supported surface, but grouped
@@ -446,7 +448,14 @@ The public maintenance switch is `consistency`:
 The implementation records maintenance debt on the index, batches repeated
 writes, supports bounded overlays where appropriate, follows PostgreSQL's
 normal delete-cleanup lifecycle, and exposes automatic worker plus explicit
-maintenance helpers for operators.
+maintenance helpers for operators. Returned rows follow the statement snapshot
+immediately. Because PostgreSQL reports obsolete index tuples to an access
+method during `VACUUM`, an old tuple may still contribute to BM25 corpus
+statistics before cleanup even though it cannot be returned. Convergent
+storage reports this contract as
+`generation.retirement_statistics = "vacuum_convergent"`; after
+`VACUUM (INDEX_CLEANUP ON)`, scores and rank converge exactly without a
+whole-table query overlay.
 
 For details:
 

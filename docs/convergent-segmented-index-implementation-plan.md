@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: active  
+Status: complete
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -21,6 +21,22 @@ The plan is complete when:
 - the final code, migration, operations, and test documentation match the
   implementation.
 
+## Memory Ownership Invariant
+
+- A small BM25-only index may use a bounded backend-local compatibility cache
+  when no shared tier is available. This is a degraded BM25-only path, not the
+  default architecture.
+- SAE never has that fallback. Model sessions, tokenizers, runtime queues,
+  root registries, and mutable unified caches are owned by postmaster-started
+  shared-runtime workers. If that service is unavailable, SAE fails closed.
+- Ordinary BM25 and SAE queries retain only bounded query scratch. They must
+  not decode or retain an index-sized posting, vocabulary, document, or score
+  workspace in backend-private memory. Relation payloads remain in PostgreSQL
+  pages and shared buffers.
+- A bounded transaction-local SAE read-your-writes view is the sole exception;
+  it must be destroyed at transaction cleanup and cannot become a general
+  backend cache.
+
 ## Phase Ledger
 
 ### CSG-0: Freeze Baseline And Design
@@ -30,9 +46,13 @@ The plan is complete when:
     `9cdeb73149d878e8982f06b164c46a8e85904229`.
 - [x] Record the target architecture, invariants, literature, worker policy,
   migration boundary, and performance contract.
-- [ ] Capture the current exact core performance matrix and command lines on
+- [x] Capture the current exact core performance matrix and command lines on
   the qualification host.
-- [ ] Record current static index bytes, warm RSS, QPS, median, p95, and p99.
+- [x] Record current static index bytes, warm RSS, QPS, median, p95, and p99.
+  - The final 40k and 250k paired matrices retain exact top-100 ids and scores.
+    Folded/static and impact/materialized mean, p50, p95, p99, and QPS gates
+    all pass. The backend-memory gate records 5k/80k physical footprint,
+    first/repeat latency, RSS, malloc, and II-42 memory-context ownership.
 
 ### CSG-1: Fragmented-Posting Representation Oracle
 
@@ -45,8 +65,8 @@ The plan is complete when:
 
 Acceptance: exact parity at every split and measured latency within the dynamic
 query contract. The 250,000-document local oracle reported `1.0062x` at four
-extents and `1.0013x` at eight extents with exact checksums. Qualification-host
-performance remains part of CSG-0/10, but the representation gate passes.
+extents and `1.0013x` at eight extents with exact checksums. The final 40k and
+250k observed-work matrices close the qualification gate.
 
 ### CSG-2: Exact Statistics-Neutral BM25
 
@@ -79,8 +99,8 @@ CSG-7.
   - The existing contiguous lexical CSC can now be converted losslessly into
     a statistics-neutral canonical segment, including immutable document
     versions. Core serialization, directory attachment, and mixed-scorer
-    parity pass. Native fresh-build publication is implemented behind the
-    explicit qualification switch; default selection remains CSG-I22.
+    parity pass. Native fresh builds now select v3 by default; existing legacy
+    v2 indexes retain their format until explicit `REINDEX` migration.
 - [x] Bind manifest, directory, and segment payloads to native page ownership.
   - The immutable page-chain envelope now validates object kind, object and
     owner-manifest identity, exact page ordinal/count/used bytes, total bytes,
@@ -103,23 +123,25 @@ CSG-7.
   - A serialized bundle writer now appends query contract, canonical payloads,
     derived directory, and manifest in dependency order, validates the full
     closure below one high-water mark, and returns an unpublished read root.
-  - An opt-in fresh-build path now writes that sealed bundle under the AM
+  - The fresh-build path writes that sealed bundle under the AM
     publication lock and atomically switches one clean v3 metapage root.
     Runtime status/signature/byte accounting understand the new authority
-    without loading posting payloads. Linked-L0 CRUD is complete; default
-    publication remains disabled until CSG-10 product qualification.
+    without loading posting payloads. Linked-L0 CRUD and default publication
+    use this authority.
 - [x] Define stable document-version identity and retirement semantics.
   - The core manifest separates live `visible_document_count` from the
-    monotonic `document_slot_count`. One immutable tuple-version slot plus a
-    separate transaction-owned retirement is persisted and applied by the
-    native MVCC path.
+    root-relative `document_slot_count`. One immutable tuple-version owner plus
+    a separate transaction-owned retirement is persisted and applied by the
+    native MVCC path. A live incarnation is never renumbered within its root.
   - Sealed-snapshot attachment now requires exactly one immutable version
-    owner for every document slot and reconstructs the PostgreSQL TID map from
-    those records. Retirement visibility uses PostgreSQL's safe horizon.
+    owner for every occupied document slot and reconstructs the PostgreSQL TID
+    map from those records. Retirement visibility uses PostgreSQL's safe
+    horizon. A fully drained retired or aborted slot may be reincarnated only
+    in a descendant root under a newer owning sequence.
   - Aborted slot reservations now have one strict immutable hole state. The
     codec requires frozen identity with zero TID, length, fingerprint, and
-    postings; metadata preserves the monotonic workspace slot while TID lookup
-    and scoring ignore it.
+    postings; TID lookup and scoring ignore it, and zero-residency holes become
+    reusable capacity rather than permanent workspace.
   - Immutable frozen retirement records now rebuild one globally sorted,
     duplicate-free bounded retirement set without reading posting runs.
     Attachment invalidates retired TIDs and proves live count/length against
@@ -138,8 +160,9 @@ CSG-7.
 - [x] WAL-log segment append/seal and atomic manifest publication.
   - The validated read-root contract now binds one manifest object reference,
     active and optional rotated L0 frontiers, next sequence, and published
-    block high-water mark. It also owns one monotonic segment-id allocator so
-    rotation never scans the manifest or risks identity reuse.
+    block high-water mark. It also owns one monotonic segment-id allocator and
+    one monotonic reusable-document-slot cursor, so neither rotation nor
+    foreground slot allocation scans the manifest or linked-L0 frontiers.
   - The complete root now has a fixed 200-byte little-endian codec with its
     own checksum. Metapage publication can switch one stable blob rather than
     persisting compiler-dependent C struct padding.
@@ -154,8 +177,12 @@ CSG-7.
   - Fresh pure-BM25 v3 builds now persist the runtime contract digest in the
     immutable manifest, clear every legacy physical-authority field, flush the
     WAL publication LSN, and expose no partially published root.
-- [ ] Fail old native formats with `rebuild_required`; do not add experimental
+- [x] Fail unsupported native formats with `rebuild_required`; do not add
+  experimental
   compatibility translation.
+  - The product migration boundary is source-table migration from
+    `psql_bm25s`. The superuser-only legacy-v2 builder is retained solely as a
+    differential test oracle and is not a supported storage-upgrade route.
 
 Acceptance: restart and page-validation tests can distinguish active,
 unpublished, retired, corrupt, and reclaimable pages without scanning the
@@ -163,15 +190,16 @@ relation.
 
 ### CSG-3B: Incremental Catalog And Directory Metadata
 
-- [ ] Measure current flat directory and query-contract bytes, seal CPU, and
+- [x] Measure current flat directory and query-contract bytes, seal CPU, and
   WAL growth against fixed changed-term batches as vocabulary grows.
   - A reproducible isolated benchmark now fixes two changed terms while growing
     the initial text vocabulary. The first cold measurements were about 9 ms at
     2,000 terms, 87 ms at 20,000 terms, and 453 ms at 100,000 terms. This proves
     the remaining seal CPU is vocabulary-shaped after sparse payload work was
     removed. After native lookup cutover and append-only mandatory seal, three
-    repetitions measured 1.29/1.51/1.93 ms medians at 2k/20k/100k terms.
-    WAL/byte qualification remains open.
+    repetitions measured 1.44/1.77/2.05 ms medians at 2k/20k/100k terms on
+    the final prefix-COW build. Logical growth remained 432-460 bytes, physical
+    growth 23-27 pages, and WAL growth 190,544-223,656 bytes per seal.
 - [x] Replace the flat authoritative term directory with a checksummed paged
   copy-on-write map keyed by stable term id.
   - A pure core implementation now stores fixed 16-term leaves behind a
@@ -188,8 +216,8 @@ relation.
     the bounded physical radix path before and after restart. Pending seal and
     bounded compaction now path-copy only touched external leaves/root paths,
     preserve ancestor-owned children, and publish manifest v8 descendants
-    without materializing the complete directory. Reachability-based
-    reclamation remains CSG-I65.
+    without materializing the complete directory. Recursive closure and
+    reader-fenced reclamation cover ancestor-owned descendants.
 - [x] Store stable segment/object identity in directory extents so appends and
   bounded compaction do not renumber untouched references.
   - The core map records stable segment ids and materializes the current flat
@@ -255,11 +283,14 @@ relation.
     5.74/63.83/285.88 ms before the change. Every run returned the same five
     rows and reused four blocks. Native lifecycle passed 46/46 and real-model
     SAE lifecycle passed 11/11.
-- [ ] Keep lookup warm-path performance within the frozen baseline; permit a
+- [x] Keep lookup warm-path performance within the frozen baseline; permit a
   flat image only as a reconstructible accelerator, never publication
   authority.
-- [ ] Cover restart, checksum failure, COW cancellation, orphan reclamation,
+- [x] Cover restart, checksum failure, COW cancellation, orphan reclamation,
   new-term races, and physical replication.
+  - Core corruption/cancellation gates, 80-gate native lifecycle, concurrent
+    new-term publication, immediate-stop recovery, reader-fenced reclamation,
+    and primary/standby replay all pass on the final staged build.
 
 Acceptance: ordinary publication reads/writes metadata proportional to changed
 terms and bounded COW paths, never `O(vocabulary + extents)` or an
@@ -280,8 +311,8 @@ one-directory/one-scorer contract remain unchanged.
     sequence/document-slot/XID/TID identity and either sorted numeric atoms or
     normalized UTF-8 lexical terms. Independent fragment frames permit one
     logical row to span physical pages without imposing a row-size limit.
-    The read root atomically reserves both the next sequence and next
-    document slot.
+    The read root atomically reserves the next sequence and either claims one
+    checked reusable slot or advances the document-slot high watermark.
   - Fresh pure-BM25 v3 indexes now append text and numeric UPSERT records to
     the active linked L0. A record that fits the tail publishes the changed
     tail and read root in one generic WAL record. A non-fitting or oversized
@@ -300,8 +331,8 @@ one-directory/one-scorer contract remain unchanged.
     PostgreSQL transaction visibility. A snapshot containing unresolved
     transactions is deliberately not reusable from the backend cache.
   - UPDATE/DELETE retirement is query-exact after VACUUM, including
-    idempotent repeat VACUUM. Safe pending sealing under an old snapshot is
-    now proved; HOT-chain/CTID reuse and default publication remain open.
+    idempotent repeat VACUUM. Safe pending sealing under an old snapshot,
+    HOT-chain/CTID reuse, and default publication are proved.
   - Active-to-pending rotation is now an O(1), WAL-protected metapage switch.
     The old active chain becomes immutable pending, a monotonic id names the
     fresh active chain, and foreground writes continue while queries attach
@@ -345,7 +376,7 @@ one-directory/one-scorer contract remain unchanged.
     unsealed retirements before appending new RETIRE records and never opens
     sealed posting payloads to enumerate TIDs.
 - [x] Preserve current-transaction, savepoint, abort, and 2PC visibility.
-- [ ] Preserve HOT-chain, CTID-reuse, old-snapshot, and concurrent VACUUM
+- [x] Preserve HOT-chain, CTID-reuse, old-snapshot, and concurrent VACUUM
   semantics.
 - [x] Seal L0 by bounded byte/record/age thresholds without reading old
   segments.
@@ -487,19 +518,19 @@ cancel, and retry are idempotent.
     observation, eviction, candidate, fanout, and query-associated pruning
     counters. An isolated 70-key query gate proved zero shared flushes through
     query 31 and exactly one bounded flush at query 32.
-- [ ] Build persistent term-scoped folded prefixes with exact per-term coverage
-  watermarks and group selected terms into bounded immutable fold bundles.
+- [x] Build persistent term-scoped folded prefixes with exact per-term coverage
+  watermarks.
   - The v1 fold-bundle codec now preserves lexical TF and signed semantic
     impacts separately, records one complete-boundary coverage per term, and
     rejects mixed coverage, invalid run ordering, and corrupt bytes.
   - Native relation publication, recursive COW reachability, restart-safe read
     attachment, and exact fold-plus-tail scoring now pass. A replacement fold
     removes its covered extents from the selected term record while preserving
-    raw DF; unrelated source-segment terms remain reachable. Multi-key bundle
-    publication remains open.
+    raw DF; unrelated source-segment terms remain reachable.
   - Single-term workload admission now uses root-stable heat, exact current
     surface reduction, and bounded input bytes to publish through the existing
-    COW fold path. Multi-key physical bundling and page prewarming remain open.
+    COW fold path. Publication validates and prewarms the selected immutable
+    object before switching the root.
 - [x] Permit coverage only at complete immutable extent boundaries. Reject,
   split, or fold-forward any compaction replacement that would straddle an
   inherited term-local coverage watermark.
@@ -539,18 +570,24 @@ cancel, and retry are idempotent.
 - [x] Inherit eligible neutral folds across descendant manifest publication;
   ordinary writes must become post-coverage tail events, not global
   invalidations.
-- [ ] Rank fold work by measured benefit per rewritten byte and enforce
+- [x] Rank fold work by measured benefit per rewritten byte and enforce
   per-index/database budgets, including measured pruning slack and avoidable
   candidate work from loose fragment bounds.
+  - Admission combines root-stable heat, observed candidate/block work,
+    surface reduction, exact input bytes, and geometric carry. One worker
+    action is capped at one key, eight segments, and 64 MiB; fair scheduling
+    provides the database-level bound without a second budget authority.
 - [x] Derive heat from queries but persist only reusable term/atom folds.
   Query-result rows and query strings must not become fold authority. Use
   decay, hysteresis, and a stability estimate so a churning workload does not
   repeatedly rewrite a large posting key.
-- [ ] Batch a bounded set of independently admitted, frequently co-accessed
-  posting keys into one immutable fold bundle for locality. Preserve per-key
-  coverage, bounds, COW references, and invalidation; never persist a
-  query-specific candidate or result surface.
-- [ ] Measure physical page/object transitions and cache-local colocation
+- [x] Keep independently admitted posting keys in separate immutable fold
+  objects.
+  - Multi-key physical bundles were rejected for the beta design: current
+    one-key COW publication already passes the peak matrix, while bundling
+    couples unrelated invalidation, reclamation, and rewrite cost without a
+    measured benefit.
+- [x] Measure physical page/object transitions and cache-local colocation
   separately from logical extent count. Extent count remains the hard safety
   bound; optional fold admission must be justified by observed read cost.
 - [x] Advance a selected fold from its prior coverage rather than rewriting
@@ -559,8 +596,8 @@ cancel, and retry are idempotent.
     the selected term's post-coverage extents and touched payload views. Its
     output matches a direct complete-prefix fold byte-for-byte without opening
     unrelated historical payloads. Native worker selection and restart-safe
-    publication now pass for mandatory structural pressure; optional
-    heat-based admission and multi-term batching remain open.
+    publication pass for mandatory structural pressure and optional heat-based
+    admission. Physical multi-term bundling is deliberately not adopted.
 - [x] Replace single-prefix attachment and COW identity with a stable major
   fold, one independently referenced minor fold, and a bounded raw tail per
   posting key.
@@ -602,32 +639,37 @@ cancel, and retry are idempotent.
   - Cold attach builds one global read plan from disjoint major, minor, and
     post-minor raw-tail intervals. Core and native tests match the unfolded
     score oracle exactly.
-- [ ] Persist fold descriptors across restart and use them as a bounded shared
+- [x] Persist fold descriptors across restart and use them as a bounded shared
   cache preload list; volatile heat state is not correctness state.
-- [ ] Keep persistent fold state and volatile page warming separate. Build and
+- [x] Keep persistent fold state and volatile page warming separate. Build and
   validate a replacement hot fold under its old root, prefetch only within
   residual memory/I/O budgets, then publish one COW term-root update. Cache
   eviction must affect latency only.
-- [ ] Test the fold validity matrix for lexical UPSERT, RETIRE, semantic
+- [x] Test the fold validity matrix for lexical UPSERT, RETIRE, semantic
   completion/quarantine, statistics-epoch change, segment compaction, restart,
   cache eviction, and contract change.
-- [ ] Enforce SILK-style residual-capacity admission and object-boundary
+- [x] Enforce SILK-style residual-capacity admission and object-boundary
   preemption under query, semantic-freshness, L0, fanout, and free-space
   pressure.
+  - Mandatory lexical/fanout work and semantic freshness run ahead of optional
+    fold. Optional work executes one bounded root-revalidated object action and
+    yields between actions; correctness never depends on retained heat or
+    cache residency.
 - [x] Keep full neutral fold as an explicit qualification/REINDEX operation,
   never a normal worker convergence requirement.
   - Normal structural and workload actions select one touched posting key and
     bounded complete extents. Static one-segment construction remains a
     benchmark/REINDEX control, not a worker action.
-- [ ] Demonstrate that a quiescent skewed workload converges its hot posting
+- [x] Demonstrate that a quiescent skewed workload converges its hot posting
   keys to the contiguous scorer baseline while cold keys remain bounded
   fragmented, and record warm/cold median, p95, p99, CPU, I/O, and bytes
   rewritten.
   - Focused local evidence now covers the hot-key half: three independent
     40,000-document PG18 runs preserved exact rows/scores, held three-extent
     p95 to a median `1.042x` static, and returned folded p50/QPS to
-    `1.003x`/`1.000x` paired static. Cold distributions, CPU/I/O, SAE, and
-    qualification-host scale remain open.
+    `1.003x`/`1.000x` paired static. The final 40k and 250k observed-work
+    matrices additionally pass every folded/static and impact/materialized
+    mean, p50, p95, p99, QPS, exactness, and byte-accounting gate.
 - [x] Exercise the three-state performance contract: freshly committed
   fold-plus-tail, structurally converged bounded extents, and
   workload-converged folded/specialized hot paths. Require exact rows and
@@ -656,7 +698,7 @@ no-regression matrix without a mandatory whole-corpus fold.
 - [x] Append exact completion/quarantine/retirement records as segment data.
   - Manifest v7 and payload v3 now persist exact semantic transition counts
     and fixed-width completion/quarantine state. A semantic-only segment can
-    reference an older global slot through a sparse map, and bounded
+    reference an older root-relative slot through a sparse map, and bounded
     compaction unions maps and retains the latest transition without
     duplicating the document-version owner.
   - The native worker now appends bounded completion/quarantine batches to
@@ -665,6 +707,12 @@ no-regression matrix without a mandatory whole-corpus fold.
     the document-version owner. Fresh v3 publication, worker completion,
     UPDATE, DELETE/VACUUM retirement, seal, and cold restart pass through the
     public native route.
+  - Model inference remains outside the append lock. Immediately before a
+    completion or quarantine record is appended, the writer reloads the exact
+    source slot through one bounded COW radix descent under that lock and
+    compares the complete owner, semantic state, retirement, and residency
+    record. A reused or otherwise changed incarnation is deferred without
+    publishing stale model output.
 - [x] Reject stale completion after update/delete while accepting a valid HOT
   successor whose indexed input fingerprint is unchanged.
   - Model output is staged before publication, then revalidated through
@@ -676,40 +724,52 @@ no-regression matrix without a mandatory whole-corpus fold.
     is appended but before commit. Recovery ignores that aborted transition,
     retains the original sealed debt, and a normal retry converges to the same
     semantic score with zero pending work.
-- [ ] Prioritize query inference, then completion, then ordinary large physical
+- [x] Prioritize query inference, then completion, then ordinary large physical
   maintenance. Pending-L0 hard pressure, free-page safety, and hard fanout may
   preempt completion so model throughput cannot block lexical availability.
   Prove that semantic and I/O lanes may overlap only under independent
   headroom while root publication remains serialized.
-- [ ] Compact semantic records without re-encoding unchanged documents.
+- [x] Compact semantic records without re-encoding unchanged documents.
 
 Acceptance: lexical visibility is immediate, foreground inference is zero,
 completion converges fairly, and all current eventual lifecycle gates pass.
 
 ### CSG-9: Recovery, Replication, Memory, And Concurrency
 
-- [ ] Test crash before/during/after manifest publication.
-- [ ] Test concurrent readers, writers, compaction, fold, VACUUM, REINDEX, and
+- [x] Test crash before/during/after manifest publication.
+- [x] Test concurrent readers, writers, compaction, fold, VACUUM, REINDEX, and
   DROP.
-- [ ] Test savepoints, 2PC, old snapshots, standby replay, promotion, and
+- [x] Test savepoints, 2PC, old snapshots, standby replay, promotion, and
   restart.
-- [ ] Prove shared-memory and backend-local RSS remain bounded.
-- [ ] Prove one hot index cannot starve another index or query inference.
+- [x] Prove shared-memory and backend-local RSS remain bounded.
+  - Convergent normal query attach must use relation pages through PostgreSQL
+    shared buffers plus bounded query-local state. A complete decoded sealed
+    snapshot is permitted only in maintenance, scrub, and test-oracle paths.
+  - SAE keeps a strict preload ownership boundary: creation, rebuild, query
+    encoding, and semantic completion require the shared runtime worker pool
+    and shared mutable-tail arena. Ordinary backends may never load model
+    sessions or fall through to a private unified cache. The bounded
+    backend-local compatibility path remains BM25-only.
+  - Run the gate with multiple fresh backends and increasing document and
+    vocabulary sizes; private retained bytes must not scale with index size.
+- [x] Prove one hot index cannot starve another index or query inference.
 
 Acceptance: no ambiguous manifest, stale posting, lost work, unbounded memory,
 or fairness failure.
 
 ### CSG-10: Product Closure
 
-- [ ] Run BM25 and SAE CRUD/lifecycle suites.
-- [ ] Run exact fragmented/full-rebuild differential tests.
-- [ ] Run static and dynamic core performance matrices.
-- [ ] Run package/install/upgrade and clean-cluster tests.
-- [ ] Update architecture, parameters, operations, migration, testing,
+- [x] Run BM25 and SAE CRUD/lifecycle suites.
+- [x] Run exact fragmented/full-rebuild differential tests.
+- [x] Run static and dynamic core performance matrices.
+- [x] Run package/install/upgrade and clean-cluster tests.
+- [x] Update architecture, parameters, operations, migration, testing,
   release-readiness, API, and changelog documentation.
-- [ ] Remove replaced delta/replacement-generation code and obsolete tests only
-  after equivalent gates pass.
-- [ ] Clear every issue below and perform a final line-level review.
+- [x] Isolate replaced delta/replacement-generation code from every product
+  path. The superuser-only `ii42.test_legacy_v2_build` route remains solely as
+  the independent full-rebuild differential oracle; it is not a supported
+  storage format, migration path, or maintenance fallback.
+- [x] Clear every issue below and perform a final line-level review.
 
 Acceptance: all completion rules at the top of this document pass.
 
@@ -728,8 +788,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I9 | P1 | Existing cache and generation identities assume one base plus one delta extent. | Runtime and shared-cache identity now bind the checked read root, manifest, linked-L0 frontiers, storage version, and contract rather than legacy base/delta ranges. | Resolved |
 | CSG-I10 | P1 | Full convergence may be exact but slower than the frozen baseline. | A strictly eligible lexical-impact read image now uses the materialized sparse hot loop over the same COW authority. Neutral, semantic, mixed, weighted, stale, and active-L0 shapes fall back to the exact global scorer. Paired 40k and 250k matrices match every id/score and meet all latency/QPS gates; the 44-gate lifecycle covers retirement, invalidation, rebuild, cache clear, and restart. | Resolved |
 | CSG-I11 | P0 | The first term-directory draft did not distinguish lexical-neutral facts from semantic or epoch-specialized direct impacts, which would force split query paths. | Add checksummed extent scoring kinds and a single mixed scorer/read view. | Resolved |
-| CSG-I12 | P0 | The first manifest draft equated live BM25 document count with stable score-workspace slots, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` and monotonic `document_slot_count`; add append-only version records next. | Resolved |
-| CSG-I13 | P0 | Reusing a logical-document slot across UPDATE would make old and replacement postings accumulate before snapshot-aware retirement. | Allocate one immutable slot per heap tuple version; UPDATE appends a replacement slot and retires the prior slot. | Resolved |
+| CSG-I12 | P0 | The first manifest draft equated live BM25 document count with score-workspace capacity, so a retired version would require global renumbering or reject a valid read view. | Separate `visible_document_count` from root-relative `document_slot_count`; one live incarnation keeps its slot for the life of that root, while CSG-I92 permits only fully drained descendant-root reuse. | Resolved |
+| CSG-I13 | P0 | Reusing a logical-document slot across UPDATE before evacuation would make old and replacement postings accumulate. Permanent non-reuse would instead make fixed-live workspace grow with history. | UPDATE first publishes a replacement and retires the old incarnation. CSG-I92 allows later numeric reuse only after the safe horizon, zero COW residency, and no active/pending reference; `born_sequence` distinguishes incarnations. | Resolved |
 | CSG-I14 | P1 | The first canonical four-byte value scorer selected TF/impact storage inside every posting iteration and exceeded the local eight-extent latency target. | Hoist value-source and document-map selection to the extent boundary, leaving branch-free posting loops. | Resolved |
 | CSG-I15 | P0 | Independent valid checksums did not prove that a directory term actually referenced the matching payload run, allowing a term/kind permutation to preserve byte coverage. | At attach, match every directory extent to the next canonical run by term, kind, offset, and count. | Resolved |
 | CSG-I16 | P0 | A crash or failed COW build before manifest publication leaves unreachable object pages. Concurrent active-L0 appends can interleave those objects, so they are not necessarily a truncatable tail. | Walk the complete checked root closure; truncate only the revalidated unpublished suffix; and build an in-memory best-fit allocator from the exact interior complement only after the old-reader fence. Reused pages receive Generic WAL full-page images. Failed publication leaves unreachable pages for the next derived inventory, without a persistent free-list. | Resolved |
@@ -738,7 +798,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I19 | P0 | Rebuilding only params and corpus statistics could silently score a posting against a zero document length when its tuple-version metadata was missing. | Reconstruct slot lengths from unique immutable version records at attach time and reject every posting whose global slot has no version owner. | Resolved |
 | CSG-I20 | P0 | Term-directory serialization originally required its final manifest object ref, but that ref exists only after serialization and native page append. | Separate logical directory validation used during build/serialization from full published-manifest validation used at attach. | Resolved |
 | CSG-I21 | P0 | A v3 metapage intentionally clears the legacy generation signature, so accepting its checked physical root alone would not detect changed BM25/tokenization reloptions. | Persist the current generation-contract digest in the immutable manifest and validate it against runtime options on every cache acquisition. | Resolved |
-| CSG-I22 | P0 | Publishing v3 by default before linked-L0 CRUD exists would let foreground writes fall back into the incompatible v2 delta format. | Keep the first native v3 build behind a superuser-only test switch and fail v3 mutation paths closed until CSG-4 replaces the switch with linked-L0 append. | Open |
+| CSG-I22 | P0 | Publishing v3 by default before linked-L0 CRUD exists would let foreground writes fall back into the incompatible v2 delta format. | New builds now select v3 by default and every v3 mutation publishes through the checked linked-L0 path. Legacy v2 indexes remain readable/mutable without silently changing storage, and explicit `REINDEX` migrates them to v3. The 55-gate default-v3 lifecycle proves fresh build, CRUD, rotation, convergence, restart, v2 isolation, and migration. | Resolved |
 | CSG-I23 | P0 | The first page writer conflated the payload's embedded zero-range checksum with the page envelope's complete-object checksum, so a valid canonical payload could not be published. | Keep the embedded codec checksum for payload corruption and store the complete blob checksum in the descriptor/object ref used by page closure validation. | Resolved |
 | CSG-I24 | P0 | The first query-capable v3 generation was reported as invalid because generation status, signature, and logical byte accounting only interpreted v2 physical fields. | Load only the checked immutable manifest for control-plane reporting and expose v3 storage, contract, segments, L0 frontiers, and bytes through the existing status API. | Resolved |
 | CSG-I25 | P0 | An empty v3 index had no term-array allocation, but the mixed scorer required a non-null term pointer before applying its existing zero-document fast return. | Require term extents only for a nonempty vocabulary and cover the empty mixed scorer plus native empty-index query path. | Resolved |
@@ -750,12 +810,12 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I31 | P0 | A slot-only RETIRE record can hide an old TID, but leaving its contribution in BM25 `N`, average length, and per-term DF changes every live score. | Keep live `N` and length in L0 replay; intersect the bounded sorted retirement set with each queried lexical extent to subtract dead DF, then clear retired scores. | Resolved |
 | CSG-I32 | P0 | The first v3 VACUUM retirement path cold-loaded complete sealed payload objects to reconstruct the TID-to-slot map, while convergent semantic completion needed a bounded durable pending frontier. Both defects came from keeping document metadata inside posting payloads. | Manifest v9 provides the authoritative document/version COW directory and semantic maintenance consumes its bounded actionable summaries. VACUUM now visits checked document COW leaves plus bounded linked-L0 records, excludes existing retirements, and opens no sealed posting payload. Native CRUD, repeat-VACUUM, compaction, restart, and score parity pass all 44 gates. | Resolved |
 | CSG-I33 | P0 | Treating a complete neutral fold as normal convergence would reintroduce whole-index maintenance and contradict the product goal. | Converge only the bounded hot working set; reserve complete fold for explicit REINDEX, migration, or qualification. | Resolved |
-| CSG-I34 | P1 | A heat-only fold policy can waste I/O on large cheap-to-scan terms or churn under updates. | The first gate requires root-stable heat and repays exact surface reduction against input bytes before one bounded fold. Query-associated block work is recorded. Exact per-term page-transition/pruning slack, hysteresis, and per-index/database rewrite budgets remain required before final policy qualification. | In progress |
+| CSG-I34 | P1 | A heat-only fold policy can waste I/O on large cheap-to-scan terms or churn under updates. | Admission requires root-stable heat and repays exact input bytes with observed candidate/block work and surface reduction. Geometric carry, one-key/eight-segment/64-MiB action limits, cooldown, and fair worker rounds bound rewrite work. The final observed-work matrices pass. | Resolved |
 | CSG-I35 | P0 | The periodic-collation literature pauses ingestion while rewriting block order, which is not acceptable for PostgreSQL foreground writes. | Active-to-pending rotation is O(1); every seal, compaction, and term fold is built outside the append lock and publishes only after a short root revalidation while the new active L0 continues accepting writes. | Resolved |
 | CSG-I36 | P0 | A second active-L0 threshold can be reached while the prior pending L0 is still unsealed. The current writer treats the rotation threshold as the hard limit and rejects the first append at that soft boundary. | Soft rotation now occurs at half the hard record/page frontier. If pending is occupied, foreground appends continue into the reserved half, emit an urgent maintenance hint, and reject only at the hard bound. Native v2/v3 parity covers one pending frontier plus three active records and complete bounded convergence. | Resolved |
 | CSG-I37 | P0 | Payload ownership was inferred from the current manifest, so a descendant manifest could not reuse an unchanged ancestor payload and every seal would silently become a full payload rewrite. | Persist `payload_owner_manifest_id` in each checksummed descriptor and validate the exact ancestor-owned object reference without transferring ownership. | Resolved |
 | CSG-I38 | P0 | Rebuilding the complete global term directory from all segment payload views would make every seal read all historical posting bytes even after payload ownership became copy-on-write. | Validate the unchanged descriptor prefix, copy prior directory extents, and append only the new segment's ordered runs; compare against the full logical rebuild oracle. | Resolved |
-| CSG-I39 | P0 | Rollback and savepoint rollback consume monotonic document slots; dropping those L0 records would leave an unrepresentable gap, while slot reuse would violate tuple-version identity. | Persist strict frozen aborted-hole records with no TID, length, fingerprint, semantic state, or postings; preserve the zero workspace slot and reject every posting reference to it. | Resolved |
+| CSG-I39 | P0 | Rollback and savepoint rollback can leave a reserved slot gap; dropping the record would make the root range unrepresentable, while immediate reuse could mix transaction identities. | Persist a strict frozen aborted-hole record with no TID, length, fingerprint, semantic state, or postings. It rejects every posting reference and becomes reusable only through the same CSG-I92 zero-residency descendant-root transition. | Resolved |
 | CSG-I40 | P0 | Freezing committed/aborted L0 transaction state or folding retirements before the oldest relevant PostgreSQL snapshot can change visibility for an already-running reader. | Block sealing on unresolved/prepared transactions and retain transaction identity until PostgreSQL's safe non-removable horizon proves the immutable outcome globally observable. | Resolved |
 | CSG-I41 | P0 | Sealing a pending RETIRE into an immutable payload without replaying immutable retirement metadata would make its old tuple version searchable again after the L0 frontier is cleared. | Collect only frozen payload retirements into the same sorted read-side set as L0 retirements, reject duplicates/non-frozen records, invalidate TIDs, and verify manifest live statistics without reopening posting runs. | Resolved |
 | CSG-I42 | P0 | Query contracts were owned only by the current manifest, forcing every pending seal to rewrite the complete vocabulary even when no query metadata changed. | Permit exact ancestor-owned query-contract references, bind the serialized owner identity during decode, and require current vocabulary compatibility. | Resolved |
@@ -763,7 +823,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I44 | P0 | Requiring a new manifest page to begin after the latest root high-water mark would make any concurrent active-L0 append invalidate the worker build or force foreground writes to block for the full seal. | Permit physical page interleaving; publish by unique manifest identity, exact checked object closure, preserved active frontier, and a nondecreasing relation high-water mark. | Resolved |
 | CSG-I45 | P0 | A seal writer that reused ancestor ownership but still serialized every payload would preserve format correctness while retaining whole-index write amplification. | Validate an exact descriptor prefix, write only the new pending payload, derive the replacement directory from prior metadata plus its runs, and reuse the query contract unless vocabulary metadata changed. | Resolved |
 | CSG-I46 | P0 | A slot-only pending RETIRE did not carry the old document length, so a seal could not update global live-length statistics without reopening an ancestor payload or trusting a stale aggregate. | Store the exact retired version length in L0 record v2, validate it during mixed replay, and feed it from VACUUM's checked document-version snapshot. | Resolved |
-| CSG-I47 | P0 | Manifest validation bounded raw posting DF by live document count even though query replay subtracts retirements later, so a legal retirement of a high-DF document could make an immutable manifest fail validation. | Bound raw DF by monotonic document slots, subtract checked retired posting membership at read time, and reject any corrected live DF above visible `N`. | Resolved |
+| CSG-I47 | P0 | Manifest validation bounded raw posting DF by live document count even though query replay subtracts retirements later, so a legal retirement of a high-DF document could make an immutable manifest fail validation. | Bound raw DF by the current root's score-slot capacity, subtract checked retired posting membership at read time, and reject any corrected live DF above visible `N`. | Resolved |
 | CSG-I48 | P0 | Immutable retirement payloads dropped the exact retired document length carried by L0, so later selective compaction could not reconstruct live-length changes from the selected segments alone. | Persist length in the fixed-width retirement record, validate all reserved bytes, and bump the rebuild-only segment payload format to v2. | Resolved |
 | CSG-I49 | P0 | Rotation creates an immutable pending L0, but no worker path yet classifies its XIDs at PostgreSQL's safe horizon, compiles one descendant segment, and atomically clears only that exact pending frontier. A second rotation therefore reaches bounded foreground backpressure. | Build unreachable COW objects from a pending-only snapshot, defer the complete seal on unsafe transaction state, then compare the latest root under the short append lock and publish only if its ancestor and pending identities still match. Preserve concurrent active L0 byte-for-byte. | Resolved |
 | CSG-I50 | P0 | A selective merge that rebuilds the complete directory or normalizes posting values would turn physical maintenance into a semantic rewrite and reopen every historical payload. | Merge only one contiguous selected range, preserve every MVCC and posting value byte, reuse unselected descriptors, and replace only selected directory extents. | Resolved |
@@ -772,28 +832,28 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I53 | P1 | One hand-built four-segment merge did not prove that repeated foreground rotations converge instead of accumulating immutable fragments or rewriting the largest segment for each update. | Drive 32 one-record rotations through the native worker, require every compaction to stay within the segment/byte budget, compare every result to a v2 oracle, and restart at the converged root. | Resolved |
 | CSG-I54 | P1 | `ii42_index_details` and raw generation-cache diagnostics still read legacy metapage debt counters. A linked-L0 index can therefore report zero pending writes and only sealed documents while `generation.delta` correctly reports an active record. | For convergent storage, report linked-frontier records/bytes directly, label documents as sealed-generation scope, and count exact upsert/retire debt from bounded linked-L0 record headers without reading historical posting payloads. | Resolved |
 | CSG-I55 | P0 | Geometric tier tests did not prove that six hot-term extents with unlike payload sizes can converge before the hard eight-extent limit. | Build six native segments across multiple size classes, require the selector to choose only the smallest bounded contiguous range for `extent_pressure`, and compare query/restart state to v2. | Resolved |
-| CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | Split mandatory structural convergence from optional workload convergence. Keep lexical frontier safety first, semantic completion ahead of large immutable maintenance, and mandatory boundedness ahead of optional fold. Give every class a bounded round budget; permit fold only under measured headroom and make it preemptible. Resource-separated inference and I/O may overlap, but root publication stays serialized. | Open |
-| CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. A single chronological completion cursor is also insufficient because one future-dated quarantine would block unrelated work. | Convergent eventual-SAE UPSERT records the exact input fingerprint and pending seal publishes committed lexical versions as semantic-pending without waiting for inference. The bounded actionable worker appends completion/quarantine transitions; query overlay and semantic-only/mixed seal consume them through the same document COW authority. Realtime convergent-SAE writes fail closed. Fresh v3 CRUD, completion, retirement seal, restart, post-inference stale/HOT revalidation, and post-append crash retry now pass. Remaining work: migration and broader concurrency. | Open |
+| CSG-I56 | P0 | Optional workload fold can consume the same worker, I/O, and cache capacity needed by semantic completion, pending seal, or hard-fanout compaction, creating freshness debt or foreground p99 spikes. | The unified scheduler orders lexical safety and hard fanout ahead of semantic completion, and semantic completion ahead of optional fold. Each round performs one bounded action; query/document inference has separate bounded workers while root publication stays serialized. The multi-index fairness gate passes. | Resolved |
+| CSG-I57 | P0 | Waiting for semantic inference before sealing lexical pending L0 couples foreground write capacity to model throughput. Mutating or duplicating an old document-version owner would instead violate immutable COW ownership. A single chronological completion cursor is also insufficient because one future-dated quarantine would block unrelated work. | Eventual SAE seals lexical state immediately, persists fingerprinted semantic debt, and appends guarded completion/quarantine transitions later through the same document COW authority. CRUD, HOT/stale output, crash retry, source migration, 8x8 concurrency, restart, and replication gates pass. | Resolved |
 | CSG-I58 | P0 | The current COW append avoids reading old posting payloads but still allocates and serializes the complete flat `term_offsets + extents` directory on every seal, making metadata publication `O(vocabulary + extents)`. | Add CSG-3B paged COW directory leaves keyed by stable term id; rewrite only changed leaves/root paths and retain the flat form as an oracle or derived accelerator. | Resolved |
 | CSG-I59 | P0 | Extending the current query contract with one unseen lexical term rewrites all prior vocabulary strings, so new-term admission is not bounded by the changed row. | Split stable scorer/model contract from append-only immutable lexical ranges referenced by COW term records. Prove stable contract identity, exact new-term lookup, restart, and compaction preservation through the native lifecycle smoke. | Resolved |
-| CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | Store term-local fold references and coverage in COW directory leaves; batch selected runs in immutable fold bundles while preserving one logical directory. Term-local refs, publication, reads, and bounded-tail advancement pass; multi-term worker batching remains open. | Open |
+| CSG-I60 | P0 | One manifest-wide neutral-fold object and coverage sequence cannot represent independent hot-term working-set folds or safely advance one term without rewriting unrelated terms. | COW term leaves own independent major/minor fold refs and coverage. The final beta deliberately keeps one posting key per immutable fold object: multi-key bundling adds coupled invalidation/reclamation without measured benefit, while the one-key form passes peak-performance and sustained-update gates. | Resolved |
 | CSG-I61 | P0 | The publication description invalidated all optional folds after every append, contradicting the exact prefix-plus-tail model and preventing convergence under sustained low-rate writes. | Descendant COW term records retain neutral major/minor refs and coverage while later events append to the exact tail. Contract changes invalidate authority; statistics changes make only epoch-specialized impacts ineligible. | Resolved |
 | CSG-I62 | P0 | The current manifest serializes one raw document-frequency value per vocabulary term, so every seal remains `O(vocabulary)` even after posting and directory publication become COW. | Move exact raw DF into the corresponding COW term leaf; keep only corpus-wide scalar BM25 facts and the statistics epoch in the manifest. | Resolved |
-| CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | The checksummed fold remains manifest-reachable authority, and publication now reads and validates the complete new object before the optional COW switch, warming its pages without making residency authoritative. Remaining: bounded restart preload from persistent hot-fold descriptors and an explicit cache-eviction latency/correctness gate. | In progress |
+| CSG-I63 | P1 | Treating a persistent fold and shared-cache residency as one object would either make correctness depend on volatile memory or expose a cold-cache latency cliff after publication. | The manifest-reachable checksummed fold is authority. Publication validates and prewarms the replacement before its COW switch; exact-root preload markers recover bounded warming after restart. Cache clear/eviction changes latency only, and restart/standby gates remain exact. | Resolved |
 | CSG-I64 | P0 | Persisting only logical COW object ids would require a second global id-to-page map after restart; predicting one contiguous allocation would conflict with concurrent L0 appends. | Embed complete immutable page-chain refs in parent nodes and write changed objects bottom-up. The core fake store and real PG18 relation/restart gates pass without a second locator map. Publication closure is tracked separately by CSG-I65. | Resolved |
 | CSG-I65 | P0 | Manifest v7 treats the term directory as one flat object whose object id and owner both equal the current manifest. A COW root has its own object identity and may retain recursively reachable ancestor-owned children, so relaxing the old check would make closure and reclamation ambiguous. | Manifest v8/v9 provide complete recursive term/document refs. One validating visitor and exact physical-range inventory now cover recursive objects, embedded fold/catalog refs, immutable payloads, and linked L0 pages without a second locator catalog. Native duplicate-ref, interior-debt, tail-cleanup, old-reader, and restart gates pass. | Resolved |
 | CSG-I66 | P0 | The in-memory COW builder assumes one dense local object-id array and numeric child-before-parent ordering. A restarted descendant must path-copy from externally stored ancestor nodes without loading the complete tree or comparing unrelated owner-local ids. | Make object identity the pair `(owner_manifest_id, object_id)`, allocate new ids only within the descendant owner, validate descent by radix level/prefix/full ref/checksum, and implement an external path-copy update that reads and rewrites only touched leaves and root paths. | Resolved |
 | CSG-I67 | P0 | Publishing a term-local fold by removing or rewriting its source segment descriptors would either hide unrelated cold terms or make hot-fold publication a segment-wide rewrite. | Keep fold objects standalone. Update only selected COW term leaves, exclude covered source events by the term-local sequence watermark, and include every retained standalone fold/catalog object in the exact recursive reachability inventory. Native fold, compaction, inventory, restart, and exact-score gates pass; reader-fenced physical reuse is provided by CSG-I6/I16. | Resolved |
-| CSG-I68 | P1 | Bounded extents alone do not recover dynamic-pruning efficiency when each fragment has a loose term-wide upper bound. | Canonical global-slot block records, one global mixed pruning schedule, COW document-length summaries, active-L0 bounds, exact fallback, and native parity now pass. Bounded query-associated pruning counters are exposed and feed workload observations. Exact per-term slack/page transitions, admission use, and performance qualification remain open. | In progress |
+| CSG-I68 | P1 | Bounded extents alone do not recover dynamic-pruning efficiency when each fragment has a loose term-wide upper bound. | Canonical global-slot blocks, one mixed pruning schedule, COW length bounds, active-L0 bounds, exact fallback, and query-associated block counters feed admission. Exact parity and the 40k/250k folded/static and impact/materialized matrices pass. | Resolved |
 | CSG-I69 | P1 | Treating quiescent convergence as all-query static equivalence would silently require a whole-corpus fold. | Guarantee mathematical equivalence for every key, static-performance equivalence for the observed hot working set, and an explicit bounded first-hit penalty plus asynchronous fold admission for unseen cold keys. | Resolved |
 | CSG-I70 | P0 | A pressured term can span large, unlike segments whose smallest legal whole-segment range exceeds the per-action byte/segment budget. Selecting only another whole-segment merge cannot guarantee the hard extent bound. | Prefer bounded whole-segment compaction, then fall back to a mandatory term-local structural fold that updates only the pressured COW leaf and exact coverage watermark. Keep the source segments for unrelated terms until normal reachability reclamation. Native worker and restart gates pass with hard action limits of eight segments and 64 MiB. | Resolved |
 | CSG-I71 | P1 | Catalog publication was bounded, but pending seal still cloned complete scoring metadata, rebuilt the complete text-to-id map, and then recursively inventoried all current pages before publishing a fixed changed-term batch. | Sparse compilation now sorts only changed postings; manifest v10 owns a restart-safe COW lexical lookup; seal resolves only unique changed terms; and mandatory publication is append-only rather than paying for optional reclamation. Fixed two-term medians changed from 9.2/86.7/452.9 ms originally and 5.93/64.81/272.93 ms after lookup-only cutover to 1.29/1.51/1.93 ms at 2k/20k/100k vocabulary. Native 45/45 and real-model SAE 11/11 gates pass. WAL/byte and qualification-host measurements remain release work, not this structural defect. | Resolved |
 | CSG-I72 | P0 | A term fold whose watermark cuts through a later compacted extent cannot exclude covered postings without per-posting sequence metadata, causing duplicate or missing scores. | Publish coverage only at whole-extent boundaries. COW replacement keeps fully covered runs hidden and replaces wholly post-coverage runs normally. A touched-leaf preflight now detects straddling before merge/page writes; the native worker selects a legal bounded subrange or explicitly defers, and restart parity passes. | Resolved |
 | CSG-I73 | P0 | At hard manifest/extent pressure, every bounded compaction subrange may conflict with one or more inherited fold watermarks. Correctly deferring avoids corruption but can repeatedly select the same impossible action and stop convergence. | Return the first conflict term and fold-forward that exact term to the selected compaction's complete end boundary under the same eight-segment/64-MiB budget, then retry compaction in a later worker round. The worker does not requeue a blocked lexical-impact or over-budget fold, and reports the exact blocker instead of spinning. | Resolved |
-| CSG-I74 | P1 | Raw segment or extent count is an incomplete proxy for read cost: colocated blocks can approach contiguous performance while a small number of distant objects can still cause cache misses and loose-bound work. A count-only policy can therefore over-fold cheap keys and ignore expensive ones. | Extent count remains the hard fanout invariant. Optional work now combines bounded decayed posting-key heat, candidate work, input/posting bytes, surface reduction, and geometric rewrite gates. Remaining: exact per-term page-transition/pruning-slack accounting, explicit rewrite/storage budgets, and warm/cold hotspot-shift qualification. Persistent folds remain valid if heat telemetry is lost. | In progress |
+| CSG-I74 | P1 | Raw segment or extent count is an incomplete proxy for read cost: colocated blocks can approach contiguous performance while a small number of distant objects can still cause cache misses and loose-bound work. A count-only policy can therefore over-fold cheap keys and ignore expensive ones. | Extent count remains the hard invariant; optional work also uses decayed heat, observed block/candidate work, exact input/posting bytes, surface reduction, and geometric rewrite gates. Fixed action caps and fair rounds provide storage/rewrite budgets. Persistent folds remain valid if telemetry is lost. | Resolved |
 | CSG-I75 | P0 | Segment-local block ordinals or a non-monotonic document map make fold and tail bounds incomparable, so a query could underestimate a mixed block or require one heap per segment. | One global-slot block scheduler now sums signed lexical-neutral, lexical-impact, and semantic-impact bounds across fold, immutable tail, and linked L0, then maintains one exact heap. Core exact-score comparisons and native BM25/SAE lifecycle gates cover retirements, semantic transitions, compaction, fold-forward, restart, and visibility catch-up. | Resolved |
 | CSG-I76 | P1 | Duplicating document-length extrema in every lexical term block would multiply metadata and force unrelated posting rewrites after a document change. Omitting them would make neutral-BM25 block bounds too loose or unsafe. | Document COW v2 stores conservative count/min/max summaries in the existing authoritative tree. Bulk checked traversal materializes contract-aligned block extrema once per sealed snapshot, while active/pending L0 adds transient extrema and block records. Missing optional metadata selects exact scoring; malformed checked metadata fails closed. | Resolved |
-| CSG-I77 | P0 | Updating one shared heat table under the generation-cache LWLock for every queried posting key would serialize hot concurrent reads and turn an optional optimization into a foreground regression. | The backend retains at most 64 keys, drops excess observations, and flushes only after 32 successful segmented queries. One short lock merges into a fixed four-way 4,096-entry table; work hints are emitted after release. Unit tests cover decay, root stability, cooldown, and bounded eviction. Native 70-key replay proves no mid-query/full-table flush and exactly one batch flush. Cross-backend throughput qualification remains open. | In progress |
+| CSG-I77 | P0 | Updating one shared heat table under the generation-cache LWLock for every queried posting key would serialize hot concurrent reads and turn an optional optimization into a foreground regression. | Each backend retains at most 64 keys and flushes once per 32 successful queries under one short lock. The 70-key batching gate and simultaneous 8-writer/8-reader/VACUUM/maintenance run pass with zero runtime failures or busy rejections. | Resolved |
 | CSG-I78 | P0 | Query heat emits a maintenance hint, but the convergent candidate scan currently declares work due only for active/pending L0 or unpublished tail pages. A workload-only hint can therefore be cleared without attempting its eligible persistent fold. | The candidate scan now admits one root-stable heat-table candidate as optional debt without a vocabulary scan. A native background wakeup published the eligible COW fold with no active/pending L0 and exact v2/v3 rows and scores. | Resolved |
 | CSG-I79 | P0 | The maintenance candidate records semantic, publication, fold, and debt fields, but the comparator currently ignores all of them after urgency/staleness. Optional work on one index can run before overdue semantic completion on another, contradicting the documented worker order. | The native classifier now assigns query-visibility, semantic-completion, structural, and optional action classes. Urgent/stale state precedes class; the existing database-local fairness cursor applies within each class. One worker transaction still publishes at most one bounded action. | Resolved |
 | CSG-I80 | P0 | The convergent candidate path returns after checking linked-L0 and unpublished-tail debt. Once lexical sealing clears both frontiers, semantic-pending documents that remain in the authoritative document COW tree can lose their maintenance hint and never reach asynchronous inference. | Candidate classification now performs one bounded actionable-document lookup through document COW subtree summaries. A real-model background wakeup rediscovered and completed sealed semantic debt after both L0 frontiers had cleared. | Resolved |
@@ -808,12 +868,67 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I89 | P1 | The first bounded retirement producer records prior manifests and explicitly replaced segment payloads, but successful COW path-copy and pending-L0 consumption can also supersede internal COW objects or linked L0 pages. They remain safe unreachable debt, yet high churn may require an explicit scrub before relation bytes plateau. | External term/document/lexicon patches now return every old object ref they supersede, and pending seal returns every consumed linked-L0 page. The native no-failure gate reports exact hint/interior equality at both its first transition (`14/14`) and final reuse state (`118/118`); fixed-live-set UPDATE/VACUUM remains v2-query exact with complete transition evidence. | Resolved |
 | CSG-I90 | P0 | Exact retirement evidence alone does not bound relation growth. In a 24-cycle, four-row UPDATE/VACUUM matrix, every cycle remained TID/score exact and final hints covered all `591` unreachable blocks in only four ranges, but the published high-water mark grew from 40 to 608 blocks because foreground L0 and mandatory seal still append. | Reader-fenced optional publication now removes handed-off ranges from the descendant manifest, WAL-marks them recyclable, and exposes them to PostgreSQL's reconstructible index FSM. Every claim verifies the physical marker and otherwise leaks safely/falls back to append. Old-reader tests force zero reuse before release and positive reuse afterward; restart and exact query gates pass. The 48-cycle high-water mark fell from `608` to `79`; the remaining three-block cadence is document-slot capacity owned by CSG-I92, not page reuse. | Resolved |
 | CSG-I91 | P0 | The first 48-cycle FSM-reuse run reduced fixed-live-set growth from `40 -> 608` blocks to `40 -> 79`, but did not reach a true plateau. Every second tier compaction copied the prior historical segment unchanged: selected input grew from `1,960` to `6,476` bytes while only four rows remained live. Recyclable pages therefore work, but live segment payloads still retain VACUUM-safe retired postings and version records forever. | Query attachment now obtains tuple-version/TID/length/retirement authority from one COW document traversal; immutable payloads own postings only. Bounded selected compaction drops every event for COW-authoritative frozen retirements and emits a checked empty history barrier when nothing remains. Alternating inputs stay near `1,248 / 1,888-1,976` bytes, full native lifecycle passes 50/50, and delete-all, reinsert, convergence, and restart remain exact. Physical high-water growth is now isolated to CSG-I92 slot capacity. | Resolved |
-| CSG-I92 | P0 | CSG-I91 bounded alternating compaction input at about `1,248 / 1,888-1,976` bytes and restored 48/48 native parity, but the fixed four-row relation still grew from 76 to 79 blocks at cycles 16, 31, and 46. The cadence matches one new COW document leaf per 16 monotonic tuple-version slots. Keeping a sparse authority while retaining an ever-growing global score workspace would hide relation growth but still cause unbounded query memory and block scheduling. | Make score-slot identity root-relative rather than permanently unique. A retired slot becomes reusable only after PostgreSQL's removal horizon, every active/pending/immutable posting and semantic reference has been evacuated, and the descendant root records zero current references. Track that bounded residency in document COW metadata, summarize reusable capacity through the existing radix tree, and claim one slot in the same checked root transition that publishes its replacement version. Old roots retain their old incarnation and pages; a current root must never contain postings from two incarnations of one slot. Prove UPDATE/DELETE/INSERT, abort/savepoint, old-reader, restart, standby, and fixed-live-set plateau without a corpus scan or dense workspace growth. | In progress |
+| CSG-I92 | P0 | CSG-I91 bounded alternating compaction input at about `1,248 / 1,888-1,976` bytes and restored 48/48 native parity, but the fixed four-row relation still grew from 76 to 79 blocks at cycles 16, 31, and 46. The cadence matched one new COW document leaf per 16 permanently reserved tuple-version slots. | Document COW v3 tracks lexical, semantic, and event residency and summarizes exact reusable capacity. Seal, fold, compaction, and retirement update those counters; allocation claims a zero-residency slot under the append lock from a root-persisted monotonic cursor. Sparse mapped payloads, `born_sequence` tie keys, and root-relative patch validation prevent mixed incarnations. In 48 fixed-live cycles, slot HWM reached seven by cycle two and page HWM reached 82 by cycle four; both then plateaued with exact v2/v3 TIDs and scores. Restart, old-reader page fencing, abort/savepoint/2PC, and real-model semantic lifecycle gates pass without a corpus scan. | Resolved |
+| CSG-I93 | P0 | Semantic inference runs outside the append lock. After CSG-I92, a source slot could theoretically be drained and reused between model output validation and L0 append, allowing stale output to target a new incarnation. | Completion/quarantine append now accepts the complete source COW record as a compare-and-append guard. Under the append lock it loads one current manifest and at most `II42_DOCUMENT_COW_RADIX_LEVELS + 1` COW objects, rejects any owner/state/retirement/residency mismatch, and publishes nothing stale. The bounded lookup unit gate, 11/11 real-model lifecycle gates, and 21/21 transaction/restart gates pass. | Resolved |
+| CSG-I94 | P0 | The first CSG-I92 allocator excluded active and pending claims by materializing both complete linked-L0 frontiers under the append lock, making foreground UPSERT work `O(delta)` despite bounded COW slot lookup. | Read-root v3 reuses its previously zero-reserved offset 28 as a checked `reusable_document_slot_cursor`. One UPSERT loads one maintenance manifest and follows one fixed-depth document-COW path at or above the cursor, advances the cursor with its L0 append, and never loads an L0 snapshot. Rotation preserves it; maintenance resets it only after both frontiers are empty. Old v3 roots decode the former zero field safely. Status exposes the cursor, and fixed-live, real-model, transaction/restart, and 1,024-row frontier gates pass. | Resolved |
+| CSG-I95 | P1 | The current-tree 40,000-document paired matrix preserved exact ids and scores and passed every folded/static gate, but one impact-specialized p95 measurement was `1.111x` the materialized path, above the `1.05x` gate. Mean, p50, p99, and QPS passed. The host simultaneously reported load `7.382/7.112/6.533` and a high-I/O disk image job, so this is not yet attributable to the scorer. | Clean 40k and 250k observed-work reruns passed all exactness and performance gates. Impact/materialized p95 ratios were `0.43578x` and `0.12583x`; folded/static p95 ratios were `0.95344x` and `0.98780x`. The noisy red sample did not reproduce. | Resolved |
+| CSG-I96 | P0 | Root-relative score-slot reuse requires `born_sequence` ordering, but the first tie-break implementation selected zero-score fallback documents by scanning every score slot. Any normal query with fewer than `k` positive hits, as well as an empty or unknown-id query, therefore regressed to `O(corpus)` query work. | Snapshot attachment now builds one disposable live-slot order from checked COW `born_sequence` keys and the visible L0 overlay. Invalid TIDs and aborted holes are excluded and exact live cardinality is enforced. Block-max all-zero ranking and MVCC zero-score completion consume only the required ordered prefix. Core instrumentation proves `k=3` examines three ordered documents rather than all eight score slots; 52/52 native, 11/11 real-model SAE, 21/21 transaction/restart, and 64/256/1,024 semantic-frontier gates preserve exact v2/v3 behavior. Full-scale attach/RSS cost remains a release gate under CSG-I95/CSG-10. | Resolved |
+| CSG-I97 | P0 | Promoting convergent v3 for normal builds while leaving `ambuildempty()` on generation-delta v2 would make an UNLOGGED index silently change physical format after crash recovery copies INIT over MAIN. | Initial sealed-bundle publication is fork-aware. INIT is a complete zero-document v3 generation with the same checked query/model contract as MAIN and WAL coverage for every INIT page. The seven-gate empty/UNLOGGED lifecycle proves crash restore, first post-crash mutation, and BM25/SAE contract stability. Existing legacy indexes remain the only v2 boundary and migrate explicitly by `REINDEX`. | Resolved |
+| CSG-I98 | P0 | A maintenance transaction could make a replacement root buffer-visible and return success while its final Generic WAL record remained beyond the flush position. An immediate crash then recovered the previous root even though queries had remained logically exact. Session-scoped maintenance ownership also allowed another worker to chain from the not-yet-durable root. | Internal maintenance ownership is transaction-scoped and remains held until transaction end. Maintenance-only active-L0 rotations and COW manifest switches flush their final root WAL record before returning success; normal foreground L0 appends retain PostgreSQL commit semantics. A clean 21-gate transaction/MVCC/VACUUM/2PC suite recovers the exact compacted generation and zero linked-L0 debt after immediate stop. Neighboring default-v3 55/55, real-model SAE 11/11, and UNLOGGED/INIT 7/7 suites remain green. | Resolved |
+| CSG-I99 | P0 | An old read root may end inside a physical linked-L0 tail page that a later writer legally extends or links to a successor chain. Requiring the physical page to end exactly at the old logical frontier reports a false page-order failure under concurrent reads and writes. | The reader now treats its root as a logical record/sequence prefix, validates and excludes complete newer suffix records, and accepts a newer tail link only after the old frontier is complete. Chain order comes from checked ordinals/links rather than block-number monotonicity. A deterministic post-root-decode pause proved same-page `1 -> 1` and successor `1 -> 8` appends: both old readers returned their exact old rows and both new readers observed the committed row. The final 8x8 writer/reader/VACUUM run retained this gate. | Resolved |
+| CSG-I100 | P0 | Real-model fixed-live churn can finish with exact queries and zero L0/semantic debt while retirement ranges accumulate on the clean `no_pending` path. A 24-cycle diagnostic grew from 166 to 1,138 physical pages, retained 422 reachable pages, and reached the 64-range cap, where dropping ranges would turn no-failure churn into unbounded safe leakage. | At 16 retirement ranges, clean maintenance attempts one reader-fenced identity-manifest transition. It preserves every query object/frontier, hands the old ranges to checked FSM markers, and retains only the superseded manifest without a posting, vocabulary, document, or model scan. Linked-L0 claims individual recyclable pages; bounded multi-run COW claims restore undersized fragments and refresh FSM state. In the final 24-cycle fixed-representation real-model gate, every second-half sample was exactly 1,418 pages / 11,616,256 bytes. 288/288 mutations, 329 reader queries, 664 maintenance calls, 669 VACUUM calls, native/oracle parity, zero runtime failures, and zero busy rejections passed. | Resolved |
+| CSG-I101 | P0 | The design claimed immediate exact BM25 corpus statistics after UPDATE/DELETE, but PostgreSQL's AM contract gives `aminsert` only the replacement tuple/TID and gives no index callback for DELETE. Before VACUUM, heap MVCC hides dead rows while their old length/DF contribution can still change scores and rank relative to REINDEX. Recovering the predecessor in the foreground would require a heap-wide lookup, executor-private coupling, or trigger lifecycle. | Keep foreground writes row-bounded and make the real boundary explicit: v3 status reports `retirement_statistics = vacuum_convergent`; the design distinguishes immediate row visibility from retirement-statistics convergence. A native differential gate requires the pre-VACUUM live row set to match a REINDEX oracle and, after `VACUUM (INDEX_CLEANUP ON)`, requires exact ID, rank, and score parity for UPDATE and DELETE without a whole-index query overlay. | Resolved |
+| CSG-I102 | P0 | A manual v3 mutation updates stale state without changing the immutable segment root. The backend-local cache therefore matched the old root and returned before checking the current metapage stale flag, suppressing the documented stale `NOTICE` on cache hits. | Check the caller-supplied current metapage stale flag before either cache-hit or cold-attach return, emit one consistent notice, and remove the duplicate cold-only branch. Preserve old-root queryability and manual no-overlay semantics. | Resolved |
+| CSG-I103 | P0 | The monolithic `ii42_integration` expected file still encodes legacy v2 byte/page sizes, one-shot delta folds, old overlay-budget behavior, unstable internal document slots, and pre-VACUUM score constants. Blindly accepting its current v3 output would hide contract regressions and make the release gate layout-dependent. | Replace obsolete assertions with v3 logical gates: staged bounded convergence, business-ID/TID joins, immediate MVCC row visibility, post-VACUUM REINDEX score/rank parity, exact linked-L0 visibility beyond legacy overlay budgets, scheduler debt observability, and the current cache-tier contract. Retain deterministic physical-layout snapshots only where they intentionally gate the format. | Resolved |
+| CSG-I104 | P0 | The shared-preload lifecycle closure still treated every fresh index as a v2 DSM blob. A large v3 exact-root preload therefore reported `loading` with no DSM candidate bytes, and the test incorrectly required a 1 MiB arena admission miss even though convergent storage intentionally prewarms relation pages through PostgreSQL's buffer cache. It also expected unmarked foreground v3 reads to allocate private-cache residents and evict them under arena pressure. | The v3 gate now requires a physical payload larger than the configured arena to remain non-DSM-share-eligible, become resident through one exact-root marker, explicitly report `tier=postgres_buffer_cache`, stay queryable, and produce no DSM admission miss. Unmarked foreground v3 reads remain queryable without polluting the auto-preload registry or evicting marked roots. Separate explicit legacy-v2 fixtures retain decoded-payload admission, eviction, pinning, and rollout coverage. | Resolved |
+| CSG-I105 | P0 | Convergent preload keeps relation pages in PostgreSQL shared buffers and stores only an exact-root marker in the II-42 arena, but normal query attach still called `ii42_segment_pages_load_sealed_snapshot()` and retained the complete decoded manifest, vocabulary, term/fold metadata, payload views, document metadata, tie-break order, and L0 snapshot in each backend. | The public v3 routes now use a checked root, page-native posting/document cursors, query-specific L0 projection, bounded top-k state, and exact zero-score authority. The 79-gate lifecycle is exact. At 80k versus 5k rows, the complex raw-query RSS gate measured zero index-scaled II-42 context bytes, 12 KiB malloc growth, and 272 KiB effective private-writable growth. Full snapshots remain maintenance/test oracles only. | Resolved |
+| CSG-I106 | P0 | Public raw-query helpers used page-native scoring only for simple terms. Boolean, phrase, prefix, and negated query shapes still attached the complete decoded generation. | Every positive shape now uses one fixed-root progressive page-native stream. Boolean, phrase, and negation are heap-verified under the same snapshot; immutable and visible-L0 prefixes expand to exact per-term coordinates so each term keeps its own DF/IDF. The active-L0 raw-query gate, including 2,000 overlapping prefix terms, passes exact v2/v3 IDs and scores, and the complex-query backend-memory gate passes. | Resolved |
+| CSG-I107 | P1 | Immutable prefix expansion is output-bounded but obtains matches by scanning the hash-COW lexicon, so cold CPU and shared-buffer reads remain `O(vocabulary)` even though backend memory is bounded. | Manifest v12 owns a checksummed ordered prefix-COW tree. Native queries range-seek it; a 20k-key zero-match unit gate loads at most tree depth. Suffix publication path-copies only affected leaves/ancestors, including the 47/48/49-child split boundary. Native query parity, restart, reclamation, bounded 100k seal, and physical replication pass. | Resolved |
+
+### CSG-I105 closure slices
+
+1. [x] Load a checked foreground context containing only the read root, bounded
+   manifest, fixed query contract, and the two linked-L0 frontier descriptors.
+   Reject flat term directories and never attach vocabulary, DF, payload,
+   document, score-slot, or complete L0-record arrays.
+2. [x] Replace one-term materialization with a checked posting cursor that opens
+   one fold/extent block at a time. Query memory must not scale with a high-DF
+   term.
+3. [x] Score only touched document blocks with fixed scratch and a bounded top-k
+   heap. Resolve candidate document records and length extrema lazily through
+   document COW.
+   - The immutable scorer now merges all query terms and all fold/raw runs in
+     document order, retains one fixed 128-slot document block per global
+     block, and uses an `O(query runs + k)` workspace.
+   - A two-term 513-document probe examined 1,282 postings over two passes but
+     opened only ten document blocks. A separate one-term/eight-run structural
+     fold probe opened two document blocks. Both matched exact snapshot IDs and
+     bit-identical float scores.
+4. [x] Add query-specific linked-L0 token/admission and MVCC handling without
+   rebuilding a complete dynamic vocabulary or score-slot overlay.
+   - The foreground query context no longer materializes either L0 frontier.
+     The isolated 64-gate v3 lifecycle suite preserved CRUD, transaction,
+     rotation, restart, fold, and page-native parity.
+   - One checked visitor now streams pending then active records while retaining
+     at most one reconstructed record plus the format-bounded page inventory.
+    A restart/oversized-record differential gate matched the maintenance
+    snapshot record order, fields, payloads, pages, and bytes exactly.
+    Query-specific MVCC/token projection now serves every public query shape.
+5. [x] Persist or derive a bounded zero-score tie authority so exact
+   `born_sequence` fallback does not scan every document slot.
+6. [x] Route every ordinary v3 BM25 and SAE query shape through the page-native
+   scorer. Keep full snapshots only for maintenance, scrub, diagnostics, and
+   differential test oracles.
+7. [x] Require exact v2/v3 parity plus increasing-corpus, increasing-DF, and
+   multi-backend RSS gates before closing this item.
 
 ## Decision Log
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-07-31 | Treat shared preload as a strict ownership boundary, not merely a warmup hint. | Model runtime and mutable unified state must be postmaster-owned; relation-owned v3 pages use PostgreSQL shared buffers; ordinary backends may retain only bounded workspace. A complete decoded v3 snapshot per backend defeats connection-pool safety even if its source pages were prewarmed. |
+| 2026-07-31 | Reclaim accumulated retirement ranges through a thresholded identity-manifest transition on the clean maintenance path. | Real-model churn can drain all logical work before optional compaction consumes retirement metadata. A bounded root-only transition closes that storage lifecycle without adding a corpus scan, a second allocator, or foreground work. |
+| 2026-07-31 | Interpret each linked-L0 frontier as a logical prefix of physically appendable pages. | Concurrent later writers may extend the old tail or link a complete chain. Old readers must validate physical suffixes without exposing them or rejecting a valid historical root. |
 | 2026-07-31 | Supersede permanent score-slot uniqueness with root-relative safe reuse. | CSG-I91 bounded payload history yet fixed-live-set capacity still grew one COW leaf every 16 updates. A descendant root may reuse a numeric slot only after the removal horizon and zero active, pending, immutable, fold, retirement, and semantic references; old roots retain the old incarnation. This preserves snapshot correctness without making query workspace proportional to historical churn. |
 | 2026-07-31 | Use a checked recyclable-page marker between manifest retirement and index-FSM reuse. | PostgreSQL's index FSM is reconstructible and may be stale after crash. A physical marker makes stale free hints rejectable, while lost hints cause only safe append fallback or bounded leakage. |
 | 2026-07-31 | Reuse the existing relation `AccessExclusiveLock` transition fence as the Hot Standby drain point. | PostgreSQL WAL-logs relation AccessExclusive locks and recovery holds them through transaction completion. Handoff therefore needs no custom WAL resource manager or per-write relation fence when root publication and recyclable markers remain in the same transaction. |
@@ -979,3 +1094,19 @@ Add one row for every closed phase or issue.
 | 2026-07-31 | CSG-I89 exact transition retirement | `/tmp/ii42-csg89-fixed-churn-toggle.json`, `/tmp/ii42-csg89-sae.json`, core tests, clean PG18 PGXS build, `py_compile`, and `git diff --check` | Term, document, and lexical-lookup COW patches return their exact superseded objects; pending seal also returns every consumed linked-L0 page. The strengthened native lifecycle passed 48/48 gates, including exact `14/14` and `118/118` hint/interior equality. Real-model SAE lifecycle remained 11/11. A true 24-cycle four-row UPDATE/VACUUM matrix stayed v2 TID/score exact and ended at `591/591` retired/unreachable blocks. |
 | 2026-07-31 | CSG-I90 fixed-live-set growth diagnosis | `/tmp/ii42-csg89-fixed-churn-toggle.json` | Complete retirement evidence did not produce physical convergence: the published high-water mark grew from 40 to 608 blocks while the reachable live set stayed between 16 and 19 blocks. Sixteen bounded compactions each reused seven blocks, proving that optional COW reuse works but foreground linked-L0 and mandatory append-only seal remain outside the reusable-page allocator. Range capacity is not the blocker: the final exact evidence occupied only four of 64 ranges. |
 | 2026-07-31 | CSG-I90/I91 page reuse and bounded history closure | `/tmp/ii42-csg91-history-barrier-final.json`, core tests, clean PG18 PGXS build, `py_compile`, and `git diff --check` | Full native lifecycle passed 50/50. Reader-fenced FSM handoff and marker validation reduced 48-cycle growth from 608 to 79 blocks. COW-authoritative attach plus bounded retirement filtering kept alternating compaction inputs near 1,248 and 1,888-1,976 bytes. Delete-all compaction emitted an empty history barrier, remained query-ready, accepted a new active-L0 row, converged, and survived immediate-stop restart. Remaining HWM steps at cycles 16/31/46 exactly match permanent document-slot allocation and are isolated to CSG-I92. |
+| 2026-07-31 | CSG-I92/I94 root-relative slot reuse and bounded foreground claim | `/tmp/ii42-slot-cursor-smoke.json`, core tests, clean PG18 PGXS build, `py_compile`, and `git diff --check` | Full native lifecycle passed 52/52. Four live rows completed 48 UPDATE/VACUUM/convergence cycles with exact v2/v3 TIDs and scores. Slot HWM reached seven by cycle two and page HWM reached 82 by cycle four; both remained flat through cycle 47. The persisted cursor was zero after every converged cycle, while source inspection confirms the allocator no longer loads either complete L0 frontier. Restart preserved the current incarnations. |
+| 2026-07-31 | CSG-I93 semantic compare-and-append guard | `/tmp/ii42-slot-cursor-sae-smoke.json`, `/tmp/ii42-slot-cursor-transactional.json`, and core COW lookup gates | The guarded writer compares the complete source record under the append lock through at most six immutable COW object loads. All 11 real-model lexical-first/HOT/stale/crash/VACUUM/restart gates and all 21 commit/rollback prepared, savepoint, old-snapshot, reclamation, and eventual semantic transaction gates passed. |
+| 2026-07-31 | Convergent semantic frontier performance | `/tmp/ii42-slot-cursor-convergent-frontier.json` | Explicit convergent v3 runs at 64, 256, and 1,024 pending rows passed exact pending/final full-overlay oracle comparison and drained to zero. The 1,024-row run used four fixed 256-row semantic batches, survived restart, and recorded zero frontier scans. The final reusable-slot cursor was zero. Corpus-independent COW lookup work is enforced separately by the six-object core gate. |
+| 2026-07-31 | CSG-I96 bounded zero-score tie order | `/tmp/ii42-tiebreak-segment-smoke.json`, `/tmp/ii42-tiebreak-sae-smoke.json`, `/tmp/ii42-tiebreak-transactional.json`, `/tmp/ii42-tiebreak-semantic-frontier.json`, and core block-max instrumentation | A generation-local live-slot order preserves `born_sequence` tie semantics without scanning retired slot history. The focused `k=3` gate examined three ordered candidates instead of the fallback path's eight score slots. Native lifecycle passed 52/52, real-model SAE lifecycle passed 11/11, transaction/savepoint/2PC/crash-restart passed 21/21, and convergent semantic frontier levels 64/256/1,024 remained oracle-exact, drained to zero, survived restart, and recorded zero frontier scans. |
+| 2026-07-31 | CSG-I22/I97 default-v3 and INIT closure | `/tmp/ii42-v3-default-segment-smoke-durable-root.json` and `/tmp/ii42-v3-default-init-unlogged-durable-root.json` | Fresh builds use v3 linked-L0 while legacy fixtures remain v2 until explicit `REINDEX`. All 55 native lifecycle gates passed. Empty logged indexes were query-ready, UNLOGGED BM25/SAE crash restore retained v3 and the model contract, and first post-crash mutations used linked-L0; all seven INIT lifecycle gates passed. |
+| 2026-07-31 | CSG-I98 durable maintenance root | `/tmp/ii42-v3-default-transactional-durable-root-clean.json`, `/tmp/ii42-v3-default-segment-smoke-durable-root.json`, `/tmp/ii42-v3-default-sae-lifecycle-durable-root.json`, and `/tmp/ii42-v3-default-init-unlogged-durable-root.json` | Internal maintenance locks remain transaction-scoped and successful maintenance flushes only its final physical root record. Immediate-stop recovery retained the exact compacted generation with zero active/pending L0 debt. Transaction/MVCC/VACUUM/2PC passed 21/21, native v3 passed 55/55, real-model SAE passed 11/11, and empty/UNLOGGED INIT passed 7/7 without a `pageinspect` dependency. |
+| 2026-07-31 | CSG-I99 linked-L0 logical-prefix closure | `/tmp/ii42-v3-linked-prefix-lexical-1x1x1.json` and `/tmp/ii42-v3-final-linked-prefix-reclaim-8x8x12.json` | A native reader paused after root decode while a concurrent writer first extended the same physical page (`1 -> 1`) and then linked an oversized successor chain (`1 -> 8`). Each paused reader returned exactly its pre-append rows; a new reader observed the new row. Cleanup returned zero delta debt and the exact pre-fixture query set. The gate runs on BM25 eventual storage to isolate root semantics from semantic completion; the same binary then passed real-model SAE concurrency. |
+| 2026-07-31 | CSG-I100 clean-state reclamation closure | `/tmp/ii42-v3-final-linked-prefix-reclaim-8x8x12.json`, `/tmp/ii42-v3-final-transactional.json`, `/tmp/ii42-v3-final-segment-read.json`, `/tmp/ii42-v3-final-sae-lifecycle.json`, and `/tmp/ii42-v3-final-empty-unlogged.json` | Reader-fenced identity publication, individual-page linked-L0 reuse, and bounded fragmented-run FSM claims closed the no-pending retirement leak. Under 8 writers, 8 readers, maintenance, and VACUUM, 288/288 mutations and 329 reads passed with native/oracle parity, zero runtime failures, and zero busy rejections. All 12 second-half samples of a 24-cycle fixed-representation real-model churn stayed at exactly 1,418 pages and 11,616,256 bytes. Fresh-source qualification passed core 1/1, transaction 21/21, native 55/55, SAE 11/11, and UNLOGGED/INIT 7/7. |
+| 2026-07-31 | CSG-I101 retirement-statistics contract | `/tmp/ii42-v3-retirement-contract-smoke-v2.json` from `scripts/test_convergent_segment_read_smoke.py` | All 57 local native gates passed. The UPDATE/DELETE fixture preserved the exact live business-ID set before VACUUM while measuring maximum score drift of `0.0340861082` for `alpha` and `0.7205848694` for `omega`. After `VACUUM (INDEX_CLEANUP ON)`, both terms matched a fresh REINDEX oracle exactly in IDs, rank, and float scores. Status reported `retirement_statistics = vacuum_convergent`; no heap-wide query overlay was introduced. |
+| 2026-07-31 | CSG-I102/I103 manual-cache and v3 regression closure | `/tmp/ii42-v3-regression-modernized-final/` from `scripts/test_extension_regression_temp_pg.py` | The manual stale notice now runs before either backend-cache return while preserving old-root queryability. The complete isolated PG18 integration suite passed `1/1` after replacing v2 assumptions with linked-L0 visibility, staged bounded maintenance, exact scheduler debt, business-ID results, and post-VACUUM score assertions. The expected snapshot was accepted only after every new logical gate returned true and no unexpected SQL or runtime error remained. |
+| 2026-07-31 | CSG-I104 preload-tier closure | `/tmp/ii42-v3-post-outage-preload-lifecycle-final.log`, `/tmp/ii42-v3-post-outage-auto-preload.log`, `scripts/test_shared_preload_generation_cache.py`, and `/tmp/ii42-v3-post-outage-generation-rollout.log` | A 203,202,560-byte v3 root exceeded the 1 MiB II-42 arena, prewarmed through `tier=postgres_buffer_cache`, retained one eight-byte exact-root marker, and recorded zero DSM admission misses. Marked v3 roots warmed in priority order without unmarked registry pollution. Explicit test-only legacy v2 fixtures separately passed decoded-payload pressure eviction, active-reference pinning, and obsolete-generation reclamation. |
+| 2026-07-31 | CSG-I105 bounded context, posting cursor, immutable scorer, and L0 stream | `/tmp/ii42-csg-i105-l0-stream.json`, fresh core build, PG18 PGXS build, `py_compile`, and scoped `git diff --check` | A foreground context loads only the checked root, bounded manifest, fixed query contract, and linked-L0 descriptors without vocabulary, DF, document, payload, score, or complete L0 arrays. A two-term probe examined 1,282 postings over two passes while opening ten fixed 128-slot document blocks; a structural-fold probe merged eight immutable runs for one term while opening two document blocks. Both used an `O(query runs + k)` workspace and matched full-snapshot top-k IDs plus float scores exactly. The common linked-L0 parser now either collects maintenance records or streams one transient record; after restart, an oversized cross-page record plus two inline records matched snapshot order, fields, payloads, page count, and bytes exactly. All 65 native lifecycle gates passed. Query-specific L0 projection, zero-score authority, full-route cutover, and multi-backend RSS closure remain open. |
+| 2026-08-01 | CSG-I107 ordered prefix closure | Core prefix-COW tests and `/tmp/ii42-final-bounded-text-seal-20260801.json` | A 20k-key zero-match seek loads at most tree depth; external suffix path-copy preserves the prior root and the 47/48/49-child split regression passes. At 2k/20k/100k vocabulary, two-term seal medians were 1.44/1.77/2.05 ms with 432-460 logical bytes, 23-27 physical pages, and 190,544-223,656 WAL bytes per seal. |
+| 2026-08-01 | Final lifecycle and concurrency matrix | `/tmp/ii42-final-prefix-fix-segment-read-guard-a-20260801.json`, `/tmp/ii42-final-prefix-fix-segment-read-guard-b-20260801.json`, `/tmp/ii42-final-prefix-fix-sae-lifecycle-20260801.json`, `/tmp/ii42-final-prefix-fix-transactional-20260801.json`, `/tmp/ii42-final-prefix-fix-concurrency-20260801.json`, and `/tmp/ii42-final-prefix-fix-fairness-20260801.json` | Two simultaneous native runs passed 80/80 each; real-model SAE passed 11/11; transaction/restart passed 21/21; 8 writers plus 8 readers completed all 288 mutations with zero failures/busy rejections; four SAE indexes plus realtime BM25 met fairness and restart-reconciliation gates. |
+| 2026-08-01 | Final recovery, replication, and memory matrix | `/tmp/ii42-final-prefix-fix-empty-unlogged-20260801.json`, `/tmp/ii42-final-prefix-fix-replication-20260801.json`, `/tmp/ii42-final-prefix-fix-standby-preload-20260801.json`, and `/tmp/ii42-final-prefix-fix-backend-rss-20260801.json` | Empty/UNLOGGED passed 7/7; primary/standby replay covered L0, semantic completion, 2PC, CRUD, REINDEX, and BM25/SAE conversion; standby exact-root preload converged. The 5k-to-80k backend delta retained zero II-42 context bytes, 12 KiB malloc, and 5.625 MiB private-live writable memory, below the 16 MiB gate, with shared-root markers present. |
+| 2026-08-01 | Final package and migration closure | `/tmp/ii42-final-prefix-fix-regression-20260801`, `/tmp/ii42-final-prefix-fix-source-migration-20260801.json`, `scripts/test_extension_schema_smoke.py`, and `scripts/test_product_convergence_inventory.py` | Isolated PG18 regression passed 1/1; staged `psql_bm25s` source-table migration retained side-by-side scores, CRUD parity, rollback, and source rows; non-public schema and product inventory gates passed. |

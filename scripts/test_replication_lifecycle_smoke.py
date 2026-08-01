@@ -264,6 +264,7 @@ def generation_ready(
         return None
     posting_state = generation.get('posting')
     primary_state = generation.get('primary')
+    layout = generation.get('layout')
     if not isinstance(posting_state, dict) or not isinstance(primary_state, dict):
         return None
     if (
@@ -272,16 +273,21 @@ def generation_ready(
         or generation.get('atomic') is not True
         or generation.get('valid') is not True
         or int(generation.get('docs', -1)) != docs
+        or not isinstance(layout, dict)
+        or layout.get('storage') != 'convergent_segments'
     ):
         return None
     if semantic:
         if (
-            primary_state.get('role') != 'identity_map'
-            or int(primary_state.get('payload_bytes', -1)) != 0
+            primary_state.get('role') != 'unified_posting'
+            or primary_state.get('identity') != 'segment_versions'
+            or int(primary_state.get('payload_bytes', 0)) <= 0
             or posting_state.get('role') != 'unified_posting'
             or posting_state.get('active') is not True
             or posting_state.get('valid') is not True
             or int(posting_state.get('record_count', -1)) != docs
+            or int(posting_state.get('bytes', -1))
+            != int(primary_state.get('payload_bytes', -2))
         ):
             return None
     elif (
@@ -657,21 +663,59 @@ def main() -> None:
                     docs=3,
                     semantic=False,
                 )
-                if (
-                    bm25 is None
-                    or semantic is None
-                    or conversion is None
-                    or bm25_top_hit(conn) != 1
-                    or semantic_hits(conn, initial_semantic_query)
-                    != primary_initial_semantic_hits
-                    or text_hits(
-                        conn,
-                        index_name='docs_convert_idx',
-                        table_name='docs_convert',
-                        query=conversion_query,
-                    ) != primary_initial_conversion_hits
-                ):
-                    return None
+                bm25_hit = bm25_top_hit(conn)
+                standby_semantic_hits = semantic_hits(
+                    conn,
+                    initial_semantic_query,
+                )
+                standby_conversion_hits = text_hits(
+                    conn,
+                    index_name='docs_convert_idx',
+                    table_name='docs_convert',
+                    query=conversion_query,
+                )
+                mismatches = {
+                    'bm25_generation_ready': bm25 is not None,
+                    'semantic_generation_ready': semantic is not None,
+                    'conversion_generation_ready': conversion is not None,
+                    'bm25_top_hit': bm25_hit,
+                    'semantic_hits_match': (
+                        standby_semantic_hits
+                        == primary_initial_semantic_hits
+                    ),
+                    'conversion_hits_match': (
+                        standby_conversion_hits
+                        == primary_initial_conversion_hits
+                    ),
+                }
+                if not all(
+                    value is True
+                    for key, value in mismatches.items()
+                    if key != 'bm25_top_hit'
+                ) or bm25_hit != 1:
+                    observations = {
+                        'checks': mismatches,
+                        'bm25_status': index_status(conn, 'docs_bm25_idx'),
+                        'semantic_status': index_status(
+                            conn,
+                            'docs_semantic_idx',
+                        ),
+                        'conversion_status': index_status(
+                            conn,
+                            'docs_convert_idx',
+                        ),
+                        'primary_semantic_hits': (
+                            primary_initial_semantic_hits
+                        ),
+                        'standby_semantic_hits': standby_semantic_hits,
+                        'primary_conversion_hits': (
+                            primary_initial_conversion_hits
+                        ),
+                        'standby_conversion_hits': standby_conversion_hits,
+                    }
+                    raise RuntimeError(
+                        json.dumps(observations, sort_keys=True)
+                    )
                 return {
                     'bm25': bm25,
                     'semantic': semantic,
@@ -701,6 +745,10 @@ def main() -> None:
 
         initial_semantic_generation = str(
             initial['semantic']['generation']['generation_id']
+        )
+        semantic_maintenance_lock = acquire_maintenance_lock(
+            primary_dsn,
+            'docs_semantic_idx',
         )
         rollback_gid = 'ii42_replication_rollback_prepared'
         commit_gid = 'ii42_replication_commit_prepared'
@@ -840,13 +888,38 @@ def main() -> None:
             )
             commit_lsn = primary_flush_lsn(conn)
         commit_started = time.monotonic()
+        commit_replay_observation: dict[str, Any] = {}
 
         def commit_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
-                if not standby_has_replayed(conn, commit_lsn):
+                replayed = standby_has_replayed(conn, commit_lsn)
+                if not replayed:
+                    commit_replay_observation.clear()
+                    commit_replay_observation['wal_replayed'] = False
                     return None
                 status = index_status(conn, 'docs_semantic_idx')
                 hits = semantic_hits(conn, commit_query)
+                heap_visible = bool(
+                    conn.execute(
+                        'SELECT EXISTS ('
+                        'SELECT 1 FROM docs_semantic WHERE id = 91'
+                        ')',
+                    ).fetchone()[0]
+                )
+                commit_replay_observation.clear()
+                commit_replay_observation.update(
+                    {
+                        'wal_replayed': True,
+                        'heap_visible': heap_visible,
+                        'generation_id': (
+                            status['generation']['generation_id']
+                        ),
+                        'delta_records': (
+                            status['details']['delta_records']
+                        ),
+                        'hits': hits,
+                    }
+                )
                 if (
                     status['generation']['generation_id']
                     != initial_semantic_generation
@@ -855,13 +928,19 @@ def main() -> None:
                     return None
                 return {'status': status, 'hits': hits}
 
-        committed = wait_until_timed(
-            summary,
-            'commit_prepared',
-            'prepared commit visibility replay',
-            commit_replay,
-            started_at=commit_started,
-        )
+        try:
+            committed = wait_until_timed(
+                summary,
+                'commit_prepared',
+                'prepared commit visibility replay',
+                commit_replay,
+                started_at=commit_started,
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f'{exc}; last_observation='
+                f'{json.dumps(commit_replay_observation, sort_keys=True)}'
+            ) from exc
         summary['checks']['prepared_transaction_replay'] = {
             'generation': initial_semantic_generation,
             'rollback_prepare': rollback_prepared,
@@ -869,6 +948,11 @@ def main() -> None:
             'commit_prepare': commit_prepared,
             'commit': committed,
         }
+        release_maintenance_lock(
+            semantic_maintenance_lock,
+            'docs_semantic_idx',
+        )
+        semantic_maintenance_lock = None
 
         with psycopg.connect(primary_dsn) as conn:
             conn.execute('DELETE FROM docs_semantic WHERE id = 91')
@@ -979,8 +1063,8 @@ def main() -> None:
 
         standby_delta_cache_before = wait_until_timed(
             summary,
-            'unified_delta',
-            'standby unified delta replay',
+            'linked_l0',
+            'standby linked-L0 replay',
             standby_delta_replayed,
             started_at=unified_delta_replay_started,
         )
@@ -1008,31 +1092,33 @@ def main() -> None:
         standby_warm_shared = (
             standby_delta_cache_after_warm['shared_preload']
         )
-        standby_before_entries = standby_before_shared[
-            'unified_delta_cache_entries'
-        ]
-        standby_before_current = standby_before_shared[
-            'unified_delta_cache_current'
-        ]
-        if (
-            standby_before_entries not in (0, 1)
-            or (
-                standby_before_entries == 0
-                and standby_before_current is not False
+
+        def legacy_delta_cache_inactive(state: dict[str, Any]) -> bool:
+            return (
+                state['unified_delta_cache_entries'] == 0
+                and state['unified_delta_cache_current'] is False
+                and state['unified_delta_cache_loading'] is False
             )
-            or standby_delta_cold_hits != primary_pending_semantic_hits
+
+        primary_before_shared = primary_delta_cache_before['shared_preload']
+        primary_after_shared = primary_delta_cache_after['shared_preload']
+        if (
+            standby_delta_cold_hits != primary_pending_semantic_hits
             or standby_delta_warm_hits != primary_pending_semantic_hits
-            or standby_cold_shared['unified_delta_cache_entries'] != 1
-            or standby_cold_shared['unified_delta_cache_current'] is not True
-            or standby_warm_shared['unified_delta_cache_entries'] != 1
-            or standby_warm_shared['unified_delta_cache_current'] is not True
-            or standby_warm_shared['unified_delta_cache_loading'] is not False
+            or not legacy_delta_cache_inactive(primary_before_shared)
+            or not legacy_delta_cache_inactive(primary_after_shared)
+            or not legacy_delta_cache_inactive(standby_before_shared)
+            or not legacy_delta_cache_inactive(standby_cold_shared)
+            or not legacy_delta_cache_inactive(standby_warm_shared)
         ):
             raise RuntimeError(
-                'standby did not publish one exact shared unified delta '
-                f'cache: primary_hits={primary_pending_semantic_hits}, '
+                'convergent linked-L0 replay diverged or activated the '
+                'legacy unified delta cache: '
+                f'primary_hits={primary_pending_semantic_hits}, '
                 f'standby_cold_hits={standby_delta_cold_hits}, '
                 f'standby_warm_hits={standby_delta_warm_hits}, '
+                f'primary_before={primary_before_shared}, '
+                f'primary_after={primary_after_shared}, '
                 f'standby_before={standby_before_shared}, '
                 f'standby_cold={standby_cold_shared}, '
                 f'standby_warm={standby_warm_shared}'
@@ -1042,7 +1128,7 @@ def main() -> None:
             'docs_semantic_idx',
         )
         semantic_maintenance_lock = None
-        summary['checks']['eventual_unified_delta_cache_rebuild'] = {
+        summary['checks']['eventual_linked_l0_replay'] = {
             'primary_pending_status': primary_pending_status,
             'primary_before': primary_delta_cache_before,
             'primary_after': primary_delta_cache_after,
@@ -1369,7 +1455,15 @@ def main() -> None:
                     or not isinstance(generation, dict)
                     or generation.get('layout') != expected_layout
                 ):
-                    return None
+                    raise RuntimeError(
+                        json.dumps(
+                            {
+                                'expected_layout': expected_layout,
+                                'observed_status': status,
+                            },
+                            sort_keys=True,
+                        )
+                    )
                 try:
                     text_hits(
                         conn,
@@ -1394,6 +1488,7 @@ def main() -> None:
                     'matches': False,
                     'physical': 'bm25s',
                     'requested': 'bm25s_sae',
+                    'storage': 'convergent_segments',
                 }
             ),
             started_at=bm25_to_sae_mismatch_started,
@@ -1469,6 +1564,7 @@ def main() -> None:
                     'matches': False,
                     'physical': 'bm25s_sae',
                     'requested': 'bm25s',
+                    'storage': 'convergent_segments',
                 }
             ),
             started_at=sae_to_bm25_mismatch_started,

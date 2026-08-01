@@ -70,9 +70,11 @@ validates:
    hidden by heap MVCC and leave only reclaimable physical debt;
 7. a non-indexed HOT update keeps the generation stable and resolves its old
    indexed TID to the current visible tuple;
-8. committed `DELETE` is hidden immediately;
+8. committed `DELETE` is hidden immediately even before retirement statistics
+   converge;
 9. `VACUUM` pins one generation while it discovers dead TIDs and publishes
-   tombstones, and a recycled CTID cannot revive the retired posting;
+   tombstones, a recycled CTID cannot revive the retired posting, and
+   UPDATE/DELETE scores and rank then match a fresh `REINDEX` oracle exactly;
 10. `REINDEX` preserves the rounded ranking digest;
 11. a failed model rebuild preserves the complete previous generation;
 12. eventual writes append exact lexical-pending records with zero foreground
@@ -115,10 +117,10 @@ validates:
     nonzero LSN, proving their bytes and counters were emitted by one Generic
     WAL action;
 27. a deterministic online-maintenance pause fixes the build snapshot, then a
-    concurrent writer forces the first-generation, no-prefix fallback. The
-    replacement publishes exactly one carried record and one pending write,
-    matches the full-overlay oracle before and after fast restart, compacts to
-    zero debt, and then retains the bounded generation-page plateau;
+    concurrent writer advances the linked-L0 frontier while an older root is
+    pinned. The old reader excludes the later record, a new reader includes it,
+    both match the full-overlay oracle across fast restart, and maintenance
+    converges to zero debt with a bounded page plateau;
 28. a deterministic BM25 lightweight-fold pause permits a normal writer to
     commit during the build, rejects the stale publication with `meta_changed`,
     and preserves every physical TID not authorized for reclamation by a VACUUM
@@ -126,8 +128,8 @@ validates:
     old tuple version until snapshot end plus VACUUM; cold restart, crash
     restart, and full `REINDEX` remain exact;
 29. a deterministic semantic-reader pause pins the relation, generation barrier,
-    base manifest, and exact delta identity as one read surface. Concurrent
-    online publication returns `lock_busy`, leaves the generation unchanged,
+    manifest root, and exact linked-L0 identity as one read surface. Concurrent
+    online publication returns `lock_busy`, leaves the root unchanged,
     and produces the same query digest; a later maintenance attempt converges.
 
 Any failed gate is a product failure, not a known-warning baseline.
@@ -150,7 +152,7 @@ commit-prepared, rollback-prepared, deterministic late-pre-commit failure,
 old/new statement snapshots, savepoint rollback, non-HOT `indexUnchanged`,
 NULL and oversized transitions, append-only callback publication, restart,
 VACUUM-only physical reclamation, and zero-debt convergence. Neither
-`PRE_COMMIT` nor `PRE_PREPARE` may publish a replacement generation.
+`PRE_COMMIT` nor `PRE_PREPARE` may publish a descendant manifest.
 
 The second runs eight semantic writers, eight readers, maintenance, and VACUUM
 together, then alternates four insert/delete-compaction cycles. It requires
@@ -236,6 +238,27 @@ python3 scripts/test_extension_regression_temp_pg.py \
 machine it may connect to a long-lived server whose preloaded `ii42` library
 cannot be replaced without a restart, so it is not the preferred local gate.
 
+Preload lifecycle coverage separates the current convergent root from the
+legacy decoded-payload compatibility tier:
+
+```bash
+python3 scripts/test_shared_preload_lifecycle_closure.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_shared_preload_auto_preload.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_shared_preload_generation_cache.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_shared_preload_generation_rollout.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+The first two require fresh v3 roots to prewarm relation pages through
+PostgreSQL shared buffers and retain only exact-root markers in the II-42
+registry. The latter two explicitly build test-only legacy v2 indexes and cover
+arena payload admission, pressure eviction, active-reader pinning, and obsolete
+generation reclamation. A v3 base root must never produce a DSM admission miss
+merely because its physical relation is larger than the II-42 arena.
+
 ## Python And Shell Checks
 
 ```bash
@@ -306,11 +329,18 @@ through both indexes, and removes the old extension only after validation:
 ```bash
 python3 scripts/test_psql_bm25s_source_migration_smoke.py \
     --source-package-root /path/to/psql_bm25s-package \
+    --extension-libdir /path/to/ii42-stage/pkglibdir \
+    --extension-control-dir /path/to/ii42-stage/sharedir \
     --output /tmp/ii42-source-migration.json
 ```
 
 This test does not load an old II-42 catalog or payload. A mismatched
 `psql_bm25s` control/SQL/binary installation is rejected before migration.
+When the current staged paths are provided, both options are mandatory and the
+temporary cluster loads the candidate II-42 binary and catalog directly rather
+than accepting a separately installed system copy. The full maturity suite may
+omit them only after its package preflight proves the installed and staged
+artifacts byte-identical.
 
 The runtime-service smoke also forces `work_mem = '64kB'` for a 4,096-document
 model-backed `CREATE INDEX` and `REINDEX`. It requires an atomic generation,
@@ -399,3 +429,14 @@ immediate.
 
 These values are CPU-only. The P2 checkout is validated for
 `CPUExecutionProvider`, so they make no CUDA throughput claim.
+
+## Convergent Retirement Statistics Gate
+
+`scripts/test_convergent_segment_read_smoke.py` includes a differential
+UPDATE/DELETE fixture for convergent v3. Before `VACUUM`, it requires the live
+business-ID set to match a fresh `REINDEX` oracle while preserving measurable
+score drift from still-unretired tuple versions. After
+`VACUUM (INDEX_CLEANUP ON)`, it requires exact business-ID, rank, and score
+parity for multiple terms. This prevents an accidental return to a
+whole-table query overlay while enforcing the documented
+`vacuum_convergent` boundary.

@@ -5,11 +5,11 @@
 #include <string.h>
 
 #define II42_DOCUMENT_COW_MAGIC UINT32_C(0x44434932)
-#define II42_DOCUMENT_COW_VERSION UINT16_C(2)
-#define II42_DOCUMENT_COW_HEADER_SIZE 112U
-#define II42_DOCUMENT_COW_REF_SIZE 104U
-#define II42_DOCUMENT_COW_CHILD_SIZE 112U
-#define II42_DOCUMENT_COW_RECORD_SIZE 136U
+#define II42_DOCUMENT_COW_VERSION UINT16_C(4)
+#define II42_DOCUMENT_COW_HEADER_SIZE 136U
+#define II42_DOCUMENT_COW_REF_SIZE 128U
+#define II42_DOCUMENT_COW_CHILD_SIZE 136U
+#define II42_DOCUMENT_COW_RECORD_SIZE 160U
 #define II42_DOCUMENT_COW_CHECKSUM_OFFSET 48U
 
 #define II42_DOCUMENT_COW_KNOWN_VERSION_FLAGS                         \
@@ -37,6 +37,9 @@ typedef struct ii42_document_cow_summary
     uint64_t bounded_document_count;
     uint32_t min_document_length;
     uint32_t max_document_length;
+    uint64_t reusable_document_count;
+    uint64_t first_reusable_document_slot;
+    uint64_t min_live_born_sequence;
 } ii42_document_cow_summary;
 
 typedef struct ii42_document_cow_patch_context
@@ -158,7 +161,13 @@ ii42_document_cow_refs_equal(
         left->bounded_document_count ==
             right->bounded_document_count &&
         left->min_document_length == right->min_document_length &&
-        left->max_document_length == right->max_document_length;
+        left->max_document_length == right->max_document_length &&
+        left->reusable_document_count ==
+            right->reusable_document_count &&
+        left->first_reusable_document_slot ==
+            right->first_reusable_document_slot &&
+        left->min_live_born_sequence ==
+            right->min_live_born_sequence;
 }
 
 static bool
@@ -212,7 +221,28 @@ ii42_document_cow_semantic_state_equal(
         memcmp(
             left->semantic_input_fingerprint,
             right->semantic_input_fingerprint,
-            II42_DOCUMENT_FINGERPRINT_BYTES) == 0;
+        II42_DOCUMENT_FINGERPRINT_BYTES) == 0;
+}
+
+bool
+ii42_document_cow_records_equal(
+    const ii42_document_cow_record *left,
+    const ii42_document_cow_record *right
+)
+{
+    return left != NULL && right != NULL &&
+        ii42_document_cow_version_equal(
+            &left->version,
+            &right->version) &&
+        ii42_document_cow_retirement_equal(
+            &left->retirement,
+            &right->retirement) &&
+        ii42_document_cow_semantic_state_equal(
+            &left->semantic_state,
+            &right->semantic_state) &&
+        left->lexical_residency == right->lexical_residency &&
+        left->semantic_residency == right->semantic_residency &&
+        left->event_residency == right->event_residency;
 }
 
 static bool
@@ -230,6 +260,36 @@ ii42_document_cow_record_is_retired(
 )
 {
     return record->retirement.retirement_sequence != 0;
+}
+
+static bool
+ii42_document_cow_record_is_reusable(
+    const ii42_document_cow_record *record
+)
+{
+    return (ii42_document_cow_record_is_aborted(record) ||
+            ii42_document_cow_record_is_retired(record)) &&
+        record->lexical_residency == 0 &&
+        record->semantic_residency == 0 &&
+        record->event_residency == 0;
+}
+
+static uint64_t
+ii42_document_cow_record_last_sequence(
+    const ii42_document_cow_record *record
+)
+{
+    uint64_t sequence = record->version.born_sequence;
+
+    if (record->retirement.retirement_sequence > sequence)
+    {
+        sequence = record->retirement.retirement_sequence;
+    }
+    if (record->semantic_state.transition_sequence > sequence)
+    {
+        sequence = record->semantic_state.transition_sequence;
+    }
+    return sequence;
 }
 
 static bool
@@ -345,6 +405,8 @@ ii42_document_cow_record_validate(
                 version->semantic_input_fingerprint,
                 zero_fingerprint,
                 sizeof(zero_fingerprint)) != 0 ||
+            record->lexical_residency != 0 ||
+            record->semantic_residency != 0 ||
             retirement->retirement_sequence != 0 ||
             semantic->transition_sequence != 0)
         {
@@ -452,12 +514,26 @@ ii42_document_cow_record_transition_validate(
     const ii42_semantic_state_record *old_semantic;
     const ii42_semantic_state_record *next_semantic;
 
-    if (old_record == NULL || next_record == NULL ||
-        !ii42_document_cow_version_equal(
+    if (old_record == NULL || next_record == NULL)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (!ii42_document_cow_version_equal(
             &old_record->version,
             &next_record->version))
     {
-        return II42_ERR_FORMAT;
+        if (!ii42_document_cow_record_is_reusable(old_record) ||
+            next_record->version.document_slot !=
+                old_record->version.document_slot ||
+            next_record->version.born_sequence <=
+                ii42_document_cow_record_last_sequence(old_record) ||
+            next_record->retirement.retirement_sequence != 0 ||
+            next_record->semantic_state.transition_sequence != 0 ||
+            next_record->event_residency == 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        return II42_OK;
     }
     old_retirement = &old_record->retirement;
     next_retirement = &next_record->retirement;
@@ -503,6 +579,8 @@ ii42_document_cow_summary_init(
 {
     memset(summary, 0, sizeof(*summary));
     summary->earliest_retry_after = INT64_MAX;
+    summary->first_reusable_document_slot = UINT64_MAX;
+    summary->min_live_born_sequence = UINT64_MAX;
 }
 
 static void
@@ -523,6 +601,12 @@ ii42_document_cow_summary_add_record(
         !ii42_document_cow_record_is_retired(record))
     {
         summary->live_document_count++;
+        if (record->version.born_sequence <
+            summary->min_live_born_sequence)
+        {
+            summary->min_live_born_sequence =
+                record->version.born_sequence;
+        }
     }
     if (retry_after != INT64_MAX)
     {
@@ -554,6 +638,15 @@ ii42_document_cow_summary_add_record(
         }
         summary->bounded_document_count++;
     }
+    if (ii42_document_cow_record_is_reusable(record))
+    {
+        if (summary->reusable_document_count == 0)
+        {
+            summary->first_reusable_document_slot =
+                record->version.document_slot;
+        }
+        summary->reusable_document_count++;
+    }
 }
 
 static void
@@ -568,6 +661,10 @@ ii42_document_cow_summary_add_ref(
     }
     summary->document_slot_count += ref->document_slot_count;
     summary->live_document_count += ref->live_document_count;
+    if (ref->min_live_born_sequence < summary->min_live_born_sequence)
+    {
+        summary->min_live_born_sequence = ref->min_live_born_sequence;
+    }
     summary->semantic_pending_count += ref->semantic_pending_count;
     if (ref->earliest_retry_after < summary->earliest_retry_after)
     {
@@ -600,6 +697,18 @@ ii42_document_cow_summary_add_ref(
         summary->bounded_document_count +=
             ref->bounded_document_count;
     }
+    if (ref->reusable_document_count != 0)
+    {
+        if (summary->reusable_document_count == 0 ||
+            ref->first_reusable_document_slot <
+                summary->first_reusable_document_slot)
+        {
+            summary->first_reusable_document_slot =
+                ref->first_reusable_document_slot;
+        }
+        summary->reusable_document_count +=
+            ref->reusable_document_count;
+    }
 }
 
 static void
@@ -616,6 +725,11 @@ ii42_document_cow_ref_set_summary(
     ref->bounded_document_count = summary->bounded_document_count;
     ref->min_document_length = summary->min_document_length;
     ref->max_document_length = summary->max_document_length;
+    ref->reusable_document_count =
+        summary->reusable_document_count;
+    ref->first_reusable_document_slot =
+        summary->first_reusable_document_slot;
+    ref->min_live_born_sequence = summary->min_live_born_sequence;
 }
 
 static ii42_status
@@ -633,6 +747,9 @@ ii42_document_cow_ref_validate(
         ref->document_slot_count > UINT32_MAX ||
         ref->live_document_count > ref->document_slot_count ||
         ref->bounded_document_count > ref->document_slot_count ||
+        ref->reusable_document_count > ref->document_slot_count ||
+        ref->live_document_count + ref->reusable_document_count >
+            ref->document_slot_count ||
         ref->semantic_pending_count > ref->live_document_count ||
         (ref->semantic_pending_count == 0 &&
          ref->earliest_retry_after != INT64_MAX) ||
@@ -642,7 +759,22 @@ ii42_document_cow_ref_validate(
          (ref->min_document_length != 0 ||
           ref->max_document_length != 0)) ||
         (ref->bounded_document_count != 0 &&
-         ref->min_document_length > ref->max_document_length))
+         ref->min_document_length > ref->max_document_length) ||
+        (ref->reusable_document_count == 0 &&
+         ref->first_reusable_document_slot != UINT64_MAX) ||
+        (ref->reusable_document_count != 0 &&
+         (ref->first_reusable_document_slot <
+              ref->first_document_slot ||
+          ref->first_document_slot >
+              UINT64_MAX - ref->document_slot_count ||
+          ref->first_reusable_document_slot >=
+              ref->first_document_slot +
+                  ref->document_slot_count)) ||
+        (ref->live_document_count == 0 &&
+         ref->min_live_born_sequence != UINT64_MAX) ||
+        (ref->live_document_count != 0 &&
+         (ref->min_live_born_sequence == 0 ||
+          ref->min_live_born_sequence == UINT64_MAX)))
     {
         return II42_ERR_FORMAT;
     }
@@ -1119,7 +1251,13 @@ ii42_document_cow_object_validate(
         summary.min_document_length !=
             object->ref.min_document_length ||
         summary.max_document_length !=
-            object->ref.max_document_length)
+            object->ref.max_document_length ||
+        summary.reusable_document_count !=
+            object->ref.reusable_document_count ||
+        summary.first_reusable_document_slot !=
+            object->ref.first_reusable_document_slot ||
+        summary.min_live_born_sequence !=
+            object->ref.min_live_born_sequence)
     {
         return II42_ERR_FORMAT;
     }
@@ -1457,6 +1595,355 @@ ii42_document_cow_visit_external(
         visitor,
         visitor_context
     );
+}
+
+typedef enum ii42_document_cow_born_heap_kind
+{
+    II42_DOCUMENT_COW_BORN_HEAP_REF = 0,
+    II42_DOCUMENT_COW_BORN_HEAP_RECORD = 1
+} ii42_document_cow_born_heap_kind;
+
+typedef struct ii42_document_cow_born_heap_item
+{
+    uint64_t born_sequence;
+    uint64_t document_slot;
+    ii42_document_cow_born_heap_kind kind;
+    union
+    {
+        ii42_document_cow_ref ref;
+        ii42_document_cow_record record;
+    } value;
+} ii42_document_cow_born_heap_item;
+
+typedef struct ii42_document_cow_born_heap
+{
+    ii42_document_cow_born_heap_item *items;
+    size_t count;
+    size_t capacity;
+    uint64_t peak;
+} ii42_document_cow_born_heap;
+
+static bool
+ii42_document_cow_born_item_precedes(
+    const ii42_document_cow_born_heap_item *left,
+    const ii42_document_cow_born_heap_item *right
+)
+{
+    if (left->born_sequence != right->born_sequence)
+    {
+        return left->born_sequence < right->born_sequence;
+    }
+    if (left->kind != right->kind)
+    {
+        return left->kind < right->kind;
+    }
+    return left->document_slot < right->document_slot;
+}
+
+static ii42_status
+ii42_document_cow_born_heap_reserve(
+    ii42_document_cow_born_heap *heap,
+    size_t additional
+)
+{
+    size_t required;
+    size_t capacity;
+    ii42_document_cow_born_heap_item *items;
+
+    if (heap == NULL || additional > SIZE_MAX - heap->count)
+    {
+        return II42_ERR_RANGE;
+    }
+    required = heap->count + additional;
+    if (required <= heap->capacity)
+    {
+        return II42_OK;
+    }
+    capacity = heap->capacity == 0 ? 64 : heap->capacity;
+    while (capacity < required)
+    {
+        if (capacity > SIZE_MAX / 2)
+        {
+            capacity = required;
+            break;
+        }
+        capacity *= 2;
+    }
+    if (capacity > SIZE_MAX / sizeof(*items))
+    {
+        return II42_ERR_RANGE;
+    }
+    items = realloc(heap->items, capacity * sizeof(*items));
+    if (items == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    heap->items = items;
+    heap->capacity = capacity;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_document_cow_born_heap_push(
+    ii42_document_cow_born_heap *heap,
+    const ii42_document_cow_born_heap_item *item
+)
+{
+    size_t index;
+    ii42_status status;
+
+    status = ii42_document_cow_born_heap_reserve(heap, 1);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    index = heap->count++;
+    heap->items[index] = *item;
+    while (index > 0)
+    {
+        size_t parent = (index - 1) / 2;
+        ii42_document_cow_born_heap_item temporary;
+
+        if (!ii42_document_cow_born_item_precedes(
+                &heap->items[index],
+                &heap->items[parent]))
+        {
+            break;
+        }
+        temporary = heap->items[parent];
+        heap->items[parent] = heap->items[index];
+        heap->items[index] = temporary;
+        index = parent;
+    }
+    if (heap->count > heap->peak)
+    {
+        heap->peak = heap->count;
+    }
+    return II42_OK;
+}
+
+static bool
+ii42_document_cow_born_heap_pop(
+    ii42_document_cow_born_heap *heap,
+    ii42_document_cow_born_heap_item *item_out
+)
+{
+    size_t index = 0;
+
+    if (heap == NULL || item_out == NULL || heap->count == 0)
+    {
+        return false;
+    }
+    *item_out = heap->items[0];
+    heap->count--;
+    if (heap->count == 0)
+    {
+        return true;
+    }
+    heap->items[0] = heap->items[heap->count];
+    while (true)
+    {
+        size_t left = index * 2 + 1;
+        size_t right = left + 1;
+        size_t smallest = index;
+        ii42_document_cow_born_heap_item temporary;
+
+        if (left < heap->count &&
+            ii42_document_cow_born_item_precedes(
+                &heap->items[left],
+                &heap->items[smallest]))
+        {
+            smallest = left;
+        }
+        if (right < heap->count &&
+            ii42_document_cow_born_item_precedes(
+                &heap->items[right],
+                &heap->items[smallest]))
+        {
+            smallest = right;
+        }
+        if (smallest == index)
+        {
+            break;
+        }
+        temporary = heap->items[index];
+        heap->items[index] = heap->items[smallest];
+        heap->items[smallest] = temporary;
+        index = smallest;
+    }
+    return true;
+}
+
+static ii42_status
+ii42_document_cow_born_heap_push_ref(
+    ii42_document_cow_born_heap *heap,
+    const ii42_document_cow_ref *ref
+)
+{
+    ii42_document_cow_born_heap_item item;
+
+    if (ref->live_document_count == 0)
+    {
+        return II42_OK;
+    }
+    memset(&item, 0, sizeof(item));
+    item.born_sequence = ref->min_live_born_sequence;
+    item.document_slot = ref->first_document_slot;
+    item.kind = II42_DOCUMENT_COW_BORN_HEAP_REF;
+    item.value.ref = *ref;
+    return ii42_document_cow_born_heap_push(heap, &item);
+}
+
+static ii42_status
+ii42_document_cow_born_heap_push_record(
+    ii42_document_cow_born_heap *heap,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_document_cow_born_heap_item item;
+
+    if (ii42_document_cow_record_is_aborted(record) ||
+        ii42_document_cow_record_is_retired(record))
+    {
+        return II42_OK;
+    }
+    memset(&item, 0, sizeof(item));
+    item.born_sequence = record->version.born_sequence;
+    item.document_slot = record->version.document_slot;
+    item.kind = II42_DOCUMENT_COW_BORN_HEAP_RECORD;
+    item.value.record = *record;
+    return ii42_document_cow_born_heap_push(heap, &item);
+}
+
+ii42_status
+ii42_document_cow_collect_live_born_prefix_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    size_t limit,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
+)
+{
+    ii42_document_cow_born_heap heap = {0};
+    ii42_document_cow_born_prefix_stats stats = {0};
+    size_t target_count;
+    size_t record_count = 0;
+    uint64_t previous_sequence = 0;
+    uint64_t previous_slot = 0;
+    ii42_status status;
+
+    if (root == NULL || loader == NULL || record_count_out == NULL ||
+        stats_out == NULL || document_slot_count == 0 ||
+        document_slot_count > UINT32_MAX ||
+        root->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
+        root->first_document_slot != 0 ||
+        root->document_slot_count != document_slot_count ||
+        ii42_document_cow_ref_validate(root, true) != II42_OK ||
+        limit > record_capacity ||
+        (record_capacity > 0 && records_out == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    *record_count_out = 0;
+    memset(stats_out, 0, sizeof(*stats_out));
+    target_count = limit;
+    if ((uint64_t) target_count > root->live_document_count)
+    {
+        target_count = (size_t) root->live_document_count;
+    }
+    if (target_count == 0)
+    {
+        return II42_OK;
+    }
+
+    status = ii42_document_cow_born_heap_push_ref(&heap, root);
+    while (status == II42_OK && record_count < target_count)
+    {
+        ii42_document_cow_born_heap_item item;
+
+        if (!ii42_document_cow_born_heap_pop(&heap, &item))
+        {
+            status = II42_ERR_FORMAT;
+            break;
+        }
+        if (item.kind == II42_DOCUMENT_COW_BORN_HEAP_RECORD)
+        {
+            if (record_count > 0 &&
+                (item.born_sequence < previous_sequence ||
+                 (item.born_sequence == previous_sequence &&
+                  item.document_slot <= previous_slot)))
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            records_out[record_count++] = item.value.record;
+            previous_sequence = item.born_sequence;
+            previous_slot = item.document_slot;
+            continue;
+        }
+        else
+        {
+            ii42_document_cow_object object;
+
+            status = loader(loader_context, &item.value.ref, &object);
+            if (status != II42_OK)
+            {
+                break;
+            }
+            stats.objects_loaded++;
+            if (!ii42_document_cow_refs_equal(
+                    &item.value.ref,
+                    &object.ref) ||
+                ii42_document_cow_object_validate(
+                    &object,
+                    true) != II42_OK)
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            if (object.ref.kind == II42_DOCUMENT_COW_OBJECT_NODE)
+            {
+                for (uint32_t index = 0;
+                     status == II42_OK &&
+                         index < object.value.node.child_count;
+                     index++)
+                {
+                    status = ii42_document_cow_born_heap_push_ref(
+                        &heap,
+                        &object.value.node.children[index].ref
+                    );
+                }
+            }
+            else
+            {
+                stats.records_examined +=
+                    object.value.leaf.record_count;
+                for (uint32_t index = 0;
+                     status == II42_OK &&
+                         index < object.value.leaf.record_count;
+                     index++)
+                {
+                    status = ii42_document_cow_born_heap_push_record(
+                        &heap,
+                        &object.value.leaf.records[index]
+                    );
+                }
+            }
+        }
+    }
+    stats.heap_peak = heap.peak;
+    free(heap.items);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    *record_count_out = record_count;
+    *stats_out = stats;
+    return II42_OK;
 }
 
 static ii42_status
@@ -2091,6 +2578,211 @@ ii42_document_cow_lookup_with_loader(
     }
 }
 
+typedef struct ii42_document_cow_range_walk
+{
+    uint64_t first_document_slot;
+    uint64_t end_document_slot;
+    uint64_t next_document_slot;
+    ii42_document_cow_object_loader loader;
+    void *loader_context;
+    ii42_document_cow_record *records;
+} ii42_document_cow_range_walk;
+
+static bool
+ii42_document_cow_ref_overlaps_range(
+    const ii42_document_cow_ref *ref,
+    uint64_t first_document_slot,
+    uint64_t end_document_slot
+)
+{
+    uint64_t ref_end;
+
+    if (ref == NULL || ref->document_slot_count == 0 ||
+        ref->first_document_slot >
+            UINT64_MAX - ref->document_slot_count)
+    {
+        return false;
+    }
+    ref_end = ref->first_document_slot + ref->document_slot_count;
+    return ref->first_document_slot < end_document_slot &&
+        ref_end > first_document_slot;
+}
+
+static ii42_status
+ii42_document_cow_read_range_ref(
+    ii42_document_cow_range_walk *walk,
+    const ii42_document_cow_ref *ref,
+    uint16_t expected_level
+)
+{
+    ii42_document_cow_object object;
+    ii42_status status;
+
+    if (walk == NULL || ref == NULL ||
+        !ii42_document_cow_ref_overlaps_range(
+            ref,
+            walk->first_document_slot,
+            walk->end_document_slot))
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = walk->loader(walk->loader_context, ref, &object);
+    if (status != II42_OK ||
+        ii42_document_cow_object_validate(
+            &object,
+            ii42_document_cow_ref_is_bound(ref)) != II42_OK ||
+        !ii42_document_cow_refs_equal(&object.ref, ref))
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+
+    if (ref->kind == II42_DOCUMENT_COW_OBJECT_LEAF)
+    {
+        const ii42_document_cow_leaf *leaf = &object.value.leaf;
+        uint64_t leaf_end;
+        uint64_t copy_first;
+        uint64_t copy_end;
+        size_t source_offset;
+        size_t target_offset;
+        size_t copy_count;
+
+        if (expected_level != UINT16_MAX ||
+            leaf->base_document_slot >
+                UINT64_MAX - leaf->record_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        leaf_end = leaf->base_document_slot + leaf->record_count;
+        copy_first = leaf->base_document_slot;
+        if (copy_first < walk->first_document_slot)
+        {
+            copy_first = walk->first_document_slot;
+        }
+        copy_end = leaf_end;
+        if (copy_end > walk->end_document_slot)
+        {
+            copy_end = walk->end_document_slot;
+        }
+        if (copy_first >= copy_end ||
+            copy_first != walk->next_document_slot)
+        {
+            return II42_ERR_FORMAT;
+        }
+        source_offset = (size_t) (
+            copy_first - leaf->base_document_slot
+        );
+        target_offset = (size_t) (
+            copy_first - walk->first_document_slot
+        );
+        copy_count = (size_t) (copy_end - copy_first);
+        memcpy(
+            walk->records + target_offset,
+            leaf->records + source_offset,
+            copy_count * sizeof(*walk->records)
+        );
+        walk->next_document_slot = copy_end;
+        return II42_OK;
+    }
+
+    if (ref->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
+        expected_level == UINT16_MAX ||
+        object.value.node.level != expected_level)
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (uint32_t index = 0;
+         index < object.value.node.child_count;
+         index++)
+    {
+        const ii42_document_cow_child *child =
+            &object.value.node.children[index];
+        uint64_t child_last;
+        ii42_document_cow_object_kind expected_kind;
+
+        if (!ii42_document_cow_ref_overlaps_range(
+                &child->ref,
+                walk->first_document_slot,
+                walk->end_document_slot))
+        {
+            continue;
+        }
+        child_last = child->ref.first_document_slot +
+            child->ref.document_slot_count - 1;
+        expected_kind = expected_level == 0
+            ? II42_DOCUMENT_COW_OBJECT_LEAF
+            : II42_DOCUMENT_COW_OBJECT_NODE;
+        if (child->ref.kind != expected_kind ||
+            child->slot != ii42_document_cow_child_slot(
+                child->ref.first_document_slot,
+                expected_level) ||
+            child->slot != ii42_document_cow_child_slot(
+                child_last,
+                expected_level))
+        {
+            return II42_ERR_FORMAT;
+        }
+        status = ii42_document_cow_read_range_ref(
+            walk,
+            &child->ref,
+            expected_level == 0
+                ? UINT16_MAX
+                : (uint16_t) (expected_level - 1)
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_document_cow_read_range_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    uint64_t range_document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *records_out
+)
+{
+    ii42_document_cow_range_walk walk;
+    ii42_status status;
+
+    if (root == NULL || loader == NULL || records_out == NULL ||
+        range_document_slot_count == 0 ||
+        root->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
+        root->document_slot_count != document_slot_count ||
+        first_document_slot >= document_slot_count ||
+        range_document_slot_count >
+            document_slot_count - first_document_slot ||
+        range_document_slot_count >
+            SIZE_MAX / sizeof(*records_out))
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&walk, 0, sizeof(walk));
+    walk.first_document_slot = first_document_slot;
+    walk.end_document_slot = first_document_slot +
+        range_document_slot_count;
+    walk.next_document_slot = first_document_slot;
+    walk.loader = loader;
+    walk.loader_context = loader_context;
+    walk.records = records_out;
+    status = ii42_document_cow_read_range_ref(
+        &walk,
+        root,
+        II42_DOCUMENT_COW_RADIX_LEVELS - 1
+    );
+    if (status == II42_OK &&
+        walk.next_document_slot != walk.end_document_slot)
+    {
+        return II42_ERR_FORMAT;
+    }
+    return status;
+}
+
 ii42_status
 ii42_document_cow_tree_lookup(
     const ii42_document_cow_tree *tree,
@@ -2265,6 +2957,166 @@ ii42_document_cow_find_actionable_external_from(
         II42_DOCUMENT_COW_RADIX_LEVELS - 1,
         first_document_slot,
         now,
+        loader,
+        loader_context,
+        record_out,
+        found_out
+    );
+}
+
+static ii42_status
+ii42_document_cow_find_reusable_ref_from(
+    const ii42_document_cow_ref *ref,
+    uint16_t expected_level,
+    uint64_t first_document_slot,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+)
+{
+    ii42_document_cow_object object;
+    ii42_status status;
+
+    *found_out = false;
+    if (ref->reusable_document_count == 0 ||
+        ref->first_document_slot >
+            UINT64_MAX - ref->document_slot_count ||
+        ref->first_document_slot + ref->document_slot_count <=
+            first_document_slot)
+    {
+        return II42_OK;
+    }
+    status = loader(loader_context, ref, &object);
+    if (status != II42_OK ||
+        ii42_document_cow_object_validate(
+            &object,
+            ii42_document_cow_ref_is_bound(ref)) != II42_OK ||
+        !ii42_document_cow_refs_equal(&object.ref, ref))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (ref->kind == II42_DOCUMENT_COW_OBJECT_LEAF)
+    {
+        uint64_t local_slot;
+        uint64_t first_local_slot = 0;
+
+        if (expected_level != UINT16_MAX)
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (first_document_slot > object.value.leaf.base_document_slot)
+        {
+            first_local_slot = first_document_slot -
+                object.value.leaf.base_document_slot;
+        }
+        for (local_slot = first_local_slot;
+             local_slot < object.value.leaf.record_count;
+             local_slot++)
+        {
+            if (!ii42_document_cow_record_is_reusable(
+                    &object.value.leaf.records[local_slot]))
+            {
+                continue;
+            }
+            *record_out = object.value.leaf.records[local_slot];
+            *found_out = true;
+            return II42_OK;
+        }
+        return II42_OK;
+    }
+    if (ref->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
+        object.value.node.level != expected_level)
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (uint32_t index = 0;
+         index < object.value.node.child_count;
+         index++)
+    {
+        const ii42_document_cow_ref *child =
+            &object.value.node.children[index].ref;
+
+        bool child_found = false;
+
+        if (child->reusable_document_count == 0 ||
+            child->first_document_slot >
+                UINT64_MAX - child->document_slot_count ||
+            child->first_document_slot + child->document_slot_count <=
+                first_document_slot)
+        {
+            continue;
+        }
+        status = ii42_document_cow_find_reusable_ref_from(
+            child,
+            child->kind == II42_DOCUMENT_COW_OBJECT_LEAF
+                ? UINT16_MAX
+                : (uint16_t) (expected_level - 1),
+            first_document_slot,
+            loader,
+            loader_context,
+            record_out,
+            &child_found
+        );
+        if (status != II42_OK || child_found)
+        {
+            *found_out = child_found;
+            return status;
+        }
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_document_cow_find_reusable_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+)
+{
+    return ii42_document_cow_find_reusable_external_from(
+        root,
+        document_slot_count,
+        0,
+        loader,
+        loader_context,
+        record_out,
+        found_out
+    );
+}
+
+ii42_status
+ii42_document_cow_find_reusable_external_from(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+)
+{
+    if (root == NULL || loader == NULL || record_out == NULL ||
+        found_out == NULL ||
+        root->kind != II42_DOCUMENT_COW_OBJECT_NODE ||
+        root->document_slot_count != document_slot_count ||
+        first_document_slot > document_slot_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    *found_out = false;
+    if (first_document_slot == document_slot_count ||
+        root->reusable_document_count == 0)
+    {
+        return II42_OK;
+    }
+    return ii42_document_cow_find_reusable_ref_from(
+        root,
+        II42_DOCUMENT_COW_RADIX_LEVELS - 1,
+        first_document_slot,
         loader,
         loader_context,
         record_out,
@@ -2890,6 +3742,18 @@ ii42_document_cow_serialize_ref(
         bytes + 100,
         ref->max_document_length
     );
+    ii42_document_cow_write_u64(
+        bytes + 104,
+        ref->reusable_document_count
+    );
+    ii42_document_cow_write_u64(
+        bytes + 112,
+        ref->first_reusable_document_slot
+    );
+    ii42_document_cow_write_u64(
+        bytes + 120,
+        ref->min_live_born_sequence
+    );
 }
 
 static void
@@ -2925,6 +3789,12 @@ ii42_document_cow_deserialize_ref(
         ii42_document_cow_read_u32(bytes + 96);
     ref->max_document_length =
         ii42_document_cow_read_u32(bytes + 100);
+    ref->reusable_document_count =
+        ii42_document_cow_read_u64(bytes + 104);
+    ref->first_reusable_document_slot =
+        ii42_document_cow_read_u64(bytes + 112);
+    ref->min_live_born_sequence =
+        ii42_document_cow_read_u64(bytes + 120);
 }
 
 static void
@@ -2998,6 +3868,18 @@ ii42_document_cow_serialize_record(
         semantic->semantic_input_fingerprint,
         II42_DOCUMENT_FINGERPRINT_BYTES
     );
+    ii42_document_cow_write_u64(
+        bytes + 136,
+        record->lexical_residency
+    );
+    ii42_document_cow_write_u64(
+        bytes + 144,
+        record->semantic_residency
+    );
+    ii42_document_cow_write_u64(
+        bytes + 152,
+        record->event_residency
+    );
 }
 
 static void
@@ -3058,6 +3940,12 @@ ii42_document_cow_deserialize_record(
         bytes + 120,
         II42_DOCUMENT_FINGERPRINT_BYTES
     );
+    record->lexical_residency =
+        ii42_document_cow_read_u64(bytes + 136);
+    record->semantic_residency =
+        ii42_document_cow_read_u64(bytes + 144);
+    record->event_residency =
+        ii42_document_cow_read_u64(bytes + 152);
 }
 
 static ii42_status
@@ -3201,6 +4089,18 @@ ii42_document_cow_object_serialize(
     ii42_document_cow_write_u32(
         bytes + 108,
         object->ref.max_document_length
+    );
+    ii42_document_cow_write_u64(
+        bytes + 112,
+        object->ref.reusable_document_count
+    );
+    ii42_document_cow_write_u64(
+        bytes + 120,
+        object->ref.first_reusable_document_slot
+    );
+    ii42_document_cow_write_u64(
+        bytes + 128,
+        object->ref.min_live_born_sequence
     );
 
     if (object->ref.kind == II42_DOCUMENT_COW_OBJECT_NODE)
@@ -3516,6 +4416,12 @@ ii42_document_cow_object_deserialize(
         ii42_document_cow_read_u32(bytes + 104);
     object.ref.max_document_length =
         ii42_document_cow_read_u32(bytes + 108);
+    object.ref.reusable_document_count =
+        ii42_document_cow_read_u64(bytes + 112);
+    object.ref.first_reusable_document_slot =
+        ii42_document_cow_read_u64(bytes + 120);
+    object.ref.min_live_born_sequence =
+        ii42_document_cow_read_u64(bytes + 128);
     if (object.ref.kind == II42_DOCUMENT_COW_OBJECT_NODE)
     {
         item_size = II42_DOCUMENT_COW_CHILD_SIZE;

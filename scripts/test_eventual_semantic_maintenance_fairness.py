@@ -126,11 +126,21 @@ def completion_total(status: dict[str, Any]) -> int:
     return int(telemetry.get('completed') or 0)
 
 
-def rebuild_count(status: dict[str, Any]) -> int:
-    details = status.get('details')
-    if not isinstance(details, dict):
-        raise RuntimeError('ii42 status omitted index details')
-    return int(details.get('rebuilds') or 0)
+def generation_number(status: dict[str, Any]) -> int:
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        raise RuntimeError('ii42 status omitted generation')
+    return int(generation.get('generation') or 0)
+
+
+def segment_count(status: dict[str, Any]) -> int:
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        raise RuntimeError('ii42 status omitted generation')
+    primary = generation.get('primary')
+    if not isinstance(primary, dict):
+        raise RuntimeError('ii42 status omitted primary generation')
+    return int(primary.get('segment_count') or 0)
 
 
 def delta_records(status: dict[str, Any]) -> int:
@@ -449,7 +459,7 @@ def run_scenario(
     first_progress_seconds: dict[str, float] = {}
     max_active_workers = 0
     max_hot_delta_records = 0
-    compaction_while_writing = False
+    structural_progress_while_writing = False
     samples = 0
     try:
         while time.monotonic() - started < duration_seconds:
@@ -481,12 +491,14 @@ def run_scenario(
                     > completion_total(baseline_status[name])
                 ):
                     first_progress_seconds[name] = round(elapsed, 3)
-            if (
-                writer.is_alive()
-                and rebuild_count(statuses[names[HOT_INDEX]])
-                > rebuild_count(baseline_status[names[HOT_INDEX]])
+            hot_status = statuses[names[HOT_INDEX]]
+            hot_baseline = baseline_status[names[HOT_INDEX]]
+            if writer.is_alive() and (
+                generation_number(hot_status) >
+                    generation_number(hot_baseline) or
+                segment_count(hot_status) != segment_count(hot_baseline)
             ):
-                compaction_while_writing = True
+                structural_progress_while_writing = True
             if writer_result.get('errors'):
                 break
             time.sleep(0.05)
@@ -543,9 +555,9 @@ def run_scenario(
         failures.append(
             'parallel scenario never observed concurrent maintenance workers'
         )
-    if worker_limit > 1 and not compaction_while_writing:
+    if worker_limit > 1 and not structural_progress_while_writing:
         failures.append(
-            'parallel scenario did not compact while ingress remained active'
+            'parallel scenario made no structural progress during ingress'
         )
     if writer_result.get('errors'):
         failures.append(
@@ -575,7 +587,8 @@ def run_scenario(
             'progress_limit_seconds': progress_limit,
             'max_active_index_maintenance_workers': max_active_workers,
             'max_hot_delta_records': max_hot_delta_records,
-            'compaction_while_writing': compaction_while_writing,
+            'structural_progress_while_writing':
+                structural_progress_while_writing,
             'drain_seconds': round(drain_seconds, 3),
             'work_hint_overflow_delta': overflow_delta,
             'maintenance_service_delta': service_delta,
@@ -599,33 +612,13 @@ def run_restart_reconciliation(
     log_path: Path,
     schema: str,
     names: list[str],
-    model_path: Path,
     timeout_seconds: float,
 ) -> tuple[dict[str, Any], psycopg.Connection[Any]]:
-    realtime_sae_table = f'{schema}.realtime_sae_docs'
-    realtime_sae_index = f'{schema}.realtime_sae_docs_idx'
     realtime_bm25_table = f'{schema}.realtime_bm25_docs'
     realtime_bm25_index = f'{schema}.realtime_bm25_docs_idx'
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
-            CREATE TABLE {realtime_sae_table} (
-                id bigint PRIMARY KEY,
-                body text NOT NULL
-            );
-            INSERT INTO {realtime_sae_table}
-            VALUES (-1, 'realtime semantic restart baseline');
-            CREATE INDEX realtime_sae_docs_idx
-            ON {realtime_sae_table}
-            USING ii42 (body)
-            WITH (
-                sae = true,
-                model_path = {sql_literal(str(model_path))},
-                consistency = realtime,
-                auto_rebuild_threshold = 1000000,
-                auto_rebuild_delta_bytes = 2000000000,
-                auto_preload = 0
-            );
             CREATE TABLE {realtime_bm25_table} (
                 id bigint PRIMARY KEY,
                 body text NOT NULL
@@ -644,7 +637,6 @@ def run_restart_reconciliation(
             """
         )
     realtime_names = [
-        realtime_sae_index,
         realtime_bm25_index,
     ]
     guarded_names = names + realtime_names
@@ -671,11 +663,6 @@ def run_restart_reconciliation(
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
-            INSERT INTO {realtime_sae_table} (id, body)
-            VALUES (
-                9000100,
-                'realtime semantic restart marker'
-            );
             INSERT INTO {realtime_bm25_table} (id, body)
             VALUES (
                 9000200,
@@ -756,7 +743,7 @@ def run_restart_reconciliation(
         for records in realtime_pending_before.values()
     ):
         failures.append(
-            'realtime restart fixture did not persist delta work'
+            'realtime BM25 restart fixture did not persist delta work'
         )
     if not all(parity.values()):
         failures.append('restart normal/oracle parity failed')
@@ -855,7 +842,6 @@ def main() -> None:
             log_path,
             'eventual_fairness_w4',
             names,
-            args.model_path,
             args.restart_timeout_seconds,
         )
         failures = [

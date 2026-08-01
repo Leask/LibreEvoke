@@ -226,7 +226,8 @@ being set to their default values.
 | `auto_rebuild_churn_ratio` | `0.0` | Valid only for `sae=false` realtime. It must be finite and nonnegative. Pending changes divided by indexed document count. |
 
 For `sae=false` realtime, exact committed query results use snapshot-filtered
-base-plus-delta reads; post-transaction maintenance folds committed debt.
+fold, immutable-extent, and linked-L0 reads; post-transaction maintenance
+seals or folds committed debt.
 Unrepresentable same-transaction state fails closed instead of publishing a
 replacement from a transaction callback.
 For `sae=true` realtime, complete relation-owned delta records are exact after
@@ -251,21 +252,23 @@ for compaction.
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 
-BM25 query-time overlay is only used when the current generation uses segmented
-relation storage and records both a delta start block and delta page count.
-Readers do not infer delta extent from relation EOF. Older on-disk storage
+BM25 query-time overlay is only used when the current manifest uses convergent
+relation storage and records an exact linked-L0 frontier. Readers never infer
+the frontier from relation EOF. Older on-disk storage
 layouts are not query-compatible with the current product contract; health
 checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be
-rebuilt from the heap into the current segmented generation layout.
+rebuilt from the heap into the current convergent layout.
 
 For semantic-enabled eventual mode, each changed row appends one exact lexical
 posting map plus a semantic-pending mutation identity. The writer does not call
-the model. Queries score the active base plus visible lexical-pending records,
-matching semantic completions, and tombstones as one logical unified surface.
+the model. Queries score inherited folds, immutable extents, visible
+lexical-pending records, matching semantic completions, and retirements as one
+logical unified surface.
 The maintenance worker first encodes a bounded pending batch and publishes each
 completion against the exact tuple/version mutation; only then may a later
-maintenance phase compact the eligible completed prefix into a new generation.
+maintenance phase seal or compact the eligible completed prefix into a
+descendant manifest.
 A newer update, delete, `REINDEX`, or model-contract change retires an obsolete
 completion. Candidate traversal also checks current heap visibility, so a
 committed delete cannot consume a top-k slot before VACUUM materializes its

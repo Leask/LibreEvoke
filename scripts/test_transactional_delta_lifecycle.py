@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +149,20 @@ def semantic_pending(status: dict[str, Any]) -> int:
     return int(completion['pending'])
 
 
+def uses_convergent_segments(status: dict[str, Any]) -> bool:
+    return (
+        status['generation']['layout'].get('storage')
+        == 'convergent_segments'
+    )
+
+
+def semantic_completion(status: dict[str, Any]) -> dict[str, Any]:
+    completion = status['generation']['delta']['semantic_completion']
+    if not isinstance(completion, dict):
+        raise AssertionError(f'invalid semantic completion status: {status}')
+    return completion
+
+
 def query_ids(
     connection: psycopg.Connection[Any],
     query: str,
@@ -200,8 +215,30 @@ def acquire_maintenance_lock(
         row = cursor.fetchone()
     if row is None or row[0] is not True:
         connection.close()
-        raise AssertionError('could not acquire the 2PC maintenance gate')
+        raise AssertionError('could not acquire the maintenance gate')
     return connection
+
+
+def wait_for_maintenance_lock(
+    socket_dir: Path,
+    port: int,
+    index_name: str,
+    *,
+    max_attempts: int = 100,
+    delay_seconds: float = 0.05,
+) -> psycopg.Connection[Any]:
+    for attempt in range(max_attempts):
+        try:
+            return acquire_maintenance_lock(
+                socket_dir,
+                port,
+                index_name,
+            )
+        except AssertionError:
+            if attempt + 1 == max_attempts:
+                raise
+            time.sleep(delay_seconds)
+    raise AssertionError('maintenance lock retry loop exhausted')
 
 
 def release_maintenance_lock(
@@ -430,6 +467,7 @@ def main() -> None:
                         )
                     initial_status = index_status(connection)
                 initial_generation = generation_id(initial_status)
+                sae_convergent = uses_convergent_segments(initial_status)
 
                 lock_connection = acquire_maintenance_lock(socket_dir, port)
                 with connect(socket_dir, port) as connection:
@@ -449,19 +487,49 @@ def main() -> None:
                 evidence['rollback_pending_status'] = rollback_pending_status
                 evidence['rollback_pending_ids'] = rollback_pending_ids
                 evidence['rollback_pending_gids'] = rollback_pending_gids
-                gates['prepare_does_not_publish_generation'] = (
-                    generation_id(rollback_pending_status)
-                    == initial_generation
-                    and int(
-                        rollback_pending_status['details']['delta_records']
-                    ) == 1
-                    and int(
-                        rollback_pending_status['details']['pending_writes']
-                    ) == 1
-                    and ROLLBACK_GID in rollback_pending_gids
-                    and 'rollback-prepared' not in rollback_pending_ids
-                    and semantic_pending(rollback_pending_status) == 0
-                )
+                if sae_convergent:
+                    rollback_completion = semantic_completion(
+                        rollback_pending_status
+                    )
+                    gates['prepare_does_not_publish_generation'] = (
+                        generation_id(rollback_pending_status)
+                            == initial_generation
+                        and int(
+                            rollback_pending_status['details'][
+                                'delta_records'
+                            ]
+                        ) == 1
+                        and int(
+                            rollback_pending_status['details'][
+                                'pending_writes'
+                            ]
+                        ) == 1
+                        and ROLLBACK_GID in rollback_pending_gids
+                        and 'rollback-prepared' not in rollback_pending_ids
+                        and int(rollback_completion['pending']) == 1
+                        and int(
+                            rollback_completion['unsealed_upserts']
+                        ) == 1
+                        and rollback_completion['actionable'] is False
+                    )
+                else:
+                    gates['prepare_does_not_publish_generation'] = (
+                        generation_id(rollback_pending_status)
+                            == initial_generation
+                        and int(
+                            rollback_pending_status['details'][
+                                'delta_records'
+                            ]
+                        ) == 1
+                        and int(
+                            rollback_pending_status['details'][
+                                'pending_writes'
+                            ]
+                        ) == 1
+                        and ROLLBACK_GID in rollback_pending_gids
+                        and 'rollback-prepared' not in rollback_pending_ids
+                        and semantic_pending(rollback_pending_status) == 0
+                    )
 
                 release_maintenance_lock(lock_connection)
                 lock_connection = None
@@ -495,23 +563,62 @@ def main() -> None:
                         observer,
                         'rollback prepared unique semantic sentinel',
                     )
+                    rollback_after_gids = prepared_gids(observer)
                 evidence['restart_pending_status'] = restart_pending_status
                 evidence['restart_pending_ids'] = restart_pending_ids
                 evidence['restart_pending_gids'] = restart_pending_gids
                 evidence['rollback_status'] = rollback_status
                 evidence['rollback_ids'] = rollback_ids
-                gates['prepared_rollback_survives_restart_and_stays_hidden'] = (
-                    generation_id(restart_pending_status)
-                    == initial_generation
-                    and ROLLBACK_GID in restart_pending_gids
-                    and 'rollback-prepared' not in restart_pending_ids
-                    and generation_id(rollback_status) == initial_generation
-                    and int(rollback_status['details']['delta_records']) == 1
-                    and int(rollback_status['details']['pending_writes']) == 1
-                    and 'rollback-prepared' not in rollback_ids
-                    and semantic_pending(restart_pending_status) == 0
-                    and semantic_pending(rollback_status) == 0
-                )
+                evidence['rollback_after_gids'] = rollback_after_gids
+                if sae_convergent:
+                    restart_completion = semantic_completion(
+                        restart_pending_status
+                    )
+                    rollback_completion = semantic_completion(
+                        rollback_status
+                    )
+                    gates[
+                        'prepared_rollback_survives_restart_and_stays_hidden'
+                    ] = (
+                        generation_id(restart_pending_status)
+                            == initial_generation
+                        and ROLLBACK_GID in restart_pending_gids
+                        and 'rollback-prepared' not in restart_pending_ids
+                        and generation_id(rollback_status)
+                            == initial_generation
+                        and int(
+                            rollback_status['details']['delta_records']
+                        ) == 1
+                        and int(
+                            rollback_status['details']['pending_writes']
+                        ) == 1
+                        and 'rollback-prepared' not in rollback_ids
+                        and ROLLBACK_GID not in rollback_after_gids
+                        and int(restart_completion['pending']) == 1
+                        and int(rollback_completion['pending']) == 1
+                        and restart_completion['actionable'] is False
+                        and rollback_completion['actionable'] is False
+                    )
+                else:
+                    gates[
+                        'prepared_rollback_survives_restart_and_stays_hidden'
+                    ] = (
+                        generation_id(restart_pending_status)
+                            == initial_generation
+                        and ROLLBACK_GID in restart_pending_gids
+                        and 'rollback-prepared' not in restart_pending_ids
+                        and generation_id(rollback_status)
+                            == initial_generation
+                        and int(
+                            rollback_status['details']['delta_records']
+                        ) == 1
+                        and int(
+                            rollback_status['details']['pending_writes']
+                        ) == 1
+                        and 'rollback-prepared' not in rollback_ids
+                        and semantic_pending(restart_pending_status) == 0
+                        and semantic_pending(rollback_status) == 0
+                    )
 
                 with connect(socket_dir, port) as connection:
                     prepare_insert(
@@ -541,19 +648,56 @@ def main() -> None:
                 evidence['commit_pending_ids'] = commit_pending_ids
                 evidence['committed_status'] = committed_status
                 evidence['committed_ids'] = committed_ids
-                gates['prepared_commit_becomes_visible_through_delta'] = (
-                    generation_id(commit_pending_status) == initial_generation
-                    and int(commit_pending_status['details']['delta_records'])
-                        == 2
-                    and 'commit-prepared' not in commit_pending_ids
-                    and generation_id(committed_status) == initial_generation
-                    and int(committed_status['details']['delta_records']) == 2
-                    and int(committed_status['details']['pending_writes']) == 2
-                    and semantic_pending(commit_pending_status) == 0
-                    and semantic_pending(committed_status) == 1
-                    and bool(committed_ids)
-                    and committed_ids[0] == 'commit-prepared'
-                )
+                if sae_convergent:
+                    commit_pending_completion = semantic_completion(
+                        commit_pending_status
+                    )
+                    committed_completion = semantic_completion(
+                        committed_status
+                    )
+                    gates['prepared_commit_becomes_visible_through_delta'] = (
+                        generation_id(commit_pending_status)
+                            == initial_generation
+                        and int(
+                            commit_pending_status['details']['delta_records']
+                        ) == 2
+                        and 'commit-prepared' not in commit_pending_ids
+                        and generation_id(committed_status)
+                            == initial_generation
+                        and int(
+                            committed_status['details']['delta_records']
+                        ) == 2
+                        and int(
+                            committed_status['details']['pending_writes']
+                        ) == 2
+                        and int(commit_pending_completion['pending']) == 2
+                        and int(committed_completion['pending']) == 2
+                        and commit_pending_completion['actionable'] is False
+                        and committed_completion['actionable'] is False
+                        and bool(committed_ids)
+                        and committed_ids[0] == 'commit-prepared'
+                    )
+                else:
+                    gates['prepared_commit_becomes_visible_through_delta'] = (
+                        generation_id(commit_pending_status)
+                            == initial_generation
+                        and int(
+                            commit_pending_status['details']['delta_records']
+                        ) == 2
+                        and 'commit-prepared' not in commit_pending_ids
+                        and generation_id(committed_status)
+                            == initial_generation
+                        and int(
+                            committed_status['details']['delta_records']
+                        ) == 2
+                        and int(
+                            committed_status['details']['pending_writes']
+                        ) == 2
+                        and semantic_pending(commit_pending_status) == 0
+                        and semantic_pending(committed_status) == 1
+                        and bool(committed_ids)
+                        and committed_ids[0] == 'commit-prepared'
+                    )
 
                 maintain_results, maintain_statuses = (
                     maintain_until_converged(
@@ -590,24 +734,66 @@ def main() -> None:
                         and int(status['details']['delta_records']) == 0
                     )
                 ]
-                gates[
-                    'eventual_2pc_completion_precedes_compaction'
-                ] = (
-                    bool(completion_steps)
-                    and bool(clean_steps)
-                    and completion_steps[0] < clean_steps[0]
-                    and semantic_pending(
-                        maintain_statuses[completion_steps[0]]
-                    ) == 0
-                    and int(
-                        maintain_statuses[completion_steps[0]][
-                            'details'
-                        ]['delta_records']
-                    ) > 0
-                    and generation_id(
-                        maintain_statuses[completion_steps[0]]
-                    ) == initial_generation
-                )
+                if sae_convergent:
+                    prerequisite_seal_steps = [
+                        index
+                        for index, result in enumerate(maintain_results)
+                        if 'mode=segment_seal' in result
+                    ]
+                    optional_steps = [
+                        index
+                        for index, result in enumerate(maintain_results)
+                        if (
+                            'mode=segment_compaction' in result
+                            or 'mode=term_fold' in result
+                            or 'mode=workload_fold' in result
+                        )
+                    ]
+                    gates[
+                        'eventual_2pc_completion_precedes_compaction'
+                    ] = (
+                        bool(completion_steps)
+                        and bool(clean_steps)
+                        and bool(prerequisite_seal_steps)
+                        and prerequisite_seal_steps[0]
+                            < completion_steps[0]
+                        and completion_steps[0] < clean_steps[0]
+                        and not any(
+                            step < completion_steps[0]
+                            for step in optional_steps
+                        )
+                        and semantic_pending(
+                            maintain_statuses[completion_steps[0]]
+                        ) == 1
+                        and int(
+                            maintain_statuses[completion_steps[0]][
+                                'details'
+                            ]['delta_records']
+                        ) > 0
+                        and semantic_pending(compacted_status) == 0
+                        and int(
+                            compacted_status['details']['delta_records']
+                        ) == 0
+                    )
+                else:
+                    gates[
+                        'eventual_2pc_completion_precedes_compaction'
+                    ] = (
+                        bool(completion_steps)
+                        and bool(clean_steps)
+                        and completion_steps[0] < clean_steps[0]
+                        and semantic_pending(
+                            maintain_statuses[completion_steps[0]]
+                        ) == 0
+                        and int(
+                            maintain_statuses[completion_steps[0]][
+                                'details'
+                            ]['delta_records']
+                        ) > 0
+                        and generation_id(
+                            maintain_statuses[completion_steps[0]]
+                        ) == initial_generation
+                    )
                 gates['maintenance_reclaims_prepared_transaction_debt'] = (
                     generation_id(compacted_status) != initial_generation
                     and int(compacted_status['details']['delta_records']) == 0
@@ -746,6 +932,7 @@ def main() -> None:
                         'bm25_docs_body_idx',
                     )
                 bm25_initial_generation = generation_id(bm25_initial)
+                bm25_convergent = uses_convergent_segments(bm25_initial)
 
                 with connect(socket_dir, port) as connection:
                     with connection.cursor() as cursor:
@@ -767,6 +954,7 @@ def main() -> None:
                         'mvcc_docs_body_idx',
                     )
                 mvcc_initial_generation = generation_id(mvcc_initial)
+                mvcc_convergent = uses_convergent_segments(mvcc_initial)
                 lock_connection = acquire_maintenance_lock(
                     socket_dir,
                     port,
@@ -806,7 +994,11 @@ def main() -> None:
                     mvcc_fold_results = maintain_until(
                         lock_connection,
                         'mvcc_docs_body_idx',
-                        'lightweight_delta_fold',
+                        (
+                            'reason=xid_horizon'
+                            if mvcc_convergent
+                            else 'lightweight_delta_fold'
+                        ),
                     )
                     mvcc_fold_result = mvcc_fold_results[-1]
                     mvcc_after_fold = index_status(
@@ -860,29 +1052,54 @@ def main() -> None:
                 evidence['mvcc_fresh_new_after_fold'] = (
                     mvcc_fresh_new_after_fold
                 )
-                gates['bm25_fold_preserves_long_snapshot_versions'] = (
-                    mvcc_old_before_update == ['mvcc-row']
-                    and generation_id(mvcc_before_fold)
-                        == mvcc_initial_generation
-                    and int(
-                        mvcc_before_fold['details']['delta_records']
-                    ) == 1
-                    and any(
-                        'reason=shared_delta' in item
-                        for item in mvcc_fold_results[:-1]
+                if mvcc_convergent:
+                    gates['bm25_fold_preserves_long_snapshot_versions'] = (
+                        mvcc_old_before_update == ['mvcc-row']
+                        and generation_id(mvcc_before_fold)
+                            == mvcc_initial_generation
+                        and int(
+                            mvcc_before_fold['details']['delta_records']
+                        ) == 1
+                        and any(
+                            'mode=segment_rotation' in item
+                            for item in mvcc_fold_results
+                        )
+                        and 'reason=xid_horizon' in mvcc_fold_result
+                        and generation_id(mvcc_after_fold)
+                            == mvcc_initial_generation
+                        and int(mvcc_after_fold['generation']['docs']) == 1
+                        and int(
+                            mvcc_after_fold['details']['delta_records']
+                        ) == 1
+                        and mvcc_old_after_fold == ['mvcc-row']
+                        and not mvcc_new_in_old_snapshot
+                        and not mvcc_fresh_old_after_fold
+                        and mvcc_fresh_new_after_fold == ['mvcc-row']
                     )
-                    and 'lightweight_delta_fold' in mvcc_fold_result
-                    and generation_id(mvcc_after_fold)
-                        != mvcc_initial_generation
-                    and int(mvcc_after_fold['generation']['docs']) == 2
-                    and int(
-                        mvcc_after_fold['details']['delta_records']
-                    ) == 0
-                    and mvcc_old_after_fold == ['mvcc-row']
-                    and not mvcc_new_in_old_snapshot
-                    and not mvcc_fresh_old_after_fold
-                    and mvcc_fresh_new_after_fold == ['mvcc-row']
-                )
+                else:
+                    gates['bm25_fold_preserves_long_snapshot_versions'] = (
+                        mvcc_old_before_update == ['mvcc-row']
+                        and generation_id(mvcc_before_fold)
+                            == mvcc_initial_generation
+                        and int(
+                            mvcc_before_fold['details']['delta_records']
+                        ) == 1
+                        and any(
+                            'reason=shared_delta' in item
+                            for item in mvcc_fold_results[:-1]
+                        )
+                        and 'lightweight_delta_fold' in mvcc_fold_result
+                        and generation_id(mvcc_after_fold)
+                            != mvcc_initial_generation
+                        and int(mvcc_after_fold['generation']['docs']) == 2
+                        and int(
+                            mvcc_after_fold['details']['delta_records']
+                        ) == 0
+                        and mvcc_old_after_fold == ['mvcc-row']
+                        and not mvcc_new_in_old_snapshot
+                        and not mvcc_fresh_old_after_fold
+                        and mvcc_fresh_new_after_fold == ['mvcc-row']
+                    )
 
                 with connect(socket_dir, port) as connection:
                     with connection.cursor() as cursor:
@@ -891,11 +1108,21 @@ def main() -> None:
                         lock_connection,
                         'mvcc_docs_body_idx',
                     )
-                    mvcc_reclaim_results = maintain_until(
-                        lock_connection,
-                        'mvcc_docs_body_idx',
-                        'lightweight_delta_fold',
-                    )
+                    if mvcc_convergent:
+                        (
+                            mvcc_reclaim_results,
+                            mvcc_reclaim_statuses,
+                        ) = maintain_until_converged(
+                            lock_connection,
+                            'mvcc_docs_body_idx',
+                        )
+                    else:
+                        mvcc_reclaim_results = maintain_until(
+                            lock_connection,
+                            'mvcc_docs_body_idx',
+                            'lightweight_delta_fold',
+                        )
+                        mvcc_reclaim_statuses = []
                     mvcc_reclaim_result = mvcc_reclaim_results[-1]
                     mvcc_after_reclaim = index_status(
                         lock_connection,
@@ -937,6 +1164,7 @@ def main() -> None:
                     )
                 evidence['mvcc_after_vacuum'] = mvcc_after_vacuum
                 evidence['mvcc_reclaim_results'] = mvcc_reclaim_results
+                evidence['mvcc_reclaim_statuses'] = mvcc_reclaim_statuses
                 evidence['mvcc_reclaim_result'] = mvcc_reclaim_result
                 evidence['mvcc_after_reclaim'] = mvcc_after_reclaim
                 evidence['mvcc_old_after_reclaim'] = mvcc_old_after_reclaim
@@ -944,25 +1172,59 @@ def main() -> None:
                 evidence['mvcc_after_reindex'] = mvcc_after_reindex
                 evidence['mvcc_old_after_reindex'] = mvcc_old_after_reindex
                 evidence['mvcc_new_after_reindex'] = mvcc_new_after_reindex
-                gates['bm25_vacuum_controls_physical_reclamation'] = (
-                    int(
-                        mvcc_after_vacuum['details']['pending_deletes']
-                    ) >= 1
-                    and any(
-                        'reason=shared_delta' in item
-                        for item in mvcc_reclaim_results[:-1]
+                if mvcc_convergent:
+                    gates['bm25_vacuum_controls_physical_reclamation'] = (
+                        int(
+                            mvcc_after_vacuum['details']['pending_deletes']
+                        ) >= 1
+                        and any(
+                            'mode=segment_seal' in item
+                            for item in mvcc_reclaim_results
+                        )
+                        and int(
+                            mvcc_after_reclaim['generation']['docs']
+                        ) == 1
+                        and int(
+                            mvcc_after_reclaim['details']['delta_records']
+                        ) == 0
+                        and int(
+                            mvcc_after_reclaim['details']['pending_writes']
+                        ) == 0
+                        and int(
+                            mvcc_after_reclaim['details']['pending_deletes']
+                        ) == 0
+                        and not mvcc_old_after_reclaim
+                        and mvcc_new_after_reclaim == ['mvcc-row']
+                        and int(
+                            mvcc_after_reindex['generation']['docs']
+                        ) == 1
+                        and not mvcc_old_after_reindex
+                        and mvcc_new_after_reindex == ['mvcc-row']
                     )
-                    and 'lightweight_delta_fold' in mvcc_reclaim_result
-                    and int(mvcc_after_reclaim['generation']['docs']) == 1
-                    and int(
-                        mvcc_after_reclaim['details']['delta_records']
-                    ) == 0
-                    and not mvcc_old_after_reclaim
-                    and mvcc_new_after_reclaim == ['mvcc-row']
-                    and int(mvcc_after_reindex['generation']['docs']) == 1
-                    and not mvcc_old_after_reindex
-                    and mvcc_new_after_reindex == ['mvcc-row']
-                )
+                else:
+                    gates['bm25_vacuum_controls_physical_reclamation'] = (
+                        int(
+                            mvcc_after_vacuum['details']['pending_deletes']
+                        ) >= 1
+                        and any(
+                            'reason=shared_delta' in item
+                            for item in mvcc_reclaim_results[:-1]
+                        )
+                        and 'lightweight_delta_fold' in mvcc_reclaim_result
+                        and int(
+                            mvcc_after_reclaim['generation']['docs']
+                        ) == 1
+                        and int(
+                            mvcc_after_reclaim['details']['delta_records']
+                        ) == 0
+                        and not mvcc_old_after_reclaim
+                        and mvcc_new_after_reclaim == ['mvcc-row']
+                        and int(
+                            mvcc_after_reindex['generation']['docs']
+                        ) == 1
+                        and not mvcc_old_after_reindex
+                        and mvcc_new_after_reindex == ['mvcc-row']
+                    )
                 release_maintenance_lock(
                     lock_connection,
                     'mvcc_docs_body_idx',
@@ -989,6 +1251,7 @@ def main() -> None:
                         'null_docs_body_idx',
                     )
                 null_initial_generation = generation_id(null_initial)
+                null_convergent = uses_convergent_segments(null_initial)
                 lock_connection = acquire_maintenance_lock(
                     socket_dir,
                     port,
@@ -1033,12 +1296,34 @@ def main() -> None:
                     table_name='null_docs',
                     positive_only=True,
                 )
-                with lock_connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT ii42_index_try_maintain("
-                        "'null_docs_body_idx'::regclass)"
+                null_after_vacuum: dict[str, Any] | None = None
+                null_maintain_results: list[str]
+                null_maintain_statuses: list[dict[str, Any]]
+                if null_convergent:
+                    with connect(socket_dir, port) as vacuum_connection:
+                        with vacuum_connection.cursor() as cursor:
+                            cursor.execute('VACUUM null_docs')
+                    null_after_vacuum = index_status(
+                        lock_connection,
+                        'null_docs_body_idx',
                     )
-                    null_maintain_result = str(cursor.fetchone()[0])
+                    (
+                        null_maintain_results,
+                        null_maintain_statuses,
+                    ) = maintain_until_converged(
+                        lock_connection,
+                        'null_docs_body_idx',
+                    )
+                    null_maintain_result = null_maintain_results[-1]
+                else:
+                    with lock_connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT ii42_index_try_maintain("
+                            "'null_docs_body_idx'::regclass)"
+                        )
+                        null_maintain_result = str(cursor.fetchone()[0])
+                    null_maintain_results = [null_maintain_result]
+                    null_maintain_statuses = []
                 null_after_maintain = index_status(
                     lock_connection,
                     'null_docs_body_idx',
@@ -1061,40 +1346,107 @@ def main() -> None:
                 evidence['null_in_xact_ids'] = null_in_xact_ids
                 evidence['null_after_commit'] = null_after_commit
                 evidence['null_after_commit_ids'] = null_after_commit_ids
+                evidence['null_after_vacuum'] = null_after_vacuum
+                evidence['null_maintain_results'] = null_maintain_results
+                evidence['null_maintain_statuses'] = (
+                    null_maintain_statuses
+                )
                 evidence['null_maintain_result'] = null_maintain_result
                 evidence['null_after_maintain'] = null_after_maintain
                 evidence['null_after_reindex'] = null_after_reindex
                 evidence['null_after_reindex_ids'] = null_after_reindex_ids
-                gates['bm25_null_transition_uses_exact_zero_record_overlay'] = (
-                    generation_id(null_in_xact_status)
-                        == null_initial_generation
-                    and int(
-                        null_in_xact_status['details']['delta_records']
-                    ) == 0
-                    and int(
-                        null_in_xact_status['details']['pending_writes']
-                    ) == 1
-                    and not bool(null_in_xact_status['details']['stale'])
-                    and not null_in_xact_ids
-                    and generation_id(null_after_commit)
-                        == null_initial_generation
-                    and int(
-                        null_after_commit['details']['delta_records']
-                    ) == 0
-                    and int(
-                        null_after_commit['details']['pending_writes']
-                    ) == 1
-                    and not null_after_commit_ids
-                    and int(
-                        null_after_maintain['details']['delta_records']
-                    ) == 0
-                    and int(
-                        null_after_maintain['details']['pending_writes']
-                    ) == 0
-                    and int(null_after_maintain['generation']['docs']) == 0
-                    and int(null_after_reindex['generation']['docs']) == 0
-                    and not null_after_reindex_ids
-                )
+                if null_convergent:
+                    assert null_after_vacuum is not None
+                    gates[
+                        'bm25_null_transition_uses_exact_zero_record_overlay'
+                    ] = (
+                        generation_id(null_in_xact_status)
+                            == null_initial_generation
+                        and int(
+                            null_in_xact_status['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_in_xact_status['details']['pending_writes']
+                        ) == 0
+                        and not bool(
+                            null_in_xact_status['details']['stale']
+                        )
+                        and not null_in_xact_ids
+                        and generation_id(null_after_commit)
+                            == null_initial_generation
+                        and int(
+                            null_after_commit['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_after_commit['details']['pending_writes']
+                        ) == 0
+                        and not null_after_commit_ids
+                        and int(
+                            null_after_vacuum['details']['pending_deletes']
+                        ) >= 1
+                        and int(
+                            null_after_vacuum['details']['delta_records']
+                        ) >= 1
+                        and any(
+                            'mode=segment_seal' in item
+                            for item in null_maintain_results
+                        )
+                        and int(
+                            null_after_maintain['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_after_maintain['details']['pending_writes']
+                        ) == 0
+                        and int(
+                            null_after_maintain['details']['pending_deletes']
+                        ) == 0
+                        and int(
+                            null_after_maintain['generation']['docs']
+                        ) == 0
+                        and int(
+                            null_after_reindex['generation']['docs']
+                        ) == 0
+                        and not null_after_reindex_ids
+                    )
+                else:
+                    gates[
+                        'bm25_null_transition_uses_exact_zero_record_overlay'
+                    ] = (
+                        generation_id(null_in_xact_status)
+                            == null_initial_generation
+                        and int(
+                            null_in_xact_status['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_in_xact_status['details']['pending_writes']
+                        ) == 1
+                        and not bool(
+                            null_in_xact_status['details']['stale']
+                        )
+                        and not null_in_xact_ids
+                        and generation_id(null_after_commit)
+                            == null_initial_generation
+                        and int(
+                            null_after_commit['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_after_commit['details']['pending_writes']
+                        ) == 1
+                        and not null_after_commit_ids
+                        and int(
+                            null_after_maintain['details']['delta_records']
+                        ) == 0
+                        and int(
+                            null_after_maintain['details']['pending_writes']
+                        ) == 0
+                        and int(
+                            null_after_maintain['generation']['docs']
+                        ) == 0
+                        and int(
+                            null_after_reindex['generation']['docs']
+                        ) == 0
+                        and not null_after_reindex_ids
+                    )
                 release_maintenance_lock(
                     lock_connection,
                     'null_docs_body_idx',
@@ -1132,7 +1484,12 @@ def main() -> None:
                     port,
                     'oversized_docs_body_idx',
                 )
+                oversized_convergent = (
+                    oversized_initial['generation']['layout'].get('storage')
+                    == 'convergent_segments'
+                )
                 oversized_query_error = ''
+                oversized_in_xact_ids: list[str] = []
                 oversized_writer = connect(
                     socket_dir,
                     port,
@@ -1155,7 +1512,7 @@ def main() -> None:
                     with oversized_writer.cursor() as cursor:
                         cursor.execute('SAVEPOINT oversized_query')
                     try:
-                        query_ids(
+                        oversized_in_xact_ids = query_ids(
                             oversized_writer,
                             'oversizedrecoverabletoken0000',
                             index_name='oversized_docs_body_idx',
@@ -1172,9 +1529,10 @@ def main() -> None:
                                 'RELEASE SAVEPOINT oversized_query'
                             )
                     else:
-                        raise AssertionError(
-                            'oversized same-transaction query did not fail'
-                        )
+                        with oversized_writer.cursor() as cursor:
+                            cursor.execute(
+                                'RELEASE SAVEPOINT oversized_query'
+                            )
                     oversized_after_error = index_status(
                         oversized_writer,
                         'oversized_docs_body_idx',
@@ -1223,6 +1581,7 @@ def main() -> None:
                 )
                 evidence['oversized_initial'] = oversized_initial
                 evidence['oversized_query_error'] = oversized_query_error
+                evidence['oversized_in_xact_ids'] = oversized_in_xact_ids
                 evidence['oversized_in_xact_status'] = (
                     oversized_in_xact_status
                 )
@@ -1243,42 +1602,85 @@ def main() -> None:
                 evidence['oversized_after_reindex_ids'] = (
                     oversized_after_reindex_ids
                 )
-                gates['bm25_oversized_delta_fails_closed_then_recovers'] = (
-                    len(oversized_body.encode('utf-8')) > 8192
-                    and 'cannot rebuild an ii42 index from its writing '
-                        'transaction' in oversized_query_error
-                    and generation_id(oversized_in_xact_status)
-                        == oversized_initial_generation
-                    and int(
-                        oversized_in_xact_status['details']['delta_records']
-                    ) == 0
-                    and int(
-                        oversized_in_xact_status['details']['pending_writes']
-                    ) == 1
-                    and bool(oversized_in_xact_status['details']['stale'])
-                    and generation_id(oversized_after_error)
-                        == oversized_initial_generation
-                    and generation_id(oversized_after_commit)
-                        == oversized_initial_generation
-                    and int(
-                        oversized_after_commit['details']['delta_records']
-                    ) == 0
-                    and int(
-                        oversized_after_commit['details']['pending_writes']
-                    ) == 1
-                    and bool(oversized_after_commit['details']['stale'])
-                    and int(
-                        oversized_after_maintain['details']['delta_records']
-                    ) == 0
-                    and int(
-                        oversized_after_maintain['details']['pending_writes']
-                    ) == 0
-                    and not bool(
-                        oversized_after_maintain['details']['stale']
+                if oversized_convergent:
+                    gates[
+                        'bm25_oversized_l0_is_immediately_visible_and_recovers'
+                    ] = (
+                        len(oversized_body.encode('utf-8')) > 8192
+                        and not oversized_query_error
+                        and oversized_in_xact_ids == ['oversized-row']
+                        and int(
+                            oversized_in_xact_status['details'][
+                                'delta_records'
+                            ]
+                        ) > 0
+                        and int(
+                            oversized_in_xact_status['details'][
+                                'pending_writes'
+                            ]
+                        ) > 0
+                        and not bool(
+                            oversized_in_xact_status['details']['stale']
+                        )
+                        and int(
+                            oversized_after_commit['details']['delta_records']
+                        ) > 0
+                        and not bool(
+                            oversized_after_commit['details']['stale']
+                        )
+                        and oversized_after_maintain['query_ready'] is True
+                        and oversized_after_maintain_ids == ['oversized-row']
+                        and oversized_after_reindex_ids == ['oversized-row']
                     )
-                    and oversized_after_maintain_ids == ['oversized-row']
-                    and oversized_after_reindex_ids == ['oversized-row']
-                )
+                else:
+                    gates[
+                        'bm25_oversized_delta_fails_closed_then_recovers'
+                    ] = (
+                        len(oversized_body.encode('utf-8')) > 8192
+                        and 'cannot rebuild an ii42 index from its writing '
+                            'transaction' in oversized_query_error
+                        and generation_id(oversized_in_xact_status)
+                            == oversized_initial_generation
+                        and int(
+                            oversized_in_xact_status['details'][
+                                'delta_records'
+                            ]
+                        ) == 0
+                        and int(
+                            oversized_in_xact_status['details'][
+                                'pending_writes'
+                            ]
+                        ) == 1
+                        and bool(
+                            oversized_in_xact_status['details']['stale']
+                        )
+                        and generation_id(oversized_after_error)
+                            == oversized_initial_generation
+                        and generation_id(oversized_after_commit)
+                            == oversized_initial_generation
+                        and int(
+                            oversized_after_commit['details']['delta_records']
+                        ) == 0
+                        and int(
+                            oversized_after_commit['details']['pending_writes']
+                        ) == 1
+                        and bool(oversized_after_commit['details']['stale'])
+                        and int(
+                            oversized_after_maintain['details'][
+                                'delta_records'
+                            ]
+                        ) == 0
+                        and int(
+                            oversized_after_maintain['details'][
+                                'pending_writes'
+                            ]
+                        ) == 0
+                        and not bool(
+                            oversized_after_maintain['details']['stale']
+                        )
+                        and oversized_after_maintain_ids == ['oversized-row']
+                        and oversized_after_reindex_ids == ['oversized-row']
+                    )
                 release_maintenance_lock(
                     lock_connection,
                     'oversized_docs_body_idx',
@@ -1601,38 +2003,63 @@ def main() -> None:
                 )
                 lock_connection = None
                 with connect(socket_dir, port) as observer:
-                    with observer.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT ii42_index_maintain("
-                            "'bm25_docs_body_idx'::regclass)"
+                    if bm25_convergent:
+                        (
+                            bm25_maintain_results,
+                            bm25_maintain_statuses,
+                        ) = maintain_until_converged(
+                            observer,
+                            'bm25_docs_body_idx',
                         )
-                        bm25_maintain_result = str(cursor.fetchone()[0])
-                    bm25_compacted = index_status(
-                        observer,
-                        'bm25_docs_body_idx',
-                    )
-                    bm25_compacted_commit_ids = query_ids(
-                        observer,
-                        'commitpreparednebula',
-                        index_name='bm25_docs_body_idx',
-                        table_name='bm25_docs',
-                        positive_only=True,
-                    )
-                    bm25_compacted_update_ids = query_ids(
-                        observer,
-                        'committedsnapshotquasar',
-                        index_name='bm25_docs_body_idx',
-                        table_name='bm25_docs',
-                        positive_only=True,
-                    )
-                    bm25_compacted_rollback_ids = query_ids(
-                        observer,
-                        'rollbackpreparedzephyr',
-                        index_name='bm25_docs_body_idx',
-                        table_name='bm25_docs',
-                        positive_only=True,
-                    )
+                        bm25_maintain_result = bm25_maintain_results[-1]
+                    else:
+                        with observer.cursor() as cursor:
+                            cursor.execute(
+                                "SELECT ii42_index_maintain("
+                                "'bm25_docs_body_idx'::regclass)"
+                            )
+                            bm25_maintain_result = str(cursor.fetchone()[0])
+                        bm25_maintain_results = [bm25_maintain_result]
+                        bm25_maintain_statuses = []
+                # Wait for any worker launched before manual convergence, then
+                # hold the same per-index fence while observing and crashing.
+                # This tests a committed root rather than a concurrent dirty
+                # maintenance buffer without forcing a checkpoint.
+                lock_connection = wait_for_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'bm25_docs_body_idx',
+                )
+                bm25_compacted = index_status(
+                    lock_connection,
+                    'bm25_docs_body_idx',
+                )
+                bm25_compacted_commit_ids = query_ids(
+                    lock_connection,
+                    'commitpreparednebula',
+                    index_name='bm25_docs_body_idx',
+                    table_name='bm25_docs',
+                    positive_only=True,
+                )
+                bm25_compacted_update_ids = query_ids(
+                    lock_connection,
+                    'committedsnapshotquasar',
+                    index_name='bm25_docs_body_idx',
+                    table_name='bm25_docs',
+                    positive_only=True,
+                )
+                bm25_compacted_rollback_ids = query_ids(
+                    lock_connection,
+                    'rollbackpreparedzephyr',
+                    index_name='bm25_docs_body_idx',
+                    table_name='bm25_docs',
+                    positive_only=True,
+                )
                 evidence['bm25_maintain_result'] = bm25_maintain_result
+                evidence['bm25_maintain_results'] = bm25_maintain_results
+                evidence['bm25_maintain_statuses'] = (
+                    bm25_maintain_statuses
+                )
                 evidence['bm25_compacted'] = bm25_compacted
                 evidence['bm25_compacted_commit_ids'] = (
                     bm25_compacted_commit_ids
@@ -1672,6 +2099,8 @@ def main() -> None:
                     '-w',
                 ])
                 started = False
+                lock_connection.close()
+                lock_connection = None
                 run([
                     str(pg_ctl),
                     '-D',

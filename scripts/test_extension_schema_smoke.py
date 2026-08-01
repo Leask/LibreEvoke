@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DB_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
@@ -29,6 +31,15 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Start an isolated PostgreSQL cluster with binaries from this '
             'directory instead of using an existing server.'
+        ),
+    )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share or extension directory containing the '
+            'staged ii42.control.'
         ),
     )
     parser.add_argument('--fresh-db', default='ii42_schema_fresh_smoke')
@@ -166,6 +177,30 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     CREATE INDEX docs_body_idx ON public.docs USING ii42 (body);
     CREATE INDEX docs_title_idx ON public.docs USING ii42 (title);
     CREATE INDEX docs_tokens_idx ON public.docs USING ii42 (tokens);
+
+    DO $$
+    BEGIN
+        IF EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_opclass AS opclass
+            JOIN pg_catalog.pg_namespace AS namespace
+              ON namespace.oid = opclass.opcnamespace
+            JOIN pg_catalog.pg_amop AS amop
+              ON amop.amopfamily = opclass.opcfamily
+            JOIN pg_catalog.pg_operator AS operator
+              ON operator.oid = amop.amopopr
+            WHERE namespace.nspname = 'ext'
+              AND opclass.opcname IN (
+                  'ii42_text_ops',
+                  'ii42_varchar_ops'
+              )
+              AND operator.oprname = '@@'
+        ) THEN
+            RAISE EXCEPTION
+                'scalar ii42 opclasses must not bind raw @@ operators';
+        END IF;
+    END;
+    $$;
 
     DO $$
     DECLARE
@@ -348,7 +383,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     );
     SELECT count(*)
     FROM public.docs
-    WHERE body OPERATOR(ext.@@) 'alpha';
+    WHERE tokens OPERATOR(ext.@@) 'alpha';
     RESET ROLE;
     DROP OWNED BY ii42_schema_app;
     DROP ROLE ii42_schema_app;
@@ -421,7 +456,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
 
     SELECT count(*)
     FROM public.docs
-    WHERE body OPERATOR(ext.@@) 'alpha';
+    WHERE tokens OPERATOR(ext.@@) 'alpha';
 
     SET search_path = public, pg_catalog;
 
@@ -433,7 +468,11 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'public.docs_body_idx'::regclass,
             $q$SELECT *
               FROM docs
-              WHERE body OPERATOR(ext.@@) 'alpha'$q$
+              WHERE body OPERATOR(ext.@@@)
+                    ext.ii42_prepared_query(
+                        'public.docs_body_idx'::regclass,
+                        'alpha'
+                    )$q$
         );
         IF NOT explain_result ? 'used_ii42_index' THEN
             RAISE EXCEPTION
@@ -559,6 +598,20 @@ def run_isolated(args: argparse.Namespace) -> None:
                     f"unix_socket_directories = '{socket_dir}'\n"
                 )
                 handle.write(f'port = {port}\n')
+                if args.extension_libdir is not None:
+                    libdir = str(args.extension_libdir).replace("'", "''")
+                    handle.write(
+                        "dynamic_library_path = '"
+                        f"{libdir}:$libdir'\n"
+                    )
+                if args.extension_control_dir is not None:
+                    control_dir = str(
+                        args.extension_control_dir
+                    ).replace("'", "''")
+                    handle.write(
+                        "extension_control_path = '"
+                        f"{control_dir}:$system'\n"
+                    )
             run_command(
                 [pg_ctl, '-D', data_dir, '-l', log_path, 'start', '-w']
             )
@@ -579,7 +632,31 @@ def run_isolated(args: argparse.Namespace) -> None:
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.expanduser().resolve()
+        if not any(
+            (args.extension_libdir / name).is_file()
+            for name in ('ii42.so', 'ii42.dylib')
+        ):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     if args.pg_bin is None:
+        if args.extension_libdir is not None:
+            raise ValueError(
+                'staged extension paths require isolated --pg-bin mode'
+            )
         run_all_cases(args)
     else:
         run_isolated(args)

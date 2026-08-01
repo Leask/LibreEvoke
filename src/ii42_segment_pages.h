@@ -60,6 +60,121 @@ typedef struct ii42_l0_storage_snapshot
     uint64 payload_bytes;
 } ii42_l0_storage_snapshot;
 
+typedef struct ii42_l0_visit_stats
+{
+    uint32 record_count;
+    uint32 page_count;
+    uint64 payload_bytes;
+} ii42_l0_visit_stats;
+
+/* The record view and its payload remain valid only during the callback. */
+typedef void (*ii42_l0_record_visitor)(
+    void *context,
+    const ii42_l0_record_view *record
+);
+
+typedef struct ii42_segment_query_extent
+{
+    ii42_posting_extent view;
+    uint32 *document_slots;
+    ii42_posting_value *values;
+    ii42_posting_block_record *blocks;
+} ii42_segment_query_extent;
+
+/*
+ * Query-local ownership for one term. Its storage is proportional only to
+ * postings opened for that term and is released with the query context.
+ */
+typedef struct ii42_segment_query_term
+{
+    uint32 term_id;
+    uint32 raw_document_frequency;
+    ii42_segment_query_extent *extents;
+    uint32 extent_count;
+    uint32 extent_capacity;
+} ii42_segment_query_term;
+
+/*
+ * Bounded ownership for one foreground v3 query. Immutable corpus data and
+ * linked L0 stay in relation pages and PostgreSQL shared buffers. Query-time
+ * L0 consumers must stream or project records instead of retaining a complete
+ * frontier snapshot in one backend.
+ */
+typedef struct ii42_segment_query_context
+{
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    ii42_segment_query_contract query_contract;
+} ii42_segment_query_context;
+
+typedef struct ii42_segment_lexicon_prefix_match
+{
+    uint32 term_id;
+    uint32 token_len;
+    char *token;
+} ii42_segment_lexicon_prefix_match;
+
+#define II42_SEGMENT_QUERY_TERM_MAX_RUNS UINT32_C(16)
+#define II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS \
+    (UINT32_C(1) << II42_DEFAULT_POSTING_BLOCK_SHIFT)
+
+typedef enum ii42_segment_query_run_source
+{
+    II42_SEGMENT_QUERY_RUN_SOURCE_INVALID = 0,
+    II42_SEGMENT_QUERY_RUN_SOURCE_PAYLOAD = 1,
+    II42_SEGMENT_QUERY_RUN_SOURCE_FOLD = 2
+} ii42_segment_query_run_source;
+
+/* One fixed-size descriptor for a term-local immutable posting run. */
+typedef struct ii42_segment_query_run
+{
+    ii42_segment_object_ref ref;
+    uint64 posting_offset;
+    uint64 posting_count;
+    uint64 block_offset;
+    uint64 indices_offset;
+    uint64 values_offset;
+    uint64 blocks_offset;
+    uint64 document_map_offset;
+    uint32 block_count;
+    uint32 block_shift;
+    uint32 payload_flags;
+    uint32 document_id_base;
+    uint32 local_document_count;
+    ii42_posting_extent_kind kind;
+    ii42_segment_query_run_source source;
+} ii42_segment_query_run;
+
+/* A term plan is bounded by the format's fixed fold and raw-extent limits. */
+typedef struct ii42_segment_query_term_plan
+{
+    uint32 term_id;
+    uint32 raw_document_frequency;
+    uint32 run_count;
+    ii42_segment_query_run runs[II42_SEGMENT_QUERY_TERM_MAX_RUNS];
+} ii42_segment_query_term_plan;
+
+/* One decoded posting block; no member scales beyond the fixed block size. */
+typedef struct ii42_segment_query_block
+{
+    uint64 source_posting_offset;
+    ii42_posting_block_record record;
+    uint32 document_slots[II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS];
+    ii42_posting_value values[II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS];
+    ii42_posting_extent view;
+} ii42_segment_query_block;
+
+/* One global document block aligned to the posting block contract. */
+typedef struct ii42_segment_query_document_block
+{
+    uint32 block_id;
+    uint32 first_document_slot;
+    uint32 record_count;
+    ii42_document_cow_record records[
+        II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS
+    ];
+} ii42_segment_query_document_block;
+
 typedef void (*ii42_segment_document_record_visitor)(
     void *context,
     const ii42_document_cow_record *record
@@ -111,6 +226,9 @@ typedef struct ii42_segment_storage_snapshot
     ii42_segment_payload_view *payload_views;
     ii42_index index_metadata;
     ItemPointerData *doc_tids;
+    uint64 *document_tie_break_keys;
+    uint32 *document_tie_break_order;
+    uint32 document_tie_break_order_count;
     ii42_segment_read_view read_view;
     ii42_corpus_stats corpus_stats;
     ii42_l0_storage_snapshot l0_snapshot;
@@ -145,6 +263,18 @@ uint8 *ii42_segment_pages_read(
     Relation index_relation,
     const ii42_segment_object_ref *ref,
     Size *object_size_out
+);
+
+/*
+ * Read one checked byte range without materializing the complete immutable
+ * object. Every touched page validates its envelope and payload checksum.
+ */
+void ii42_segment_pages_read_range(
+    Relation index_relation,
+    const ii42_segment_object_ref *ref,
+    Size offset,
+    Size length,
+    uint8 *bytes_out
 );
 
 /*
@@ -197,6 +327,27 @@ bool ii42_segment_pages_lookup_lexicon(
 );
 
 /*
+ * Enumerate one bounded lexical prefix without retaining a decoded
+ * vocabulary. The caller owns the palloc-backed result and token strings.
+ */
+void ii42_segment_pages_collect_lexicon_prefix(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const uint8 *prefix,
+    Size prefix_len,
+    Size max_matches,
+    Size max_token_bytes,
+    ii42_segment_lexicon_prefix_match **matches_out,
+    Size *match_count_out
+);
+
+void ii42_segment_pages_free_lexicon_prefix_matches(
+    ii42_segment_lexicon_prefix_match *matches,
+    Size match_count
+);
+
+/*
  * Resolve one exact document/version record through a bounded radix path.
  */
 void ii42_segment_pages_load_document_record(
@@ -205,6 +356,17 @@ void ii42_segment_pages_load_document_record(
     const ii42_segment_manifest *manifest,
     uint64 document_slot,
     ii42_document_cow_record *record_out
+);
+
+/*
+ * Read one fixed-size global document block through one bounded COW walk.
+ * This is the foreground scorer path; per-posting radix lookups are not.
+ */
+void ii42_segment_pages_load_query_document_block(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    uint32 block_id,
+    ii42_segment_query_document_block *block_out
 );
 
 /*
@@ -217,6 +379,22 @@ void ii42_segment_pages_visit_document_records(
     const ii42_segment_manifest *manifest,
     ii42_segment_document_record_visitor visitor,
     void *visitor_context
+);
+
+/*
+ * Read only the oldest root-relative live incarnations needed for exact
+ * zero-score tie completion. The COW best-first cursor is bounded by limit and
+ * the fixed radix shape; it never materializes the complete document order.
+ */
+void ii42_segment_pages_load_live_born_prefix(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    size_t limit,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
 );
 
 /*
@@ -266,6 +444,15 @@ bool ii42_segment_pages_find_actionable_document_from(
     ii42_document_cow_record *record_out
 );
 
+/* Find one root-relative score slot whose prior incarnation is fully drained. */
+bool ii42_segment_pages_find_reusable_document_from(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 first_document_slot,
+    ii42_document_cow_record *record_out
+);
+
 /*
  * Resolve one term directly from a physical COW root. The cold path reads only
  * one bounded radix path and validates both page envelopes and object codecs.
@@ -276,6 +463,61 @@ void ii42_segment_pages_load_term_cow_record(
     uint32 vocab_size,
     uint32 term_id,
     ii42_term_cow_record *record_out
+);
+
+void ii42_segment_query_term_init(ii42_segment_query_term *term);
+
+void ii42_segment_query_term_free(ii42_segment_query_term *term);
+
+void ii42_segment_query_context_init(
+    ii42_segment_query_context *context
+);
+
+void ii42_segment_query_context_free(
+    ii42_segment_query_context *context
+);
+
+/*
+ * Open one checked COW-only foreground context. This deliberately does not
+ * materialize vocabulary, term/DF, payload, document, tie-order, or score
+ * arrays. Full snapshots are reserved for maintenance and test oracles.
+ */
+void ii42_segment_pages_load_query_context(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    ii42_segment_query_context *context_out
+);
+
+/* Resolve only fixed-size run metadata for one immutable query term. */
+void ii42_segment_pages_load_query_term_plan(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    uint32 term_id,
+    ii42_segment_query_term_plan *plan_out
+);
+
+/* Read and validate one fixed-size posting block from a term plan. */
+void ii42_segment_pages_load_query_term_block(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 block_index,
+    ii42_segment_query_block *block_out
+);
+
+/*
+ * Resolve and materialize only one immutable term through checked page-range
+ * reads. Linked L0 frontiers are deliberately separate query sources and are
+ * not included here. term_out must first be initialized with
+ * ii42_segment_query_term_init().
+ */
+void ii42_segment_pages_load_query_term(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint32 term_id,
+    ii42_segment_query_term *term_out
 );
 
 /*
@@ -409,6 +651,15 @@ void ii42_segment_pages_load_neutral_fold_bundle(
     ii42_term_fold_bundle *bundle_out
 );
 
+/* Load one checked, epoch-bound impact fold for shared hot-read publication. */
+void ii42_segment_pages_load_impact_fold_bundle(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *ref,
+    ii42_term_fold_bundle *bundle_out
+);
+
 void ii42_segment_pages_free_payloads(
     ii42_segment_payload *payloads,
     uint32 payload_count
@@ -434,6 +685,18 @@ void ii42_segment_pages_load_sealed_snapshot(
  */
 void ii42_segment_pages_write_sealed_bundle(
     Relation index_relation,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    const ii42_segment_payload *payloads,
+    size_t payload_count,
+    uint64 active_l0_segment_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+);
+
+void ii42_segment_pages_write_sealed_bundle_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
     ii42_segment_manifest *manifest,
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *payloads,
@@ -485,6 +748,21 @@ void ii42_segment_pages_write_cow_replace(
     const ii42_segment_payload *replaced_payloads,
     uint32 replaced_payload_count,
     const ii42_segment_payload *replacement_payload,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result_out
+);
+
+/*
+ * Publish an identity descendant that changes only retirement ownership. The
+ * reader-fenced reuse arena must contain the ancestor manifest's authenticated
+ * retired ranges. No posting, directory, fold, or query-contract object is
+ * rewritten; the new manifest retires only the superseded manifest object.
+ */
+void ii42_segment_pages_write_cow_reclaim(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_cow_result *result_out
 );
@@ -582,6 +860,21 @@ void ii42_segment_pages_load_pending_l0_snapshot(
     Relation index_relation,
     const ii42_segment_read_root *root,
     ii42_l0_storage_snapshot *snapshot_out
+);
+
+/*
+ * Stream pending then active L0 records from one checked root. The visitor
+ * retains at most one reconstructed record; complete frontier payloads never
+ * become backend-owned query state.
+ */
+void ii42_segment_pages_visit_l0_records(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    bool include_pending,
+    bool include_active,
+    ii42_l0_record_visitor visitor,
+    void *visitor_context,
+    ii42_l0_visit_stats *stats_out
 );
 
 void ii42_segment_reachability_inventory_init(

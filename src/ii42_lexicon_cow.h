@@ -122,6 +122,11 @@ typedef ii42_status (*ii42_lexicon_cow_object_visitor)(
     const ii42_lexicon_cow_object *object
 );
 
+typedef ii42_status (*ii42_lexicon_cow_entry_visitor)(
+    void *context,
+    const ii42_lexicon_cow_entry *entry
+);
+
 void ii42_lexicon_cow_tree_init(ii42_lexicon_cow_tree *tree);
 void ii42_lexicon_cow_tree_free(ii42_lexicon_cow_tree *tree);
 void ii42_lexicon_cow_object_free(ii42_lexicon_cow_object *object);
@@ -198,6 +203,21 @@ ii42_status ii42_lexicon_cow_visit_external(
     ii42_lexicon_cow_object_loader loader,
     void *loader_context,
     ii42_lexicon_cow_object_visitor visitor,
+    void *visitor_context
+);
+
+/*
+ * Stream a validated external tree one bucket at a time. Unlike the full
+ * validation visitor, this path does not allocate vocabulary-sized duplicate
+ * tracking and is suitable for bounded foreground prefix expansion.
+ */
+ii42_status ii42_lexicon_cow_scan_external(
+    const ii42_lexicon_cow_ref *root,
+    uint64_t hash_seed,
+    uint32_t expected_term_count,
+    ii42_lexicon_cow_object_loader loader,
+    void *loader_context,
+    ii42_lexicon_cow_entry_visitor visitor,
     void *visitor_context
 );
 

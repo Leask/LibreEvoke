@@ -304,7 +304,7 @@ def require_extension(args: argparse.Namespace, pgdata: Path, port: int) -> None
     psql(args, pgdata, port, 'CREATE EXTENSION ii42;')
 
 
-def run_admission_miss_case(args: argparse.Namespace) -> None:
+def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_shared_lifecycle_miss_',
         dir='/tmp',
@@ -353,30 +353,6 @@ def run_admission_miss_case(args: argparse.Namespace) -> None:
             'docs_oversized',
             'docs_oversized_bm25_idx',
         )
-        index_oid = int(psql(
-            args,
-            pgdata,
-            port,
-            "SELECT 'docs_oversized_bm25_idx'::regclass::oid;",
-        ))
-        initial_state = json_state(
-            args,
-            pgdata,
-            port,
-            'docs_oversized_bm25_idx',
-        )
-        shared = initial_state['shared_preload']
-        if shared['candidate_fits_empty']:
-            raise AssertionError(
-                'oversized test index unexpectedly fits a 1MB arena: '
-                f'{initial_state}'
-            )
-        if shared['admission_state'] != 'oversized':
-            raise AssertionError(
-                'oversized test index did not report oversized state: '
-                f'{initial_state}'
-            )
-
         state = wait_for(
             args.timeout,
             lambda: json_state(
@@ -386,38 +362,68 @@ def run_admission_miss_case(args: argparse.Namespace) -> None:
                 'docs_oversized_bm25_idx',
             ),
             lambda value: (
-                value['shared_preload']['admission_misses'] > 0 and
-                value['shared_preload']['last_admission_miss']['index_oid'] ==
-                index_oid
+                value['shared_preload']['resident'] and
+                not value['shared_preload']['loading']
             ),
-            'background preload admission miss',
+            'oversized convergent exact-root preload',
         )
-        last_miss = state['shared_preload']['last_admission_miss']
-        if last_miss['priority'] != 12:
+        generation = state['generation']
+        shared = state['shared_preload']
+        if generation['share_eligible']:
             raise AssertionError(
-                'admission miss did not preserve auto_preload priority: '
+                'convergent exact root unexpectedly selected DSM sharing: '
                 f'{state}'
             )
-        if last_miss['bytes'] <= state['shared_preload']['arena_size']:
+        if generation['payload_expected_bytes'] <= shared['arena_size']:
             raise AssertionError(
-                'admission miss did not capture oversized bytes: '
+                'exact-root fixture does not exceed the DSM arena: '
+                f'{state}'
+            )
+        if shared['unified_warm_entries'] < 1:
+            raise AssertionError(
+                'convergent exact root has no unified warm entry: '
+                f'{state}'
+            )
+        if shared['admission_misses'] != 0:
+            raise AssertionError(
+                'buffer-cache prewarm incorrectly consumed DSM admission: '
                 f'{state}'
             )
 
-        log = wait_for(
-            args.timeout,
-            lambda: read_log(pgdata),
-            lambda value: (
-                'ii42 auto_preload index could not be admitted to '
-                'the shared generation cache'
-            ) in value,
-            'bounded admission warning log line',
+        preload_result = psql(
+            args,
+            pgdata,
+            port,
+            "SELECT public.ii42_generation_cache_preload("
+            "'docs_oversized_bm25_idx'::regclass);",
         )
-        if not re.search(r'admission_misses=[1-9][0-9]*', log):
+        pages_match = re.search(r'pages_warmed=([0-9]+)', preload_result)
+        if (
+            'storage=convergent_segments' not in preload_result or
+            'tier=postgres_buffer_cache' not in preload_result or
+            pages_match is None
+        ):
             raise AssertionError(
-                'bounded warning did not include admission_misses count'
+                'convergent exact root used the wrong preload tier: '
+                f'{preload_result}'
             )
-        print('admission_miss_state=' + json.dumps(state, sort_keys=True))
+        query_index(
+            args,
+            pgdata,
+            port,
+            'docs_oversized_bm25_idx',
+            'docs_oversized',
+            'oversized',
+        )
+        if (
+            'ii42 auto_preload index could not be admitted to '
+            'the shared generation cache'
+        ) in read_log(pgdata):
+            raise AssertionError(
+                'convergent exact-root prewarm emitted a DSM admission miss'
+            )
+        print('exact_root_state=' + json.dumps(state, sort_keys=True))
+        print('exact_root_preload=' + preload_result)
     finally:
         stop_cluster(args, pgdata)
         if not args.keep:
@@ -426,7 +432,7 @@ def run_admission_miss_case(args: argparse.Namespace) -> None:
             print(f'kept admission-miss cluster at {workdir}')
 
 
-def run_churn_case(args: argparse.Namespace) -> None:
+def run_registry_isolation_case(args: argparse.Namespace) -> None:
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_shared_lifecycle_churn_',
         dir='/tmp',
@@ -525,10 +531,15 @@ def run_churn_case(args: argparse.Namespace) -> None:
         ):
             query_index(args, pgdata, port, index_name, table_name, term)
             pressure_state = json_state(args, pgdata, port, index_name)
-            if not pressure_state['shared_preload']['resident']:
+            if pressure_state['shared_preload']['resident']:
                 raise AssertionError(
-                    'foreground pressure query fell back instead of '
-                    'publishing through shared-preload: '
+                    'unmarked convergent query polluted auto-preload '
+                    'residency: '
+                    f'{pressure_state}'
+                )
+            if pressure_state['generation']['share_eligible']:
+                raise AssertionError(
+                    'unmarked convergent query selected legacy DSM sharing: '
                     f'{pressure_state}'
                 )
 
@@ -538,17 +549,28 @@ def run_churn_case(args: argparse.Namespace) -> None:
                 'foreground pressure evicted the high-priority marked index: '
                 f'{after}'
             )
-        if after['shared_preload']['relation_entry_evictions'] <= 0:
+        warm_after = json_state(
+            args,
+            pgdata,
+            port,
+            'warm_marked_bm25_idx',
+        )
+        if not warm_after['shared_preload']['resident']:
             raise AssertionError(
-                'foreground churn did not exercise relation-entry eviction: '
-                f'{after}'
+                'unmarked foreground queries evicted the marked warm root: '
+                f'{warm_after}'
             )
         if after['shared_preload']['access_clock'] <= 0:
             raise AssertionError(
                 'foreground churn did not advance access clock: '
                 f'{after}'
             )
-        print('churn_state=' + json.dumps(after, sort_keys=True))
+        if after['shared_preload']['admission_misses'] != 0:
+            raise AssertionError(
+                'convergent buffer-cache reads consumed DSM admission: '
+                f'{after}'
+            )
+        print('registry_state=' + json.dumps(after, sort_keys=True))
     finally:
         stop_cluster(args, pgdata)
         if not args.keep:
@@ -573,8 +595,8 @@ def main() -> None:
             args.extension_control_dir
         )
 
-    run_admission_miss_case(args)
-    run_churn_case(args)
+    run_oversized_exact_root_case(args)
+    run_registry_isolation_case(args)
     print('shared preload lifecycle closure passed')
 
 

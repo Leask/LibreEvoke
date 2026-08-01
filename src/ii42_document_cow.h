@@ -25,6 +25,10 @@ typedef struct ii42_document_cow_record
     ii42_document_version_record version;
     ii42_document_retirement_record retirement;
     ii42_semantic_state_record semantic_state;
+    /* Physical references reachable from the current published root. */
+    uint64_t lexical_residency;
+    uint64_t semantic_residency;
+    uint64_t event_residency;
 } ii42_document_cow_record;
 
 typedef struct ii42_document_cow_ref
@@ -45,6 +49,10 @@ typedef struct ii42_document_cow_ref
     uint64_t bounded_document_count;
     uint32_t min_document_length;
     uint32_t max_document_length;
+    uint64_t reusable_document_count;
+    uint64_t first_reusable_document_slot;
+    /* Minimum born sequence among root-relative live incarnations. */
+    uint64_t min_live_born_sequence;
 } ii42_document_cow_ref;
 
 typedef struct ii42_document_cow_child
@@ -107,6 +115,19 @@ typedef struct ii42_document_cow_update_stats
     uint64_t written_bytes;
 } ii42_document_cow_update_stats;
 
+typedef struct ii42_document_cow_born_prefix_stats
+{
+    uint64_t objects_loaded;
+    uint64_t records_examined;
+    uint64_t heap_peak;
+} ii42_document_cow_born_prefix_stats;
+
+/* Compare the complete root-relative state of one slot incarnation. */
+bool ii42_document_cow_records_equal(
+    const ii42_document_cow_record *left,
+    const ii42_document_cow_record *right
+);
+
 typedef ii42_document_block_extrema ii42_document_cow_length_extrema;
 
 typedef ii42_status (*ii42_document_cow_object_loader)(
@@ -147,6 +168,21 @@ ii42_status ii42_document_cow_lookup_external(
     ii42_document_cow_object_loader loader,
     void *loader_context,
     ii42_document_cow_record *record_out
+);
+
+/*
+ * Read one contiguous document-slot range through a single bounded radix
+ * walk. The caller owns records_out, which must hold exactly
+ * range_document_slot_count records. No allocation scales with the corpus.
+ */
+ii42_status ii42_document_cow_read_range_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
+    uint64_t range_document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *records_out
 );
 
 /*
@@ -214,6 +250,24 @@ ii42_status ii42_document_cow_visit_external(
     void *visitor_context
 );
 
+/*
+ * Read the first live root-relative incarnations in exact born-sequence order.
+ * The best-first cursor expands only subtrees that can contain the next
+ * result. Its allocation is proportional to limit times the fixed radix
+ * fanout/depth, never document_slot_count.
+ */
+ii42_status ii42_document_cow_collect_live_born_prefix_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    size_t limit,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
+);
+
 ii42_status ii42_document_cow_find_actionable_external(
     const ii42_document_cow_ref *root,
     uint64_t document_slot_count,
@@ -229,6 +283,30 @@ ii42_status ii42_document_cow_find_actionable_external_from(
     uint64_t document_slot_count,
     uint64_t first_document_slot,
     int64_t now,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+);
+
+/*
+ * Find the first root-relative score slot whose prior incarnation has no
+ * remaining posting or payload-event residency. A zero reusable summary
+ * returns without loading any COW object.
+ */
+ii42_status ii42_document_cow_find_reusable_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record *record_out,
+    bool *found_out
+);
+
+ii42_status ii42_document_cow_find_reusable_external_from(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    uint64_t first_document_slot,
     ii42_document_cow_object_loader loader,
     void *loader_context,
     ii42_document_cow_record *record_out,

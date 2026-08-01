@@ -32,16 +32,34 @@ TEXT_ROWS = (
     (5, 'semantic retrieval and lexical retrieval cooperate'),
     (6, 'bird migration follows the river valley'),
 )
+PREDICATE_ROWS = (
+    (1, ['blue', 'bird', 'flies', 'river']),
+    (2, ['red', 'fox', 'tree']),
+    (3, ['blue', 'fox', 'bird', 'forest']),
+    (4, ['postgresql', 'inverted', 'index', 'lexical', 'search']),
+    (5, ['semantic', 'retrieval', 'lexical', 'retrieval']),
+    (6, ['bird', 'migration', 'river', 'valley']),
+)
 ID_ROWS = (
     (1, [0, 0, 1]),
     (2, [1, 2]),
     (3, [0, 2, 2]),
     (4, [3]),
 )
+HIGH_DF_ROWS = 513
 TEXT_QUERIES = (
     'blue bird river',
     'lexical retrieval',
     'fox forest',
+)
+RAW_TEXT_QUERIES = (
+    'bl*',
+    'blue bl*',
+    '"blue bird"',
+    '+blue -fox',
+    'blue AND NOT fox',
+    'blue OR lexical',
+    '(blue AND bird) OR semantic',
 )
 TOKEN_QUERIES = (
     ['blue', 'bird', 'river'],
@@ -53,7 +71,7 @@ ID_QUERIES = ([0, 2], [1, 3])
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate opt-in v3 sealed-segment parity in isolated PG18.'
+            'Validate default v3 sealed-segment parity in isolated PG18.'
         ),
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
@@ -213,6 +231,14 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     )
 
 
+def create_legacy_v2_index(cursor: Any, statement: str) -> None:
+    cursor.execute('SET ii42.test_legacy_v2_build = true')
+    try:
+        cursor.execute(statement)
+    finally:
+        cursor.execute('RESET ii42.test_legacy_v2_build')
+
+
 def restart_preserves_l0_frontier(
     before: dict[str, Any],
     after: dict[str, Any],
@@ -342,6 +368,55 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_term_page_native('
+            'regclass, int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_term_page_native' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_term_page_native_topk('
+            'regclass, int4, int4) RETURNS jsonb '
+            "AS '$libdir/ii42', "
+            "'ii42_test_query_term_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_page_native_topk('
+            'regclass, int4[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_page_native_l0_topk('
+            'regclass, int4[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_page_native_l0_topk('
+            'regclass, text[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_context_page_native('
+            'regclass) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_context_page_native' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_query_lexicon_page_native('
+            'regclass, text) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_lexicon_page_native' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION parity.test_l0_stream_page_native('
+            'regclass) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_l0_stream_page_native' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE TABLE parity.docs_v2 ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
@@ -357,16 +432,41 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'INSERT INTO parity.docs_v3 VALUES (%s, %s)',
             TEXT_ROWS,
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX docs_v2_idx ON parity.docs_v2 '
-            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX docs_v3_idx ON parity.docs_v3 '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.predicate_v2 ('
+            'id int PRIMARY KEY, body text[] NOT NULL)'
+        )
+        cursor.execute(
+            'CREATE TABLE parity.predicate_v3 ('
+            'id int PRIMARY KEY, body text[] NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO parity.predicate_v2 VALUES (%s, %s)',
+            PREDICATE_ROWS,
+        )
+        cursor.executemany(
+            'INSERT INTO parity.predicate_v3 VALUES (%s, %s)',
+            PREDICATE_ROWS,
+        )
+        create_legacy_v2_index(
+            cursor,
+            'CREATE INDEX predicate_v2_idx ON parity.predicate_v2 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)',
+        )
+        cursor.execute(
+            'CREATE INDEX predicate_v3_idx ON parity.predicate_v3 '
+            'USING ii42 (body) WITH (sae=false, consistency=realtime)'
+        )
 
         cursor.execute(
             'CREATE TABLE parity.ids_v2 ('
@@ -384,27 +484,56 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'INSERT INTO parity.ids_v3 VALUES (%s, %s)',
             ID_ROWS,
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX ids_v2_idx ON parity.ids_v2 '
-            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
+            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX ids_v3_idx ON parity.ids_v3 '
             'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
+
+        cursor.execute(
+            'CREATE TABLE parity.high_df_v3 ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.high_df_v3 '
+            'SELECT gs, ARRAY[0, 1000 + (gs %% 4), gs + 2000]::int4[] '
+            'FROM generate_series(1, %s) gs',
+            (HIGH_DF_ROWS,),
+        )
+        cursor.execute(
+            'CREATE INDEX high_df_v3_idx ON parity.high_df_v3 '
+            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
+        )
+
+        cursor.execute(
+            'CREATE TABLE parity.filtered_v3 ('
+            'id int PRIMARY KEY, tokens text[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.filtered_v3 '
+            "SELECT gs, CASE WHEN gs IN (257, 513) "
+            "THEN ARRAY['rank', 'accept']::text[] "
+            "ELSE ARRAY['rank']::text[] END "
+            'FROM generate_series(1, %s) gs',
+            (HIGH_DF_ROWS,),
+        )
+        cursor.execute(
+            'CREATE INDEX filtered_v3_idx ON parity.filtered_v3 '
+            'USING ii42 (tokens) WITH (sae=false, consistency=realtime)'
+        )
 
         cursor.execute(
             'CREATE TABLE parity.empty_v3 ('
             'id int PRIMARY KEY, body text NOT NULL)'
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX empty_v3_idx ON parity.empty_v3 '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
         cursor.execute(
             'CREATE TABLE parity.tail_v3 ('
@@ -414,12 +543,10 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'INSERT INTO parity.tail_v3 VALUES (%s, %s)',
             TEXT_ROWS,
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX tail_v3_idx ON parity.tail_v3 '
             'USING ii42 (body) WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
 
 def fetch_search(
@@ -503,15 +630,140 @@ def fetch_ids_ordered(
     connection: psycopg.Connection[Any],
     table_name: str,
     query: list[int],
+    *,
+    limit: int = 100,
+    force_index: bool = False,
 ) -> list[tuple[int, float]]:
     statement = (
         f'SELECT id, tokens <=> %s::int4[] AS distance '
         f'FROM {table_name} '
-        f'ORDER BY tokens <=> %s::int4[] ASC LIMIT 100'
+        f'ORDER BY tokens <=> %s::int4[] ASC LIMIT %s'
     )
     with connection.cursor() as cursor:
-        cursor.execute(statement, (query, query))
-        return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
+        if force_index:
+            cursor.execute('SET enable_seqscan = false')
+        try:
+            cursor.execute(statement, (query, query, limit))
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if force_index:
+                cursor.execute('RESET enable_seqscan')
+
+
+def fetch_filtered_ordered(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    filter_query: str,
+    order_query: str,
+    *,
+    limit: int = 100,
+    force_index: bool = False,
+) -> list[tuple[int, float]]:
+    statement = (
+        f'SELECT id, body <=> '
+        f'ii42_order_tokens(%s::regclass, %s) AS distance '
+        f'FROM {table_name} WHERE body @@ %s '
+        f'ORDER BY body <=> ii42_order_tokens(%s::regclass, %s) '
+        f'ASC LIMIT %s'
+    )
+    with connection.cursor() as cursor:
+        if force_index:
+            cursor.execute('SET enable_seqscan = false')
+            cursor.execute('SET enable_bitmapscan = false')
+        try:
+            cursor.execute(
+                statement,
+                (
+                    index_name,
+                    order_query,
+                    filter_query,
+                    index_name,
+                    order_query,
+                    limit,
+                ),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if force_index:
+                cursor.execute('RESET enable_bitmapscan')
+                cursor.execute('RESET enable_seqscan')
+
+
+def fetch_filtered_tokens_ordered(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    filter_query: str,
+    order_query: list[str],
+    *,
+    limit: int,
+) -> list[tuple[int, float]]:
+    statement = (
+        f'SELECT id, tokens <=> %s::text[] AS distance '
+        f'FROM {table_name} WHERE tokens @@ %s '
+        f'ORDER BY tokens <=> %s::text[] ASC LIMIT %s'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_seqscan = false')
+        cursor.execute('SET enable_bitmapscan = false')
+        try:
+            cursor.execute(
+                statement,
+                (order_query, filter_query, order_query, limit),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            cursor.execute('RESET enable_bitmapscan')
+            cursor.execute('RESET enable_seqscan')
+
+
+def fetch_predicate_ids(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    query: str,
+    *,
+    force_index: bool = False,
+) -> list[int]:
+    statement = f'SELECT id FROM {table_name} WHERE body @@ %s'
+    with connection.cursor() as cursor:
+        if force_index:
+            cursor.execute('SET enable_seqscan = false')
+            cursor.execute('SET enable_bitmapscan = false')
+        try:
+            cursor.execute(statement, (query,))
+            return sorted(int(row[0]) for row in cursor.fetchall())
+        finally:
+            if force_index:
+                cursor.execute('RESET enable_bitmapscan')
+                cursor.execute('RESET enable_seqscan')
+
+
+def fetch_heap_predicate_ids(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    query: str,
+) -> list[int]:
+    statement = (
+        f'SELECT id FROM {table_name} WHERE body @@ %s ORDER BY id'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_indexscan = false')
+        cursor.execute('SET enable_bitmapscan = false')
+        try:
+            cursor.execute(statement, (query,))
+            return [int(row[0]) for row in cursor.fetchall()]
+        finally:
+            cursor.execute('RESET enable_bitmapscan')
+            cursor.execute('RESET enable_indexscan')
 
 
 def fetch_status(
@@ -615,6 +867,160 @@ def append_unpublished_tail_probe(
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(
             f'invalid unpublished-tail probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_term(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    term_id: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_term_page_native('
+            '%s::regclass, %s)',
+            (index_name, term_id),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native term probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_context(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_context_page_native('
+            '%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native query context for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_lexicon(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    term: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_lexicon_page_native('
+            '%s::regclass, %s)',
+            (index_name, term),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native lexicon probe for {index_name}:{term}'
+        )
+    return row[0]
+
+
+def fetch_page_native_l0_stream(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_l0_stream_page_native('
+            '%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native L0 stream for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_topk(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    term_id: int,
+    k: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_term_page_native_topk('
+            '%s::regclass, %s, %s)',
+            (index_name, term_id, k),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native top-k probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_query_topk(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query_ids: list[int],
+    k: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_page_native_topk('
+            '%s::regclass, %s::int4[], %s)',
+            (index_name, query_ids, k),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native query probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_l0_query_topk(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query_ids: list[int],
+    k: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_page_native_l0_topk('
+            '%s::regclass, %s::int4[], %s)',
+            (index_name, query_ids, k),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native L0 query probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_text_l0_query_topk(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query_tokens: list[str],
+    k: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_page_native_l0_topk('
+            '%s::regclass, %s::text[], %s)',
+            (index_name, query_tokens, k),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native text L0 query probe for {index_name}'
         )
     return row[0]
 
@@ -759,6 +1165,13 @@ def exercise_unpublished_tail_cleanup(
         )
 
     probe = append_unpublished_tail_probe(connection, index_name)
+    if (
+        not probe.get('range_verified')
+        or probe.get('range_bytes') != 512
+    ):
+        raise AssertionError(
+            f'checked page-range probe failed: {probe}'
+        )
     dirty_status = fetch_status(connection, index_name)
     dirty_primary = dirty_status['generation']['primary']
     if (
@@ -895,13 +1308,11 @@ def exercise_reader_fenced_page_reuse(
         cursor.execute(
             'INSERT INTO parity.reuse_docs VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX reuse_v3_idx '
             'ON parity.reuse_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     def append_row(row_id: int) -> None:
         with connection.cursor() as cursor:
@@ -1102,18 +1513,17 @@ def exercise_fixed_live_set_churn(
             '(1, ARRAY[1, 2]), (2, ARRAY[1, 3]), '
             '(3, ARRAY[1, 2]), (4, ARRAY[1, 3])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX fixed_churn_v2_idx '
             'ON parity.fixed_churn_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX fixed_churn_v3_idx '
             'ON parity.fixed_churn_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     timeline: list[dict[str, Any]] = []
     maintenance: list[str] = []
@@ -1183,6 +1593,12 @@ def exercise_fixed_live_set_churn(
             timeline.append(
                 {
                     'cycle': cycle,
+                    'document_slot_high_watermark': status['generation'][
+                        'document_slot_high_watermark'
+                    ],
+                    'reusable_document_slot_cursor': status['generation'][
+                        'reusable_document_slot_cursor'
+                    ],
                     'published_blocks': primary[
                         'published_block_high_watermark'
                     ],
@@ -1206,8 +1622,38 @@ def exercise_fixed_live_set_churn(
         with connection.cursor() as cursor:
             cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
 
+    slot_high_watermarks = [
+        point['document_slot_high_watermark'] for point in timeline
+    ]
+    if any(
+        current < previous
+        for previous, current in zip(
+            slot_high_watermarks,
+            slot_high_watermarks[1:],
+        )
+    ):
+        raise AssertionError(
+            'fixed-live-set document slot high watermark regressed: '
+            f'{slot_high_watermarks}'
+        )
+    plateau_window = slot_high_watermarks[len(slot_high_watermarks) // 2 :]
+    if len(set(plateau_window)) != 1:
+        raise AssertionError(
+            'fixed-live-set document slots did not plateau: '
+            f'{slot_high_watermarks}'
+        )
+    cursor_values = [
+        point['reusable_document_slot_cursor'] for point in timeline
+    ]
+    if any(cursor != 0 for cursor in cursor_values):
+        raise AssertionError(
+            'fixed-live-set reusable cursor did not reset after convergence: '
+            f'{cursor_values}'
+        )
+
     return {
         'timeline': timeline,
+        'document_slot_plateau': plateau_window[0],
         'maintenance': maintenance,
         'compactions': compactions,
         'final_status': fetch_status(connection, v3_index),
@@ -1231,18 +1677,17 @@ def exercise_history_barrier_compaction(
             'INSERT INTO parity.history_barrier_docs VALUES '
             '(1, ARRAY[1, 11])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX history_barrier_v2_idx '
             'ON parity.history_barrier_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX history_barrier_v3_idx '
             'ON parity.history_barrier_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     maintenance: list[str] = []
     compaction: dict[str, str] | None = None
@@ -1382,18 +1827,17 @@ def exercise_extent_pressure(
         cursor.execute(
             'INSERT INTO parity.extent_docs VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX extent_v2_idx '
             'ON parity.extent_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX extent_v3_idx '
             'ON parity.extent_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     atom_counts = (16, 5000, 12000, 25000, 50000, 100000)
     next_term = 1000
@@ -1454,6 +1898,9 @@ def exercise_extent_pressure(
                     )
                 compactions.append(fields)
                 continue
+            if fields.get('reason') == 'lock_busy':
+                time.sleep(0.05)
+                continue
             if (
                 status['generation']['delta']['pending']['records'] > 0
             ):
@@ -1500,7 +1947,8 @@ def exercise_extent_pressure(
     if not all(checks.values()):
         raise AssertionError(
             'extent-pressure convergence failed: '
-            f'{checks}, status={status}, compactions={compactions}'
+            f'{checks}, status={status}, compactions={compactions}, '
+            f'maintenance_tail={maintenance_results[-8:]}'
         )
     return {
         'atom_counts': atom_counts,
@@ -1524,18 +1972,17 @@ def exercise_structural_term_fold(
         cursor.execute(
             'INSERT INTO parity.structural_docs VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX structural_v2_idx '
             'ON parity.structural_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX structural_v3_idx '
             'ON parity.structural_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
         cursor.execute('SET ii42.test_force_structural_term_fold = true')
 
     maintenance: list[str] = []
@@ -1672,6 +2119,31 @@ def exercise_structural_term_fold(
             'structural fold or its post-fold tail is incomplete: '
             f'{status}, hits={v3_hits}'
         )
+    page_native_term = fetch_page_native_term(
+        connection,
+        'parity.structural_v3_idx',
+        1,
+    )
+    page_native_topk = fetch_page_native_query_topk(
+        connection,
+        'parity.structural_v3_idx',
+        [1],
+        5,
+    )
+    if (
+        int(page_native_term['plan_run_count']) <= 1
+        or page_native_topk['matched'] is not True
+        or page_native_topk['positive_topk_complete'] is not True
+        or page_native_topk['topk_complete'] is not True
+        or int(page_native_topk['query_term_count']) != 1
+        or int(page_native_topk['query_run_count'])
+        != int(page_native_term['plan_run_count'])
+        or int(page_native_topk['max_document_block_records']) > 128
+    ):
+        raise AssertionError(
+            'page-native multi-run top-k differs from snapshot: '
+            f'term={page_native_term}, topk={page_native_topk}'
+        )
     return {
         'maintenance': maintenance,
         'structural_folds': structural_folds,
@@ -1679,6 +2151,8 @@ def exercise_structural_term_fold(
         'status': status,
         'v2_hits': v2_hits,
         'v3_hits': v3_hits,
+        'page_native_term': page_native_term,
+        'page_native_topk': page_native_topk,
     }
 
 
@@ -1691,6 +2165,7 @@ def exercise_unified_maintenance_scheduler(
     mandatory_guard_released = True
     setup_maintenance: list[str] = []
     mandatory_maintenance: list[str] = []
+    mandatory_policy_pending_total = 0
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -1701,25 +2176,21 @@ def exercise_unified_maintenance_scheduler(
             'INSERT INTO parity.scheduler_optional_docs '
             'VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX scheduler_optional_v3_idx '
             'ON parity.scheduler_optional_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=eventual)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
         cursor.execute(
             'CREATE TABLE parity.scheduler_mandatory_docs ('
             'id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX scheduler_mandatory_v3_idx '
             'ON parity.scheduler_mandatory_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=eventual)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     acquire_maintenance_guard(connection, optional_index)
     optional_guard_released = False
@@ -1806,6 +2277,18 @@ def exercise_unified_maintenance_scheduler(
                 'VALUES (1, ARRAY[10, 20])'
             )
             cursor.execute(
+                'SELECT pending_total::bigint '
+                'FROM ii42_index_policy_recommend('
+                '%s::regclass, \'balanced\')',
+                (mandatory_index,),
+            )
+            policy_row = cursor.fetchone()
+            if policy_row is None:
+                raise AssertionError(
+                    'v3 policy recommendation returned no row'
+                )
+            mandatory_policy_pending_total = int(policy_row[0])
+            cursor.execute(
                 'SELECT index_oid::oid, result '
                 'FROM ii42_index_maintain_due(1)'
             )
@@ -1815,6 +2298,11 @@ def exercise_unified_maintenance_scheduler(
                 (mandatory_index,),
             )
             mandatory_oid = int(cursor.fetchone()[0])
+        if mandatory_policy_pending_total != 1:
+            raise AssertionError(
+                'v3 policy recommendation did not expose linked-L0 debt: '
+                f'{mandatory_policy_pending_total}'
+            )
         if first_due is None or int(first_due[0]) != mandatory_oid:
             raise AssertionError(
                 'public scheduler did not prioritize mandatory work: '
@@ -1922,12 +2410,281 @@ def exercise_unified_maintenance_scheduler(
     return {
         'setup_maintenance': setup_maintenance,
         'optional_candidate_status': optional_candidate_status,
+        'mandatory_policy_pending_total': mandatory_policy_pending_total,
         'first_due_result': str(first_due[1]),
         'mandatory_maintenance': mandatory_maintenance,
         'second_due_result': str(second_due[1]),
         'optional_after_status': optional_after_status,
         'before_hits': optional_before_hits,
         'after_hits': optional_after_hits,
+    }
+
+
+def exercise_manual_v3_lifecycle(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    table_name = 'parity.manual_v3_docs'
+    index_name = 'parity.manual_v3_idx'
+
+    def fetch_table_ids() -> list[int]:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT d.id '
+                'FROM ii42_query_ids(%s::regclass, ARRAY[1], 100) h '
+                f'JOIN {table_name} d ON d.ctid = h.ctid '
+                'ORDER BY h.score DESC, d.id',
+                (index_name,),
+            )
+            return [int(row[0]) for row in cursor.fetchall()]
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'CREATE TABLE {table_name} ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            f'INSERT INTO {table_name} VALUES '
+            '(1, ARRAY[1, 2]), (2, ARRAY[1, 3]), (3, ARRAY[4])'
+        )
+        cursor.execute(
+            f'CREATE INDEX manual_v3_idx ON {table_name} '
+            'USING ii42 (tokens) '
+            'WITH (sae=false, consistency=manual)'
+        )
+        cursor.execute(
+            f'INSERT INTO {table_name} VALUES (4, ARRAY[1, 9])'
+        )
+
+    after_insert_status = fetch_status(connection, index_name)
+    after_insert_ids = fetch_table_ids()
+    if (
+        after_insert_status['details']['stale'] is not True
+        or after_insert_status['details']['pending_writes'] != 1
+        or after_insert_status['details']['delta_records'] != 0
+        or 4 in after_insert_ids
+    ):
+        raise AssertionError(
+            'manual v3 insert did not retain the published-root contract: '
+            f'status={after_insert_status}, ids={after_insert_ids}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(f'DELETE FROM {table_name} WHERE id = 1')
+        cursor.execute(f'VACUUM (INDEX_CLEANUP ON) {table_name}')
+
+    before_refresh_status = fetch_status(connection, index_name)
+    before_refresh_ids = fetch_table_ids()
+    if (
+        before_refresh_status['details']['stale'] is not True
+        or before_refresh_status['details']['pending_writes'] != 1
+        or before_refresh_status['details']['delta_records'] != 0
+        or 1 in before_refresh_ids
+        or 4 in before_refresh_ids
+    ):
+        raise AssertionError(
+            'manual v3 MVCC or debt accounting is incorrect: '
+            f'status={before_refresh_status}, ids={before_refresh_ids}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_refresh(%s::regclass)',
+            (index_name,),
+        )
+        refresh_result = str(cursor.fetchone()[0])
+
+    after_refresh_status = fetch_status(connection, index_name)
+    after_refresh_ids = fetch_table_ids()
+    if (
+        after_refresh_status['details']['stale'] is not False
+        or after_refresh_status['details']['pending_writes'] != 0
+        or after_refresh_status['details']['pending_deletes'] != 0
+        or after_refresh_status['generation']['delta']['records'] != 0
+        or 1 in after_refresh_ids
+        or 4 not in after_refresh_ids
+    ):
+        raise AssertionError(
+            'manual v3 refresh did not converge exactly: '
+            f'status={after_refresh_status}, ids={after_refresh_ids}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(f'DROP TABLE {table_name}')
+
+    return {
+        'after_insert_status': after_insert_status,
+        'after_insert_ids': after_insert_ids,
+        'before_refresh_status': before_refresh_status,
+        'before_refresh_ids': before_refresh_ids,
+        'refresh_result': refresh_result,
+        'after_refresh_status': after_refresh_status,
+        'after_refresh_ids': after_refresh_ids,
+    }
+
+
+def exercise_vacuum_retirement_statistics(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    live_table = 'parity.retirement_live'
+    live_index = 'parity.retirement_live_idx'
+    oracle_table = 'parity.retirement_oracle'
+    oracle_index = 'parity.retirement_oracle_idx'
+    rows = (
+        (1, 'alpha alpha river anchor'),
+        (2, 'alpha beta river'),
+        (3, 'alpha gamma'),
+        (4, 'delta river'),
+    )
+
+    def fetch_ranked(
+        table_name: str,
+        index_name: str,
+        query: str,
+    ) -> list[tuple[int, float]]:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT d.id, h.score::float8 '
+                'FROM ii42_search(%s::regclass, %s, 100) h '
+                f'JOIN {table_name} d ON d.ctid = h.ctid '
+                'ORDER BY h.score DESC, d.id',
+                (index_name, query),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'CREATE TABLE {live_table} ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.execute(
+            f'CREATE TABLE {oracle_table} ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.executemany(f'INSERT INTO {live_table} VALUES (%s, %s)', rows)
+        cursor.executemany(
+            f'INSERT INTO {oracle_table} VALUES (%s, %s)',
+            rows,
+        )
+        cursor.execute(
+            f'CREATE INDEX retirement_live_idx ON {live_table} '
+            'USING ii42 (body) WITH ('
+            "sae=false, consistency=realtime, method='bm25+', "
+            "idf_method='bm25+')"
+        )
+        cursor.execute(
+            f'CREATE INDEX retirement_oracle_idx ON {oracle_table} '
+            'USING ii42 (body) WITH ('
+            "sae=false, consistency=realtime, method='bm25+', "
+            "idf_method='bm25+')"
+        )
+        cursor.execute(
+            f"UPDATE {live_table} SET body = 'omega replacement' "
+            'WHERE id = 1'
+        )
+        cursor.execute(
+            f"UPDATE {oracle_table} SET body = 'omega replacement' "
+            'WHERE id = 1'
+        )
+        cursor.execute(f'DELETE FROM {live_table} WHERE id = 4')
+        cursor.execute(f'DELETE FROM {oracle_table} WHERE id = 4')
+        cursor.execute('REINDEX INDEX parity.retirement_oracle_idx')
+
+    queries = ('alpha', 'omega')
+    before_vacuum: dict[str, list[tuple[int, float]]] = {}
+    oracle: dict[str, list[tuple[int, float]]] = {}
+    score_drift: dict[str, float] = {}
+    for query in queries:
+        live_rows = fetch_ranked(
+            live_table,
+            live_index,
+            query,
+        )
+        oracle_rows = fetch_ranked(
+            oracle_table,
+            oracle_index,
+            query,
+        )
+        live_scores = dict(live_rows)
+        oracle_scores = dict(oracle_rows)
+        if live_scores.keys() != oracle_scores.keys():
+            raise AssertionError(
+                f'pre-VACUUM live row set differs for {query}: '
+                f'live={live_rows}, oracle={oracle_rows}'
+            )
+        before_vacuum[query] = live_rows
+        oracle[query] = oracle_rows
+        score_drift[query] = max(
+            (
+                abs(live_scores[document_id] - oracle_scores[document_id])
+                for document_id in live_scores
+            ),
+            default=0.0,
+        )
+
+    before_status = fetch_status(connection, live_index)
+    if (
+        before_status['generation'].get('retirement_statistics')
+        != 'vacuum_convergent'
+    ):
+        raise AssertionError(
+            'v3 status did not expose the VACUUM retirement contract: '
+            f'{before_status}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(f'VACUUM (INDEX_CLEANUP ON) {live_table}')
+
+    lexicon = {
+        query: fetch_page_native_lexicon(connection, live_index, query)
+        for query in queries
+    }
+    if lexicon['alpha']['found'] is not True:
+        raise AssertionError(
+            f'immutable alpha term disappeared after VACUUM: {lexicon}'
+        )
+    if (
+        lexicon['omega']['found'] is True
+        and lexicon['omega']['term_id'] == lexicon['alpha']['term_id']
+    ):
+        raise AssertionError(
+            f'appended omega term aliases immutable alpha: {lexicon}'
+        )
+    if (
+        lexicon['omega']['found'] is False
+        and lexicon['omega']['term_id'] != 2**32 - 1
+    ):
+        raise AssertionError(
+            f'page-native lexicon miss exposed a usable term id: {lexicon}'
+        )
+
+    after_vacuum: dict[str, list[tuple[int, float]]] = {}
+    for query in queries:
+        live_rows = fetch_ranked(
+            live_table,
+            live_index,
+            query,
+        )
+        assert_rows_close(
+            live_rows,
+            oracle[query],
+            label=(
+                f'VACUUM retirement statistics:{query}:'
+                f'{lexicon[query]}'
+            ),
+        )
+        after_vacuum[query] = live_rows
+
+    return {
+        'contract': before_status['generation']['retirement_statistics'],
+        'before_vacuum': before_vacuum,
+        'oracle': oracle,
+        'score_drift_before_vacuum': score_drift,
+        'after_vacuum': after_vacuum,
+        'lexicon': lexicon,
+        'after_vacuum_status': fetch_status(connection, live_index),
     }
 
 
@@ -1943,18 +2700,17 @@ def exercise_workload_term_fold(
         cursor.execute(
             'INSERT INTO parity.workload_docs VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX workload_v2_idx '
             'ON parity.workload_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX workload_v3_idx '
             'ON parity.workload_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     acquire_maintenance_guard(connection, index_name)
     setup_maintenance: list[str] = []
@@ -2527,6 +3283,7 @@ def exercise_impact_specialization(
     v2_index_name = 'parity.workload_v2_idx'
     maintenance: list[str] = []
     guard_released = False
+    v2_guard_released = False
 
     def assert_query_parity(label: str) -> list[tuple[int, float]]:
         expected_by_tid = fetch_ids_by_tid(
@@ -2617,6 +3374,7 @@ def exercise_impact_specialization(
             f'{actions}'
         )
 
+    acquire_maintenance_guard(connection, v2_index_name)
     acquire_maintenance_guard(connection, index_name)
     try:
         with connection.cursor() as cursor:
@@ -2627,6 +3385,15 @@ def exercise_impact_specialization(
         initial_actions, initial_state = converge_to_impact(
             'initial impact specialization',
         )
+        initial_cache_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
+        if 'shared_hot_fold_current=true' not in initial_cache_state:
+            raise AssertionError(
+                'initial impact specialization did not publish its shared '
+                f'hot fold: {initial_cache_state}'
+            )
         initial_coverage = (
             initial_state['minor_coverage']
             if initial_state['minor']
@@ -2650,6 +3417,15 @@ def exercise_impact_specialization(
         with connection.cursor() as cursor:
             cursor.execute('SELECT ii42_generation_cache_clear()')
             cache_clear_count = int(cursor.fetchone()[0])
+        cache_cleared_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
+        if 'shared_hot_fold_current=false' not in cache_cleared_state:
+            raise AssertionError(
+                'cache clear retained the shared hot fold: '
+                f'{cache_cleared_state}'
+            )
         cache_cold_hits = assert_query_parity(
             'impact specialization cache clear',
         )
@@ -2665,6 +3441,31 @@ def exercise_impact_specialization(
             raise AssertionError(
                 'cache clear did not reload the impact specialization: '
                 f'{cache_cold_state}'
+            )
+        cache_republish_candidate = observe_candidate(
+            'impact specialization cache republish',
+        )
+        cache_republish_result = try_maintain(connection, index_name)
+        maintenance.append(cache_republish_result)
+        cache_republish_fields = maintenance_result_fields(
+            cache_republish_result
+        )
+        cache_republished_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
+        if (
+            cache_republish_fields.get('maintained') != 'true'
+            or cache_republish_fields.get('mode')
+            != 'term_impact_specialization'
+            or cache_republish_fields.get('reason')
+            != 'impact_specialization_hot_cache'
+            or 'shared_hot_fold_current=true'
+            not in cache_republished_state
+        ):
+            raise AssertionError(
+                'maintenance did not republish the persisted impact fold: '
+                f'{cache_republish_result}, {cache_republished_state}'
             )
 
         with connection.cursor() as cursor:
@@ -2686,11 +3487,17 @@ def exercise_impact_specialization(
             index_name,
             1,
         )
+        invalidated_cache_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
         if (
             invalidated_state['impact'] is not True
             or invalidated_state['impact_selected'] is not False
             or invalidated_state['impact_sparse_eligible'] is not False
             or invalidated_state['active_l0_records'] == 0
+            or 'shared_hot_fold_current=false'
+            not in invalidated_cache_state
         ):
             raise AssertionError(
                 'active L0 did not invalidate the impact read image: '
@@ -2752,6 +3559,15 @@ def exercise_impact_specialization(
         rebuilt_hits = assert_query_parity(
             'rebuilt impact specialization',
         )
+        rebuilt_cache_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
+        if 'shared_hot_fold_current=true' not in rebuilt_cache_state:
+            raise AssertionError(
+                'rebuilt impact specialization did not restore its shared '
+                f'hot fold: {rebuilt_cache_state}'
+            )
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -2774,6 +3590,9 @@ def exercise_impact_specialization(
             index_name,
             1,
         )
+        retirement_invalidated_cache_state = (
+            fetch_generation_cache_state(connection, index_name)
+        )
         if (
             retirement_invalidated_state['impact'] is not True
             or retirement_invalidated_state['impact_selected'] is not False
@@ -2781,6 +3600,8 @@ def exercise_impact_specialization(
                 'impact_sparse_eligible'
             ] is not False
             or retirement_invalidated_state['active_l0_records'] == 0
+            or 'shared_hot_fold_current=false'
+            not in retirement_invalidated_cache_state
         ):
             raise AssertionError(
                 'retirement did not invalidate the impact read image: '
@@ -2810,6 +3631,15 @@ def exercise_impact_specialization(
         final_hits = assert_query_parity(
             'retirement-aware impact specialization',
         )
+        final_cache_state = fetch_generation_cache_state(
+            connection,
+            index_name,
+        )
+        if 'shared_hot_fold_current=true' not in final_cache_state:
+            raise AssertionError(
+                'retirement-aware impact specialization did not publish '
+                f'its shared hot fold: {final_cache_state}'
+            )
         final_status = fetch_status(connection, index_name)
     finally:
         with connection.cursor() as cursor:
@@ -2825,25 +3655,42 @@ def exercise_impact_specialization(
         ):
             release_maintenance_guard(connection, index_name)
             guard_released = True
+        if (
+            not v2_guard_released
+            and maintenance_guard_is_held(connection, v2_index_name)
+        ):
+            release_maintenance_guard(connection, v2_index_name)
+            v2_guard_released = True
 
     return {
         'initial_actions': initial_actions,
         'initial_state': initial_state,
+        'initial_cache_state': initial_cache_state,
         'cache_clear_count': cache_clear_count,
+        'cache_cleared_state': cache_cleared_state,
         'cache_cold_hits': cache_cold_hits,
         'cache_cold_state': cache_cold_state,
+        'cache_republish_candidate': cache_republish_candidate,
+        'cache_republish_result': cache_republish_result,
+        'cache_republished_state': cache_republished_state,
         'invalidated_hits': invalidated_hits,
         'invalidated_state': invalidated_state,
+        'invalidated_cache_state': invalidated_cache_state,
         'stale_state': stale_state,
         'rebuild_actions': rebuild_actions,
         'rebuilt_state': rebuilt_state,
         'rebuilt_hits': rebuilt_hits,
+        'rebuilt_cache_state': rebuilt_cache_state,
         'retirement_invalidated_hits': retirement_invalidated_hits,
         'retirement_invalidated_state': retirement_invalidated_state,
+        'retirement_invalidated_cache_state': (
+            retirement_invalidated_cache_state
+        ),
         'retirement_actions': retirement_actions,
         'retirement_state': retirement_state,
         'maintenance': maintenance,
         'final_hits': final_hits,
+        'final_cache_state': final_cache_state,
         'final_status': final_status,
     }
 
@@ -2865,18 +3712,17 @@ def exercise_pending_l0_headroom(
             'CREATE TABLE parity.headroom_v3 '
             '(id int PRIMARY KEY, tokens int4[] NOT NULL)'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX headroom_v2_idx '
             'ON parity.headroom_v2 USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX headroom_v3_idx '
             'ON parity.headroom_v3 USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
         cursor.executemany(
             'INSERT INTO parity.headroom_v2 VALUES (%s, %s::int4[])',
             rows,
@@ -2999,13 +3845,11 @@ def exercise_posting_heat_query_batching(
             'INSERT INTO parity.heat_batch_docs VALUES (1, %s::int4[])',
             (tokens,),
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX heat_batch_v3_idx '
             'ON parity.heat_batch_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     before = fetch_status(connection, index_name)
     before_heat = before['generation']['workload_fold']
@@ -3074,12 +3918,20 @@ def exercise_posting_heat_query_batching(
     )
     if (
         eviction_delta < 0
-        or entry_delta < 0
-        or entry_delta + eviction_delta != 64
+        or entry_delta != 64
     ):
         raise AssertionError(
             'posting-heat set admission was not bounded to 64 keys: '
             f'before={before_heat}, after={after_thirty_two_heat}'
+        )
+    if (
+        int(after_thirty_two_heat['blocks_considered']) != 0
+        or int(after_thirty_two_heat['blocks_scored']) != 0
+        or int(after_thirty_two_heat['postings_scored']) != 0
+    ):
+        raise AssertionError(
+            'query-wide scorer work was attributed to individual terms: '
+            f'after={after_thirty_two_heat}'
         )
     return {
         'before': before,
@@ -3107,18 +3959,17 @@ def exercise_fold_safe_compaction(
             'INSERT INTO parity.fold_compaction_docs '
             'VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX fold_compaction_v2_idx '
             'ON parity.fold_compaction_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX fold_compaction_v3_idx '
             'ON parity.fold_compaction_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     fold_probe = publish_term_fold_probe(
         connection,
@@ -3239,18 +4090,17 @@ def exercise_fold_forward_compaction(
             'INSERT INTO parity.fold_forward_docs '
             'VALUES (1, ARRAY[1, 2])'
         )
-        cursor.execute(
+        create_legacy_v2_index(
+            cursor,
             'CREATE INDEX fold_forward_v2_idx '
             'ON parity.fold_forward_docs USING ii42 (tokens) '
-            'WITH (sae=false, consistency=realtime)'
+            'WITH (sae=false, consistency=realtime)',
         )
-        cursor.execute('SET ii42.test_convergent_segment_build = true')
         cursor.execute(
             'CREATE INDEX fold_forward_v3_idx '
             'ON parity.fold_forward_docs USING ii42 (tokens) '
             'WITH (sae=false, consistency=realtime)'
         )
-        cursor.execute('RESET ii42.test_convergent_segment_build')
 
     fold_probe = publish_term_fold_probe(
         connection,
@@ -3387,6 +4237,69 @@ def plan_uses_index(
     return plan is not None and index_name.split('.')[-1] in json.dumps(plan[0])
 
 
+def ids_plan_uses_index(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    query: list[int],
+) -> bool:
+    statement = (
+        f'EXPLAIN (FORMAT JSON, COSTS OFF) '
+        f'SELECT id FROM {table_name} '
+        f'ORDER BY tokens <=> %s::int4[] ASC LIMIT 513'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_seqscan = false')
+        cursor.execute(statement, (query,))
+        plan = cursor.fetchone()
+        cursor.execute('RESET enable_seqscan')
+    return plan is not None and index_name.split('.')[-1] in json.dumps(plan[0])
+
+
+def filtered_tokens_plan_uses_index(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    filter_query: str,
+    order_query: list[str],
+) -> bool:
+    statement = (
+        f'EXPLAIN (FORMAT JSON, COSTS OFF) '
+        f'SELECT id FROM {table_name} WHERE tokens @@ %s '
+        f'ORDER BY tokens <=> %s::text[] ASC LIMIT 2'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_seqscan = false')
+        cursor.execute('SET enable_bitmapscan = false')
+        cursor.execute(statement, (filter_query, order_query))
+        plan = cursor.fetchone()
+        cursor.execute('RESET enable_bitmapscan')
+        cursor.execute('RESET enable_seqscan')
+    return plan is not None and index_name.split('.')[-1] in json.dumps(plan[0])
+
+
+def predicate_plan_uses_index(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    index_name: str,
+    query: str,
+) -> bool:
+    statement = (
+        f'EXPLAIN (FORMAT JSON, COSTS OFF) '
+        f'SELECT id FROM {table_name} WHERE body @@ %s'
+    )
+    with connection.cursor() as cursor:
+        cursor.execute('SET enable_seqscan = false')
+        cursor.execute('SET enable_bitmapscan = false')
+        try:
+            cursor.execute(statement, (query,))
+            plan = cursor.fetchone()
+        finally:
+            cursor.execute('RESET enable_bitmapscan')
+            cursor.execute('RESET enable_seqscan')
+    return plan is not None and index_name.split('.')[-1] in json.dumps(plan[0])
+
+
 def assert_rows_close(
     left: list[tuple[int | str, float]],
     right: list[tuple[int | str, float]],
@@ -3401,7 +4314,8 @@ def assert_rows_close(
         if left_row[0] != right_row[0]:
             raise AssertionError(
                 f'{label}: rank {rank} id differs: '
-                f'{left_row[0]} != {right_row[0]}'
+                f'{left_row[0]} != {right_row[0]}; '
+                f'left={left}, right={right}'
             )
         if not math.isclose(
             left_row[1],
@@ -3411,7 +4325,8 @@ def assert_rows_close(
         ):
             raise AssertionError(
                 f'{label}: rank {rank} score differs: '
-                f'{left_row[1]} != {right_row[1]}'
+                f'{left_row[1]} != {right_row[1]}; '
+                f'left={left}, right={right}'
             )
 
 
@@ -3438,6 +4353,15 @@ def collect_surfaces(
             for doc_id, score in fetch_ordered(
                 connection,
                 table_name,
+                text_index,
+                query,
+            )
+        ]
+    for query in RAW_TEXT_QUERIES:
+        surfaces[f'raw:{query}'] = [
+            [doc_id, score]
+            for doc_id, score in fetch_search(
+                connection,
                 text_index,
                 query,
             )
@@ -3555,6 +4479,24 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         connection = connect(socket_dir, port)
         setup(connection)
 
+        initial_v2_status = fetch_status(connection, 'parity.docs_v2_idx')
+        initial_v3_status = fetch_status(connection, 'parity.docs_v3_idx')
+        gates['new_build_default_and_legacy_fixture_are_distinct'] = (
+            initial_v2_status['generation']['layout'].get('storage')
+            != 'convergent_segments'
+            and initial_v3_status['generation']['layout'].get('storage')
+            == 'convergent_segments'
+        )
+        if not gates['new_build_default_and_legacy_fixture_are_distinct']:
+            raise AssertionError(
+                'default-v3 and explicit legacy-v2 builds are not distinct: '
+                f'v2={initial_v2_status}, v3={initial_v3_status}'
+            )
+        evidence['initial_storage_layouts'] = {
+            'legacy_v2': initial_v2_status['generation']['layout'],
+            'default_v3': initial_v3_status['generation']['layout'],
+        }
+
         v2_surfaces = collect_surfaces(connection, version='v2')
         v3_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
@@ -3591,6 +4533,193 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         if not gates['native_ordered_scan_uses_v3_index']:
             raise AssertionError('v3 ORDER BY did not use the ii42 index')
+
+        high_df_prefix = fetch_ids_ordered(
+            connection,
+            'parity.high_df_v3',
+            [0],
+            limit=255,
+            force_index=True,
+        )
+        high_df_expanded = fetch_ids_ordered(
+            connection,
+            'parity.high_df_v3',
+            [0],
+            limit=HIGH_DF_ROWS,
+            force_index=True,
+        )
+        assert_rows_close(
+            high_df_prefix,
+            high_df_expanded[:len(high_df_prefix)],
+            label='page-native ordered rank-window prefix',
+        )
+        gates['high_df_ordered_scan_uses_v3_index'] = ids_plan_uses_index(
+            connection,
+            'parity.high_df_v3',
+            'parity.high_df_v3_idx',
+            [0],
+        )
+        gates['page_native_ordered_rank_window_expands_exactly'] = (
+            len(high_df_prefix) == 255
+            and len(high_df_expanded) == HIGH_DF_ROWS
+            and {row[0] for row in high_df_expanded}
+            == set(range(1, HIGH_DF_ROWS + 1))
+            and all(math.isfinite(row[1]) for row in high_df_expanded)
+        )
+        if (
+            not gates['high_df_ordered_scan_uses_v3_index']
+            or not gates['page_native_ordered_rank_window_expands_exactly']
+        ):
+            raise AssertionError(
+                'v3 ordered rank-window expansion failed: '
+                f'prefix={len(high_df_prefix)}, '
+                f'expanded={len(high_df_expanded)}'
+            )
+        evidence['page_native_ordered_rank_window'] = {
+            'initial_prefix_rows': len(high_df_prefix),
+            'expanded_rows': len(high_df_expanded),
+            'unique_document_ids': len(
+                {row[0] for row in high_df_expanded}
+            ),
+            'first_row': high_df_expanded[0],
+            'last_row': high_df_expanded[-1],
+        }
+
+        filtered_parity: dict[str, list[tuple[int, float]]] = {}
+        for filter_query in (
+            'blue OR fox',
+            '"blue bird" OR (fox AND forest)',
+        ):
+            v2_filtered = fetch_filtered_ordered(
+                connection,
+                'parity.docs_v2',
+                'parity.docs_v2_idx',
+                filter_query,
+                'blue bird river',
+                limit=6,
+                force_index=True,
+            )
+            v3_filtered = fetch_filtered_ordered(
+                connection,
+                'parity.docs_v3',
+                'parity.docs_v3_idx',
+                filter_query,
+                'blue bird river',
+                limit=6,
+                force_index=True,
+            )
+            assert_rows_close(
+                v2_filtered,
+                v3_filtered,
+                label=f'page-native filtered ordered:{filter_query}',
+            )
+            filtered_parity[filter_query] = v3_filtered
+        gates['page_native_filtered_ordered_matches_v2'] = True
+
+        late_filtered_hits = fetch_filtered_tokens_ordered(
+            connection,
+            'parity.filtered_v3',
+            'accept',
+            ['rank'],
+            limit=2,
+        )
+        gates['filtered_ordered_scan_uses_v3_index'] = (
+            filtered_tokens_plan_uses_index(
+                connection,
+                'parity.filtered_v3',
+                'parity.filtered_v3_idx',
+                'accept',
+                ['rank'],
+            )
+        )
+        gates['page_native_filtered_ordered_expands_to_late_matches'] = (
+            [row[0] for row in late_filtered_hits] == [257, 513]
+            and all(math.isfinite(row[1]) for row in late_filtered_hits)
+        )
+        if (
+            not gates['filtered_ordered_scan_uses_v3_index']
+            or not gates[
+                'page_native_filtered_ordered_expands_to_late_matches'
+            ]
+        ):
+            raise AssertionError(
+                'v3 filtered ordered expansion failed: '
+                f'hits={late_filtered_hits}'
+            )
+        evidence['page_native_filtered_ordered'] = {
+            'v2_v3_parity': filtered_parity,
+            'late_matches': late_filtered_hits,
+        }
+
+        predicate_parity: dict[str, list[int]] = {}
+        for predicate_query in (
+            'blue',
+            '"blue bird"',
+            '(blue OR fox)',
+            '(blue OR fox) AND NOT red',
+            'retriev*',
+            'NOT blue',
+        ):
+            v2_predicate = fetch_predicate_ids(
+                connection,
+                'parity.predicate_v2',
+                predicate_query,
+                force_index=True,
+            )
+            v3_predicate = fetch_predicate_ids(
+                connection,
+                'parity.predicate_v3',
+                predicate_query,
+                force_index=True,
+            )
+            heap_predicate = fetch_heap_predicate_ids(
+                connection,
+                'parity.predicate_v3',
+                predicate_query,
+            )
+            if (
+                v2_predicate != v3_predicate or
+                v3_predicate != heap_predicate
+            ):
+                lexicon_probe = {
+                    term: fetch_page_native_lexicon(
+                        connection,
+                        'parity.predicate_v3_idx',
+                        term,
+                    )
+                    for term in ('blue', 'fox', 'red')
+                }
+                positive_ids = [
+                    int(lexicon_probe[term]['term_id'])
+                    for term in ('blue', 'fox')
+                ]
+                topk_probe = fetch_page_native_query_topk(
+                    connection,
+                    'parity.predicate_v3_idx',
+                    positive_ids,
+                    len(PREDICATE_ROWS),
+                )
+                raise AssertionError(
+                    'page-native predicate differs from legacy oracle: '
+                    f'query={predicate_query!r}, '
+                    f'v2={v2_predicate}, v3={v3_predicate}, '
+                    f'heap={heap_predicate}, '
+                    f'lexicon={lexicon_probe}, topk={topk_probe}'
+                )
+            if not predicate_plan_uses_index(
+                connection,
+                'parity.predicate_v3',
+                'parity.predicate_v3_idx',
+                predicate_query,
+            ):
+                raise AssertionError(
+                    'v3 predicate did not use the ii42 index: '
+                    f'{predicate_query!r}'
+                )
+            predicate_parity[predicate_query] = v3_predicate
+        gates['page_native_predicate_matches_v2'] = True
+        gates['page_native_predicate_uses_v3_index'] = True
+        evidence['page_native_predicate'] = predicate_parity
 
         empty_status = fetch_status(connection, 'parity.empty_v3_idx')
         empty_hits = fetch_search(
@@ -3641,10 +4770,161 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'physical COW lookup differs: {cow_probe}, {cow_lookup}'
             )
         evidence['physical_cow_probe'] = cow_probe
+        page_native_context = fetch_page_native_context(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        gates['page_native_query_context_is_bounded'] = (
+            page_native_context['bounded'] is True
+            and page_native_context['vocabulary_materialized'] is False
+            and page_native_context['doc_frequencies_materialized'] is False
+            and page_native_context['cow_term_directory'] is True
+            and page_native_context['cow_document_directory'] is True
+            and page_native_context['lexicon_lookup'] is True
+            and page_native_context['prefix_lookup'] is True
+            and page_native_context['segment_count'] > 0
+            and int(page_native_context['document_slot_count']) > 0
+        )
+        if not gates['page_native_query_context_is_bounded']:
+            raise AssertionError(
+                'page-native query context is not bounded: '
+                f'{page_native_context}'
+            )
+        evidence['page_native_query_context'] = page_native_context
+        page_native_before_fold = fetch_page_native_term(
+            connection,
+            'parity.docs_v3_idx',
+            int(cow_probe['term_id']),
+        )
+        gates['page_native_term_matches_unfolded_snapshot'] = (
+            page_native_before_fold['matched'] is True
+            and page_native_before_fold['cursor_matched'] is True
+            and page_native_before_fold['plan_run_count']
+            == page_native_before_fold['extent_count']
+            and page_native_before_fold['max_block_postings'] <= 128
+            and page_native_before_fold['extent_count']
+            == cow_lookup['extent_count']
+        )
+        if not gates['page_native_term_matches_unfolded_snapshot']:
+            raise AssertionError(
+                'page-native term differs before fold: '
+                f'{page_native_before_fold}'
+            )
+        evidence['page_native_before_fold'] = page_native_before_fold
+
+        page_native_high_df = fetch_page_native_term(
+            connection,
+            'parity.high_df_v3_idx',
+            0,
+        )
+        gates['page_native_high_df_cursor_is_block_bounded'] = (
+            page_native_high_df['matched'] is True
+            and page_native_high_df['cursor_matched'] is True
+            and int(page_native_high_df['raw_document_frequency'])
+            == HIGH_DF_ROWS
+            and int(page_native_high_df['posting_count']) == HIGH_DF_ROWS
+            and int(page_native_high_df['block_count']) > 1
+            and int(page_native_high_df['max_block_postings']) <= 128
+        )
+        if not gates['page_native_high_df_cursor_is_block_bounded']:
+            raise AssertionError(
+                'high-DF page-native cursor is not block bounded: '
+                f'{page_native_high_df}'
+            )
+        evidence['page_native_high_df'] = page_native_high_df
+
+        page_native_high_df_topk = fetch_page_native_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            0,
+            10,
+        )
+        gates['page_native_single_term_topk_matches_snapshot'] = (
+            page_native_high_df_topk['matched'] is True
+            and int(page_native_high_df_topk['live_df']) == HIGH_DF_ROWS
+            and int(page_native_high_df_topk['heap_capacity']) == 10
+            and int(page_native_high_df_topk['block_reads']) == 10
+            and int(page_native_high_df_topk['document_block_reads']) == 10
+            and int(
+                page_native_high_df_topk['max_document_block_records']
+            ) <= 128
+        )
+        if not gates['page_native_single_term_topk_matches_snapshot']:
+            raise AssertionError(
+                'page-native one-term top-k differs from snapshot: '
+                f'{page_native_high_df_topk}'
+            )
+        evidence['page_native_high_df_topk'] = page_native_high_df_topk
+
+        page_native_multi_term_topk = fetch_page_native_query_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            [0, 1000],
+            10,
+        )
+        gates['page_native_multi_term_topk_matches_snapshot'] = (
+            page_native_multi_term_topk['matched'] is True
+            and page_native_multi_term_topk['positive_topk_complete'] is True
+            and page_native_multi_term_topk['topk_complete'] is True
+            and int(page_native_multi_term_topk['query_term_count']) == 2
+            and int(page_native_multi_term_topk['query_run_count']) == 2
+            and int(
+                page_native_multi_term_topk['max_document_block_records']
+            ) <= 128
+            and int(page_native_multi_term_topk['document_block_reads']) == 10
+            and int(page_native_multi_term_topk['documents_examined'])
+            == HIGH_DF_ROWS * 2
+        )
+        if not gates['page_native_multi_term_topk_matches_snapshot']:
+            raise AssertionError(
+                'page-native multi-term top-k differs from snapshot: '
+                f'{page_native_multi_term_topk}'
+            )
+        evidence['page_native_multi_term_topk'] = (
+            page_native_multi_term_topk
+        )
+
+        page_native_zero_score_topk = fetch_page_native_query_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            [2_147_483_647],
+            10,
+        )
+        gates['page_native_zero_score_topk_is_bounded'] = (
+            page_native_zero_score_topk['matched'] is True
+            and page_native_zero_score_topk['topk_complete'] is True
+            and page_native_zero_score_topk[
+                'positive_topk_complete'
+            ] is False
+            and int(
+                page_native_zero_score_topk['zero_score_documents_added']
+            ) == 10
+            and 0 < int(
+                page_native_zero_score_topk[
+                    'zero_score_cow_records_examined'
+                ]
+            ) < HIGH_DF_ROWS
+            and 0 < int(
+                page_native_zero_score_topk['zero_score_heap_peak']
+            ) < HIGH_DF_ROWS
+        )
+        if not gates['page_native_zero_score_topk_is_bounded']:
+            raise AssertionError(
+                'page-native zero-score top-k is not exact and bounded: '
+                f'{page_native_zero_score_topk}'
+            )
+        evidence['page_native_zero_score_topk'] = (
+            page_native_zero_score_topk
+        )
 
         fold_probe = publish_term_fold_probe(
             connection,
             'parity.docs_v3_idx',
+        )
+        page_native_after_fold = fetch_page_native_term(
+            connection,
+            'parity.docs_v3_idx',
+            int(fold_probe['term_id']),
         )
         folded_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
@@ -3666,6 +4946,21 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 f'invalid term fold publication: {fold_probe}'
             )
+        gates['page_native_term_matches_folded_snapshot'] = (
+            page_native_after_fold['matched'] is True
+            and page_native_after_fold['cursor_matched'] is True
+            and page_native_after_fold['plan_run_count']
+            == page_native_after_fold['extent_count']
+            and page_native_after_fold['max_block_postings'] <= 128
+            and page_native_after_fold['extent_count'] > 0
+            and int(page_native_after_fold['posting_count']) > 0
+        )
+        if not gates['page_native_term_matches_folded_snapshot']:
+            raise AssertionError(
+                'page-native term differs after fold: '
+                f'{page_native_after_fold}'
+            )
+        evidence['page_native_after_fold'] = page_native_after_fold
         interior_status = fetch_status(
             connection,
             'parity.docs_v3_idx',
@@ -3695,8 +4990,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         scheduler = exercise_unified_maintenance_scheduler(connection)
         gates['public_and_worker_scheduler_share_action_priority'] = True
         evidence['unified_maintenance_scheduler'] = scheduler
+        manual_v3 = exercise_manual_v3_lifecycle(connection)
+        gates['manual_v3_debt_and_refresh_are_exact'] = True
+        evidence['manual_v3_lifecycle'] = manual_v3
+        retirement_statistics = exercise_vacuum_retirement_statistics(
+            connection,
+        )
+        gates['v3_retirement_statistics_converge_after_vacuum'] = True
+        evidence['vacuum_retirement_statistics'] = retirement_statistics
         structural_fold = exercise_structural_term_fold(connection)
         gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
+        gates['page_native_multi_run_topk_matches_snapshot'] = True
         evidence['structural_term_fold'] = structural_fold
         workload_fold = exercise_workload_term_fold(connection)
         gates['workload_heat_drives_background_cow_fold'] = True
@@ -3838,6 +5142,86 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             label='structural-fold restart',
         )
         gates['restart_preserves_structural_fold_and_tail'] = True
+        restarted_hot_cache_before = fetch_generation_cache_state(
+            connection,
+            'parity.workload_v3_idx',
+        )
+        if 'shared_hot_fold_current=false' not in restarted_hot_cache_before:
+            raise AssertionError(
+                'restart unexpectedly retained process-local hot-fold state: '
+                f'{restarted_hot_cache_before}'
+            )
+        acquire_maintenance_guard(
+            connection,
+            'parity.workload_v3_idx',
+        )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'SET ii42.test_force_structural_term_fold = true'
+                )
+            expected_workload_hits = fetch_ids_by_tid(
+                connection,
+                'parity.workload_v2_idx',
+                [1],
+            )
+            for _ in range(96):
+                assert_rows_close(
+                    expected_workload_hits,
+                    fetch_ids_by_tid(
+                        connection,
+                        'parity.workload_v3_idx',
+                        [1],
+                    ),
+                    label='impact-specialization restart heat',
+                )
+            restarted_hot_cache_candidate = fetch_status(
+                connection,
+                'parity.workload_v3_idx',
+            )['generation']['workload_fold']
+            if restarted_hot_cache_candidate['candidate'] is not True:
+                raise AssertionError(
+                    'restart did not re-observe the persisted hot term: '
+                    f'{restarted_hot_cache_candidate}'
+                )
+            restarted_hot_cache_result = try_maintain(
+                connection,
+                'parity.workload_v3_idx',
+            )
+            restarted_hot_cache_fields = maintenance_result_fields(
+                restarted_hot_cache_result
+            )
+            restarted_hot_cache_after = fetch_generation_cache_state(
+                connection,
+                'parity.workload_v3_idx',
+            )
+            if (
+                restarted_hot_cache_fields.get('maintained') != 'true'
+                or restarted_hot_cache_fields.get('mode')
+                != 'term_impact_specialization'
+                or restarted_hot_cache_fields.get('reason')
+                != 'impact_specialization_hot_cache'
+                or 'shared_hot_fold_current=true'
+                not in restarted_hot_cache_after
+            ):
+                raise AssertionError(
+                    'restart maintenance did not republish the hot fold: '
+                    f'{restarted_hot_cache_result}, '
+                    f'{restarted_hot_cache_after}'
+                )
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_force_structural_term_fold'
+                )
+            if maintenance_guard_is_held(
+                connection,
+                'parity.workload_v3_idx',
+            ):
+                release_maintenance_guard(
+                    connection,
+                    'parity.workload_v3_idx',
+                )
         restarted_workload_hits = fetch_ids(
             connection,
             'parity.workload_v3_idx',
@@ -3897,9 +5281,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{restarted_impact_state}'
             )
         gates['restart_preserves_impact_specialization'] = True
+        gates['restart_republishes_shared_hot_fold'] = True
         evidence['restarted_impact_specialization'] = {
             'hits': restarted_impact_hits,
             'state': restarted_impact_state,
+            'hot_cache_before': restarted_hot_cache_before,
+            'hot_cache_candidate': restarted_hot_cache_candidate,
+            'hot_cache_result': restarted_hot_cache_result,
+            'hot_cache_after': restarted_hot_cache_after,
         }
         restarted_fold_safe_hits = fetch_ids(
             connection,
@@ -3951,9 +5340,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         with connection.cursor() as cursor:
             cursor.execute('ALTER INDEX parity.docs_v3_idx RESET (k1)')
-            cursor.execute('SET ii42.test_convergent_segment_build = true')
             cursor.execute('REINDEX INDEX parity.docs_v3_idx')
-            cursor.execute('RESET ii42.test_convergent_segment_build')
         rebuilt_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
             v2_surfaces,
@@ -4033,6 +5420,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             'parity.ids_v3_idx',
         )
+        page_native_l0_stream = fetch_page_native_l0_stream(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        page_native_numeric_l0_topk = fetch_page_native_l0_query_topk(
+            connection,
+            'parity.ids_v3_idx',
+            [4, 8],
+            1,
+        )
+        page_native_text_l0_topk = fetch_page_native_text_l0_query_topk(
+            connection,
+            'parity.docs_v3_idx',
+            ['lexical', 'l0_unique_1999'],
+            2,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT count(*) FROM parity.docs_v3')
+            dirty_visible_documents = int(cursor.fetchone()[0])
+        page_native_zero_score_l0_topk = (
+            fetch_page_native_text_l0_query_topk(
+                connection,
+                'parity.docs_v3_idx',
+                ['ii42_zero_score_missing'],
+                dirty_visible_documents,
+            )
+        )
         v3_incremental_hits = fetch_search(
             connection,
             'parity.docs_v3_idx',
@@ -4053,6 +5467,31 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.ids_v3_idx',
             [4, 8],
         )
+        l0_raw_queries = (
+            'l0_unique_19*',
+            'l0_unique_1999 l0_unique_19*',
+            '"small inline"',
+            '+l0_unique_1999 -missing',
+            'l0_unique_1999 OR lexical',
+        )
+        l0_raw_surfaces: dict[str, list[tuple[int, float]]] = {}
+        for raw_query in l0_raw_queries:
+            v2_raw_hits = fetch_search(
+                connection,
+                'parity.docs_v2_idx',
+                raw_query,
+            )
+            v3_raw_hits = fetch_search(
+                connection,
+                'parity.docs_v3_idx',
+                raw_query,
+            )
+            assert_rows_close(
+                v2_raw_hits,
+                v3_raw_hits,
+                label=f'v2-v3 active-L0 raw query:{raw_query}',
+            )
+            l0_raw_surfaces[raw_query] = v3_raw_hits
         assert_rows_close(
             v2_incremental_hits,
             v3_incremental_hits,
@@ -4159,6 +5598,60 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['v3_mutation_publishes_linked_l0'] = all(
             l0_checks.values()
         )
+        gates['page_native_raw_queries_match_v2_with_active_l0'] = True
+        gates['page_native_l0_stream_matches_snapshot'] = (
+            page_native_l0_stream['matched'] is True
+            and int(page_native_l0_stream['record_count']) == 3
+            and int(page_native_l0_stream['visited_count']) == 3
+            and int(page_native_l0_stream['page_count'])
+            == docs_l0_status['generation']['delta']['pages']
+            and int(page_native_l0_stream['payload_bytes'])
+            == docs_l0_status['generation']['delta']['bytes']
+        )
+        gates['page_native_l0_topk_matches_snapshot'] = (
+            page_native_numeric_l0_topk['matched'] is True
+            and page_native_numeric_l0_topk[
+                'positive_topk_complete'
+            ] is True
+            and page_native_numeric_l0_topk['topk_complete'] is True
+            and int(page_native_numeric_l0_topk['visited_records']) == 1
+            and int(page_native_numeric_l0_topk['visible_records']) == 1
+            and int(page_native_numeric_l0_topk['projected_documents']) == 1
+            and int(
+                page_native_numeric_l0_topk['projected_contributions']
+            ) >= 1
+            and int(
+                page_native_numeric_l0_topk['max_document_block_records']
+            ) <= 128
+        )
+        gates['page_native_text_l0_topk_matches_snapshot'] = (
+            page_native_text_l0_topk['matched'] is True
+            and page_native_text_l0_topk['positive_topk_complete'] is True
+            and page_native_text_l0_topk['topk_complete'] is True
+            and page_native_text_l0_topk['numeric_source'] is False
+            and int(page_native_text_l0_topk['visited_records']) == 3
+            and int(page_native_text_l0_topk['visible_records']) == 3
+            and int(page_native_text_l0_topk['projected_documents']) == 3
+            and int(page_native_text_l0_topk['projected_contributions']) >= 2
+            and int(
+                page_native_text_l0_topk['max_document_block_records']
+            ) <= 128
+        )
+        gates['page_native_zero_score_l0_topk_matches_snapshot'] = (
+            page_native_zero_score_l0_topk['matched'] is True
+            and page_native_zero_score_l0_topk['topk_complete'] is True
+            and page_native_zero_score_l0_topk[
+                'positive_topk_complete'
+            ] is False
+            and int(
+                page_native_zero_score_l0_topk[
+                    'zero_score_documents_added'
+                ]
+            ) == dirty_visible_documents
+            and int(
+                page_native_zero_score_l0_topk['projected_documents']
+            ) == 3
+        )
         gates['v2_mutation_path_remains_available'] = (
             v2_count == 9
             and v2_id_count == 5
@@ -4167,6 +5660,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         if not all(
             (
                 gates['v3_mutation_publishes_linked_l0'],
+                gates['page_native_l0_stream_matches_snapshot'],
+                gates['page_native_l0_topk_matches_snapshot'],
+                gates['page_native_text_l0_topk_matches_snapshot'],
+                gates[
+                    'page_native_zero_score_l0_topk_matches_snapshot'
+                ],
+                gates[
+                    'page_native_raw_queries_match_v2_with_active_l0'
+                ],
                 gates['v2_mutation_path_remains_available'],
             )
         ):
@@ -4205,6 +5707,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.docs_v3')
             cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v2')
             cursor.execute('VACUUM (INDEX_CLEANUP ON) parity.ids_v3')
+
+        maintained_v2_status = fetch_status(
+            connection,
+            'parity.docs_v2_idx',
+        )
+        gates['legacy_v2_maintenance_preserves_storage'] = (
+            maintained_v2_status['generation']['layout'].get('storage')
+            != 'convergent_segments'
+        )
+        if not gates['legacy_v2_maintenance_preserves_storage']:
+            raise AssertionError(
+                'ordinary maintenance migrated a legacy-v2 index: '
+                f'{maintained_v2_status}'
+            )
 
         crud_text_queries = (
             'replacement lexical',
@@ -4252,6 +5768,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
             crud_id_hits[str(query)] = v3_hits
 
+        page_native_crud_text = fetch_page_native_text_l0_query_topk(
+            connection,
+            'parity.docs_v3_idx',
+            ['replacement', 'lexical'],
+            2,
+        )
+        page_native_crud_ids = fetch_page_native_l0_query_topk(
+            connection,
+            'parity.ids_v3_idx',
+            [7, 8],
+            1,
+        )
+
         docs_crud_status = fetch_status(
             connection,
             'parity.docs_v3_idx',
@@ -4288,6 +5817,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 ),
                 label=f'v3 CRUD restart ids:{query}',
             )
+        restarted_page_native_crud_text = (
+            fetch_page_native_text_l0_query_topk(
+                connection,
+                'parity.docs_v3_idx',
+                ['replacement', 'lexical'],
+                2,
+            )
+        )
+        restarted_page_native_crud_ids = fetch_page_native_l0_query_topk(
+            connection,
+            'parity.ids_v3_idx',
+            [7, 8],
+            1,
+        )
         restarted_docs_crud_status = fetch_status(
             connection,
             'parity.docs_v3_idx',
@@ -4310,11 +5853,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and restarted_docs_crud_status['generation']['delta']
             == docs_crud_status['generation']['delta']
         )
-        if not gates['v3_crud_retirement_matches_v2']:
+        gates['page_native_crud_retirement_matches_snapshot'] = (
+            page_native_crud_text['matched'] is True
+            and page_native_crud_ids['matched'] is True
+            and restarted_page_native_crud_text['matched'] is True
+            and restarted_page_native_crud_ids['matched'] is True
+        )
+        if not (
+            gates['v3_crud_retirement_matches_v2']
+            and gates['page_native_crud_retirement_matches_snapshot']
+        ):
             raise AssertionError(
                 'v3 retirement closure failed: '
                 f'docs={docs_crud_status}, ids={ids_crud_status}, '
-                f'restarted={restarted_docs_crud_status}'
+                f'restarted={restarted_docs_crud_status}, '
+                f'page_text={page_native_crud_text}, '
+                f'page_ids={page_native_crud_ids}'
             )
 
         second_vacuum_records = docs_crud_status['generation']['delta'][
@@ -4337,6 +5891,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         transaction_connection = connect(socket_dir, port)
         transaction_connection.autocommit = False
         observer_connection = connect(socket_dir, port)
+        transaction_page_native: dict[str, dict[str, Any]] = {}
         try:
             with transaction_connection.cursor() as cursor:
                 cursor.execute(
@@ -4352,6 +5907,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 observer_connection,
                 'parity.docs_v3_idx',
                 'ii42txcurrentmarker',
+            )
+            transaction_page_native['current'] = (
+                fetch_page_native_text_l0_query_topk(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txcurrentmarker'],
+                    1,
+                )
+            )
+            transaction_page_native['unresolved_observer'] = (
+                fetch_page_native_text_l0_query_topk(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txcurrentmarker'],
+                    1,
+                )
             )
             current_ids = positive_result_ids(current_hits)
             if len(current_ids) != 1:
@@ -4370,6 +5941,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'parity.docs_v3_idx',
                 'ii42txcurrentmarker',
             )
+            transaction_page_native['committed'] = (
+                fetch_page_native_text_l0_query_topk(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txcurrentmarker'],
+                    1,
+                )
+            )
             if positive_result_ids(committed_hits) != current_ids:
                 raise AssertionError(
                     'committed transaction did not become searchable'
@@ -4387,11 +5966,27 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'ii42txabortedmarker',
                 )
             )
+            transaction_page_native['aborted_current'] = (
+                fetch_page_native_text_l0_query_topk(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txabortedmarker'],
+                    1,
+                )
+            )
             if len(aborted_current_ids) != 1:
                 raise AssertionError(
                     'aborted test row was not visible before rollback'
                 )
             transaction_connection.rollback()
+            transaction_page_native['aborted_observer'] = (
+                fetch_page_native_text_l0_query_topk(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txabortedmarker'],
+                    1,
+                )
+            )
             if positive_result_ids(
                 fetch_search(
                     observer_connection,
@@ -4414,12 +6009,28 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'ii42txsavepointmarker',
                 )
             )
+            transaction_page_native['savepoint_current'] = (
+                fetch_page_native_text_l0_query_topk(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txsavepointmarker'],
+                    1,
+                )
+            )
             if len(savepoint_current_ids) != 1:
                 raise AssertionError(
                     'savepoint row was not visible before rollback'
                 )
             with transaction_connection.cursor() as cursor:
                 cursor.execute('ROLLBACK TO SAVEPOINT ii42_l0_savepoint')
+            transaction_page_native['savepoint_rolled_back'] = (
+                fetch_page_native_text_l0_query_topk(
+                    transaction_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txsavepointmarker'],
+                    1,
+                )
+            )
             if positive_result_ids(
                 fetch_search(
                     transaction_connection,
@@ -4450,6 +6061,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 raise AssertionError(
                     'prepared transaction became visible before commit'
                 )
+            transaction_page_native['prepared_unresolved'] = (
+                fetch_page_native_text_l0_query_topk(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txpreparedmarker'],
+                    1,
+                )
+            )
             with observer_connection.cursor() as cursor:
                 cursor.execute(
                     "COMMIT PREPARED 'ii42_v3_l0_prepared'"
@@ -4465,6 +6084,55 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ) != 1:
                 raise AssertionError(
                     'committed prepared transaction was not searchable'
+                )
+            transaction_page_native['prepared_committed'] = (
+                fetch_page_native_text_l0_query_topk(
+                    observer_connection,
+                    'parity.docs_v3_idx',
+                    ['lexical', 'ii42txpreparedmarker'],
+                    1,
+                )
+            )
+
+            visibility_pairs = (
+                ('current', 'unresolved_observer'),
+                ('aborted_current', 'aborted_observer'),
+                ('savepoint_current', 'savepoint_rolled_back'),
+                ('prepared_committed', 'prepared_unresolved'),
+            )
+            transaction_projection_checks = {
+                f'{visible_name}_includes_one_more_record': (
+                    int(
+                        transaction_page_native[visible_name][
+                            'visible_records'
+                        ]
+                    )
+                    == int(
+                        transaction_page_native[hidden_name][
+                            'visible_records'
+                        ]
+                    ) + 1
+                )
+                for visible_name, hidden_name in visibility_pairs
+            }
+            transaction_projection_checks[
+                'commit_preserves_current_visibility'
+            ] = (
+                int(transaction_page_native['committed']['visible_records'])
+                == int(transaction_page_native['current']['visible_records'])
+            )
+            transaction_projection_checks['all_oracles_match'] = all(
+                probe['matched'] is True
+                for probe in transaction_page_native.values()
+            )
+            gates['page_native_transaction_visibility_is_exact'] = all(
+                transaction_projection_checks.values()
+            )
+            if not gates['page_native_transaction_visibility_is_exact']:
+                raise AssertionError(
+                    'page-native transaction visibility differs: '
+                    f'{transaction_projection_checks}, '
+                    f'{transaction_page_native}'
                 )
 
             old_snapshot_connection = connect(socket_dir, port)
@@ -5096,21 +6764,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 "INSERT INTO parity.sustained_docs VALUES "
                 "(1, 'ii42sustainedcommon ii42sustainedbase')"
             )
-            cursor.execute(
+            create_legacy_v2_index(
+                cursor,
                 'CREATE INDEX sustained_v2_idx '
                 'ON parity.sustained_docs USING ii42 (body) '
-                'WITH (sae=false, consistency=realtime)'
-            )
-            cursor.execute(
-                'SET ii42.test_convergent_segment_build = true'
+                'WITH (sae=false, consistency=realtime)',
             )
             cursor.execute(
                 'CREATE INDEX sustained_v3_idx '
                 'ON parity.sustained_docs USING ii42 (body) '
                 'WITH (sae=false, consistency=realtime)'
-            )
-            cursor.execute(
-                'RESET ii42.test_convergent_segment_build'
             )
 
         sustained_maintenance: list[str] = []
@@ -5315,7 +6978,43 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         fixed_churn = exercise_fixed_live_set_churn(connection)
         gates['fixed_live_set_churn_remains_query_exact'] = True
+        gates['fixed_live_set_document_slots_plateau'] = True
+        gates['fixed_live_set_reusable_cursor_resets'] = True
         evidence['fixed_live_set_churn'] = fixed_churn
+
+        with connection.cursor() as cursor:
+            cursor.execute('REINDEX INDEX parity.docs_v2_idx')
+        migrated_v2_status = fetch_status(
+            connection,
+            'parity.docs_v2_idx',
+        )
+        for query in crud_text_queries:
+            assert_rows_close(
+                crud_text_hits[query],
+                fetch_ordered(
+                    connection,
+                    'parity.docs_v2',
+                    'parity.docs_v2_idx',
+                    query,
+                ),
+                label=f'explicit legacy-v2 migration:{query}',
+            )
+        gates['explicit_reindex_migrates_legacy_v2_to_v3'] = (
+            migrated_v2_status['generation']['layout'].get('storage')
+            == 'convergent_segments'
+        )
+        if not gates['explicit_reindex_migrates_legacy_v2_to_v3']:
+            raise AssertionError(
+                'explicit REINDEX did not migrate legacy-v2 to v3: '
+                f'{migrated_v2_status}'
+            )
+        evidence['legacy_v2_storage_boundary'] = {
+            'after_maintenance': maintained_v2_status['generation']['layout'],
+            'after_explicit_reindex': (
+                migrated_v2_status['generation']['layout']
+            ),
+        }
+
         gates['v3_l0_transaction_boundaries_are_exact'] = True
         gates['v3_seal_respects_old_snapshot_horizon'] = all(
             old_snapshot_checks.values()
@@ -5328,9 +7027,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['v3_incremental_hits'] = v3_incremental_hits
         evidence['v3_large_hits'] = v3_large_hits
         evidence['v3_inline_hits'] = v3_inline_hits
+        evidence['v3_active_l0_raw_query_surfaces'] = l0_raw_surfaces
         evidence['v3_id_hits'] = v3_id_hits
         evidence['crud_text_hits'] = crud_text_hits
         evidence['crud_id_hits'] = crud_id_hits
+        evidence['page_native_crud_text'] = page_native_crud_text
+        evidence['page_native_crud_ids'] = page_native_crud_ids
+        evidence['restarted_page_native_crud_text'] = (
+            restarted_page_native_crud_text
+        )
+        evidence['restarted_page_native_crud_ids'] = (
+            restarted_page_native_crud_ids
+        )
         evidence['docs_crud_status'] = docs_crud_status
         evidence['ids_crud_status'] = ids_crud_status
         evidence['restarted_docs_crud_status'] = (
@@ -5338,6 +7046,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         evidence['second_vacuum_status'] = second_vacuum_status
         evidence['transaction_status'] = transaction_status
+        evidence['transaction_page_native'] = transaction_page_native
+        evidence['transaction_projection_checks'] = (
+            transaction_projection_checks
+        )
         evidence['old_snapshot_checks'] = old_snapshot_checks
         evidence['old_snapshot_deferred_status'] = (
             deferred_snapshot_status
@@ -5370,6 +7082,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['restarted_extent_status'] = restarted_extent_status
         evidence['docs_l0_status'] = docs_l0_status
         evidence['docs_l0_cache_state'] = docs_l0_cache_state
+        evidence['page_native_l0_stream'] = page_native_l0_stream
+        evidence['page_native_numeric_l0_topk'] = (
+            page_native_numeric_l0_topk
+        )
+        evidence['page_native_text_l0_topk'] = page_native_text_l0_topk
+        evidence['page_native_zero_score_l0_topk'] = (
+            page_native_zero_score_l0_topk
+        )
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status
         evidence['ids_l0_status'] = ids_l0_status
@@ -5387,7 +7107,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
     return {
         'api_version': 'ii42_index_v1',
-        'route': 'opt-in convergent segment v3 read parity',
+        'route': 'default convergent segment v3 read parity',
         'gates': gates,
         'passed_gates': sum(gates.values()),
         'total_gates': len(gates),
