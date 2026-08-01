@@ -9,6 +9,14 @@ immutable segments and folds, linked L0, COW directories, retirements, and
 semantic state. Historical names remain in evidence and selected diagnostic
 keys only; they do not imply a second lifecycle.
 
+Current beta contract: SAE is eventual-only. An omitted consistency option on
+`sae=true` resolves to `eventual`; explicit SAE realtime/manual definitions are
+rejected. Foreground SAE writes are lexical-first and perform no document
+inference. Queries are page-native and require neither a complete decoded
+generation nor a complete unified-delta cache. Pure BM25 retains realtime,
+eventual, and manual. Dated findings below describe the path to this contract
+and are not current API guidance.
+
 ## Objective
 
 Prepare the repository for the next public release without reopening retired
@@ -36,7 +44,7 @@ BM25-only and model-backed indexes.
    - test fresh install and atomic BM25-to-model `REINDEX` conversion;
    - test side-by-side source-table migration from a package-bound
      `psql_bm25s` installation in a separate extension schema;
-   - test realtime, eventual, and manual CRUD convergence;
+   - test BM25 realtime/eventual/manual and SAE eventual CRUD convergence;
    - test rollback, savepoints, HOT update, VACUUM, REINDEX, concurrent DDL,
      restart, immediate crash, corruption, and drop;
    - test primary/standby physical replication through build, mutation,
@@ -62,7 +70,7 @@ BM25-only and model-backed indexes.
    - keep VACUUM memory proportional to identity/tombstone storage rather than
      posting payload size;
    - measure same-index writer serialization, runtime response
-     head-of-line blocking, mutable-cache publication waits, and maintenance
+     head-of-line blocking, page-native L0 traversal, and maintenance
      discovery cost before changing their shared-memory or lock protocols;
    - close `SAE-CAP-1` through `SAE-CAP-5` before claiming that model-backed
      indexes are qualified for high-concurrency, multi-model, or sustained
@@ -229,9 +237,11 @@ publication generation, or separate model-index lifecycle.
 7. Rerun the complete clean-package matrix and add sustained high-churn,
    multi-index, and concurrent-admission evidence to the release artifact.
 
-### Current Closure State
+### Historical 2026-07-29 Closure State
 
-The 2026-07-29 implementation was closed in dependency order. A code
+The 2026-07-29 implementation was closed in dependency order. This table is
+retained as historical evidence and is superseded by the current beta contract
+above. A code
 change is not treated as closed until its focused gate and the complete mutable
 lifecycle both pass.
 

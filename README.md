@@ -389,10 +389,17 @@ SELECT ii42_index_status('docs_body_ii42_idx'::regclass);
 configure one default checkout with `ii42.sae_model_path`; a particular index
 may override `model_path` and advanced scoring/generation parameters.
 PostgreSQL must load `ii42` through `shared_preload_libraries` and configure a
-positive `ii42.shared_generation_cache_size`. The bounded shared runtime worker
-pool owns all product ONNX sessions, while the arena owns mutable compiled
-unified-delta caches. Query backends hold only bounded scratch state and
-lightweight shared leases.
+positive `ii42.shared_generation_cache_size`. SAE is eventual-only: foreground
+writes publish exact lexical evidence and semantic-pending identities without
+running document inference, then bounded runtime workers complete semantic
+postings. Omitting `consistency` selects `eventual`; explicit SAE `realtime`
+or `manual` definitions are rejected. Pure BM25 retains its existing
+`realtime`, `eventual`, and `manual` policies.
+
+The bounded shared runtime owns all product ONNX sessions, request queues, and
+exact-root residency markers. Ordinary queries read the checked page-native v3
+root through PostgreSQL shared buffers and keep only query-bounded scratch; no
+complete decoded index or mutable unified-delta cache is query authority.
 BM25-only query overrides are rejected for semantic-enabled indexes; model
 normalization and weighting belong to the registered manifest and scoring
 profile. No model- or SAE-prefixed lifecycle API is installed.
@@ -404,9 +411,10 @@ provider is available. An explicit unvalidated provider is rejected before an
 ONNX Runtime session is created.
 
 There are no mutable semantic sidecars and no duplicate exact-BM25 copy inside
-an SAE index. Its identity map, unified posting pages, and lightweight pending
-maintenance counters belong to one relation-owned lifecycle. `ii42_index_drop(...)`
-removes either index type through the same PostgreSQL `DROP INDEX` lifecycle.
+an SAE index. Its COW document authority, unified posting pages, linked L0, and
+maintenance counters belong to one relation-owned lifecycle.
+`ii42_index_drop(...)` removes either index type through the same PostgreSQL
+`DROP INDEX` lifecycle.
 Model-specific status, search, and drop helpers are not supported application
 entrypoints.
 
@@ -459,12 +467,11 @@ whole-table query overlay.
 
 For details:
 
-- [Index Policy](docs/index-policy.md) explains the three consistency modes,
-  write/query behavior, maintenance helpers, and scheduler guidance.
-- [Shared Generation Cache](docs/shared-generation-cache.md) explains the
-  shared immutable cache tiers for large connection-pool deployments,
-  including the zero-configuration DSM path and the optional
-  `shared_preload_libraries` arena.
+- [Index Policy](docs/index-policy.md) explains BM25 consistency policies, the
+  eventual-only SAE contract, maintenance helpers, and scheduler guidance.
+- [Shared Runtime and Residency](docs/shared-generation-cache.md) explains
+  page-native v3 memory ownership, runtime preload, exact-root markers, and
+  optional HOT_FOLD residency.
 - [Index Parameters](docs/index-parameters.md) is the compact reference for
   `CREATE INDEX ... WITH (...)` reloptions.
 - [Architecture and Design](docs/architecture-and-design.md) summarizes the
@@ -484,12 +491,12 @@ That means:
 - the index survives restart and crash recovery
 - the index participates in physical replication like other PostgreSQL
   indexes
-- physical standbys replay the same identity map, unified posting payload,
-  mutation delta, tombstones, rebuild, and drop lifecycle
+- physical standbys replay the same document COW, unified posting pages,
+  linked L0, retirements, root publication, rebuild, and drop lifecycle
 
 Each node must run the same extension package, pinned ONNX Runtime, and model
-checkout. Derived generation and delta caches are reconstructed from relation
-pages rather than replicated as a second lifecycle. See
+checkout. Exact-root markers and optional derived residency are reconstructed
+from relation pages rather than replicated as a second lifecycle. See
 [Unified Semantic Index Operations](docs/examples/model-backed-operations-guide.md#backup-restart-and-replication)
 for deployment and failover checks.
 
@@ -519,7 +526,7 @@ Check these links for detailed documentation:
 - [Multi-Field Search](docs/multi-field-search.md)
 - [Field-Aware Indexes](docs/field-aware-indexes.md)
 - [Index Policy](docs/index-policy.md)
-- [Shared Generation Cache](docs/shared-generation-cache.md)
+- [Shared Runtime and Residency](docs/shared-generation-cache.md)
 - [Reliable Maintenance and Generation Lifecycle](docs/reliable-maintenance-preload-generations.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)

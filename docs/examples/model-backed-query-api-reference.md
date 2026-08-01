@@ -39,7 +39,8 @@ The index reloption `sae` is authoritative:
 - `sae = false` uses exact BM25 and accepts optional BM25 normalization
   overrides;
 - `sae = true` encodes query text and searches the merged lexical/model posting
-  payload owned by that index generation.
+  space owned by that index root. SAE mutation is eventual-only and this query
+  reads its progressive lexical/semantic state through one page-native scorer.
 
 Model indexes reject BM25-only query overrides instead of silently ignoring
 them. Their normalization, atom weighting, and scoring profile come from the
@@ -57,12 +58,11 @@ manifest, available runtime, and active relation-owned unified posting payload.
 
 ## Visibility
 
-Each SAE generation stores one physical TID identity map and one merged
-lexical/model posting section. It does not store an exact-BM25 copy. Public
-query results are joined to the source relation by TID before returning, so
-committed deletes are hidden even before an eventual rebuild. After `VACUUM`
-or maintenance, the identity map and posting section converge through one
-publication.
+Each SAE root stores one COW document/version authority and one merged
+lexical/model posting space. It does not store an exact-BM25 copy. Public query
+results are joined to the source relation by TID before returning, so committed
+deletes are hidden before VACUUM retirement converges. `VACUUM` and bounded
+maintenance publish descendant state through one checked root.
 
 ## Lifecycle
 

@@ -57,17 +57,19 @@ and maintenance backends against the same unified index, then requires the
 runtime queue and shared cache to drain before final generation validation. It
 validates:
 
-1. `CREATE INDEX ... WITH (sae = true)` publishes an identity map and one
-   merged lexical/model posting section under an atomic generation manifest;
-2. the SAE primary section has zero exact-BM25 payload bytes;
+1. `CREATE INDEX ... WITH (sae = true)` publishes one COW document authority
+   and merged lexical/model posting space under an atomic checked root;
+2. the SAE primary section is `unified_posting` with nonzero payload for a
+   non-empty index and contains no duplicate exact-BM25 payload;
 3. no side generation or registry, overlay, debt, or identity relation is
    created;
 4. an ordinary product role queries through `ii42_search(...)`;
 5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
    second payload;
-6. realtime `INSERT` and indexed-column `UPDATE` publish complete unified delta
-   records and are searchable, while top-level and savepoint rollbacks remain
-   hidden by heap MVCC and leave only reclaimable physical debt;
+6. default/eventual SAE `INSERT` and indexed-column `UPDATE` publish exact
+   lexical-pending records with zero foreground inference, while top-level and
+   savepoint rollbacks remain hidden by heap MVCC and leave only reclaimable
+   physical debt;
 7. a non-indexed HOT update keeps the generation stable and resolves its old
    indexed TID to the current visible tuple;
 8. committed `DELETE` is hidden immediately even before retirement statistics
@@ -78,9 +80,9 @@ validates:
    UPDATE/DELETE scores and rank then match a fresh `REINDEX` oracle exactly;
 10. `REINDEX` preserves the rounded ranking digest;
 11. a failed model rebuild preserves the complete previous generation;
-12. eventual writes append exact lexical-pending records with zero foreground
+12. SAE writes append exact lexical-pending records with zero foreground
     model inference, then complete semantic postings in bounded maintenance
-    batches before compaction, all in the same relation-owned unified delta;
+    batches before compaction, all in the same relation-owned linked L0;
     with maintenance deliberately blocked, 4,096 pending records remain
     lexical-visible without inference and the next write fails with SQLSTATE
     `54000` at the reported admission limit;
@@ -95,16 +97,14 @@ validates:
 17. `ii42_index_drop(...)` removes only the index and its payloads;
 18. deterministic full-text windows retrieve tail-only markers, one-window
     inputs retain parity, and oversized inputs fail explicitly;
-19. realtime changed SAE rows are encoded exactly once at mutation time;
-    eventual changed rows perform zero foreground inference and exactly one
+19. changed SAE rows perform zero foreground inference and exactly one
     applicable background completion, while healthy compaction performs zero
     document inference;
 20. explicit `REINDEX` re-encodes every live document;
 21. delta results match the full-overlay oracle, compaction, and full
     `REINDEX` within the documented float32 score tolerance;
-22. realtime 96-row `INSERT ... SELECT` and 64-row COPY use bounded
-    multi-document runtime batches while application queries remain
-    single-text;
+22. full build/REINDEX and background semantic completion use bounded
+    multi-document runtime batches while application queries remain single-text;
 23. automatic reconciliation may race a state sample, but either the exact
     delta or its atomically published replacement must satisfy the same result
     oracle;
@@ -128,10 +128,10 @@ validates:
     tombstone. An open writer produces `lock_busy`; old snapshots retain their
     old tuple version until snapshot end plus VACUUM; cold restart, crash
     restart, and full `REINDEX` remain exact;
-29. a deterministic semantic-reader pause pins the relation, generation barrier,
-    manifest root, and exact linked-L0 identity as one read surface. Concurrent
-    online publication returns `lock_busy`, leaves the root unchanged,
-    and produces the same query digest; a later maintenance attempt converges.
+29. a deterministic semantic-reader pause pins the relation, snapshot, checked
+    root, and exact linked-L0 identity as one read surface. Concurrent online
+    publication cannot mix roots and produces the same query digest; a later
+    maintenance attempt converges.
 
 Any failed gate is a product failure, not a known-warning baseline.
 
@@ -165,8 +165,8 @@ subsequent reclamation.
 
 The fairness gate also holds maintenance locks across durable writes and a
 postmaster restart. With no new query or DML wakeup, catalog reconciliation must
-drain four eventual SAE indexes, one realtime SAE index, and one realtime BM25
-index. This proves that volatile work-hint loss does not strand any automatic
+drain five default/explicit-eventual SAE indexes and one realtime BM25 index.
+This proves that volatile work-hint loss does not strand any automatic
 consistency policy after restart.
 
 The focused concurrency smoke verifies that the canonical `ii42_search(...)`
@@ -177,50 +177,31 @@ python3 scripts/test_unified_query_concurrency_smoke.py \
     --dbname contrib_regression
 ```
 
-## Unified Delta Cache Acceptance
+## Page-Native V3 Acceptance
 
-The production delta gate compares every result with the explicit test-only
-full-overlay oracle, then measures the exact shared-cache path. The oracle is
-superuser-only and must never be enabled by an application role:
-
-```bash
-python3 scripts/benchmark_unified_delta_cache.py \
-    --model-path /path/to/model-checkout \
-    --base-docs 4096 \
-    --levels 0,1,32,256,1000 \
-    --warm-runs 101 \
-    --performance-trials 5 \
-    --concurrency 32 \
-    --expect-delta-cache \
-    --enforce-performance-gates \
-    --full-overlay-baseline /path/to/full-overlay.json \
-    --output /tmp/ii42-unified-delta-acceptance.json
-```
-
-This gate requires exact top-k/TID order and `1e-6` score parity, zero base
-full scans with a delta, at most `1.03x` base-only p95, at most `1.15x` p95 for
-delta 1-32, at most `1.30x` at the threshold, and at least `10x` speedup over
-the former full overlay. Live and compacted indexes use independent connections
-with alternating paired-trial order. The gate also requires a background
-publisher to restore one exact shared cache before all 32 cold backends attach,
-plus exact cold/warm reconstruction after restart.
-
-Retained query memory is checked independently:
+The product gate compares page-native v3 results with the independent
+full-overlay/golden oracle across checked-root, active/pending L0, compaction,
+VACUUM, restart, and `REINDEX` states:
 
 ```bash
-python3 scripts/check_unified_delta_memory_scaling.py \
+python3 scripts/test_p2_mutable_lifecycle_smoke.py \
     --model-path /path/to/model-checkout \
-    --base-docs 256,1024,4096 \
-    --delta-docs 32 \
-    --warm-runs 25 \
-    --output /tmp/ii42-unified-delta-memory.json
+    --output /tmp/ii42-v3-mutable-lifecycle.json
+
+python3 scripts/test_backend_memory_ownership.py \
+    --model-path /path/to/model-checkout \
+    --output /tmp/ii42-v3-backend-memory.json
 ```
 
-The benchmark always runs SAE with the required shared runtime and arena. It
-asserts zero foreground unified-cache builds and zero overlay full scans. Its
-small-arena pressure case also verifies that an oversized mutable cache records
-a dedicated admission miss, schedules compaction, and remains searchable after
-convergence without leaving an oversized resident entry.
+Acceptance requires exact rows/order and the frozen score tolerance, zero
+corpus scans, zero foreground document inference, bounded query-specific L0
+projection, and no index-sized retained backend state. Cache clear, eviction,
+cold restart, and standby reconstruction may affect latency only.
+
+`benchmark_unified_delta_cache.py`,
+`check_unified_delta_memory_scaling.py`, and related complete-cache scripts are
+legacy-v2 differential-oracle coverage until ARCH-3 isolation. Their decoded
+cache publication or capacity expectations are not v3 product/release gates.
 
 ## Core And Resident Regressions
 

@@ -129,6 +129,56 @@ RETIRED_LIFECYCLE_DOC_PHRASES = (
     'not query-compatible in this test line',
 )
 
+SAE_EVENTUAL_ONLY_DOCS = (
+    'README.md',
+    'docs/README.md',
+    'docs/architecture-and-design.md',
+    'docs/index-parameters.md',
+    'docs/index-policy.md',
+    'docs/query-semantics.md',
+    'docs/upgrading.md',
+    'docs/examples/model-backed-index-quickstart.md',
+    'docs/examples/model-backed-operations-guide.md',
+    'docs/examples/model-backed-query-api-reference.md',
+    'docs/examples/model-runtime-contract.md',
+)
+
+PAGE_NATIVE_V3_DOCS = (
+    'README.md',
+    'docs/README.md',
+    'docs/api-reference.md',
+    'docs/architecture-and-design.md',
+    'docs/connection-memory.md',
+    'docs/index-parameters.md',
+    'docs/index-policy.md',
+    'docs/query-semantics.md',
+    'docs/shared-generation-cache.md',
+    'docs/testing-and-validation.md',
+    'docs/examples/model-backed-operations-guide.md',
+)
+
+STALE_PAGE_NATIVE_DOC_PHRASES = (
+    'arena owns mutable compiled unified-delta caches',
+    'model sessions and mutable unified-delta caches',
+    'mutable unified-delta caches are postmaster-owned',
+    'queries traverse an exact shared unified dynamic-tail cache',
+    'query path derives one exact unified delta cache',
+    'semantic-enabled indexes normally attach only an exact shared unified '
+    'delta cache',
+    'mutable unified-tail cache has no ordinary backend-local',
+    'sae realtime compiles complete unified records synchronously',
+    'realtime mutations compile complete unified rows',
+    '`sae=true` uses the same three `consistency` values',
+)
+
+UNSUPPORTED_SAE_INDEX_SQL_RE = re.compile(
+    r'CREATE\s+INDEX[\s\S]{0,1200}?WITH\s*\('
+    r'(?=[^)]*\bsae\s*=\s*true\b)'
+    r'(?=[^)]*\bconsistency\s*=\s*[\'\"]?'
+    r'(?:realtime|manual)[\'\"]?\b)',
+    re.IGNORECASE,
+)
+
 OWNER_ONLY_DIAGNOSTIC_DOCS = (
     'docs/hybrid-fusion-engine.md',
     'docs/hybrid-search.md',
@@ -1642,6 +1692,40 @@ def check_product_docs(errors: list[str]) -> None:
             if phrase in text:
                 errors.append(
                     f'{relative}: documents stale lifecycle contract '
+                    f'{phrase!r}'
+                )
+
+    for relative in SAE_EVENTUAL_ONLY_DOCS:
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            errors.append(f'{relative}: missing SAE contract documentation')
+            continue
+        text = path.read_text(encoding='utf-8')
+        if re.search(r'\beventual[- ]only\b', text, re.IGNORECASE) is None:
+            errors.append(
+                f'{relative}: does not state that SAE is eventual-only'
+            )
+        if UNSUPPORTED_SAE_INDEX_SQL_RE.search(text) is not None:
+            errors.append(
+                f'{relative}: contains an SAE realtime/manual CREATE INDEX '
+                'example'
+            )
+
+    for relative in PAGE_NATIVE_V3_DOCS:
+        path = REPO_ROOT / relative
+        if not path.is_file():
+            errors.append(f'{relative}: missing v3 memory documentation')
+            continue
+        text = path.read_text(encoding='utf-8')
+        if 'page-native' not in text.lower():
+            errors.append(
+                f'{relative}: does not identify the page-native v3 path'
+            )
+        normalized = text.lower()
+        for phrase in STALE_PAGE_NATIVE_DOC_PHRASES:
+            if phrase in normalized:
+                errors.append(
+                    f'{relative}: documents stale v2 cache authority '
                     f'{phrase!r}'
                 )
 

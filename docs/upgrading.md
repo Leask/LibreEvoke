@@ -12,6 +12,8 @@ The supported compatibility boundary is narrower:
 
 Both paths preserve source data. They do not preserve retired experimental
 runtime APIs or reinterpret an intermediate semantic payload.
+The current SAE target is eventual-only; a BM25-to-SAE conversion must replace
+any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
 ## Convert A Current II-42 BM25 Index
 
@@ -26,6 +28,7 @@ rebuild the same index relation:
 ALTER INDEX docs_search_idx RESET (k1, text_lowercase);
 ALTER INDEX docs_search_idx SET (
     sae = true,
+    consistency = eventual,
     model_path = '/srv/ii42/models/current'
 );
 
@@ -53,9 +56,9 @@ ORDER BY hit.score DESC, source.id;
 ```
 
 To return the relation to exact BM25, reset model-only options, set
-`sae = false`, and `REINDEX` again. The mutable lifecycle and public query API
-do not change in either direction. When retiring either current index type,
-use the same relation-owned teardown:
+`sae = false` plus the desired BM25 consistency policy, and `REINDEX` again.
+The mutable lifecycle and public query API do not change in either direction.
+When retiring either current index type, use the same relation-owned teardown:
 
 ```sql
 SELECT ii42_index_drop('docs_search_idx'::regclass);
@@ -99,10 +102,10 @@ through `shared_preload_libraries`.
 
 Before creating or querying `sae=true` indexes, every primary and standby must
 load `ii42` through `shared_preload_libraries` and configure a positive
-`ii42.shared_generation_cache_size`. Model sessions and mutable unified-delta
-caches are intentionally unavailable as ordinary backend-local fallbacks. A
-modifying transaction may use the exact non-published read-your-writes view;
-all cross-backend query state still requires the shared runtime and arena.
+`ii42.shared_generation_cache_size`. Model sessions, tokenizers, request queues,
+and runtime health are intentionally unavailable as backend-local fallbacks.
+Postings and linked L0 remain relation-owned and queries use PostgreSQL shared
+buffers plus bounded page-native scratch.
 
 Do not combine a current catalog with an older binary. If validation fails,
 keep traffic disabled and either rebuild the current index with corrected

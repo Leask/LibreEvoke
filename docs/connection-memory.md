@@ -10,7 +10,7 @@ The important split is:
   relation-owned unified posting pages. Large BM25 payloads are shared through
   DSM by default; unified posting pages use PostgreSQL's shared buffer cache.
   BM25 can optionally use shared-preload for predictable warmup. SAE requires
-  shared-preload for its model runtime and mutable unified-delta cache.
+  shared-preload for its model runtime, queues, and exact-root residency.
 - Mutable query workspace is backend-local scratch memory used while scoring
   and ranking. It is not shared, because it is tied to one query execution and
   one backend snapshot.
@@ -20,7 +20,7 @@ The important split is:
 For a large index, the ideal production shape is:
 
 ```text
-shared immutable generation payload  +  small bounded per-backend workspace
+PostgreSQL-buffered relation pages + shared runtime + bounded backend scratch
 ```
 
 The shared payload avoids `index_size * connection_count` memory growth. The
@@ -37,7 +37,7 @@ Resident memory tools can be misleading:
 ## Build And Rebuild Memory
 
 Build throughput and query latency use different runtime shapes. A model-backed
-`CREATE INDEX`, `REINDEX`, or full lifecycle rebuild sends checkout-bounded
+`CREATE INDEX` or explicit `REINDEX` sends checkout-bounded
 batches to the shared encoder pool. An application `ii42_search(...)` request
 sends one text immediately and never waits to form a batch. Workers execute
 requests in parallel. One builder may keep two document batches in flight and
@@ -47,8 +47,9 @@ one query execution lane. Document admission can occupy at most seven of the
 eight response slots, preserving query admission as well. The default
 two-worker pool therefore executes one build batch while the next waits; three
 or more workers permit two batches from one build to execute concurrently. At
-most two document requests may wait, so concurrent builds and mutation
-encoding backpressure writers instead of filling the queue ahead of queries.
+most two document requests may wait, so concurrent builds and background
+semantic completion backpressure their producers instead of filling the queue
+ahead of queries.
 The supported one-worker mode remains functional for constrained deployments,
 but it cannot reserve a physical execution lane: document inference and online
 queries serialize until another worker is configured.
@@ -56,7 +57,7 @@ queries serialize until another worker is configured.
 The model-backed builder does not materialize the complete unified posting
 payload in backend memory:
 
-- the physical TID map and per-document posting starts remain O(documents);
+- the COW document map and per-document posting starts remain O(documents);
 - each semantic decoder SPI rowset is released immediately after its batch;
   the long-lived SPI connection retains only the prepared decoder plan;
 - document posting pairs, impact-head starts, impact-head pairs, and the final
@@ -93,10 +94,7 @@ them for normal deployments.
 | `ii42.control_database` | `postgres` | Stable, connectable database used by the runtime workers for catalog-safe model validation and by the cluster maintenance supervisor. Application databases are visited by short-lived workers and are not pinned. Use a dedicated non-template database when `postgres` is not stable. This is a postmaster setting. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions per runtime worker. Product query backends do not hold model sessions. `0` releases a session after each request; positive values retain a bounded LRU cache, capped at `16`. This is a postmaster setting. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Explicit CPU threads inside each ONNX operation. With one worker, `0` keeps the runtime default. With multiple workers, `0` automatically divides half of online CPUs across workers to prevent nested-pool oversubscription. A positive value overrides the per-worker cap. This is a postmaster setting. |
-| `ii42.sae_local_delta_cache_max_records` | `100000` | Maximum durable delta records in one exact transaction-local SAE view. This applies only to read-your-writes and older-snapshot exceptions, not ordinary shared-cache queries. |
-| `ii42.sae_local_delta_cache_max_bytes` | `256MB` | Aggregate retained-byte budget for exact transaction-local SAE views in one backend. An oversized view fails immediately with SQLSTATE `54000` instead of amplifying backend memory. |
 | `ii42.sae_transaction_mutation_max_bytes` | `64MB` | Per-transaction retained-byte budget across pending SAE mutation batches and indexes. The largest active batch is serialized before a new row crosses the budget; one row larger than the budget fails with SQLSTATE `54000`. |
-| `ii42.sae_delta_cache_headroom_percent` | `25` | Shared-arena percentage reserved before aggregate active unified-delta pressure triggers compaction. Accepted values are 10 through 45. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
 `workspace_cache_bytes = -1` keeps workspace without a size cap in the current
@@ -130,32 +128,20 @@ backend keeps mutable workspace until the cached index generation is
 invalidated, the backend exits, or `ii42_generation_cache_clear()` is
 called.
 
-The workspace and local-delta settings affect backend-local scratch or
-transaction state; they do not evict immutable DSM or shared-preload generation
-payloads. The two `sae_local_delta_cache_*` budgets cover the bounded exact
-read-your-writes and older-snapshot exception. At most four views may be
-retained per backend, their combined retained bytes stay under the configured
-byte budget, and each view is keyed by complete delta identity plus snapshot
-visibility. `sae_transaction_mutation_max_bytes` separately bounds source rows
-retained before durable mutation-batch serialization. Local DML invalidates the
-affected index entry; transaction end, prepare, abort, and cache clear release
-all entries. Ordinary readers still use the shared arena and do not create
-private unified caches.
+Workspace settings affect backend-local query scratch; they do not evict
+relation pages or runtime-worker sessions. `sae_transaction_mutation_max_bytes`
+separately bounds source text retained before lexical L0 serialization.
+Same-transaction reads project only matching linked-L0 records under the
+current snapshot and do not retain a complete private index image.
 
-The shared unified-delta pressure budget is cluster-wide rather than
-per-index. Diagnostics report active bytes already held by all exact
-unified-delta segments, the current index's estimated missing tail, projected
-aggregate bytes, low/high watermarks, and remaining projected headroom.
-Crossing the high watermark requests incremental compaction before admission
-becomes impossible. A bounded keyed registry remembers exact identities whose
-compiled payload is larger than the arena, so repeated queries fail
-immediately with SQLSTATE `54000` instead of consuming the publisher wait
-timeout. This fail-fast registry is an availability optimization; it does not
-change index contents or query scores.
+The registered `ii42.sae_local_delta_cache_*` and
+`ii42.sae_delta_cache_headroom_percent` controls belong to the legacy-v2
+differential-cache implementation. They are not page-native v3 sizing or
+correctness controls and are under ARCH-2 removal/restriction audit.
 
-## Shared Generation Tiers
+## Shared Runtime And Residency
 
-BM25 immutable generation caching has three tiers:
+Legacy BM25 decoded-generation compatibility has three tiers:
 
 1. Optional shared-preload arena, configured at PostgreSQL start.
 2. Zero-configuration DSM cache.
@@ -164,8 +150,9 @@ BM25 immutable generation caching has three tiers:
 
 For very large BM25 connection pools, the optional shared-preload arena can
 remove most fresh-backend mapping overhead. For every SAE deployment, the same
-configuration is mandatory because model sessions and mutable unified-delta
-caches are postmaster-owned rather than duplicated in application backends:
+configuration is mandatory because model sessions, tokenizers, request queues,
+and runtime health are postmaster-owned rather than duplicated in application
+backends:
 
 ```conf
 shared_preload_libraries = 'ii42'
@@ -174,12 +161,12 @@ ii42.shared_generation_cache_size = '32GB'
 
 For BM25, size the arena for resident hot indexes; without it, DSM sharing still
 prevents every backend from privately decoding a large immutable generation.
-For SAE, size it for hot mutable unified-delta caches and runtime state. The
-relation-owned base remains in PostgreSQL shared buffers and is not copied into
-the arena.
+For SAE, size it from measured runtime-worker/session footprint and optional
+exact-root/HOT_FOLD residency. Relation-owned postings and linked L0 remain in
+PostgreSQL shared buffers and are not copied into a complete arena image.
 
-See [Shared Generation Cache](shared-generation-cache.md) for the cache-tier
-design and failure behavior.
+See [Shared Runtime and Residency](shared-generation-cache.md) for process
+ownership, exact-root markers, and derived-residency eviction.
 
 ## Active Prewarming
 
@@ -201,8 +188,8 @@ Without shared-preload, BM25 generations can use DSM or backend-local cache.
 SAE cannot be created or queried without shared-preload. Its manifest-owned
 segments, folds, and COW metadata stay in PostgreSQL's shared buffer cache;
 preload scans the required relation pages, records an exact-root marker, and
-publishes reconstructible mutable-tail state in the mandatory arena. Freshness is tracked by the same
-index pending counters and maintenance scheduler as BM25, not by a separate SQL
+may warm an exact derived HOT_FOLD. Freshness is tracked by the same index
+pending counters and maintenance scheduler as BM25, not by a separate SQL
 ledger or corpus-generation object.
 
 A simple warmup script can preload selected indexes after deploy or restart:
@@ -227,8 +214,8 @@ For a service with many PostgreSQL backends:
 
 ```text
 required RAM ~= PostgreSQL baseline
-             + hot shared BM25 generation bytes
-             + configured SAE shared-arena bytes
+             + PostgreSQL shared buffers / OS page cache
+             + configured shared-runtime arena bytes
              + runtime workers * measured session-cache RSS per worker
              + connection_count * retained workspace budget
              + OS page cache and safety margin

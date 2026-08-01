@@ -25,12 +25,13 @@ SELECT ii42_index_maintain('docs_idx'::regclass);
 SELECT ii42_index_drop('docs_idx'::regclass);
 ```
 
-For `sae=true`, full corpus encoding occurs during `CREATE INDEX` and rebuild.
-Realtime mutations compile complete unified rows into the same relation-owned
-linked L0. Eventual mutations append exact lexical-pending rows without foreground
-model inference; bounded maintenance later appends matching semantic
-completion or quarantine state to that L0. Query encoding remains immediate
-and there is no separately published semantic generation.
+For `sae=true`, full corpus encoding occurs during `CREATE INDEX` and explicit
+`REINDEX`. SAE is eventual-only: foreground mutations append exact
+lexical-pending rows to relation-owned linked L0 without document inference;
+bounded maintenance later appends matching semantic completion or quarantine
+state. Query encoding remains immediate, page-native scoring reads one checked
+root plus its snapshot-visible L0 projection, and there is no separately
+published semantic generation or complete unified cache.
 
 ## Exact BM25 Ground-Truth Surface
 

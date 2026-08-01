@@ -456,75 +456,31 @@ On a standby or during crash recovery, maintenance helpers are explicit no-ops:
 shared preload can warm replicated generations, but refresh/maintain/try-maintain
 and maintain-due do not rebuild or publish maintenance state while PostgreSQL is
 in recovery.
-For BM25-only indexes, a shared holder may serve lexical and tombstone delta
-sections before a later fold. For `sae=true`, no lexical, tombstone, semantic,
-or repair side generation is published: queries consume the relation-owned
-unified base plus visible unified delta minus tombstones. Maintenance compacts
-that logical surface and publishes lexical, semantic, TID-map, carried tail,
-and mutable-state metadata together. A failure before the metapage switch
-leaves the entire previous base and valid delta surface visible.
+For `sae=true`, no lexical, tombstone, semantic, or repair side generation is
+published. Queries pin one checked relation root and consume immutable unified
+postings plus their snapshot-visible linked-L0 projection. Maintenance compacts
+that logical surface and publishes one descendant COW root. A failure before
+the metapage switch leaves the previous root and valid L0 surface authoritative.
 
-`ii42_generation_cache_state_json(...)` is the scheduler-safe form of the
-generation-cache diagnostics. Its `shared_holder_effective` object separates
-covered debt from publishable debt with `lexical_delta_covered`,
-`tombstone_delta_covered`, `lexical_delta_publish_due`, and
-`tombstone_delta_publish_due`. Semantic-enabled indexes additionally expose
-`unified_delta_covered` and `unified_delta_publish_due`. Shared-preload state
-reports `lexical_delta_cache_*` and `unified_delta_cache_*` entry,
-current, and loading fields. It also exposes
-`covered_delta_query_complete` and `covered_delta_fold_due`: the former means
-the shared holder can serve the base plus current delta and tombstone surface
-without foreground repair, while the latter means that same query-complete state
-has crossed a fold/rebuild threshold and should be converged by background
-maintenance. Use these fields instead of inferring work from raw pending
-counters: a hot shared holder can have pending tuples that are already covered
-by a current shared delta/tombstone generation.
-The nested `shared_preload.delta_pressure` object reports the current index
-estimate, aggregate active unified-delta bytes, estimated missing-tail bytes,
-projected aggregate bytes, high/low watermarks, projected headroom, and the
-resulting pressure state. `shared_preload.registry.oversized_identity_entries`
-reports the bounded exact identities currently remembered for immediate
-SQLSTATE `54000` failure when their compiled payload cannot fit the arena.
-The `maintenance.foreground_delta_offload_wakeups` and
-`maintenance.foreground_delta_local_builds` counters distinguish shared-holder
-publication requests from bounded backend-local lexical delta builds. A single
-BM25 query can increment both when it preserves same-query visibility with a
-bounded local mini-index while requesting a reusable shared cache for later
-queries. Semantic-enabled indexes normally attach only an exact shared unified
-delta cache. There are two exact MVCC exceptions: a transaction reading its own
-uncommitted writes, and a reader whose older snapshot cannot use the current
-shared view. Those readers may retain a bounded transaction-local compiled view
-under `TopTransactionContext`. Reuse requires an exact delta identity and
-visibility fingerprint; local DML or transaction resolution invalidates it,
-and private state is never published to the shared arena. The limits are
-`ii42.sae_local_delta_cache_max_records` and
-`ii42.sae_local_delta_cache_max_bytes`. The cache-state diagnostics expose its
-entry, retained-byte, hit, build, and eviction counters.
+`ii42_generation_cache_state_json(...)` remains a privileged diagnostic while
+ARCH-2/3 isolate the legacy decoded-cache oracle. Current v3 readiness comes
+from the checked root, physical/reachable page closure, linked active/pending
+L0, COW semantic debt, optional exact-root/HOT_FOLD residency, and runtime
+health. Fields named `*_delta_cache_*`, `shared_holder_effective`, or
+`delta_pressure` describe legacy-v2 telemetry only; they do not authorize a v3
+query, maintenance action, or readiness decision.
 
-All ordinary semantic readers require the shared runtime and arena and wait for
-the targeted publisher on a miss. Diagnostics expose
-`unified_delta_admission_misses`, `unified_delta_admission_miss_bytes`, and
-`last_unified_delta_admission_miss`; admission pressure triggers compaction
-rather than a private-cache or corpus-scan fallback.
-The same contract applies to field-aware multicolumn text indexes: weighted
-field-aware queries attach current shared lexical delta cache and tombstone
-entries. Unpublished debt wakes maintenance and, only while it remains within
-the explicit query-overlay budget, uses the bounded current-statement fallback.
-Raw phrase/boolean helpers use the same covered-delta decision for scalar
-text/varchar indexes, so phrase matches from the shared lexical delta cache and
-deletions from the shared tombstone entry stay visible without rebuilding the
-full corpus or creating a persistent backend-owned lifecycle.
-The `int4[]` id/atom retrieval helper follows the same shared lexical-delta
-contract for `ii42_query_ids(...)`: hot shared-holder eventual indexes attach a
-resident shared id-delta mini-index when available. A miss wakes maintenance
-and may use the same bounded current-statement fallback.
-Masked token, field-aware, and raw helpers keep the same tombstone and wakeup
-contract, but they do not invent weights for fresh delta doc ids outside the
-base-sized mask.
+Ordinary v3 semantic readers require the shared runtime for query encoding, but
+score relation pages directly through PostgreSQL shared buffers and bounded
+page-native scratch. Same-transaction and older-snapshot reads use the same
+snapshot-visible linked-L0 projection. No reader waits for, publishes, or
+retains a complete unified-delta image, and no miss falls back to a corpus scan.
+BM25 helper surfaces likewise preserve current linked-L0 and tombstone
+visibility through bounded page-native or lexical mini-index work according to
+their documented query-overlay limits.
 `ii42_index_details(...)` is the structured inspection surface for index
 metadata, persisted maintenance state, consistency mode, and active reloptions.
-For SAE, `index_bytes` includes the active unified-posting payload rather than
-only the zero-length lexical payload in the identity-map section. Fields that
+For SAE, `index_bytes` includes the active unified-posting payload. Fields that
 do not apply to SAE, including lexical delta-byte, churn, and query overlay
 controls, are `NULL` rather than misleading defaults.
 
@@ -547,11 +503,8 @@ whether active workers are warming resident generations or rebuilding indexes.
 `maintenance_last_served_index_oid` and `maintenance_service_count` expose the
 database-local fair-service cursor and cumulative successful maintenance
 services. They are scheduler diagnostics, not durable index state.
-For mutable indexes, diagnostics also report lexical and unified delta cache
-entry counts and loading/current state. A current unified cache identity covers
-the exact relfilenode locator, generation, cache epoch, delta page extent and
-counters, and runtime contract signature. These fields are observations of
-volatile acceleration state, not a second index lifecycle.
+Legacy decoded-cache entry/loading fields may still appear until ARCH-3; they
+are non-authoritative telemetry and may remain zero for a healthy v3 index.
 Convergent-v3 diagnostics likewise report current/loading state and entry
 counts for the optional shared hot-fold projection. That projection is keyed
 by the exact read root and is reconstructed only by maintenance from the
@@ -562,10 +515,9 @@ fallback, not stale or incomplete index contents.
 best-effort volatile shared-generation descriptors, hot-fold projections,
 failure markers, interrupted temp descriptors, old lock files, and
 shared-preload registry entries. It does not modify durable index contents.
-SAE queries republish required mutable state through the bounded shared
-publisher; convergent lexical queries expose maintenance debt for worker-only
-hot-fold republication. Neither route rebuilds shared state in an application
-backend.
+Convergent queries expose maintenance debt for worker-owned page warming or
+HOT_FOLD republication. Neither route rebuilds index-sized shared state in an
+application backend.
 It is restricted to superusers because it affects every ii42 index in the
 current PostgreSQL cluster.
 
@@ -596,8 +548,9 @@ FROM ii42_search(
 SELECT ii42_index_drop('docs_body_ii42_idx'::regclass);
 ```
 
-Corpus encoding happens inside `CREATE INDEX`, maintenance, and `REINDEX`.
-All encoded payloads and the TID map are owned by the index relation. There is
+Full corpus encoding happens inside `CREATE INDEX` and `REINDEX`; ordinary
+maintenance completes or compacts only bounded changed state. All encoded
+payloads and document authority are owned by the index relation. There is
 no separate corpus publisher or semantic lifecycle API.
 
 See [Unified Query API](examples/model-backed-query-api-reference.md) and
@@ -633,14 +586,10 @@ actually used:
 `ii42_generation_cache_preload(...)` opens the index and warms the appropriate
 physical generation. BM25-only indexes can publish their immutable decoded
 payload in the shared-memory arena, DSM, or backend-local cache. SAE indexes
-warm their identity and unified posting pages in PostgreSQL shared buffers and
-record a generation marker in the preload arena; they never materialize an
-unused exact-BM25 base cache. When relation-owned unified delta records are
-present, a query or preload path may also publish their reconstructible unified
-delta cache in the same arena through the bounded publisher. Posting freshness
-still comes only from the relation-owned unified delta and tombstones. The
-marker and cache are bound to the exact base and delta identity and do not
-create another mutation lifecycle. SAE creation and query fail closed unless
+warm their document/unified-posting pages in PostgreSQL shared buffers and
+record an exact-root marker in the preload arena; they never materialize an
+unused exact-BM25 or complete unified-delta cache. Posting freshness comes only
+from relation-owned pages and linked L0. SAE creation and query fail closed unless
 `ii42` was loaded through `shared_preload_libraries` with a positive
 `ii42.shared_generation_cache_size`.
 Manual preload requires ownership of the target index.
@@ -670,9 +619,9 @@ controlled rebuild.
 
 See [Index Policy](index-policy.md) for consistency modes, maintenance
 behavior, and scheduler guidance.
-See [Shared Generation Cache](shared-generation-cache.md) for cache tiers,
-large connection-pool deployment guidance, and the shared-preload arena that is
-mandatory for SAE.
+See [Shared Runtime and Residency](shared-generation-cache.md) for process
+ownership, large connection-pool deployment guidance, and the shared-preload
+arena that is mandatory for SAE.
 See [Connection Memory and Index Prewarming](connection-memory.md) for
 workspace retention settings, memory sizing, and active warmup examples.
 See [Index Parameters](index-parameters.md) for the complete

@@ -40,8 +40,10 @@ The index uses `ii42.sae_model_path` unless `model_path` is supplied. Optional
 they must match the model manifest. They do not select another lifecycle.
 The server must load `ii42` through `shared_preload_libraries` and configure a
 positive `ii42.shared_generation_cache_size`. This is mandatory for SAE:
-model sessions live only in the runtime worker pool, and mutable compiled delta
-caches live only in the shared arena.
+model sessions, tokenizer state, request queues, and exact-root residency
+markers live only in the postmaster-owned runtime. Relation pages remain the
+durable authority and ordinary queries use PostgreSQL shared buffers plus
+bounded query scratch.
 
 An ordinary `CREATE INDEX` holds PostgreSQL's normal table-level build lock and
 blocks writes while it encodes the corpus. Use it for an offline initial load.
@@ -90,21 +92,30 @@ application or deployment monitor.
 
 ## Consistency
 
-`realtime` encodes changed documents in bounded transaction batches and appends
-complete unified records. Committed changes are exact through shared
-base-plus-delta reads; background maintenance later compacts the relation
-without re-encoding unchanged documents. Full builds and explicit `REINDEX`
-use checkout-bounded encoder batches. One builder keeps at most two requests in
-flight and applies completed results in source-row order; an error cancels both
-before PostgreSQL unwinds the build. Individual application queries remain
-immediate single-text runtime requests.
+SAE is eventual-only. Omitting `consistency` from an `sae=true` definition
+selects `eventual`; explicit `realtime` and `manual` are rejected before an
+index is built. Pure BM25 retains its independent realtime, eventual, and
+manual policies.
 
-Transaction callbacks append complete records and debt only; neither
-`PRE_COMMIT` nor `PRE_PREPARE` publishes a replacement generation. A semantic
-reader opens the relation, pins one generation barrier, and then acquires the
-matching base manifest and unified delta cache. It refreshes append-only delta
-identity while retaining that generation. Online replacement retries rather
-than mixing generations when the barrier is active.
+An SAE foreground insert or update appends exact lexical postings and a
+semantic-pending document identity to the checked linked L0. It performs no
+document-model inference. Delete and VACUUM use the same document-COW,
+retirement, and statistics authority. A query reads one checked page-native
+root, immutable extents or folds, and its snapshot-visible linked-L0
+projection. It never requires a complete decoded generation or a complete
+unified-delta cache.
+
+The background worker first completes a bounded pending semantic batch, then
+uses later bounded transactions to seal or compact eligible intervals.
+Obsolete completions are quarantined or retired after tuple/fingerprint
+revalidation. Normal maintenance never scans the complete heap or re-encodes
+unchanged rows. A model-contract change fails closed until explicit `REINDEX`;
+only initial build and explicit rebuild encode every live document.
+
+Full builds and explicit `REINDEX` use checkout-bounded encoder batches. One
+builder keeps at most two requests in flight and applies completed results in
+source-row order; an error cancels both before PostgreSQL unwinds the build.
+Individual application queries remain immediate single-text runtime requests.
 
 Build batching is a throughput/latency deployment choice, not a query API
 change. A healthy inference batch is not preempted merely because a query
@@ -121,24 +132,11 @@ concurrently while preserving the query lane. The
 model artifacts and scoring contract may be identical across these checkouts;
 only the immutable runtime profile differs.
 
-`eventual` makes foreground writes fast: it appends one relation-owned record
-with the exact lexical posting map and a semantic-pending mutation identity,
-without invoking the document model. Committed inserts and updates are
-therefore briefly searchable through lexical evidence first. The ordinary
-maintenance worker then encodes a bounded pending batch, appends matching
-semantic completions to the same delta, and only afterward performs larger
-compaction. Queries compose the published base, lexical-pending records,
-semantic completions, and tombstones as one logical unified surface.
-
 This is progressive consistency, not a lexical and semantic side-index design.
-A newer update, delete, `REINDEX`, or model-contract change prevents an older
-completion from becoming active. Healthy compaction reads the persisted
-completed posting rows and performs no inference for unchanged documents.
-Unresolved pending records are carried forward rather than discarded or
-encoded synchronously by the writer.
-
-`manual` never schedules background convergence. Use it only when an operator
-always calls `ii42_index_maintain(...)`.
+Committed changes are immediately searchable through lexical evidence, and
+the same unified posting surface gains semantic evidence as completion
+publishes. A newer update, delete, `REINDEX`, or model-contract change prevents
+an older completion from becoming active.
 
 ## CRUD And Rebuild
 
@@ -152,9 +150,9 @@ VACUUM docs;
 REINDEX INDEX docs_search_idx;
 ```
 
-The active metapage points to one generation containing an ordinal-to-TID
-identity map and one merged lexical/model posting payload. Publication switches
-them together. There is no independently searchable exact-BM25 payload in an
+The active metapage points to one checked COW root containing document
+authority and one merged lexical/model posting space. Publication switches the
+root atomically. There is no independently searchable exact-BM25 payload in an
 SAE index.
 
 Index type and model checkout describe the bytes that SAE `REINDEX` must build;
@@ -164,12 +162,13 @@ changes the effective type or checkout, status and search fail closed until
 `REINDEX` publishes the matching generation. When disabling SAE, reset
 model-only reloptions before setting `sae = false`.
 
-Online eventual maintenance stages the replacement identity map and posting
-payload together. Successive rebuilds reuse retired relation pages when safe
-and truncate obsolete tail pages, keeping storage bounded without a sidecar.
-Normal automatic maintenance does not rescan or re-encode unchanged source
-rows. Explicit `CREATE INDEX` / `REINDEX`, model-contract changes, and
-corrupt/incomplete generation recovery are the full-corpus inference paths.
+Online eventual maintenance publishes document-COW and posting changes under
+one descendant root. Successive bounded transitions reuse retired relation
+pages when safe and truncate obsolete tail pages, keeping storage bounded
+without a sidecar. Normal automatic maintenance does not rescan or re-encode
+unchanged source rows. Initial `CREATE INDEX` and explicit `REINDEX` are the
+full-corpus inference paths; model-contract drift or corrupt/incomplete state
+fails closed until that explicit rebuild.
 
 ## Health
 
@@ -183,8 +182,9 @@ Send traffic only when `query_ready` is true. Useful fields include:
 - `sae_enabled`: authoritative route selection;
 - `options.payload_owner`: `index_relation` for a model index;
 - `options.lifecycle`: `postgresql_index`;
-- `generation.primary.role`: `identity_map` for an SAE index;
-- `generation.primary.payload_bytes`: always `0` for an SAE index;
+- `generation.primary.role`: `unified_posting` for an SAE index;
+- `generation.primary.payload_bytes`: nonzero for a healthy non-empty SAE
+  index;
 - `generation.contract_signature`: the physical generation contract;
 - `generation.posting.active` and `generation.posting.record_count`;
 - `generation.delta.semantic_completion.pending`, `pending_bytes`,
@@ -227,16 +227,16 @@ Runtime, server GUCs, and immutable model checkout. Restart a node after
 replacing a preloaded binary. A mismatch fails readiness or query encoding
 closed; it never changes the scoring route or falls back to BM25.
 
-The primary is the only writer and generation publisher. Physical WAL replays
-the metapage, identity map, unified posting pages, relation-owned mutation
+The primary is the only writer and root publisher. Physical WAL replays
+the metapage, document COW, unified posting pages, relation-owned mutation
 delta, tombstones, `REINDEX` replacement, and index drop on each standby.
 Maintenance workers do not build a competing generation while a server is in
-recovery. Shared-arena caches are derived acceleration state, not WAL state; a
-standby reconstructs them from replayed relation pages with a preload-only
-worker. Query backends do not construct private SAE caches.
-The transaction that modified an SAE index may construct one exact,
-non-published local read-your-writes view; this is not a cross-backend cache or
-another lifecycle.
+recovery. Shared exact-root markers and optional hot-fold residency are derived
+acceleration state, not WAL state; a standby warms them from replayed relation
+pages. Query backends do not construct private index-sized SAE caches.
+The transaction that modified an SAE index projects its checked linked-L0
+records under the transaction snapshot for exact read-your-writes behavior;
+that bounded scratch is not another lifecycle.
 
 After initial sync, CRUD, maintenance, or `REINDEX`, wait for replay and compare
 both status and representative results:

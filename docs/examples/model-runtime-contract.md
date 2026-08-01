@@ -2,17 +2,19 @@
 
 The shared runtime converts text into sparse atoms for `sae = true` indexes.
 Caller backends do not own ONNX sessions or load arbitrary model files.
+SAE mutation is eventual-only: foreground writes remain lexical-first and
+background workers perform bounded semantic completion.
 
 ## Ownership
 
 - `shared_preload_libraries = 'ii42'` enables the shared runtime worker pool;
 - a positive `ii42.shared_generation_cache_size` enables the mandatory shared
-  mutable-posting arena;
+  runtime and derived-residency arena;
 - encode requests use one eight-slot queue/response admission pool with
   per-worker model affinity and bounded work stealing;
 - at most two document batches may wait in that queue, so concurrent builds or
-  write-heavy ingestion apply backpressure to writers instead of filling all
-  queue slots ahead of online queries;
+  background semantic completion apply backpressure to their producers instead
+  of filling all queue slots ahead of online queries;
 - one build keeps at most two document batches in flight and consumes their
   responses in source-row order;
 - no more than `worker_count - 1` workers execute document batches while the
@@ -25,14 +27,15 @@ Caller backends do not own ONNX sessions or load arbitrary model files.
   provider that ignores termination is isolated by recycling only its worker;
 - cancellation and worker restart resolve every in-flight request;
 - unavailable runtime fails the advanced route instead of falling back;
-- the source corpus is encoded only as part of index build or rebuild.
+- the full source corpus is encoded only during initial build or explicit
+  `REINDEX`; eventual maintenance encodes only bounded changed documents.
 
 Runtime workers are the only product processes that own ONNX sessions. Each
 worker has an independent bounded session cache; application backends submit
-bounded requests and never load a model. Mutable unified-delta caches are
-likewise shared-arena objects. The durable base stays in the PostgreSQL index
-relation rather than being copied into every backend or duplicated in the
-arena.
+bounded requests and never load a model. The arena also owns request queues,
+exact-root markers, and optional derived residency. Durable postings and linked
+L0 stay in the PostgreSQL index relation rather than being copied into every
+backend or duplicated as a complete arena image.
 
 Session identity includes the canonical checkout-manifest signature, not only
 the checkout path. An atomic replacement at the same path therefore loads a
@@ -80,7 +83,8 @@ ii42.runtime_worker_count = 2
 ii42.runtime_liveness_timeout = '5min'
 ```
 
-Size the arena above 64 MB for large or write-heavy deployments.
+Size the arena above 64 MB from measured worker/session memory, queue capacity,
+and optional residency needs.
 Create `ii42_control` as a stable, connectable, non-template database before
 starting PostgreSQL. Runtime workers use it for catalog-safe manifest
 validation, and the supervisor uses it to enumerate application databases.
@@ -90,15 +94,15 @@ The application databases themselves are not pinned by the shared workers.
 
 Query encoding returns the runtime-contract signature used for inference.
 `ii42_search(...)` passes it to the native scorer, which opens only a semantic
-generation with the same signature under the relation lock and generation
-barrier. If the checkout or generation changes in between, the query fails
+root with the same signature under the relation lock. If the checkout or root
+changes in between, the query fails
 closed and must restart from encoding; old query atoms are never scored against
 new document postings.
 
-The shared arena accounts logical payload bytes separately from aligned
-physical allocation capacity. One-byte warm markers and small tombstones are
-therefore real resident allocations, while a smaller replacement may reuse a
-larger retired block without discarding its unused capacity.
+The shared arena accounts logical bytes separately from aligned physical
+allocation capacity. Exact-root markers and optional projections therefore use
+real bounded allocations, but they remain reconstructible and never replace
+relation authority.
 
 ## Product SQL
 

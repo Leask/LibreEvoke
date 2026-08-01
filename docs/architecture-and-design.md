@@ -1,11 +1,11 @@
 # Architecture And Design
 
-> This document describes the currently implemented storage format. The
-> approved next-format target and its live migration ledger are
+> This document describes the currently implemented convergent v3 storage
+> format. Its detailed invariants and remaining beta-closure ledger are
 > [Convergent Segmented Index Design](convergent-segmented-index-design.md)
 > and
 > [Convergent Segmented Index Implementation Plan](convergent-segmented-index-implementation-plan.md).
-> Target behavior is not a runtime claim until its implementation phase passes.
+> Unchecked future items in that ledger are not runtime claims.
 
 II-42 is one PostgreSQL inverted-index access method with two build modes:
 
@@ -13,6 +13,8 @@ II-42 is one PostgreSQL inverted-index access method with two build modes:
 - `sae = true`: one merged lexical/model posting space in the same index.
 
 Both modes have the same SQL API and PostgreSQL lifecycle.
+SAE mutation is eventual-only; pure BM25 retains realtime, eventual, and
+manual consistency policies.
 
 ## Product Boundary
 
@@ -30,97 +32,84 @@ Applications do not publish corpus generations, maintain semantic sidecars, or
 choose a model query function. The index reloptions are the only route
 selection authority.
 
-For `sae=true`, the active generation also binds the canonical validated model
+For `sae=true`, the checked read root also binds the canonical validated model
 manifest. A model-path, manifest, or artifact change cannot silently pair a new
 query encoder with old document postings: status and query execution fail
 closed until the index is rebuilt through the same lifecycle.
 
-## Physical Generation
+## Checked V3 Root
 
-An active generation contains:
+The active metapage selects one checked read root:
 
 ```text
 ii42 index relation
     metapage
-      -> one generation manifest and publication id
-      -> primary section
-           BM25: ordinal-to-TID map + exact BM25 payload
-           SAE:  ordinal-to-TID identity map only
-      -> unified posting pages when sae=true
-      -> one relation-owned mutation delta
+      -> one COW manifest/root identity
+      -> document/version COW authority
+      -> immutable extents and optional exact folds
+      -> exact lexical or unified posting pages
+      -> one linked active/pending L0
            sae=false: lexical posting map
-           sae=true, realtime: complete lexical + semantic posting map
-           sae=true, eventual: lexical-pending, semantic-completion,
-                               quarantine, and retirement records
-      -> tombstones for deleted or replaced rows
+           sae=true: lexical-pending, semantic-completion,
+                     quarantine, and retirement records
 ```
 
-The sections remain contiguous so the selected scorer can read them
-efficiently, but only the metapage manifest makes them visible. Its single
-switch publishes all fields atomically. An SAE generation does not retain a
-second exact-BM25 payload: lexical and model-generated impacts are already
-compiled into its unified posting map. Mutable SAE rows use the same delta
-record as their lexical evidence; there is no semantic-only journal or
-generation. The publication id combines physical file, cache epoch, page
-generation, page ranges, and generation-contract signature so a reader cannot
-attach pages from another generation. Index pages follow
-PostgreSQL WAL, crash recovery, physical replication, backup, restore,
-`REINDEX`, and `DROP INDEX`.
+Only the metapage root switch publishes a new closure. An SAE index does not
+retain a second exact-BM25 payload: lexical and model-generated impacts share
+one posting namespace and scorer. Mutable SAE rows use the same linked-L0
+chronology as lexical evidence; there is no semantic-only journal, sidecar, or
+generation. Every immutable object is complete and WAL-protected before the
+root switch. Index pages follow PostgreSQL WAL, crash recovery, physical
+replication, backup, restore, `REINDEX`, and `DROP INDEX`.
 
-## Derived Dynamic-Tail Caches
+## Page-Native Query State
 
-The index relation is the only durable mutation authority. Query acceleration
-may derive one immutable cache from its current linked-L0 identity:
+The index relation is the only durable authority. Ordinary queries pin one
+checked root and use fixed-size posting cursors over immutable extents or folds,
+plus a query-specific projection of snapshot-visible linked-L0 records:
 
 ```text
-sae=false -> LEXICAL_DELTA_CACHE
-sae=true  -> UNIFIED_DELTA_CACHE
+checked root
+    -> document/version authority
+    -> term/prefix COW metadata
+    -> immutable posting cursors
+    -> bounded matching-L0 projection
+    -> one accumulator and top-k
 ```
 
-The unified cache composes lexical-pending evidence, completed semantic
-postings, quarantine/retirement state, tombstones, rank metadata, and effective
-corpus statistics. It is keyed by the exact relation locator, manifest root,
-cache epoch, L0 frontier and counters, and runtime contract signature. For
-`sae=true` it exists only in the mandatory postmaster shared arena; query
-backends never own an ordinary private copy. It has no WAL, relation,
-scheduler, or publication generation. Restart and standby workers rebuild it
-from replicated relation pages.
+PostgreSQL shared buffers provide relation-page residency. The shared runtime
+may retain an exact-root marker and optional HOT_FOLD residency, but those are
+reconstructible accelerators, not correctness state. Losing them can increase
+latency but cannot change rows or scores. Query backends retain only bounded
+query scratch and never decode or cache an index-sized generation.
 
-Every query requires an exact cache identity after inserts, deletes, or updates.
-An older append-only prefix is not an eligible result surface. A cache miss
-wakes a targeted worker, waits up to `ii42.sae_delta_cache_wait_timeout`, and
-fails closed if the exact cache cannot be published. Foreground queries never
-compile the cache or scan the complete corpus. If arena admission fails,
-maintenance seals or compacts bounded durable segments and advances the
-manifest instead of retrying an oversized volatile cache indefinitely.
-
-Inherited folds, immutable extents, and linked-L0 postings feed one score
-accumulator and one exact top-k selection. The product runtime does not
-reconstruct or scan every document when an L0 exists. The former full-corpus
-overlay is a test-only differential oracle.
+Inherited folds, immutable extents, and linked-L0 postings feed one scorer and
+one exact top-k selection. Same-transaction reads project the checked linked L0
+under their PostgreSQL snapshot; they do not build a complete private unified
+cache. The former decoded generation and full-corpus overlay remain differential
+test oracles only.
 
 ## Build Lifecycle
 
 `CREATE INDEX` and every full rebuild scan the source heap once. Exactly one
 builder owns each index mode. The BM25 builder tokenizes rows into an exact
 BM25 payload. The SAE compiler encodes each row directly into the merged
-posting namespace and emits the identity map needed to resolve document
-ordinals. Full builds and rebuilds group consecutive rows into
-manifest-bounded inference batches. Realtime SAE mutation queues use the same
-bounded document inference and additionally flush at 256 rows or 8 MiB.
-Eventual SAE mutation flushes serialize exact lexical-pending records without
-calling the document model; the worker later encodes bounded completion
-batches. A build batch preserves heap scan order, and a mutation batch
-preserves queued operation order. Every batch boundary is also a document
-boundary, so TID ordinals and posting payloads remain deterministic.
+posting namespace and emits the COW document authority needed to resolve
+physical TIDs. Full builds and rebuilds group consecutive rows into
+manifest-bounded inference batches. SAE foreground mutation serializes exact
+lexical-pending records without calling the document model; the worker later
+encodes bounded completion batches. A build batch preserves heap scan order,
+and a completion batch preserves selected document order. Every batch boundary
+is also a document boundary, so document identity and posting payloads remain
+deterministic.
 Publication occurs only after the selected builder validates.
 
 ```text
 heap row
     -> sae=false: lexical tokenizer -> exact BM25 payload
     -> sae=true:  model compiler -> merged lexical/model posting payload
-    -> physical TID ordinal
-    -> one generation publish
+    -> physical TID/document COW entry
+    -> one checked root publish
 ```
 
 There is no separate corpus-generation lifecycle.
@@ -152,8 +141,8 @@ capacity mode and cannot reserve a physical query-execution lane.
 
 `INSERT`, indexed-column `UPDATE`, and `DELETE` enter the existing ii42
 maintenance lifecycle. Automatic BM25-only policies may publish exact lexical
-source records and tombstones. Realtime SAE publishes complete unified posting
-records. Eventual SAE publishes exact lexical-pending records first, then
+source records and tombstones. SAE publishes exact lexical-pending records
+first, then
 appends matching completion, quarantine, or retirement records during bounded
 maintenance. All states use the same relation-owned delta and tombstone stream.
 There is no semantic side overlay, journal, identity relation, scheduler, or
@@ -182,16 +171,12 @@ also restores the caller memory context; if a later row in a mutation batch
 fails after earlier rows were appended, subtransaction abort releases every
 copied row while retaining only the physically appended, MVCC-filtered debt.
 
-- `realtime`: a changed semantic-enabled row is compiled atomically and
-  committed row visibility is exact immediately; retirement-dependent corpus
-  statistics converge after `VACUUM`, and bounded background maintenance
-  seals or compacts the state without re-encoding;
-- `eventual`: committed lexical-pending records are queryable immediately
+- SAE `eventual`: committed lexical-pending records are queryable immediately
   without foreground model inference. The regular worker appends matching
   semantic completions in bounded batches before it seals or compacts the completed
   eligible prefix, without re-encoding unchanged rows;
-- `manual`: like manual BM25, writes mark the manifest stale without a
-  queryable L0 and only explicit maintenance rebuilds it.
+- SAE definitions that explicitly request `realtime` or `manual` are rejected.
+  Pure BM25 retains all three consistency policies.
 
 Candidate traversal validates TIDs against the active PostgreSQL snapshot, so
 committed deletes cannot occupy returned top-k slots before VACUUM.
@@ -213,31 +198,25 @@ Convergent status exposes this boundary as
 `retirement_statistics = vacuum_convergent`; post-VACUUM scores and rank must
 match a fresh `REINDEX` oracle exactly.
 
-An SAE query fixes one coherent manifest root in relation-before-barrier order: it
-opens the index with `AccessShareLock`, acquires the shared generation barrier,
-then reads the manifest and exact linked-L0 identity. Append-only writers use
-an independent mutex, so a waiting query refreshes its L0 identity without
-changing the protected read root. A shared-cache publisher fences
-appends only while it refreshes and captures an immutable logical prefix. It
-releases the append mutex before reading, compiling, publishing, or reattaching
-that exact prefix. Descendant-manifest publication uses the same
-relation-before-root order and a nonblocking exclusive barrier, so it retries
-instead of mixing roots.
+An SAE query opens the index with `AccessShareLock`, reads and validates one
+coherent metapage root, and retains that relation/snapshot ownership for the
+scan. Append-only writers use short publication serialization and advance the
+linked-L0 frontier atomically with the metapage. Descendant publication builds
+immutable objects first, then revalidates the root/frontiers under the append
+lock before one root switch; a mismatch retries rather than mixing roots.
 
 Query encoding returns the runtime-contract signature used by the worker.
-Scoring passes that signature into the reader and opens only a generation with
-the same signature while holding the relation lock and generation barrier. A
-model checkout or index generation change between encoding and scoring
+Scoring passes that signature into the reader and opens only a checked root
+with the same signature while holding the relation lock. A model checkout or
+index root change between encoding and scoring
 therefore fails closed; the caller may retry the complete query but cannot
 score old query atoms against new document postings.
 
-Ordinary semantic readers attach an exact shared compiled delta. A transaction
-that reads its own writes, or an older snapshot that cannot use the current
-shared view, may instead retain a bounded exact transaction-local view. Its key
-contains the complete durable delta identity and the XID visibility
-fingerprint. Local DML invalidates the affected index entry; transaction
-resolution releases all entries. This exception never publishes private
-visibility and remains bounded by explicit record and retained-byte budgets.
+Ordinary semantic readers use page-native cursors and a bounded matching-L0
+projection. A transaction that reads its own writes applies the same projection
+under its pinned snapshot. Transaction cleanup releases that scratch; no
+complete transaction-local index image or separately published visibility
+surface exists.
 
 Online eventual maintenance first completes only the eligible semantic prefix.
 It then performs one bounded seal, selected-segment compaction, term-local
@@ -276,12 +255,10 @@ attach a new worker to an old process-local session.
 
 The durable base posting pages remain in the index relation and PostgreSQL
 shared buffers. The shared arena is not a second corpus copy: it stores
-volatile warm-state metadata and mutable compiled delta caches. Product
-backends retain only bounded query workspaces. Arena entries track logical
-payload length separately from aligned physical allocation capacity. Small
-warm markers and tombstones consume real allocation space, and reusing a large
-retired block for a smaller payload preserves the remaining physical capacity
-for later reuse.
+runtime queues, exact-root markers, and optional derived residency. Product
+backends retain only bounded query workspaces. Losing shared derived state
+changes warmup or latency only; durable relation pages remain the score and
+result authority.
 
 The checkout is external executable configuration, not corpus state. It must be
 present for query encoding and rebuilds, while the encoded corpus payload stays

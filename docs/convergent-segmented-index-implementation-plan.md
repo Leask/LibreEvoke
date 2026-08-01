@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0 closed, ARCH-1 contract slice
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1 closed, ARCH-2 control audit
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -27,8 +27,10 @@ The plan is complete when:
   when no shared tier is available. This is a degraded BM25-only path, not the
   default architecture.
 - SAE never has that fallback. Model sessions, tokenizers, runtime queues,
-  root registries, and mutable unified caches are owned by postmaster-started
+  exact-root registries, and derived residency are owned by postmaster-started
   shared-runtime workers. If that service is unavailable, SAE fails closed.
+  Relation pages and the checked root remain posting authority; the runtime
+  does not own a complete mutable unified cache.
 - Ordinary BM25 and SAE queries retain only bounded query scratch. They must
   not decode or retain an index-sized posting, vocabulary, document, or score
   workspace in backend-private memory. Relation payloads remain in PostgreSQL
@@ -45,9 +47,9 @@ one global directory, and one page-native scorer form a coherent lifecycle.
 The current beta blocker is contract drift around that design, not a need for
 another storage architecture.
 
-### Proposed Product Decisions
+### Approved Beta Decisions
 
-These decisions require review before the plan returns to `complete`:
+These decisions are the reviewed beta contract:
 
 1. SAE mutation is lexical-first and eventual-only for the first beta. Model
    inference remains worker-owned; foreground writes never run document
@@ -307,7 +309,7 @@ Closes CSG-I110 before any large refactor.
   preserving the pure-BM25 default and behavior.
 - [x] Reject explicit `sae=true, consistency=realtime` during index definition,
   before an index can be built in an unusable state.
-- [ ] Update policy recommendations, reloption validation, status output,
+- [x] Update policy recommendations, reloption validation, status output,
   errors, README, quickstart, API, parameter, policy, migration, and operations
   documentation to state one contract.
 - [x] Remove realtime-SAE test assumptions rather than preserving an
@@ -339,6 +341,15 @@ UPDATE, DELETE, maintenance cycle, restart, and query without hidden options.
    Static inventory must reject any product claim that SAE realtime/manual is
    supported. Historical research artifacts are not rewritten.
 
+The public-contract slice covers `README.md`, current architecture, API,
+parameter, policy, memory, shared-runtime, testing, upgrading, quickstart,
+operations, and runtime-contract documents. It may add static inventory checks
+for those files. Research reports, performance evidence, and this ledger retain
+their dated diagnosis; they are not rewritten into current product claims.
+Control semantics remain an ARCH-2 behavior change: this slice may stop
+recommending cache-derived sizing, but it does not remove or redefine a GUC or
+reloption before its call sites and focused gates are audited.
+
 The contract change, documentation closure, and later mechanical extraction
 remain separate commits. Any BM25 behavior, score, root bytes, lock/WAL order,
 RSS ownership, or native exactness change stops ARCH-1 for diagnosis.
@@ -362,8 +373,13 @@ Current contract-cutover evidence from one staged PG18 build:
 - `/tmp/ii42-arch1-concurrent-ddl.json`: concurrent DDL, REINDEX, relation
   rewrite, TRUNCATE, post-TRUNCATE lexical visibility, and drop pass 8/8.
 
-Physical-standby replay and the full mutable-lifecycle gate now pass. Public
-contract documentation remains open, so CSG-I110 is not yet resolved.
+Physical-standby replay and the full mutable-lifecycle gate now pass. Policy
+recommendations are index-type-aware: SAE profiles emit eventual-only options,
+and BM25-only realtime profiles are rejected for SAE. Current product docs now
+state one eventual-only, lexical-first, page-native contract. The static
+inventory scans those documents for unsupported SAE definitions and stale v2
+cache authority; `python3 scripts/test_product_convergence_inventory.py`, its
+`py_compile`, and `git diff --check` pass. CSG-I110 and CSG-I111 are resolved.
 
 The active maturity-suite inventory still contained realtime-SAE fixtures in
 the mutable lifecycle, runtime service, provider matrix, concurrent DDL, and
@@ -491,7 +507,7 @@ tolerance.
 
 ### ARCH-2: Align Page-Native Runtime And Control Semantics
 
-Closes CSG-I111 and CSG-I112.
+Confirms the closed CSG-I111 boundary while closing CSG-I112.
 
 - [ ] Define the current memory taxonomy in one place: durable authoritative
   relation state, durable exact derived folds, and volatile exact derived
@@ -1495,8 +1511,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I107 | P1 | Immutable prefix expansion is output-bounded but obtains matches by scanning the hash-COW lexicon, so cold CPU and shared-buffer reads remain `O(vocabulary)` even though backend memory is bounded. | Manifest v12 owns a checksummed ordered prefix-COW tree. Native queries range-seek it; a 20k-key zero-match unit gate loads at most tree depth. Suffix publication path-copies only affected leaves/ancestors, including the 47/48/49-child split boundary. Native query parity, restart, reclamation, bounded 100k seal, and physical replication pass. | Resolved |
 | CSG-I108 | P1 | Product documentation claims convergent VACUUM deletion discovery is proportional to the dead TIDs supplied by PostgreSQL. The index AM actually receives a deadness callback, not a dead-TID list, and must visit the authoritative document-COW records plus bounded linked L0 to discover dead entries. | The product contract now states the exact `O(document slots + bounded L0)` discovery cost. VACUUM opens no posting payload, allocates no corpus bitmap, and retires records with a fixed 65,536-record COW workspace. Ordinary background convergence remains sparse and input-bounded. | Resolved |
 | CSG-I109 | P0 | One large VACUUM appends one current-transaction RETIRE record per dead document. Those records cannot cross the safe-XID seal gate before the VACUUM transaction ends, so about 131k retirements can exhaust the active/pending L0 hard frontier and abort otherwise valid cleanup. Raising the frontier would make query projection unbounded. | Globally-dead versions now publish through bounded immutable document-COW patches and share one frozen L0 sequence fence. The fence remains independently sealable after a later VACUUM error. A 140,000-document fault-injection regression proves partial-batch recovery, one 96-byte fence, idempotent resume, seal, restart, and post-frontier writes; the complete v3 lifecycle remains 80/80. | Resolved |
-| CSG-I110 | P0 | The design requires lexical-first eventual SAE mutation, but the public default, quickstart, policy recommendation, and reloption validator still advertise or accept SAE realtime. Fresh v3 mutation rejects that combination, so a documented index can fail on its first write. | Make the beta contract unambiguous: SAE defaults to or requires eventual consistency, realtime is rejected at definition time, policy recommendations and all public docs agree, and a fresh default SAE index passes INSERT/UPDATE/DELETE plus worker completion. | Open |
-| CSG-I111 | P1 | Public architecture, parameter, policy, and shared-cache documentation still describe a complete unified-delta cache as mandatory v3 query state. Current v3 public routes instead use bounded page-native context, posting cursors, query-specific L0 projection, PostgreSQL shared buffers, and exact-root markers. | Rewrite the current-state documentation and status/GUC descriptions around the page-native authority. Keep complete snapshots and unified-delta cache terminology only where explicitly labeled legacy oracle or maintenance machinery. Add a static inventory gate that rejects the stale v3 claims. | Open |
+| CSG-I110 | P0 | The design requires lexical-first eventual SAE mutation, but the public default, quickstart, policy recommendation, and reloption validator still advertise or accept SAE realtime. Fresh v3 mutation rejects that combination, so a documented index can fail on its first write. | SAE now defaults to eventual, rejects explicit realtime/manual at definition time, emits only eventual SAE policy recommendations, and shares one current contract across public docs. Default-SAE CRUD, worker completion, REINDEX, restart, transactional lifecycle, and physical replay pass staged PG18 gates. | Resolved |
+| CSG-I111 | P1 | Public architecture, parameter, policy, and shared-cache documentation still describe a complete unified-delta cache as mandatory v3 query state. Current v3 public routes instead use bounded page-native context, posting cursors, query-specific L0 projection, PostgreSQL shared buffers, and exact-root markers. | Current product docs define relation pages, checked roots, page-native cursors, matching-L0 scratch, shared buffers, exact-root markers, and optional HOT_FOLD residency as the v3 memory model. Legacy complete snapshots/caches are labeled oracle-only, and static inventory rejects stale authority claims. | Resolved |
 | CSG-I112 | P1 | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, and policy sizing still inherit cache-centric v2 semantics, while v3 maintenance is primarily driven by linked-L0 frontier, semantic debt, structural pressure, and fair worker rounds. The advertised knobs may not control the behavior users infer from their names. | Trace every option through foreground admission, rotation, maintenance selection, and convergence. Measure frontier/read-amplification and worker-SLA behavior, then redefine, scope, or remove misleading controls and update status/recommendation output. | Open |
 | CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Preserve v2 only until independent golden artifacts cover exact scoring and lifecycle differentials. Then move it behind a test-only fixture/tool and make installed dispatch select one v3 product scorer directly from checked storage authority. | Open |
 | CSG-I114 | P2 | `ii42_am.c` combines reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, folds, and legacy dispatch in one oversized authority surface. The public design is compact, but implementation review and change isolation are not. | After CSG-I110 through CSG-I113, produce a behavior-preserving split along existing authority boundaries: AM/build, v3 root/L0 publication, maintenance selection, page-native query, and legacy-oracle adapter. Do not create alternate roots, scorers, lifecycles, or public APIs. | Open |

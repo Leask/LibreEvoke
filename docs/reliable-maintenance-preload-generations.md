@@ -213,7 +213,7 @@ Deployment qualification:
 - deploy the same qualified extension package to the target primary and
   standby;
 - restart with `shared_preload_libraries = 'ii42'`;
-- configure shared generation cache size, preload timer, maintenance timer, and
+- configure shared runtime arena size, preload timer, maintenance timer, and
   rebuild memory budget explicitly;
 - set `auto_preload = 1` on selected hot BM25 indexes;
 - verify startup drains all due warmup indexes without waiting one minute per
