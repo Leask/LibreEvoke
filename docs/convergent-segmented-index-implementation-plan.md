@@ -939,6 +939,33 @@ ARCH-3 slice 3 mechanical naming closure evidence:
   retired `materialized` benchmark-control naming. Modified-script
   `py_compile`, the inventory, and `git diff --check` pass before commit.
 
+ARCH-3 slice 4 deletion boundary:
+
+1. Remove the unreachable SQL scorer symbol and its query-only static closure
+   from `ii42_semantic.c`. A Clang call-graph audit identifies 157 transitive
+   scorer dependencies: 109 are temporarily shared with decoded-cache preload,
+   while 48 are query-only. This first deletion may remove only the 48-function
+   query closure and scorer-owned types; it must leave preload behavior and all
+   linked-L0 authority unchanged.
+2. Remove `SaeUnifiedDeltaCache`, backend-local decoded snapshots, shared
+   decoded-payload publication/waiting, preload telemetry, and their current
+   validation programs as one authority slice. Page-native exact-root markers
+   and PostgreSQL buffer-cache prewarm remain; they do not own decoded index
+   state.
+3. Remove generation-delta construction, incremental replacement, legacy
+   semantic payload compaction, and storage dispatch from `ii42_am.c`. Preserve
+   linked-L0 append/load/snapshot/visibility under names that state their v3
+   ownership, then remove obsolete semantic-reader and generation-payload
+   writer interfaces from `ii42_semantic.h`.
+4. Remove the corresponding installed telemetry/status fields and invert the
+   product inventory so a product build cannot regain any of these roots.
+
+Each deletion is a separate commit. After every commit, the dynamic-symbol
+inventory, core build/regression, independent golden, native lifecycle, and
+product inventory must pass. The first unexpected undefined symbol or result,
+root, lock/WAL, RSS, or BM25 change stops the deletion and reclassifies that
+symbol rather than broadening the patch.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
