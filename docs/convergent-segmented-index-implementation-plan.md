@@ -135,15 +135,15 @@ page-native scorer, and one SQL/API surface.
 
 ### ARCH-0: Freeze Behavior And Dependency Map
 
-- [ ] Record the exact branch, commit, build flags, PostgreSQL version, model
+- [x] Record the exact branch, commit, build flags, PostgreSQL version, model
   checkout contract, and current dirty-state boundary.
-- [ ] Capture current public SQL functions, reloptions, GUCs, AM callbacks,
+- [x] Capture current public SQL functions, reloptions, GUCs, AM callbacks,
   exported C symbols, and Makefile object inventory.
-- [ ] Produce a call/dependency map for build, mutation, root publication,
+- [x] Produce a call/dependency map for build, mutation, root publication,
   worker selection, semantic completion, query, VACUUM, and reclamation.
-- [ ] Record the canonical lock order, transaction/resource-owner boundaries,
+- [x] Record the canonical lock order, transaction/resource-owner boundaries,
   memory ownership, root-revalidation points, and WAL publication points.
-- [ ] Freeze exact result, status-JSON, error, memory, and performance baselines
+- [x] Freeze exact result, status-JSON, error, memory, and performance baselines
   needed to distinguish behavior changes from mechanical moves.
 
 Gate: no implementation move starts until every mutable authority and lock
@@ -170,12 +170,109 @@ only.
   frontier. Shared runtime state owns model sessions, queues, exact-root
   markers, and derived residency only; full decoded snapshots remain
   maintenance/test oracles.
-- Canonical lock order is relation ownership before the generation barrier,
-  then short append serialization for root-checked L0 publication. Readers use
-  a shared generation barrier. Publication uses its exclusive form and flushes
-  the final root WAL record. Relation `AccessExclusiveLock` is conditional and
-  limited to old-reader fencing for truncation/reuse; it is not an ordinary
-  mutation or query lock.
+- Canonical lock order starts with PostgreSQL relation ownership. V3 DML then
+  pins the transaction writer barrier and takes short append serialization for
+  root-checked L0 publication. Legacy snapshot readers use the generation
+  barrier until ARCH-3 removes that route. Maintenance root publication is
+  serialized by the append lock and flushes the final root WAL record. Relation
+  `AccessExclusiveLock` is conditional and limited to old-reader fencing for
+  truncation/reuse; it is not an ordinary mutation or query lock.
+
+#### ARCH-0 Frozen Product Inventory
+
+- Frozen source hashes: installed SQL
+  `cd02c7fd2e9b9fa70d207dfddfaff265fdae958fce8647dca72aa52969240d1c`,
+  pre-remediation `ii42_am.c`
+  `c0a4a5ceaae29388b3cfb42d2ee582ad1d091dfaf106b61aabdf5b1345eac1fb`,
+  `Makefile`
+  `c2322bb6612587bcf2fc3d9cf6fbe255d3d29ec32cbfd915ccbe7d30fbadae63`,
+  and `ii42.control`
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- The installed SQL declares 123 functions. The extension registers 20 GUCs
+  and 23 reloptions. The built dynamic-symbol inventory is frozen from
+  `nm -gU ii42.dylib`; it includes product SQL/AM/runtime entrypoints and
+  page-native test hooks that ARCH-3 must remove from the product binary.
+- The AM callback surface is exactly `ambuild`, `ambuildempty`, `aminsert`,
+  `aminsertcleanup`, `ambulkdelete`, `amvacuumcleanup`, `amcanreturn`,
+  `amcostestimate`, `amoptions`, `amvalidate`, `ambeginscan`, `amrescan`,
+  `amgettuple`, `amgetbitmap`, and `amendscan`. Parallel build and scan are
+  disabled.
+- The frozen PGXS object list is `ii42_am`, `ii42_pg`, `ii42_pg_common`,
+  `ii42_semantic`, `ii42_block_ranges`, `ii42_core`, `ii42_page_query`,
+  `ii42_query`, `ii42_p2_runtime`, `ii42_document_cow`, `ii42_lexicon_cow`,
+  `ii42_prefix_cow`, `ii42_posting_heat`, `ii42_segment_pages`,
+  `ii42_segments`, `ii42_term_cow`, `ii42_storage`, `ii42_stem`, and
+  `ii42_text`.
+
+#### ARCH-0 Frozen Authority And Dependency Map
+
+| Flow | Current entry and call direction | Mutable/durable authority | Boundary |
+| --- | --- | --- | --- |
+| Build / REINDEX | `ii42_ambuild` -> `ii42_am_build_common` -> replacement builder -> convergent segment writer | New relation pages and the final checked metapage root | PostgreSQL owns heap/index DDL locks; a dedicated build context and spill `BufFile`s die before callback return; INIT and MAIN pages are WAL protected |
+| Foreground mutation | `ii42_aminsert` -> lexical encoding -> `ii42_am_append_convergent_l0_record` | Active linked L0 plus its atomically advanced metapage root | PostgreSQL relation lock -> transaction writer-barrier share lock -> short append lock -> buffer locks; no SAE document inference |
+| Root publication | bounded action builds immutable pages -> `ii42_am_publish_cow_manifest` | Existing checked root remains authority until one metapage switch | Per-index maintenance ownership; append lock revalidates root/frontiers; final root Generic WAL record is flushed before maintenance success |
+| Worker selection | supervisor/work hint or `ii42_maintain_due` -> `ii42_am_get_background_due_candidate` -> `ii42_am_try_maintain_index_oid` | One scheduler classifies linked-L0, semantic, structural, and optional debt | Cluster worker slot and transaction-scoped per-index maintenance lock; one bounded action per transaction |
+| Semantic completion | pending document COW scan -> shared runtime request -> visible tuple/fingerprint revalidation -> semantic transition append | Same document COW and linked-L0 chronology as lexical mutation | Model sessions are runtime-worker-owned; inference runs before publication locks; stale/HOT output is retired or rejected, never patched in place |
+| Query | AM scan / SQL query -> page-native query preparation -> `ii42_page_query` -> `ii42_segment_pages` cursors | One checked root, COW document authority, and snapshot-visible linked-L0 projection | Index relation and PostgreSQL snapshot outlive scan; scan context owns only query runs, matching L0 data, top-k, and fixed document blocks |
+| VACUUM | `ii42_ambulkdelete` -> document-COW walk and bounded L0 collection -> COW retirement publication | Document/version COW is tuple/retirement/statistics authority | Writer barrier excludes unsafe version transitions; callback-driven discovery is bounded-memory and root publication follows the same COW switch |
+| Reclamation / fold | maintenance plan -> nonblocking old-reader fence -> root/high-water revalidation -> COW publication/FSM handoff | Manifest-authenticated retirement hints and current root; FSM is reconstructible, never authority | Conditional relation `AccessExclusiveLock` only for page reuse/truncation; busy readers force append/yield; reused pages receive Generic WAL full-page images |
+| Preload / HOT_FOLD | exact-root marker and PostgreSQL shared-buffer residency | Durable fold remains relation-owned; marker, heat, and residency are disposable | Shared arena state may vanish or evict without changing rows/scores; it owns neither root publication nor model sessions |
+
+The intended one-way module dependency after ARCH-4 is:
+
+```text
+AM callbacks / SQL control
+    -> options + meta projection + build/mutation/maintenance/scan owners
+        -> page query or segment-page publication
+            -> document/term/lexicon/prefix COW codecs + segment codecs
+                -> core scoring/text primitives
+
+semantic maintenance -> shared runtime client -> mutation publisher
+preload/heat ---------> checked root and segment pages (derived state only)
+```
+
+`ii42_am.c` currently also contains the generation-delta v2 cache/scorer and
+test hooks. That is the sole side dependency to quarantine under ARCH-3; it is
+not allowed to become an input to v3 publication, maintenance selection, or
+page-native scoring.
+
+#### ARCH-0 Lock, Snapshot, Memory, And WAL Contract
+
+1. Foreground DML enters with PostgreSQL heap/index relation ownership, pins
+   the transaction writer barrier, then takes the append lock only while
+   revalidating and publishing linked L0. Transaction callbacks release
+   transaction-scoped state; subtransaction rollback discards its pending
+   state.
+2. Online maintenance first owns a cluster worker slot and transaction-scoped
+   per-index maintenance lock, then obtains index `AccessShareLock`. It builds
+   immutable output without the append lock, takes that lock only to re-read
+   the root and publish, and performs at most one selected action.
+3. Full refresh/REINDEX uses heap `ShareLock` before index
+   `AccessExclusiveLock`. Old-reader page reuse uses a separate nonblocking
+   relation `AccessExclusiveLock` fence and must revalidate root identity and
+   physical high-water mark after the fence.
+4. Normal v3 scans hold the index relation and visibility snapshot; they do
+   not acquire a corpus-wide AM cache lock. The scan memory context owns only
+   bounded page-native state. Build state owns its dedicated context and spill
+   files. Model sessions live only in bounded shared-preload runtime workers.
+5. Every L0 inline append WAL-logs root and tail together. Multi-page records
+   write an unreachable complete chain before publishing its tail link and
+   root. Immutable COW objects are WAL-protected before the final root switch;
+   successful maintenance flushes that root LSN. Reuse markers use Generic WAL
+   full-page images. Foreground appends retain PostgreSQL commit durability.
+6. Publication always revalidates the metapage/root identity. COW switches
+   additionally check the build root and required L0 frontiers. Semantic
+   completion revalidates tuple visibility and input fingerprint. Reclamation
+   revalidates root and relation size after the reader fence.
+
+Exact rows/scores and status/error shapes are frozen by the 80/80 native,
+11/11 real-model SAE, 21/21 transaction, and 8x8 concurrency artifacts below.
+The frozen performance/memory references remain
+`docs/performance/data/diagnostics/convergent-query-states-2026-07-31/`,
+`run-v3-impact-40k.json`, `run-v3-impact-250k.json`, and
+`/tmp/ii42-final-prefix-fix-backend-rss-20260801.json`. ARCH-4 mechanical
+commits must compare against these references; ARCH-5 will regenerate them from
+the final staged package.
 
 The initial current-source 8-writer/8-reader real-model run exposed CSG-I115:
 concurrent VACUUM tried to convert an already materialized same-sequence COW
@@ -198,9 +295,9 @@ Current-source closure evidence from the final staged PG18 build:
 - `/tmp/ii42-csg-i115-final-frontier140k.json`: the 140,000-row bounded VACUUM
   frontier passed 10/10 gates with one 96-byte fence and no corpus-sized L0.
 
-CSG-I115 is closed. ARCH-0 remains open only for the frozen authority/dependency
-map and baseline inventory; ARCH-1 may start after those documentary gates are
-complete.
+CSG-I115 is closed. The inventory and authority map above close ARCH-0. ARCH-1
+is the next product change; no mechanical extraction starts before ARCH-3
+removes the duplicate runtime route.
 
 ### ARCH-1: Close The SAE Consistency Contract
 
