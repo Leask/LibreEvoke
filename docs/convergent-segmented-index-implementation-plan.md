@@ -1704,6 +1704,33 @@ ARCH-3 slice 4d-contract closure evidence:
   admission history; current docs and tests no longer claim a semantic
   backlog limit that v3 does not enforce.
 
+ARCH-3 slice 4d-mechanical shared-control closure:
+
+- Remove only the six shared-control fields made unreachable by the 4d
+  contract commit. Advance the private preload ABI from 26 to 27 so a server
+  restart always constructs the narrowed shared-memory layout; no durable
+  page, SQL, scorer, scheduler, or mutation contract changes.
+- Re-run warning-clean PG18 build, product inventory, exact-root preload across
+  a fresh staged restart, independent golden parity, native lifecycle, and
+  `git diff --check`. The slice stops if residency, admission state, result
+  order/score, root identity, or backend ownership changes.
+
+Closure evidence:
+
+- The narrowed private ABI is version 27. The fresh staged root is
+  `/tmp/ii42-arch3-4d-mechanical-stage.LmHZSA`; source and staged dylibs share
+  SHA-256
+  `a9c57dbf2728800bb278b10bb1da0161b85542c099a9107d51ad9699a03a882a`.
+- The PG18 build is warning-clean. Independent golden parity passes at
+  `/tmp/ii42-arch3-4d-mechanical-golden.json`, native lifecycle passes `80/80`
+  at `/tmp/ii42-arch3-4d-mechanical-native.json`, and exact-root preload
+  lifecycle passes after constructing fresh shared memory from the staged
+  binary. Product inventory and `git diff --check` pass.
+- Only six unreachable shared-control fields were removed. Arena admission
+  state, `UNIFIED_WARM`, `HOT_FOLD`, access clock, eviction, workers, hints,
+  reconciliation, semantic telemetry, and all durable relation authority are
+  unchanged.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

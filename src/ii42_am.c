@@ -160,7 +160,7 @@
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 26
+#define II42_AM_SHARED_PRELOAD_VERSION 27
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -975,12 +975,6 @@ typedef struct ii42_am_shared_preload_control
     uint32 active_index_maintenance_workers;
     uint64 relation_entry_evictions;
     uint64 relation_entry_eviction_bytes;
-    uint64 preload_admission_misses;
-    uint64 preload_admission_miss_bytes;
-    Oid last_preload_admission_miss_index_oid;
-    Size last_preload_admission_miss_bytes;
-    int last_preload_admission_miss_priority;
-    TimestampTz last_preload_admission_miss_time;
     TimestampTz last_preload_warning_time;
     pg_atomic_uint64 access_clock;
     pg_atomic_uint32 maintenance_worker_limit;
