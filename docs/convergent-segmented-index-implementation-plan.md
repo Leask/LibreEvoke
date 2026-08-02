@@ -5502,6 +5502,15 @@ orphan duplicate retirement produced across VACUUM/COW/L0 publication. A
 TID, so the query path must not make an already-retired target a generic no-op:
 the same relaxation could retire a later reused slot with the same length.
 
+Test-only producer provenance selects the exact boundary. The failing sequence
+`329` was reserved by the dead-L0-upsert branch for slot 165 and source born
+sequence 203. That slot had already been materialized as born 203 and retired
+at shared COW fence 248. The physical L0 `RETIRE` at 248 belonged to slot 114;
+one reservation sequence intentionally retires every dead upsert in that COW
+patch. A later VACUUM therefore cannot infer slot 165's retirement from the L0
+record set alone and reserves it again unless append-time source validation
+also checks the current immutable record.
+
 Before CSG-I123 can close, the implementation must additionally:
 
 6. Attribute every test retirement reservation to the immutable-COW candidate
@@ -5513,7 +5522,14 @@ Before CSG-I123 can close, the implementation must additionally:
    candidate, stale L0 upsert, no-op COW patch, or raced publication must not
    leave a visible retirement record. Keep append, writer-barrier, and
    maintenance lock order acyclic; do not add query-side tolerance.
-8. Preserve the reader fence and prove separately that every query-visible root
+8. Pass the L0 upsert's expected born sequence into append-time validation.
+   Under the existing append lock, suppress the reservation when the current
+   immutable incarnation has the same born sequence and is already retired, or
+   when a newer incarnation owns the slot. Add a deterministic regression with
+   at least two dead L0 upserts: the first VACUUM materializes both under one
+   shared retirement fence, the second VACUUM must add no duplicate retirement,
+   and normal/oracle queries must remain exact before and after seal.
+9. Preserve the reader fence and prove separately that every query-visible root
    is drained before a referenced page becomes recyclable. Then require
    repeated 16x8 forced-overlap and 8x8 24-cycle success from one staged
    artifact. The one-axis controls remain mandatory diagnostics but cannot
