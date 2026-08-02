@@ -529,6 +529,7 @@ def main() -> int:
                 'scripts/test_crash_recovery_smoke.py',
                 'scripts/test_convergent_segment_read_smoke.py',
                 'scripts/test_convergent_vacuum_frontier_smoke.py',
+                'scripts/test_storage_layout_boundary.py',
                 'scripts/benchmark_maintenance_churn.py',
                 'scripts/benchmark_maintenance_policy_sweep.py',
                 'scripts/benchmark_maintenance_policy_matrix.py',
@@ -608,6 +609,19 @@ def main() -> int:
                 '--output',
                 args.output.with_name(
                     f'{args.output.stem}.vacuum-frontier.json'
+                ),
+            ],
+        ),
+        (
+            'retired storage fail-closed and REINDEX recovery smoke',
+            [
+                sys.executable,
+                'scripts/test_storage_layout_boundary.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--json-output',
+                args.output.with_name(
+                    f'{args.output.stem}.v3-storage-boundary.json'
                 ),
             ],
         ),

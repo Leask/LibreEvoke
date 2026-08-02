@@ -1133,6 +1133,75 @@ ARCH-3 slice 4b-mechanical closure evidence:
   `ARCH-5` must preserve this binding check so a stale system SQL file cannot
   masquerade as a staged-package product failure or success.
 
+ARCH-3 slice 4c generation-delta retirement boundary:
+
+- Current build selection is already one-way: normal `ambuild` and
+  `ambuildempty` set `convergent_segment_build=true`, and the legacy-v2 test
+  creator left the binary in slice 3. No reachable product creator can publish
+  storage version 2. The remaining code is compatibility fallback, not a
+  current construction path.
+- Unsupported generation-delta fallback remains reachable from `aminsert`,
+  VACUUM, ordinary maintenance, preload/status, AM scans, and owner-only query
+  diagnostics. It also retains old generation writers, incremental replacement,
+  physical delta append/overlay/fold, payload readers, and DSM/backend cache
+  machinery. Keeping those branches would violate the one-lifecycle contract
+  even though fresh indexes never select them.
+- Not every decoded structure is legacy. Current v3 weighted diagnostics use a
+  checked sealed segment snapshot, and v3 maintenance/full-overlay tests use
+  typed linked-L0 decoders. Those authorities remain until their later ARCH-4
+  extraction; names alone are not deletion evidence.
+- Slice 4c-contract adds one fail-closed storage-layout guard to every installed
+  query, mutation, VACUUM, maintenance, status, and preload boundary. A
+  physical-metapage fixture must prove storage version 2 is rejected with an
+  explicit `REINDEX` hint. The build path remains exempt so explicit `REINDEX`
+  can replace an unsupported experimental index with v3.
+- After the contract commit, regenerate the Clang call graph and remove only
+  newly unreachable closures in independent mechanical commits: legacy
+  build/publication, legacy mutation/maintenance/overlay, then legacy
+  payload/cache/query support. Rebuild after each root deletion and reclassify
+  any caller rather than widening the patch.
+- Every sub-slice must preserve v3 root bytes, linked-L0 and semantic completion,
+  exact IDs/order/scores, WAL/lock order, backend/shared-memory ownership, BM25
+  disabled-SAE performance, and the independent golden oracle. No ordinary
+  maintenance route may gain a heap scan or full-index rebuild.
+
+ARCH-3 slice 4c-contract closure evidence:
+
+- One `ii42_am_require_convergent_segment_storage()` guard now rejects retired
+  storage at installed query, direct-search, mutation, VACUUM, ordinary
+  maintenance, status, policy, signature, and preload boundaries with SQLSTATE
+  `0A000` and one `REINDEX` recovery hint. Explicit `REINDEX` and
+  `ii42_index_refresh` remain outside that guard and continue to publish v3.
+- Background maintenance and auto-preload selectors skip unsupported storage
+  without retrying or logging an error. They do not convert the retired layout,
+  scan the heap, or create an alternate maintenance lifecycle.
+- `scripts/test_storage_layout_boundary.py` uses no SQL construction hook. It
+  stops a checksum-disabled temporary PG18 cluster, first asserts storage
+  version 3 at physical metapage offset 96, changes only that field to version
+  2, and verifies 12 installed boundaries reject it. The scheduler returns zero
+  candidates; explicit `REINDEX` republishes physical version 3, after which a
+  top-10 query and INSERT both succeed. Structured evidence is
+  `/tmp/ii42-arch3-4c-contract-storage-boundary-final.json`.
+- The storage fixture, isolated SQL regression (`1/1`), warning-clean PGXS
+  build, product inventory, `py_compile`, and `git diff --check` pass. A staged
+  page-native lifecycle rerun passes all `80/80` gates at
+  `/tmp/ii42-arch3-4c-contract-convergent-v3-rerun.json`. Its first attempt hit
+  the existing fixed-churn safe-XID timing window for 32 rounds and the rerun
+  converged; ARCH-5 must continue treating repeated horizon exhaustion as a
+  failure rather than weakening the gate.
+- Source, staged, and installed SQL/control/dylib identities match. The dylib
+  SHA-256 is `0b5a7dbbe8170f97b081ab3200677d4693db585c6e52d1b5bd9e476a69c52f30`;
+  the SQL and control identities remain the slice-4b values.
+- The payload-corruption smoke reached the correct current v3 fail-fast error
+  (`invalid ii42 convergent segment payload`, reason
+  `segment_root_out_of_bounds`) but still expected a retired v2 error string.
+  Correct that stale test assertion in an independent test-only commit before
+  mechanical generation-delta deletion; product behavior does not change.
+- The old implementation is intentionally still present in this contract
+  commit. Regenerate reachability from this fail-closed boundary before each
+  4c mechanical deletion, so current v3 sealed-snapshot diagnostics and typed
+  linked-L0 oracles are not removed by name-based matching.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

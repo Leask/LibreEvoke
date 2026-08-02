@@ -53,6 +53,9 @@ CACHE_FAILURE_SMOKE_PATH = (
 VACUUM_FRONTIER_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_convergent_vacuum_frontier_smoke.py'
 )
+STORAGE_LAYOUT_BOUNDARY_PATH = (
+    REPO_ROOT / 'scripts/test_storage_layout_boundary.py'
+)
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
@@ -1586,6 +1589,82 @@ def check_vacuum_frontier_smoke(errors: list[str]) -> None:
             )
 
 
+def check_storage_layout_boundary(errors: list[str]) -> None:
+    smoke = STORAGE_LAYOUT_BOUNDARY_PATH.read_text(encoding='utf-8')
+    required_smoke = (
+        'STORAGE_VERSION_OFFSET = PAGE_HEADER_SIZE + '
+        'META_STORAGE_VERSION_OFFSET',
+        'STORAGE_GENERATION_DELTA = 2',
+        'STORAGE_CONVERGENT_SEGMENTS = 3',
+        "'--no-data-checksums'",
+        "'0A000'",
+        "'unsupported ii42 index storage layout'",
+        "'REINDEX the ii42 index to publish page-native v3 storage.'",
+        "'background_due_count'",
+        "'REINDEX INDEX docs_bm25_idx; CHECKPOINT;'",
+    )
+    for needle in required_smoke:
+        if needle not in smoke:
+            errors.append(
+                f'{STORAGE_LAYOUT_BOUNDARY_PATH.name}: missing '
+                'storage-boundary '
+                f'gate {needle!r}'
+            )
+
+    source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    if source.count('ii42_am_require_convergent_segment_storage(') < 18:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: v3 fail-closed guard no longer covers '
+            'the installed product boundaries'
+        )
+    background_start = source.find(
+        '\nstatic bool\nii42_am_get_background_due_candidate('
+    )
+    background_end = source.find(
+        '\nstatic int\nii42_am_maintenance_action_tier(',
+        background_start,
+    )
+    if background_start < 0 or background_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: background maintenance selector missing'
+        )
+    else:
+        background = source[background_start:background_end]
+        for needle in (
+            '!ii42_am_meta_uses_convergent_segment_storage(&meta)',
+            'goto maintenance_candidate_done;',
+        ):
+            if needle not in background:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: background selector can retry '
+                    f'unsupported storage; missing {needle!r}'
+                )
+
+    preload_start = source.find(
+        '\nstatic ii42_am_auto_preload_attempt\n'
+        'ii42_am_try_auto_preload_index_oid('
+    )
+    preload_end = source.find(
+        '\nstatic int\nii42_am_auto_preload_due_indexes(',
+        preload_start,
+    )
+    if preload_start < 0 or preload_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: background preload selector missing'
+        )
+    else:
+        preload = source[preload_start:preload_end]
+        for needle in (
+            '!ii42_am_meta_uses_convergent_segment_storage(&meta)',
+            'goto auto_preload_done;',
+        ):
+            if needle not in preload:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: background preload can retry '
+                    f'unsupported storage; missing {needle!r}'
+                )
+
+
 def check_maturity_suite(errors: list[str]) -> None:
     suite = MATURITY_SUITE_PATH.read_text(encoding='utf-8')
     required = (
@@ -1595,6 +1674,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_crash_recovery_smoke.py',
         'scripts/test_convergent_segment_read_smoke.py',
         'scripts/test_convergent_vacuum_frontier_smoke.py',
+        'scripts/test_storage_layout_boundary.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_transactional_delta_lifecycle.py',
         'scripts/test_sae_transaction_many_index_budget.py',
@@ -2295,6 +2375,7 @@ def main() -> int:
     check_lifecycle_smoke(errors)
     check_cache_failure_smoke(errors)
     check_vacuum_frontier_smoke(errors)
+    check_storage_layout_boundary(errors)
     check_maturity_suite(errors)
     check_arch3_legacy_runtime_absent(errors)
     check_replication_smoke(errors)

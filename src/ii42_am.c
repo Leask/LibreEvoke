@@ -1956,6 +1956,9 @@ static bool ii42_am_meta_uses_generation_delta_storage(
 static bool ii42_am_meta_uses_convergent_segment_storage(
     const ii42_am_meta_page *meta
 );
+static void ii42_am_require_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+);
 static ii42_status ii42_am_segment_read_root_from_meta(
     const ii42_am_meta_page *meta,
     ii42_segment_read_root *root_out
@@ -29210,6 +29213,30 @@ ii42_am_meta_uses_convergent_segment_storage(
         meta->storage_version == II42_AM_STORAGE_CONVERGENT_SEGMENTS;
 }
 
+static void
+ii42_am_require_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+)
+{
+    if (ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        return;
+    }
+
+    ereport(
+        ERROR,
+        (
+            errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+            errmsg("unsupported ii42 index storage layout"),
+            errdetail(
+                "Storage version %u is not part of the current product path.",
+                meta == NULL ? 0 : meta->storage_version
+            ),
+            errhint("REINDEX the ii42 index to publish page-native v3 storage.")
+        )
+    );
+}
+
 static ii42_status
 ii42_am_segment_read_root_from_meta(
     const ii42_am_meta_page *meta,
@@ -30809,6 +30836,7 @@ ii42_am_generation_status_datum(
     {
         ereport(ERROR, (errmsg("ii42 generation metadata is required")));
     }
+    ii42_am_require_convergent_segment_storage(meta);
     if (ii42_am_meta_uses_convergent_segment_storage(meta))
     {
         return ii42_am_convergent_generation_status_datum(
@@ -39130,6 +39158,7 @@ ii42_am_get_cached_index_internal(
         ? GetActiveSnapshot()
         : GetTransactionSnapshot();
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
         return ii42_am_get_cached_segment_index(
@@ -39852,6 +39881,7 @@ ii42_am_require_exact_bm25_index(Relation indexRelation)
     char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     if (!ii42_am_sae_enabled(indexRelation) &&
         ii42_am_meta_uses_convergent_segment_storage(&meta) &&
         (meta.flags &
@@ -39926,6 +39956,7 @@ ii42_am_describe_relation(Relation indexRelation)
     char *result;
 
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     pages = RelationGetNumberOfBlocks(indexRelation);
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
@@ -39986,6 +40017,7 @@ ii42_am_get_policy_recommendation(
 
     memset(recommendation, 0, sizeof(*recommendation));
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     recommendation->docs = meta.num_docs;
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
@@ -45981,6 +46013,7 @@ ii42_aminsert(
         has_index_values = !ii42_am_all_index_values_null(isnull, natts);
 
         ii42_am_read_meta(indexRelation, &meta);
+        ii42_am_require_convergent_segment_storage(&meta);
         if (ii42_am_meta_uses_convergent_segment_storage(&meta))
         {
             if (ii42_am_sae_enabled(indexRelation) &&
@@ -47457,6 +47490,7 @@ ii42_ambulkdelete(
             bool convergent_storage;
 
             ii42_am_read_meta(info->index, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             convergent_storage =
                 ii42_am_meta_uses_convergent_segment_storage(&meta);
             if (!ii42_am_sae_enabled(info->index) &&
@@ -47555,6 +47589,7 @@ ii42_amvacuumcleanup(
     vacuum_stats = ii42_am_get_vacuum_stats(stats);
     stats = &vacuum_stats->base;
     ii42_am_read_meta(info->index, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
 
     /*
      * V3 VACUUM publishes exact RETIRE records in ambulkdelete. It must not
@@ -62295,6 +62330,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     debt.upserts = meta.pending_write_tuples;
     debt.retirements = meta.pending_delete_tuples;
     debt.records = meta.delta_record_count;
@@ -62940,12 +62976,13 @@ ii42_index_shared_preload_resident(PG_FUNCTION_ARGS)
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_read(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     if (!ii42_am_shared_preload_available())
     {
         index_close(indexRelation, AccessShareLock);
         PG_RETURN_BOOL(false);
     }
-    ii42_am_read_meta(indexRelation, &meta);
     if (ii42_am_meta_uses_convergent_segment_storage(&meta) ||
         ii42_am_sae_enabled(indexRelation))
     {
@@ -62986,6 +63023,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_owner(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
         uint64 pages_warmed = 0;
@@ -66033,6 +66071,7 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
+        ii42_am_require_convergent_segment_storage(&meta);
         ii42_am_semantic_quarantine_scan(
             indexRelation,
             &meta,
@@ -66111,6 +66150,7 @@ ii42_index_runtime_signature_internal_c(PG_FUNCTION_ARGS)
         if (ii42_am_relation_nblocks(indexRelation) > 0)
         {
             ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             ii42_am_runtime_signature_for_generation(
                 indexRelation,
                 &meta,
@@ -66155,6 +66195,7 @@ ii42_index_generation_signature_internal_c(PG_FUNCTION_ARGS)
         if (ii42_am_relation_nblocks(indexRelation) > 0)
         {
             ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             if (ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
                 if (ii42_am_segment_read_root_from_meta(
@@ -66230,6 +66271,7 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
     debt.upserts = meta.pending_write_tuples;
@@ -66626,6 +66668,7 @@ ii42_maintain_index(PG_FUNCTION_ARGS)
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
+        ii42_am_require_convergent_segment_storage(&meta);
         ii42_am_payload_health(indexRelation, &meta, &health);
         if (!ii42_am_meta_has_pending_maintenance(&meta) &&
             (meta.flags & II42_AM_FLAG_STALE) == 0 &&
@@ -66744,6 +66787,7 @@ ii42_am_try_maintain_index_oid(
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
         ii42_am_read_meta(indexRelation, &initial_meta);
+        ii42_am_require_convergent_segment_storage(&initial_meta);
         if (ii42_am_meta_uses_convergent_segment_storage(&initial_meta))
         {
             const char *seal_reason = NULL;
@@ -67751,6 +67795,10 @@ ii42_am_get_background_due_candidate(
             ii42_am_payload_health_state health;
 
             ii42_am_read_meta(indexRelation, &meta);
+            if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
+            {
+                goto maintenance_candidate_done;
+            }
             if (ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
                 ii42_segment_read_root root;
@@ -68303,6 +68351,10 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
         indexRelation = index_open(index_oid, NoLock);
         ii42_am_require_index_relation(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
+        {
+            goto auto_preload_done;
+        }
         ii42_am_payload_health(indexRelation, &meta, &health);
         auto_preload_priority =
             ii42_am_auto_preload_priority(indexRelation);
@@ -68398,6 +68450,8 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                 }
             }
         }
+auto_preload_done:
+        ;
     }
     PG_CATCH();
     {
@@ -70828,19 +70882,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         ii42_am_require_index_relation(cleanup->index_relation);
         ii42_am_require_index_read(cleanup->index_relation);
         ii42_am_read_meta(cleanup->index_relation, &meta);
-        if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
-        {
-            ereport(
-                ERROR,
-                (
-                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                    errmsg(
-                        "ii42 native semantic query requires convergent "
-                        "segment storage"
-                    )
-                )
-            );
-        }
+        ii42_am_require_convergent_segment_storage(&meta);
         ii42_am_runtime_signature_for_generation(
             cleanup->index_relation,
             &meta,
@@ -71222,6 +71264,7 @@ ii42_search_ids(PG_FUNCTION_ARGS)
             query_ids = ii42_array_read_query_ids(query_array, &query_len);
             cleanup->query_ids = query_ids;
             ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
                 weight_mask == NULL)
             {
@@ -71381,6 +71424,7 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
             cleanup->query_tokens = query_tokens;
             cleanup->query_token_len = query_len;
             ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
                 weight_mask == NULL &&
                 !ii42_am_field_aware_enabled(indexRelation))
@@ -71609,6 +71653,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
             );
             cleanup->heap_relation = heapRelation;
             ii42_am_read_meta(indexRelation, &meta);
+            ii42_am_require_convergent_segment_storage(&meta);
             if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
                 weight_mask == NULL &&
                 !ii42_am_field_aware_enabled(indexRelation))
