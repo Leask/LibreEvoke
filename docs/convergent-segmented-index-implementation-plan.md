@@ -4883,6 +4883,73 @@ ownership, or another helper.
   closed; the build publication transaction can now depend one-way on the
   root-owned barrier without calling back into the AM entry module.
 
+#### ARCH-4 Slice 4k: Replacement-Relation Preparation Contract
+
+Move the physical MAIN-fork replacement preparation from
+`ii42_am_write_convergent_segment_relation()` into the build module while
+preserving the existing transaction and contract-hash order. Add one private
+build API:
+
+```c
+uint64 ii42_am_prepare_replacement_relation(Relation index_relation);
+```
+
+The function must execute exactly the current preparation closure:
+
+1. derive the next rebuild count through the checked metapage projection;
+2. truncate MAIN to zero blocks;
+3. initialize one zeroed `ii42_am_meta_page` with the exact magic, version,
+   and metapage kind;
+4. append that complete metapage through the root-owned checked page writer;
+5. return the previously derived nonzero rebuild count.
+
+The caller continues to hold the generation barrier, then computes the runtime
+contract hash and calls `ii42_am_publish_replacement_segments()` in the same
+order as before. This preserves the important sequence
+`next ordinal -> truncate/bootstrap -> current contract hash -> sealed bundle`
+without a callback, precomputed hash, or reverse dependency on the AM.
+
+Boundary rules:
+
+- `ii42_am_prepare_replacement_relation()` requires caller-owned Relation
+  lifetime and generation-barrier authority. It acquires no advisory or
+  relation lock and retains no relation, root, buffer, or backend-sized state;
+- build gains only full-replacement MAIN preparation. INIT-fork build,
+  `ambuildempty`, heap scanning, encoder/runtime contract calculation, builder
+  selection, sealed-bundle publication, preload retirement/scheduling,
+  mutation, VACUUM, maintenance, query, and SQL control remain unchanged;
+- the exact metapage bytes, `RelationTruncate(index_relation, 0)`, rebuild
+  count, page writer, hash timing, error behavior, and caller
+  `PG_TRY`/`PG_FINALLY` cleanup remain exact;
+- no duplicate truncate/bootstrap helper, compatibility wrapper, callback,
+  generic transaction object, or second replacement-preparation path may
+  remain in the AM.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_build.c/.h` have the sole implementation and declaration. The AM
+   wrapper has exactly one typed call between generation-barrier acquisition
+   and runtime-contract hashing, and retains neither direct truncate nor empty
+   metapage initialization. Inventory freezes the exact order, bytes, ordinal,
+   caller count, precondition boundary, and forbidden authority.
+2. Object inspection finds one unresolved AM call, the sole build-object
+   definition, and no exported dylib symbol. Rebuild count, cache epoch,
+   contract hash, manifest/root bytes, INIT fork, and writer barrier remain
+   unchanged.
+3. Golden parity, empty/UNLOGGED, native/mutable/SAE lifecycle,
+   transaction/2PC/restart, physical replication, 140K VACUUM frontier,
+   same-index 8x8x24 authority/plateau, storage rejection/recovery,
+   compact/spill builders, schema/ACL, and the frozen 40K matrix pass against
+   one staged artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any ordering, lock, page byte,
+   fork, WAL, root, ordinal, score, lifecycle, RSS, storage, or BM25 performance
+   change stops the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb runtime-contract calculation, sealed-bundle
+publication, generation-barrier scope, INIT build, or another helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
