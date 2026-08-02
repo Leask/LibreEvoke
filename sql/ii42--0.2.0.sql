@@ -4080,7 +4080,11 @@ BEGIN
     EXCEPTION WHEN others THEN
         generation := jsonb_build_object('error', SQLERRM);
     END;
-    IF generation#>>'{layout,storage}' = 'convergent_segments' THEN
+    IF generation#>>'{layout,storage}' = 'convergent_segments'
+        AND COALESCE(
+            (generation->>'diagnostics_complete')::boolean,
+            true
+        ) THEN
         generation := generation || jsonb_build_object(
             'sealed_docs',
                 COALESCE((generation->>'docs')::int8, 0),
@@ -4110,6 +4114,7 @@ BEGIN
     runtime_signature := options->>'runtime_signature';
     runtime_signature_error := options->>'semantic_configuration_error';
     signature_matches := runtime_signature IS NOT NULL
+        AND generation->>'contract_signature' IS NOT NULL
         AND runtime_signature = generation->>'contract_signature';
 
     IF COALESCE((options->>'sae_enabled')::boolean, false) THEN

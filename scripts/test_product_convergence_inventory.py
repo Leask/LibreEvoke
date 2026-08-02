@@ -69,6 +69,9 @@ STORAGE_LAYOUT_BOUNDARY_PATH = (
 METAPAGE_READ_BOUNDARY_PATH = (
     REPO_ROOT / 'scripts/test_metapage_read_boundary.py'
 )
+PAYLOAD_HEALTH_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_payload_health_corruption_smoke.py'
+)
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
@@ -2147,7 +2150,79 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
                 f'metapage gate {needle!r}'
             )
 
+    payload_health_smoke = PAYLOAD_HEALTH_SMOKE_PATH.read_text(
+        encoding='utf-8'
+    )
+    required_payload_health_smoke = (
+        "'--extension-libdir'",
+        "'--extension-control-dir'",
+        "'diagnostics_complete=false'",
+        "details['pending_writes']",
+        "generation.get('health_reason')",
+        "status.get('blocker') != 'generation_invalid'",
+        "'cannot preload corrupt ii42 generation'",
+        "'invalid ii42 convergent segment payload'",
+        "public.ii42_index_refresh('docs_bm25_idx')",
+    )
+    for needle in required_payload_health_smoke:
+        if needle not in payload_health_smoke:
+            errors.append(
+                f'{PAYLOAD_HEALTH_SMOKE_PATH.name}: missing corrupt '
+                f'operator-read gate {needle!r}'
+            )
+
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    diagnostic_boundaries = (
+        (
+            '\nstatic Datum\nii42_am_convergent_generation_status_datum(',
+            '\nstatic Datum\nii42_am_generation_status_datum(',
+            (
+                'ii42_segment_pages_load_sealed_manifest(',
+                'ii42_am_convergent_mutation_debt_read(',
+            ),
+        ),
+        (
+            '\nDatum\nii42_generation_cache_state(',
+            '\nPG_FUNCTION_INFO_V1(ii42_index_shared_preload_resident);',
+            (
+                'ii42_am_convergent_mutation_debt_read(',
+                'ii42_am_rebuild_workload_from_convergent(',
+            ),
+        ),
+        (
+            '\nDatum\nii42_index_details(',
+            '\nPG_FUNCTION_INFO_V1(ii42_index_policy_recommend);',
+            (
+                'ii42_am_convergent_object_bytes(',
+                'ii42_am_convergent_mutation_debt_read(',
+            ),
+        ),
+    )
+    for start_marker, end_marker, traversals in diagnostic_boundaries:
+        start = source.find(start_marker)
+        end = source.find(end_marker, start)
+        if start < 0 or end < 0:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: corrupt operator-read boundary '
+                f'is missing: {start_marker.strip()!r}'
+            )
+            continue
+        block = source[start:end]
+        health_position = block.find('ii42_am_payload_health(')
+        corrupt_branch_position = block.find('if (health.corrupt)')
+        if health_position < 0 or corrupt_branch_position < health_position:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: corrupt operator-read boundary '
+                f'does not fail safe: {start_marker.strip()!r}'
+            )
+            continue
+        for traversal in traversals:
+            traversal_position = block.find(traversal)
+            if 0 <= traversal_position < corrupt_branch_position:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: {traversal} precedes corrupt '
+                    f'health gate in {start_marker.strip()!r}'
+                )
     if source.count('ii42_am_require_convergent_segment_storage(') < 18:
         errors.append(
             f'{AM_SOURCE_PATH.name}: v3 fail-closed guard no longer covers '

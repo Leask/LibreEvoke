@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a.1 qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3552,6 +3552,40 @@ Acceptance gate:
 
 This is a planning-only contract. The fail-safe branch and strengthened staged
 smoke belong to a separate implementation commit.
+
+ARCH-4 slice 3a.1 closure evidence:
+
+- Generation status, generation-cache state, index details, and the installed
+  status wrapper now classify copied-metapage corruption before traversing a
+  manifest, linked L0, mutation debt, object bytes, reachability, or rebuild
+  workload. The bounded result marks diagnostics incomplete, reports the exact
+  health reason, preserves only metapage/physical facts, and leaves unknown
+  posting and debt fields null. Healthy and merely stale roots retain the prior
+  path and shape.
+- The staged one-page truncation gate passes at
+  `/tmp/ii42-arch4-corrupt-status-final.json`: health is `corrupt`, reason is
+  `segment_root_out_of_bounds`, relation size is 8,192 bytes, four debt fields
+  are unknown, and query plus preload both fail closed. Explicit refresh then
+  restores health and all ten expected hits. The maturity suite now binds this
+  gate to its staged dylib and version SQL instead of the system installation.
+- The exact final staged artifact passes independent golden parity at
+  `/tmp/ii42-arch4-corrupt-golden-final.json`, preserving manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80` at `/tmp/ii42-arch4-corrupt-native-final.json`; the
+  real-model lexical-first SAE lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-corrupt-sae-final.json`.
+- Isolated SQL regression passes `1/1` under
+  `/tmp/ii42-arch4-corrupt-regression-final2.9GTuEM`; schema and runtime-role
+  privilege smokes pass. Warning-clean PG18, CMake/CTest `1/1` at
+  `/tmp/ii42-arch4-corrupt-cmake.78lKXV`, modified-script `py_compile`, product
+  inventory, hidden-symbol inspection, and diff checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `ad886d5af0533c7806b0f0596770aad7fe6be6752810c84137b1d299597b9be4`.
+  Installed SQL is byte-identical at
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 

@@ -14287,6 +14287,56 @@ ii42_am_convergent_object_bytes(
 }
 
 static Datum
+ii42_am_corrupt_generation_status_datum(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const ii42_am_payload_health_state *health
+)
+{
+    const char *requested_mode;
+    StringInfoData json;
+    Datum result;
+
+    if (indexRelation == NULL || meta == NULL || health == NULL ||
+        !health->corrupt)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 corrupt status request")));
+    }
+
+    requested_mode = ii42_am_sae_enabled(indexRelation)
+        ? "bm25s_sae"
+        : "bm25s";
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{\"generation_id\":null,\"generation\":null,"
+        "\"cache_epoch\":%u,\"atomic\":true,\"valid\":false,"
+        "\"diagnostics_complete\":false,"
+        "\"contract_signature\":null,"
+        "\"runtime_contract_matches\":false,"
+        "\"health\":\"%s\",\"health_reason\":\"%s\","
+        "\"rebuild_required\":true,"
+        "\"layout\":{\"requested\":\"%s\",\"physical\":null,"
+        "\"storage\":\"convergent_segments\",\"matches\":false},"
+        "\"docs\":%u,\"docs_scope\":\"metapage_snapshot\","
+        "\"sealed_docs\":null,"
+        "\"posting\":{\"role\":\"unknown\",\"present\":null,"
+        "\"valid\":false,\"active\":false,\"reason\":\"%s\"},"
+        "\"delta\":{\"records\":null,\"bytes\":null,"
+        "\"upserts\":null,\"retirements\":null}}",
+        meta->cache_epoch,
+        health->status,
+        health->reason,
+        requested_mode,
+        meta->num_docs,
+        health->reason
+    );
+    result = DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data));
+    pfree(json.data);
+    return result;
+}
+
+static Datum
 ii42_am_convergent_generation_status_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -14344,6 +14394,15 @@ ii42_am_convergent_generation_status_datum(
             (errmsg("ii42 convergent generation metadata is required"))
         );
     }
+    ii42_am_payload_health(indexRelation, meta, &health);
+    if (health.corrupt)
+    {
+        return ii42_am_corrupt_generation_status_datum(
+            indexRelation,
+            meta,
+            &health
+        );
+    }
     if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
     {
         ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
@@ -14358,7 +14417,6 @@ ii42_am_convergent_generation_status_datum(
             &root,
             &manifest
         );
-        ii42_am_payload_health(indexRelation, meta, &health);
         ii42_am_runtime_contract_hash(indexRelation, runtime_hash);
         contract_matches = memcmp(
             runtime_hash,
@@ -22083,10 +22141,7 @@ ii42_am_describe_relation(Relation indexRelation)
     ii42_am_require_convergent_segment_storage(&meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     pages = RelationGetNumberOfBlocks(indexRelation);
-    index_bytes = ii42_am_convergent_object_bytes(
-        indexRelation,
-        &meta
-    );
+    index_bytes = ii42_am_convergent_object_bytes(indexRelation, &meta);
     result = psprintf(
         "ii42_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, "
         "stale=%s, payload_health=%s, rebuild_required=%s)",
@@ -37320,13 +37375,48 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
+    ii42_am_payload_health(indexRelation, &meta, &health);
+    sae_enabled = ii42_am_sae_enabled(indexRelation);
+    if (health.corrupt)
+    {
+        state = psprintf(
+            "ii42_generation_cache_state("
+            "cache_epoch=%llu, "
+            "sae_enabled=%s, "
+            "storage=convergent_segments, "
+            "diagnostics_complete=false, "
+            "payload_health=%s, "
+            "payload_health_reason=%s, "
+            "payload_expected_bytes=%llu, "
+            "payload_capacity_bytes=%llu, "
+            "rebuild_required=true, "
+            "flags=0x%x, "
+            "relation_blocks=%u, "
+            "docs=%u, "
+            "locator=%u/%u/%u)",
+            (unsigned long long) meta.cache_epoch,
+            sae_enabled ? "true" : "false",
+            health.status,
+            health.reason,
+            (unsigned long long) health.expected_bytes,
+            (unsigned long long) health.capacity_bytes,
+            meta.flags,
+            ii42_am_relation_nblocks(indexRelation),
+            meta.num_docs,
+            indexRelation->rd_locator.spcOid,
+            indexRelation->rd_locator.dbOid,
+            indexRelation->rd_locator.relNumber
+        );
+        result = cstring_to_text(state);
+        pfree(state);
+        index_close(indexRelation, AccessShareLock);
+        PG_RETURN_TEXT_P(result);
+    }
     ii42_am_convergent_mutation_debt_read(
         indexRelation,
         &meta,
         &debt
     );
-    ii42_am_payload_health(indexRelation, &meta, &health);
-    sae_enabled = ii42_am_sae_enabled(indexRelation);
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
     shared_preload_candidate_bytes = 1;
     shared_preload_available = ii42_am_shared_preload_available();
@@ -41041,6 +41131,7 @@ ii42_index_details(PG_FUNCTION_ARGS)
     BlockNumber pages;
     int consistency;
     uint64 index_bytes;
+    ii42_am_payload_health_state health;
     ii42_am_convergent_mutation_debt debt = {0};
 
     ii42_init_reloptions();
@@ -41055,17 +41146,29 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
-    pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
-    index_bytes = ii42_am_convergent_object_bytes(
-        indexRelation,
-        &meta
-    );
-    ii42_am_convergent_mutation_debt_read(
-        indexRelation,
-        &meta,
-        &debt
-    );
+    ii42_am_payload_health(indexRelation, &meta, &health);
+    pages = (BlockNumber) (health.capacity_bytes / BLCKSZ);
+    if (health.corrupt)
+    {
+        index_bytes = health.capacity_bytes;
+        nulls[8] = true;
+        nulls[9] = true;
+        nulls[10] = true;
+        nulls[11] = true;
+    }
+    else
+    {
+        index_bytes = ii42_am_convergent_object_bytes(
+            indexRelation,
+            &meta
+        );
+        ii42_am_convergent_mutation_debt_read(
+            indexRelation,
+            &meta,
+            &debt
+        );
+    }
     if (index_bytes > PG_INT64_MAX)
     {
         ereport(

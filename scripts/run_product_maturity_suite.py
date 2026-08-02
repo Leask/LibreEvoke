@@ -806,6 +806,14 @@ def main() -> int:
                 'scripts/test_payload_health_corruption_smoke.py',
                 '--bindir',
                 args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--json-output',
+                args.output.with_name(
+                    f'{args.output.stem}.payload-health.json'
+                ),
             ],
         ),
         (

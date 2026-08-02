@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import socket
 import subprocess
 import tempfile
 from pathlib import Path
+
+from ii42_test_support import extension_control_root
+from test_convergent_segment_read_smoke import (
+    configure_cluster,
+    pg_config_value,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +27,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--bindir',
+        type=Path,
         default='/opt/homebrew/opt/postgresql@18/bin',
         help='PostgreSQL bin directory containing initdb, pg_ctl, and psql.',
     )
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument('--extension-control-dir', type=Path)
+    parser.add_argument('--json-output', type=Path)
     parser.add_argument(
         '--keep',
         action='store_true',
@@ -84,8 +95,17 @@ def psql(
     )
 
 
-def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
-    bindir = Path(args.bindir)
+def init_cluster(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    *,
+    extension_libdir: Path,
+    system_libdir: Path,
+    extension_control_dir: Path,
+    system_sharedir: Path,
+) -> None:
+    bindir = args.bindir
 
     run([
         str(bindir / 'initdb'),
@@ -96,15 +116,19 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         '-U',
         os.environ.get('USER', 'postgres'),
     ])
-    with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
-        conf.write("\nlisten_addresses = ''\n")
-        conf.write(f"unix_socket_directories = '{pgdata}'\n")
-        conf.write(f'port = {port}\n')
-        conf.write("shared_preload_libraries = ''\n")
+    configure_cluster(
+        pgdata,
+        pgdata,
+        port,
+        extension_libdir=extension_libdir,
+        system_libdir=system_libdir,
+        extension_control_dir=extension_control_dir,
+        system_sharedir=system_sharedir,
+    )
 
 
 def start_cluster(args: argparse.Namespace, pgdata: Path) -> None:
-    bindir = Path(args.bindir)
+    bindir = args.bindir
 
     run([
         str(bindir / 'pg_ctl'),
@@ -118,7 +142,7 @@ def start_cluster(args: argparse.Namespace, pgdata: Path) -> None:
 
 
 def stop_cluster(args: argparse.Namespace, pgdata: Path) -> None:
-    bindir = Path(args.bindir)
+    bindir = args.bindir
 
     subprocess.run(
         [
@@ -137,7 +161,21 @@ def stop_cluster(args: argparse.Namespace, pgdata: Path) -> None:
     )
 
 
-def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
+def psql_json(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    sql: str,
+) -> dict[str, object]:
+    output = psql(args, pgdata, port, sql).stdout.strip()
+    return json.loads(output)
+
+
+def run_smoke(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> dict[str, object]:
     setup = psql(
         args,
         pgdata,
@@ -159,11 +197,29 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         ''',
     )
     relpath = setup.stdout.strip().splitlines()[-1]
+    healthy_generation = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_index_generation_status_internal("
+        "'docs_bm25_idx')::text;",
+    )
+    if healthy_generation.get('valid') is not True:
+        raise AssertionError(
+            f'healthy generation is not valid: {healthy_generation}'
+        )
+    if healthy_generation.get('diagnostics_complete', True) is not True:
+        raise AssertionError(
+            'healthy generation unexpectedly used bounded diagnostics: '
+            f'{healthy_generation}'
+        )
 
     stop_cluster(args, pgdata)
     index_path = pgdata / relpath
     with index_path.open('r+b') as index_file:
         index_file.truncate(BLCKSZ)
+        index_file.flush()
+        os.fsync(index_file.fileno())
     start_cluster(args, pgdata)
 
     state = psql(
@@ -176,6 +232,91 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         raise AssertionError(f'corrupt payload was not detected: {state}')
     if 'rebuild_required=true' not in state:
         raise AssertionError(f'rebuild_required was not reported: {state}')
+    if 'diagnostics_complete=false' not in state:
+        raise AssertionError(f'bounded diagnostic marker is missing: {state}')
+
+    cache_state = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_generation_cache_state_json("
+        "'docs_bm25_idx')::text;",
+    )
+    cache_generation = cache_state['generation']
+    if cache_generation['payload_health'] != 'corrupt':
+        raise AssertionError(f'cache JSON lost corrupt health: {cache_state}')
+    if cache_generation['payload_health_reason'] != (
+        'segment_root_out_of_bounds'
+    ):
+        raise AssertionError(f'cache JSON lost health reason: {cache_state}')
+
+    details = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT to_jsonb(detail) FROM public.ii42_index_details("
+        "'docs_bm25_idx') AS detail;",
+    )
+    if details['pages'] != 1 or details['index_bytes'] != BLCKSZ:
+        raise AssertionError(f'physical corruption bounds are wrong: {details}')
+    unknown_debt = (
+        details['pending_writes'],
+        details['pending_deletes'],
+        details['delta_records'],
+        details['delta_bytes'],
+    )
+    if unknown_debt != (None, None, None, None):
+        raise AssertionError(f'corrupt debt was fabricated: {details}')
+
+    generation = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_index_generation_status_internal("
+        "'docs_bm25_idx')::text;",
+    )
+    if generation.get('diagnostics_complete') is not False:
+        raise AssertionError(f'generation is not bounded: {generation}')
+    if generation.get('valid') is not False:
+        raise AssertionError(f'corrupt generation is valid: {generation}')
+    if generation.get('health_reason') != 'segment_root_out_of_bounds':
+        raise AssertionError(f'generation lost health reason: {generation}')
+    if generation['delta']['records'] is not None:
+        raise AssertionError(f'generation fabricated delta debt: {generation}')
+
+    status = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_index_status('docs_bm25_idx')::text;",
+    )
+    if status.get('query_ready') is not False:
+        raise AssertionError(f'corrupt index is query-ready: {status}')
+    if status.get('blocker') != 'generation_invalid':
+        raise AssertionError(f'corrupt blocker is not explicit: {status}')
+    if status['generation'].get('diagnostics_complete') is not False:
+        raise AssertionError(f'index status expanded corrupt root: {status}')
+    if status['generation'].get('docs_scope') != 'metapage_snapshot':
+        raise AssertionError(f'index status fabricated sealed docs: {status}')
+    if status.get('runtime_signature_matches') is not False:
+        raise AssertionError(f'corrupt signature match is not false: {status}')
+
+    preload = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
+        check=False,
+    )
+    if preload.returncode == 0:
+        raise AssertionError('corrupt payload preload unexpectedly succeeded')
+    if 'cannot preload corrupt ii42 generation' not in preload.stderr or (
+        'segment_root_out_of_bounds' not in preload.stderr
+    ):
+        raise AssertionError(
+            'corrupt preload did not fail with bounded health: '
+            f'{preload.stderr}'
+        )
 
     query = psql(
         args,
@@ -242,9 +383,59 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     if hits != '10':
         raise AssertionError(f'unexpected hits after repair: {hits}')
 
+    repaired_generation = psql_json(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_index_generation_status_internal("
+        "'docs_bm25_idx')::text;",
+    )
+    if repaired_generation.get('valid') is not True:
+        raise AssertionError(
+            f'repaired generation is not valid: {repaired_generation}'
+        )
+    if repaired_generation.get('diagnostics_complete', True) is not True:
+        raise AssertionError(
+            'repaired generation retained bounded diagnostics: '
+            f'{repaired_generation}'
+        )
+
+    return {
+        'passed': True,
+        'relation_path': relpath,
+        'corrupt_relation_bytes': BLCKSZ,
+        'health': generation['health'],
+        'health_reason': generation['health_reason'],
+        'unknown_debt_fields': 4,
+        'query_failed_closed': True,
+        'preload_failed_closed': True,
+        'repair_description': repair,
+        'repaired_hits': int(hits),
+    }
+
 
 def main() -> None:
     args = parse_args()
+    args.bindir = args.bindir.expanduser().resolve()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    system_libdir = pg_config_value(args.bindir, '--pkglibdir')
+    system_sharedir = pg_config_value(args.bindir, '--sharedir')
+    extension_libdir = (
+        args.extension_libdir.expanduser().resolve()
+        if args.extension_libdir is not None
+        else system_libdir
+    )
+    extension_control_dir = extension_control_root(
+        args.extension_control_dir
+        if args.extension_control_dir is not None
+        else system_sharedir
+    )
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_payload_health_',
         dir='/tmp',
@@ -253,9 +444,23 @@ def main() -> None:
     port = free_port()
 
     try:
-        init_cluster(args, pgdata, port)
+        init_cluster(
+            args,
+            pgdata,
+            port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
         start_cluster(args, pgdata)
-        run_smoke(args, pgdata, port)
+        result = run_smoke(args, pgdata, port)
+        if args.json_output is not None:
+            args.json_output.parent.mkdir(parents=True, exist_ok=True)
+            args.json_output.write_text(
+                json.dumps(result, indent=2, sort_keys=True) + '\n',
+                encoding='utf-8',
+            )
         print('payload health corruption smoke passed')
     finally:
         stop_cluster(args, pgdata)
