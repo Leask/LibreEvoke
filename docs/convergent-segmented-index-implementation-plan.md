@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2a closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2b contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3221,6 +3221,59 @@ ARCH-4 slice 2a closure evidence:
   `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 2b: PostgreSQL Array-Value Contract
+
+Before moving the remaining dependency-closed SQL SRF, consolidate its three
+shared value constructors into the existing `ii42_pg_common` conversion
+authority. Move and rename only:
+
+- `ii42_am_float4_array_from_values()` to
+  `ii42_array_from_float4_values()`;
+- `ii42_am_int4_array_from_values()` to `ii42_array_from_int4_values()`;
+- `ii42_am_text_array_from_cstrings()` to
+  `ii42_array_from_cstrings()`.
+
+The float4 and int4 constructors are currently used only by hybrid-result
+projection. The text constructor is also used by prepared-query resolution,
+normalization, and tokenization, so copying it into `ii42_am_sql.c` would create
+a second conversion authority. `ii42_pg_common` already owns the reverse
+PostgreSQL-array readers and is the narrow existing dependency shared by the AM
+and SQL modules. No new module or generic conversion framework is needed.
+
+Boundary rules:
+
+- each function allocates the returned `ArrayType` in the caller's current
+  memory context, frees only its temporary `Datum` vector, retains no pointer,
+  and acquires no relation, snapshot, root, lock, WAL, cache, runtime, or model
+  authority;
+- zero length continues to return a correctly typed PostgreSQL empty array;
+  non-empty values preserve exact element OID, length, by-value, and alignment
+  metadata. Text inputs remain borrowed NUL-terminated C strings and are copied
+  into PostgreSQL text Datums;
+- the header exposes only these three typed constructors beside the existing
+  typed readers. It must not expose AM structs, lifecycle state, allocator
+  callbacks, untyped Datum dispatch, or ownership transfer;
+- all existing callers change names in the same mechanical commit. SQL
+  definitions, scores, errors, ordering, and product API remain unchanged.
+
+Mechanical acceptance gate:
+
+1. Each constructor has exactly one implementation in `ii42_pg_common.c` and
+   one declaration in its private product header. No constructor copy or old
+   `ii42_am_*_array_from_*` name remains.
+2. Normalization, tokenization, prepared-query resolution, and the full hybrid
+   fusion SQL matrix preserve exact arrays, rows, ordering, errors, NULL and
+   empty behavior through the isolated SQL regression.
+3. Golden parity, native v3 `80/80`, real-model SAE `15/15`, schema/ACL,
+   warning-clean PG18, CMake/CTest, inventory, `py_compile`, artifact identity,
+   and diff gates pass from fresh directories.
+4. Any SQL/control, score, root, lock/WAL, allocation-lifetime, RSS, or BM25
+   baseline change stops the slice. The implementation commit may not move the
+   hybrid SRF or any query/text algorithm.
+
+This is a planning-only contract. The three constructors and their direct call
+sites move in a separate mechanical commit.
 
 For every extraction:
 
