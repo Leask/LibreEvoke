@@ -91,6 +91,16 @@ void ii42_am_payload_health(
     const ii42_am_meta_page *meta,
     ii42_am_payload_health_state *health_out
 );
+uint64 ii42_am_segment_object_bytes_add(uint64 left, uint64 right);
+uint64 ii42_am_segment_manifest_object_bytes(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    uint64 *payload_bytes_out
+);
+uint64 ii42_am_convergent_object_bytes(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
 bool ii42_am_meta_has_pending_maintenance(
     const ii42_am_meta_page *meta
 );

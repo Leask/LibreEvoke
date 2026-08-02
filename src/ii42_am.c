@@ -13552,16 +13552,6 @@ ii42_am_semantic_signature_valid(const char *signature)
     return true;
 }
 
-static uint64
-ii42_am_segment_object_bytes_add(uint64 left, uint64 right)
-{
-    if (left > UINT64_MAX - right)
-    {
-        return UINT64_MAX;
-    }
-    return left + right;
-}
-
 typedef struct ii42_am_convergent_mutation_debt
 {
     uint32 upserts;
@@ -13652,100 +13642,6 @@ ii42_am_convergent_mutation_debt_read(
         ii42_l0_storage_snapshot_free(&snapshot);
     }
     PG_END_TRY();
-}
-
-static uint64
-ii42_am_segment_manifest_object_bytes(
-    const ii42_segment_read_root *root,
-    const ii42_segment_manifest *manifest,
-    uint64 *payload_bytes_out
-)
-{
-    uint64 object_bytes;
-    uint64 payload_bytes = 0;
-    uint32 segment_index;
-
-    if (root == NULL || manifest == NULL || payload_bytes_out == NULL)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 segment byte accounting")));
-    }
-    object_bytes = root->manifest.object_bytes;
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        manifest->query_contract.object_bytes
-    );
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        manifest->term_directory.object_bytes
-    );
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        manifest->neutral_fold.object_bytes
-    );
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        manifest->impact_fold.object_bytes
-    );
-    for (segment_index = 0;
-         segment_index < manifest->segment_count;
-         segment_index++)
-    {
-        payload_bytes = ii42_am_segment_object_bytes_add(
-            payload_bytes,
-            manifest->segments[segment_index].payload_bytes
-        );
-    }
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        payload_bytes
-    );
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        root->active_l0.payload_bytes
-    );
-    object_bytes = ii42_am_segment_object_bytes_add(
-        object_bytes,
-        root->pending_l0.payload_bytes
-    );
-    *payload_bytes_out = payload_bytes;
-    return object_bytes;
-}
-
-static uint64
-ii42_am_convergent_object_bytes(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-)
-{
-    ii42_segment_read_root root;
-    ii42_segment_manifest manifest;
-    uint64 object_bytes = 0;
-    uint64 payload_bytes;
-
-    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
-    }
-    ii42_segment_manifest_init(&manifest);
-    PG_TRY();
-    {
-        ii42_segment_pages_load_sealed_manifest(
-            indexRelation,
-            &root,
-            &manifest
-        );
-        object_bytes = ii42_am_segment_manifest_object_bytes(
-            &root,
-            &manifest,
-            &payload_bytes
-        );
-    }
-    PG_FINALLY();
-    {
-        ii42_segment_manifest_free(&manifest);
-    }
-    PG_END_TRY();
-    return object_bytes;
 }
 
 static Datum

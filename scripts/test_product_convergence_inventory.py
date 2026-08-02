@@ -1166,7 +1166,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_convergent_mutation_debt_read('
     )
     debt_read_end = source.find(
-        '\nstatic uint64\nii42_am_segment_manifest_object_bytes(',
+        '\nstatic Datum\nii42_am_corrupt_generation_status_datum(',
         debt_read_start,
     )
     if debt_read_start < 0 or debt_read_end < 0:
@@ -2496,6 +2496,94 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_META_HEADER_PATH.name}: checked metapage read does not '
                 f'have one declaration: {function}'
             )
+    meta_accounting_functions = (
+        'ii42_am_segment_object_bytes_add',
+        'ii42_am_segment_manifest_object_bytes',
+        'ii42_am_convergent_object_bytes',
+    )
+    for function in meta_accounting_functions:
+        definition = re.compile(
+            rf'\nuint64\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: root byte accounting does not have one owner: '
+                f'{owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: root byte accounting does not '
+                f'have one declaration: {function}'
+            )
+    accounting_start = meta_source.find(
+        '\nuint64\nii42_am_segment_object_bytes_add('
+    )
+    accounting_end = meta_source.find(
+        '\n\nstatic void\nii42_am_normalize_meta_storage(',
+        accounting_start,
+    )
+    if accounting_start < 0 or accounting_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: root byte accounting closure not '
+            'found'
+        )
+    else:
+        accounting_block = meta_source[accounting_start:accounting_end]
+        for required in (
+            'left > UINT64_MAX - right',
+            'return UINT64_MAX;',
+            'return left + right;',
+            'root->manifest.object_bytes',
+            'manifest->query_contract.object_bytes',
+            'manifest->term_directory.object_bytes',
+            'manifest->neutral_fold.object_bytes',
+            'manifest->impact_fold.object_bytes',
+            'manifest->segments[segment_index].payload_bytes',
+            'root->active_l0.payload_bytes',
+            'root->pending_l0.payload_bytes',
+            '*payload_bytes_out = payload_bytes;',
+            'ii42_am_segment_read_root_from_meta(meta, &root)',
+            'ii42_segment_pages_load_sealed_manifest(',
+            'ii42_am_segment_manifest_object_bytes(',
+            'PG_TRY();',
+            'PG_FINALLY();',
+            'ii42_segment_manifest_free(&manifest);',
+        ):
+            if required not in accounting_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: root byte accounting is '
+                    f'missing {required!r}'
+                )
+        for forbidden in (
+            'ii42_am_convergent_mutation_debt',
+            'ii42_am_schedule',
+            'ii42_am_maintain',
+            'ii42_runtime',
+            'ii42_model',
+            'rd_options',
+            'GetConfigOption',
+            'table_index_build_scan',
+            'ii42_segment_pages_inventory_reachable',
+            'retired_range',
+            'recyclable',
+            'RelationGetNumberOfBlocks',
+            'MarkBufferDirty',
+            'XLog',
+            'ii42_page_query',
+            'IndexScan',
+            'ambulkdelete',
+        ):
+            if forbidden in accounting_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: root byte accounting '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
     rebuild_meta_publish = 'ii42_am_publish_rebuild_meta'
     rebuild_meta_publish_definition = re.compile(
         rf'\nvoid\n{re.escape(rebuild_meta_publish)}\('
@@ -2587,6 +2675,8 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_META_SOURCE_PATH.name}: rebuild metapage '
                     f'publication acquired forbidden authority: {forbidden!r}'
                 )
+    if accounting_start >= 0 and accounting_end >= 0:
+        meta_read_source = meta_read_source.replace(accounting_block, '')
     normalize_definition = re.compile(
         r'\nstatic void\nii42_am_normalize_meta_storage\('
     )
