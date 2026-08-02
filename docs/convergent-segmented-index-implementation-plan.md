@@ -5429,7 +5429,7 @@ commit and may not absorb scan callbacks or any query/scorer implementation.
 Closing it creates the first narrow scan authority; it does not create a second
 query path.
 
-#### ARCH-4 Stop Gate: CSG-I123 Retired-Page Reader-Fence Ownership
+#### ARCH-4 Stop Gate: CSG-I123 Reader-Fence And Retirement-Order Ownership
 
 The first slice-5d same-index replay reproduced the CSG-I120/I121 corruption
 signature: concurrent readers rejected an L0 retirement target and final
@@ -5490,20 +5490,34 @@ corruption because the reuse allocator consumes only manifest-authenticated
 retired ranges, but it invalidates a storage-plateau closure claim and is now
 tracked independently by CSG-I124.
 
+A forced 16-writer/8-reader replay now makes the remaining failure repeatable.
+The first rejected document had immutable `born_sequence=447`, immutable
+`retirement_sequence=511`, and a later visible `RETIRE` at sequence `563`.
+There was no visible intervening event after the immutable retirement. Readers
+observed the same state both before and after pending-L0 seal: manifest 98 plus
+pending segment 81, and manifest 99 with that pending segment incorporated.
+This excludes unauthenticated page reuse as the direct cause and identifies an
+orphan duplicate retirement produced across VACUUM/COW/L0 publication. A
+`RETIRE` record does not carry the target incarnation's born sequence or heap
+TID, so the query path must not make an already-retired target a generic no-op:
+the same relaxation could retire a later reused slot with the same length.
+
 Before CSG-I123 can close, the implementation must additionally:
 
-6. Capture a failing mixed-pressure root, retirement set, FSM marker set, and
-   actor timeline before temporary-cluster teardown. Distinguish a stale-root
-   lifetime violation from L0 event-order corruption; do not add another lock
-   or validation scan until that evidence selects one boundary.
-7. Prove that every root which can still be used by a page-native query is
-   drained before any referenced page becomes an FSM marker, including
-   repeated query calls and fixed-root progressive scans. If this is already
-   guaranteed, prove instead that pending/active L0 events remain ordered and
-   idempotent across concurrent writer, VACUUM, rotation, seal, and compaction.
-8. Require repeated, not one-shot, 8x8 24-cycle success after the selected
-   repair. The two one-axis controls remain mandatory diagnostics but cannot
-   substitute for the mixed-pressure gate.
+6. Attribute every test retirement reservation to the immutable-COW candidate
+   or L0-upsert branch and capture its source root, slot incarnation, sequence,
+   and publication result. Remove this temporary provenance after the first
+   failing producer boundary is proven.
+7. Make the producer validate and reserve a retirement only while the current
+   slot incarnation and its publication authority are protected. A stale COW
+   candidate, stale L0 upsert, no-op COW patch, or raced publication must not
+   leave a visible retirement record. Keep append, writer-barrier, and
+   maintenance lock order acyclic; do not add query-side tolerance.
+8. Preserve the reader fence and prove separately that every query-visible root
+   is drained before a referenced page becomes recyclable. Then require
+   repeated 16x8 forced-overlap and 8x8 24-cycle success from one staged
+   artifact. The one-axis controls remain mandatory diagnostics but cannot
+   substitute for mixed pressure.
 
 The CSG-I123 contract, implementation, closure evidence, and restored 5d
 extraction remain separate commits. Slice 5d stays uncommitted until the
