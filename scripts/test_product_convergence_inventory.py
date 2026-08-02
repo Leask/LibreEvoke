@@ -1893,6 +1893,14 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'Ii42SemanticOrdinalPairReadFn',
         'Ii42SemanticPayloadWriteFn',
         'Ii42SemanticUnifiedPayloadInput',
+        'II42_AM_SEMANTIC_IMPACT_HEAD_SIZE',
+        'ii42_am_semantic_head_pair',
+        'ii42_am_semantic_head_add',
+        'builder->head_pairs',
+        'builder->head_sort',
+        'builder->head_sort_desc',
+        'builder->head_sort_input_slot',
+        'builder->head_sort_output_slot',
     )
     paths = (
         AM_SOURCE_PATH,

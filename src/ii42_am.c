@@ -99,7 +99,6 @@
 
 #define II42_AM_PAGE_META 1
 
-#define II42_AM_SEMANTIC_IMPACT_HEAD_SIZE 256
 #define II42_AM_SEMANTIC_MAX_INFLIGHT \
     II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
 
@@ -339,12 +338,6 @@ typedef struct ii42_am_semantic_pair
     float4 impact;
 } ii42_am_semantic_pair;
 
-typedef struct ii42_am_semantic_head_pair
-{
-    uint32 doc_ord;
-    float4 impact;
-} ii42_am_semantic_head_pair;
-
 typedef struct ii42_am_lexical_pair
 {
     uint32 atom_id;
@@ -405,11 +398,6 @@ typedef struct ii42_am_semantic_builder
     BufFile *semantic_frontier_pairs;
     uint32 *semantic_frontier_starts;
     uint32 semantic_frontier_pair_count;
-    BufFile *head_pairs;
-    Tuplesortstate *head_sort;
-    TupleDesc head_sort_desc;
-    TupleTableSlot *head_sort_input_slot;
-    TupleTableSlot *head_sort_output_slot;
     size_t pair_len;
     uint32 max_atom_id;
     bool has_atoms;
@@ -10203,38 +10191,6 @@ ii42_am_semantic_document_keep_count(
 }
 
 static void
-ii42_am_semantic_head_add(
-    ii42_am_semantic_builder *builder,
-    uint32 doc_ord,
-    const ii42_am_semantic_pair *pair
-)
-{
-    if (builder == NULL || pair == NULL)
-    {
-        ereport(ERROR, (errmsg("ii42 unified posting pair is missing")));
-        pg_unreachable();
-    }
-    if (doc_ord > INT_MAX || pair->atom_id > INT_MAX ||
-        !isfinite(pair->impact) || pair->impact <= 0.0f)
-    {
-        ereport(ERROR, (errmsg("ii42 unified posting pair is invalid")));
-    }
-    ExecClearTuple(builder->head_sort_input_slot);
-    builder->head_sort_input_slot->tts_values[0] = Int32GetDatum(
-        (int32) pair->atom_id
-    );
-    builder->head_sort_input_slot->tts_values[1] = Float4GetDatum(pair->impact);
-    builder->head_sort_input_slot->tts_values[2] = Int32GetDatum(
-        (int32) doc_ord
-    );
-    builder->head_sort_input_slot->tts_isnull[0] = false;
-    builder->head_sort_input_slot->tts_isnull[1] = false;
-    builder->head_sort_input_slot->tts_isnull[2] = false;
-    ExecStoreVirtualTuple(builder->head_sort_input_slot);
-    tuplesort_puttupleslot(builder->head_sort, builder->head_sort_input_slot);
-}
-
-static void
 ii42_am_semantic_reserve_doc_starts(
     ii42_am_semantic_builder *builder,
     size_t required
@@ -10720,10 +10676,6 @@ ii42_am_semantic_builder_begin(
     char *query;
     MemoryContext old_context;
     Oid argtypes[1] = {JSONBOID};
-    AttrNumber sort_attnums[3] = {1, 2, 3};
-    Oid sort_operators[3];
-    Oid sort_collations[3] = {InvalidOid, InvalidOid, InvalidOid};
-    bool nulls_first[3] = {false, false, false};
     int ret;
 
     if (!ii42_am_sae_enabled(indexRelation))
@@ -10742,77 +10694,9 @@ ii42_am_semantic_builder_begin(
     ii42_am_semantic_reserve_doc_starts(builder, 1);
     /*
      * Keep only the O(documents) start map in backend memory. Document pairs
-     * are written in scan order to a PostgreSQL temporary file, while the
-     * impact head uses tuplesort so work_mem governs memory and large builds
-     * transparently switch to an external sort.
+     * are written in scan order to a PostgreSQL temporary file.
      */
     builder->doc_pairs = BufFileCreateTemp(false);
-    builder->head_sort_desc = CreateTemplateTupleDesc(3);
-    TupleDescInitEntry(
-        builder->head_sort_desc,
-        1,
-        "atom_id",
-        INT4OID,
-        -1,
-        0
-    );
-    TupleDescInitEntry(
-        builder->head_sort_desc,
-        2,
-        "impact",
-        FLOAT4OID,
-        -1,
-        0
-    );
-    TupleDescInitEntry(
-        builder->head_sort_desc,
-        3,
-        "doc_ord",
-        INT4OID,
-        -1,
-        0
-    );
-    BlessTupleDesc(builder->head_sort_desc);
-    builder->head_sort_input_slot = MakeSingleTupleTableSlot(
-        builder->head_sort_desc,
-        &TTSOpsVirtual
-    );
-    builder->head_sort_output_slot = MakeSingleTupleTableSlot(
-        builder->head_sort_desc,
-        &TTSOpsMinimalTuple
-    );
-    get_sort_group_operators(
-        INT4OID,
-        true,
-        false,
-        false,
-        &sort_operators[0],
-        NULL,
-        NULL,
-        NULL
-    );
-    get_sort_group_operators(
-        FLOAT4OID,
-        false,
-        false,
-        true,
-        NULL,
-        NULL,
-        &sort_operators[1],
-        NULL
-    );
-    sort_operators[2] = sort_operators[0];
-    builder->head_sort = tuplesort_begin_heap(
-        builder->head_sort_desc,
-        3,
-        sort_attnums,
-        sort_operators,
-        sort_collations,
-        nulls_first,
-        work_mem,
-        NULL,
-        TUPLESORT_NONE
-    );
     builder->doc_starts[0] = 0;
     builder->doc_starts_len = 1;
     build_state->semantic_builder = builder;
@@ -11822,7 +11706,6 @@ ii42_am_semantic_merge_unified_rows(
                 ereport(ERROR, (errmsg("P2 unified posting count overflow")));
             }
             BufFileWrite(unified_file, &pair, sizeof(pair));
-            ii42_am_semantic_head_add(builder, doc_ord, &pair);
             builder->has_atoms = true;
             builder->max_atom_id = Max(builder->max_atom_id, pair.atom_id);
             unified_count++;
@@ -11873,7 +11756,6 @@ ii42_am_semantic_merge_unified_rows(
                 ereport(ERROR, (errmsg("P2 unified posting count overflow")));
             }
             BufFileWrite(unified_file, pair, sizeof(*pair));
-            ii42_am_semantic_head_add(builder, doc_ord, pair);
             builder->has_atoms = true;
             builder->max_atom_id = Max(builder->max_atom_id, pair->atom_id);
             unified_count++;
@@ -12617,13 +12499,7 @@ ii42_am_semantic_builder_finish(
 )
 {
     ii42_am_semantic_builder *builder = build_state->semantic_builder;
-    uint32 atom_count;
     uint32 doc_count;
-    uint32 head_pair_count = 0;
-    uint32 next_head_start_atom = 0;
-    uint32 current_atom = UINT32_MAX;
-    uint32 current_atom_count = 0;
-    BufFile *head_starts_file;
     ii42_am_semantic_auxiliary_files auxiliary = {0};
 
     if (builder == NULL)
@@ -12664,7 +12540,6 @@ ii42_am_semantic_builder_finish(
         lexical_index,
         doc_count
     );
-    atom_count = (uint32) builder->total_dims;
     auxiliary.lexical_atoms =
         ii42_am_semantic_build_lexical_atom_rows(
             builder,
@@ -12685,113 +12560,12 @@ ii42_am_semantic_builder_finish(
             segment_source_out
         );
     }
-    head_starts_file = BufFileCreateTemp(false);
-    builder->head_pairs = BufFileCreateTemp(false);
-    tuplesort_performsort(builder->head_sort);
-    while (tuplesort_gettupleslot(
-        builder->head_sort,
-        true,
-        false,
-        builder->head_sort_output_slot,
-        NULL
-    ))
-    {
-        bool atom_isnull;
-        bool impact_isnull;
-        bool doc_ord_isnull;
-        int32 atom_id;
-        int32 doc_ord;
-        float4 impact;
-        Datum datum;
-
-        datum = slot_getattr(
-            builder->head_sort_output_slot,
-            1,
-            &atom_isnull
-        );
-        atom_id = atom_isnull ? -1 : DatumGetInt32(datum);
-        datum = slot_getattr(
-            builder->head_sort_output_slot,
-            2,
-            &impact_isnull
-        );
-        impact = impact_isnull ? 0.0f : DatumGetFloat4(datum);
-        datum = slot_getattr(
-            builder->head_sort_output_slot,
-            3,
-            &doc_ord_isnull
-        );
-        doc_ord = doc_ord_isnull ? -1 : DatumGetInt32(datum);
-        if (atom_id < 0 || (uint32) atom_id >= atom_count ||
-            doc_ord < 0 || (uint32) doc_ord >= doc_count ||
-            !isfinite(impact) || impact <= 0.0f)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic impact-head pair is invalid"))
-            );
-        }
-
-        if ((uint32) atom_id != current_atom)
-        {
-            while (next_head_start_atom <= (uint32) atom_id)
-            {
-                BufFileWrite(
-                    head_starts_file,
-                    &head_pair_count,
-                    sizeof(head_pair_count)
-                );
-                next_head_start_atom++;
-            }
-            current_atom = (uint32) atom_id;
-            current_atom_count = 0;
-        }
-        if (current_atom_count < II42_AM_SEMANTIC_IMPACT_HEAD_SIZE)
-        {
-            ii42_am_semantic_head_pair pair;
-
-            if (head_pair_count == UINT32_MAX)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 semantic impact head is too large"))
-                );
-            }
-            pair.doc_ord = (uint32) doc_ord;
-            pair.impact = impact;
-            BufFileWrite(builder->head_pairs, &pair, sizeof(pair));
-            head_pair_count++;
-            current_atom_count++;
-        }
-        ExecClearTuple(builder->head_sort_output_slot);
-    }
-    while (next_head_start_atom <= atom_count)
-    {
-        BufFileWrite(
-            head_starts_file,
-            &head_pair_count,
-            sizeof(head_pair_count)
-        );
-        next_head_start_atom++;
-    }
-
-    tuplesort_end(builder->head_sort);
-    builder->head_sort = NULL;
-    ExecDropSingleTupleTableSlot(builder->head_sort_input_slot);
-    builder->head_sort_input_slot = NULL;
-    ExecDropSingleTupleTableSlot(builder->head_sort_output_slot);
-    builder->head_sort_output_slot = NULL;
-    FreeTupleDesc(builder->head_sort_desc);
-    builder->head_sort_desc = NULL;
     BufFileClose(builder->doc_pairs);
     builder->doc_pairs = NULL;
     BufFileClose(builder->lexical_pairs);
     builder->lexical_pairs = NULL;
     BufFileClose(builder->semantic_frontier_pairs);
     builder->semantic_frontier_pairs = NULL;
-    BufFileClose(head_starts_file);
-    BufFileClose(builder->head_pairs);
-    builder->head_pairs = NULL;
     ii42_am_semantic_auxiliary_files_close(&auxiliary);
 }
 
@@ -12822,26 +12596,6 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
         SPI_finish();
         builder->spi_connected = false;
     }
-    if (builder != NULL && builder->head_sort != NULL)
-    {
-        tuplesort_end(builder->head_sort);
-        builder->head_sort = NULL;
-    }
-    if (builder != NULL && builder->head_sort_input_slot != NULL)
-    {
-        ExecDropSingleTupleTableSlot(builder->head_sort_input_slot);
-        builder->head_sort_input_slot = NULL;
-    }
-    if (builder != NULL && builder->head_sort_output_slot != NULL)
-    {
-        ExecDropSingleTupleTableSlot(builder->head_sort_output_slot);
-        builder->head_sort_output_slot = NULL;
-    }
-    if (builder != NULL && builder->head_sort_desc != NULL)
-    {
-        FreeTupleDesc(builder->head_sort_desc);
-        builder->head_sort_desc = NULL;
-    }
     if (builder != NULL && builder->doc_pairs != NULL)
     {
         BufFileClose(builder->doc_pairs);
@@ -12856,11 +12610,6 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
     {
         BufFileClose(builder->semantic_frontier_pairs);
         builder->semantic_frontier_pairs = NULL;
-    }
-    if (builder != NULL && builder->head_pairs != NULL)
-    {
-        BufFileClose(builder->head_pairs);
-        builder->head_pairs = NULL;
     }
 }
 

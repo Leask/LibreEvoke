@@ -2165,6 +2165,52 @@ ARCH-3 slice 4k closure evidence:
   No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
   completion/preload ownership, RSS authority, or BM25 contract changed.
 
+ARCH-3 slice 4l discarded-impact-head boundary:
+
+- After 4k, every unified lexical or retained semantic pair is copied into a
+  dedicated tuplesort. Finish materializes the best 256 documents per atom
+  into `head_starts_file` and `head_pairs`, then closes both temporary files.
+  No current segment source, publication path, root, scorer, SQL function,
+  test oracle, or status surface receives either file or its counters.
+- Delete only this discarded impact-head pipeline: its constant and pair type,
+  builder sort/file fields, sort initialization and feed calls, finish
+  materialization, and abort cleanup. Retain document merge, semantic budget,
+  frontier/auxiliary construction, current segment-source construction, and
+  all relation-page publication.
+- Product inventory must reject the removed head symbols. Qualify the complete
+  4k matrix and stop on any current posting count, root/signature, score/order,
+  lifecycle, lock/WAL, RSS, or BM25 difference. Frontier and auxiliary files
+  require a separate zero-consumer audit and are outside this slice.
+
+ARCH-3 slice 4l closure evidence:
+
+- The discarded impact-head tuplesort, per-atom top-256 materialization, temp
+  files, builder state, and abort cleanup are absent. Product inventory rejects
+  every removed symbol. Document merge, semantic budget and retained postings,
+  frontier/auxiliary construction, current segment-source construction, and
+  relation-page publication remain unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4l-stage.kfWXdH`; full evidence is
+  under `/tmp/ii42-arch3-4l-evidence.FHGVqb`. Source, staged, and installed
+  dylibs share SHA-256
+  `468a0adadca377ed9c5eb9fe1ec0280fac8c221d74c299e2c42e797069ccd900`.
+  Control and version SQL remain byte-identical across all three boundaries at
+  SHA-256
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`, real-model mutable lifecycle passes `71/71`, and
+  transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+- PG18 and CMake builds are warning-clean; CTest passes `1/1`; inventory,
+  modified-script `py_compile`, retired-name scan, and `git diff --check` pass.
+  No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
+  completion/preload ownership, RSS authority, or BM25 contract changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
