@@ -1162,32 +1162,6 @@ def check_c_contract(errors: list[str]) -> None:
                     f'not clear legacy debt counter {needle!r}'
                 )
 
-    debt_read_start = source.find(
-        '\nstatic void\nii42_am_convergent_mutation_debt_read('
-    )
-    debt_read_end = source.find(
-        '\nstatic Datum\nii42_am_corrupt_generation_status_datum(',
-        debt_read_start,
-    )
-    if debt_read_start < 0 or debt_read_end < 0:
-        errors.append(
-            f'{AM_SOURCE_PATH.name}: linked-L0 debt reader not found'
-        )
-    else:
-        debt_read_block = source[debt_read_start:debt_read_end]
-        for needle in (
-            'memset(debt_out, 0, sizeof(*debt_out));',
-            'if (!ii42_am_maintenance_tracking_enabled(index_relation))',
-            'debt_out->upserts = meta->pending_write_tuples;',
-            'debt_out->retirements = meta->pending_delete_tuples;',
-            'debt_out->records = snapshot.record_count;',
-        ):
-            if needle not in debt_read_block:
-                errors.append(
-                    f'{AM_SOURCE_PATH.name}: linked-L0 debt authority is '
-                    f'missing {needle!r}'
-                )
-
     callback_start = source.find(
         '\nstatic void\nii42_am_xact_callback('
     )
@@ -2444,6 +2418,17 @@ def check_c_contract(errors: list[str]) -> None:
             'payload-health value layout does not have one header owner: '
             f'{owners or "<none>"}'
         )
+    debt_layout = 'typedef struct ii42_am_convergent_mutation_debt'
+    debt_layout_owners = []
+    for path in sorted((REPO_ROOT / 'src').glob('*.[ch]')):
+        if debt_layout in path.read_text(encoding='utf-8'):
+            debt_layout_owners.append(path)
+    if debt_layout_owners != [AM_META_HEADER_PATH]:
+        owners = ', '.join(path.name for path in debt_layout_owners)
+        errors.append(
+            'linked-L0 debt value layout does not have one header owner: '
+            f'{owners or "<none>"}'
+        )
     for constant in (
         'II42_AM_MAGIC',
         'II42_AM_VERSION',
@@ -2525,7 +2510,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nuint64\nii42_am_segment_object_bytes_add('
     )
     accounting_end = meta_source.find(
-        '\n\nstatic void\nii42_am_normalize_meta_storage(',
+        '\n\nstatic uint32\nii42_am_meta_saturating_add_u32(',
         accounting_start,
     )
     if accounting_start < 0 or accounting_end < 0:
@@ -2582,6 +2567,90 @@ def check_c_contract(errors: list[str]) -> None:
             if forbidden in accounting_block:
                 errors.append(
                     f'{AM_META_SOURCE_PATH.name}: root byte accounting '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
+    debt_function = 'ii42_am_convergent_mutation_debt_read'
+    debt_definition = re.compile(
+        rf'\nvoid\n{re.escape(debt_function)}\('
+    )
+    debt_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if debt_definition.search(implementation_source)
+    ]
+    if debt_owners != [AM_META_SOURCE_PATH]:
+        owner_names = ', '.join(path.name for path in debt_owners)
+        errors.append(
+            f'{debt_function}: linked-L0 debt projection does not have one '
+            f'owner: {owner_names or "<none>"}'
+        )
+    if meta_header.count(f'{debt_function}(') != 1:
+        errors.append(
+            f'{AM_META_HEADER_PATH.name}: linked-L0 debt projection does '
+            f'not have one declaration: {debt_function}'
+        )
+    debt_start = meta_source.find(
+        '\nstatic uint32\nii42_am_meta_saturating_add_u32('
+    )
+    debt_end = meta_source.find(
+        '\n\nstatic void\nii42_am_normalize_meta_storage(',
+        debt_start,
+    )
+    if debt_start < 0 or debt_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: linked-L0 debt projection closure '
+            'not found'
+        )
+    else:
+        debt_block = meta_source[debt_start:debt_end]
+        for required in (
+            'UINT32_MAX - left < right',
+            'return UINT32_MAX;',
+            'return left + right;',
+            'ii42_am_get_consistency(index_relation)',
+            'II42_AM_CONSISTENCY_MANUAL',
+            'meta->pending_write_tuples',
+            'meta->pending_delete_tuples',
+            'ii42_am_segment_read_root_from_meta(meta, &root)',
+            'ii42_l0_storage_snapshot_init(&snapshot);',
+            'ii42_segment_pages_load_l0_snapshot(',
+            'II42_L0_RECORD_UPSERT',
+            'II42_L0_RECORD_RETIRE',
+            'II42_L0_RECORD_SEMANTIC_COMPLETE',
+            'II42_L0_RECORD_SEMANTIC_QUARANTINE',
+            'II42_L0_RECORD_INVALID',
+            'debt_out->records = snapshot.record_count;',
+            'debt_out->bytes = snapshot.payload_bytes;',
+            'PG_TRY();',
+            'PG_FINALLY();',
+            'ii42_l0_storage_snapshot_free(&snapshot);',
+        ):
+            if required not in debt_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: linked-L0 debt projection '
+                    f'is missing {required!r}'
+                )
+        for forbidden in (
+            'ii42_am_append',
+            'ii42_am_publish',
+            'ii42_am_schedule',
+            'ii42_am_try_maintain',
+            'ii42_runtime',
+            'ii42_model',
+            'table_index_build_scan',
+            'heap_beginscan',
+            'MarkBufferDirty',
+            'GenericXLog',
+            'XLog',
+            'LockRelation',
+            'LWLock',
+            'ii42_page_query',
+            'ambulkdelete',
+            'ii42_am_posting_heat',
+        ):
+            if forbidden in debt_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: linked-L0 debt projection '
                     f'acquired forbidden authority: {forbidden!r}'
                 )
     rebuild_meta_publish = 'ii42_am_publish_rebuild_meta'
@@ -2677,6 +2746,8 @@ def check_c_contract(errors: list[str]) -> None:
                 )
     if accounting_start >= 0 and accounting_end >= 0:
         meta_read_source = meta_read_source.replace(accounting_block, '')
+    if debt_start >= 0 and debt_end >= 0:
+        meta_read_source = meta_read_source.replace(debt_block, '')
     normalize_definition = re.compile(
         r'\nstatic void\nii42_am_normalize_meta_storage\('
     )

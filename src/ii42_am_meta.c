@@ -9,6 +9,7 @@
 #include "utils/rel.h"
 
 #include "ii42_am_meta.h"
+#include "ii42_am_options.h"
 #include "ii42_segment_pages.h"
 
 StaticAssertDecl(
@@ -262,6 +263,103 @@ ii42_am_convergent_object_bytes(
     }
     PG_END_TRY();
     return object_bytes;
+}
+
+static uint32
+ii42_am_meta_saturating_add_u32(uint32 left, uint32 right)
+{
+    if (UINT32_MAX - left < right)
+    {
+        return UINT32_MAX;
+    }
+
+    return left + right;
+}
+
+void
+ii42_am_convergent_mutation_debt_read(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    ii42_am_convergent_mutation_debt *debt_out
+)
+{
+    ii42_segment_read_root root;
+    ii42_l0_storage_snapshot snapshot;
+    ii42_status status;
+
+    if (index_relation == NULL || meta == NULL || debt_out == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 linked L0 debt request")));
+    }
+    memset(debt_out, 0, sizeof(*debt_out));
+    if (ii42_am_get_consistency(index_relation) ==
+        II42_AM_CONSISTENCY_MANUAL)
+    {
+        debt_out->upserts = meta->pending_write_tuples;
+        debt_out->retirements = meta->pending_delete_tuples;
+    }
+    status = ii42_am_segment_read_root_from_meta(meta, &root);
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 linked L0 debt root"),
+                errdetail(
+                    "Validation failed: %s.",
+                    ii42_strerror(status)
+                )
+            )
+        );
+    }
+
+    ii42_l0_storage_snapshot_init(&snapshot);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_l0_snapshot(
+            index_relation,
+            &root,
+            &snapshot
+        );
+        for (uint32 record_index = 0;
+             record_index < snapshot.record_count;
+             record_index++)
+        {
+            switch (snapshot.records[record_index].view.kind)
+            {
+                case II42_L0_RECORD_UPSERT:
+                    debt_out->upserts = ii42_am_meta_saturating_add_u32(
+                        debt_out->upserts,
+                        1
+                    );
+                    break;
+                case II42_L0_RECORD_RETIRE:
+                    debt_out->retirements =
+                        ii42_am_meta_saturating_add_u32(
+                            debt_out->retirements,
+                            1
+                        );
+                    break;
+                case II42_L0_RECORD_SEMANTIC_COMPLETE:
+                case II42_L0_RECORD_SEMANTIC_QUARANTINE:
+                    break;
+                case II42_L0_RECORD_INVALID:
+                default:
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 linked L0 debt record"))
+                    );
+            }
+        }
+        debt_out->records = snapshot.record_count;
+        debt_out->bytes = snapshot.payload_bytes;
+    }
+    PG_FINALLY();
+    {
+        ii42_l0_storage_snapshot_free(&snapshot);
+    }
+    PG_END_TRY();
 }
 
 static void

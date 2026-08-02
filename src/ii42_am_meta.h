@@ -61,6 +61,14 @@ typedef struct ii42_am_payload_health_state
     uint64 capacity_bytes;
 } ii42_am_payload_health_state;
 
+typedef struct ii42_am_convergent_mutation_debt
+{
+    uint32 upserts;
+    uint32 retirements;
+    uint32 records;
+    uint64 bytes;
+} ii42_am_convergent_mutation_debt;
+
 bool ii42_am_meta_uses_convergent_segment_storage(
     const ii42_am_meta_page *meta
 );
@@ -100,6 +108,11 @@ uint64 ii42_am_segment_manifest_object_bytes(
 uint64 ii42_am_convergent_object_bytes(
     Relation indexRelation,
     const ii42_am_meta_page *meta
+);
+void ii42_am_convergent_mutation_debt_read(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    ii42_am_convergent_mutation_debt *debt_out
 );
 bool ii42_am_meta_has_pending_maintenance(
     const ii42_am_meta_page *meta
