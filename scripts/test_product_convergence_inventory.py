@@ -39,6 +39,8 @@ AM_BUILD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_build.c'
 AM_BUILD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_build.h'
 AM_META_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_meta.c'
 AM_META_HEADER_PATH = REPO_ROOT / 'src/ii42_am_meta.h'
+AM_MUTATION_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_mutation.c'
+AM_MUTATION_HEADER_PATH = REPO_ROOT / 'src/ii42_am_mutation.h'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
@@ -873,6 +875,8 @@ def check_c_contract(errors: list[str]) -> None:
     build_header = AM_BUILD_HEADER_PATH.read_text(encoding='utf-8')
     meta_source = AM_META_SOURCE_PATH.read_text(encoding='utf-8')
     meta_header = AM_META_HEADER_PATH.read_text(encoding='utf-8')
+    mutation_source = AM_MUTATION_SOURCE_PATH.read_text(encoding='utf-8')
+    mutation_header = AM_MUTATION_HEADER_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1870,6 +1874,110 @@ def check_c_contract(errors: list[str]) -> None:
         path: path.read_text(encoding='utf-8')
         for path in sorted((REPO_ROOT / 'src').glob('*.c'))
     }
+    xid_classifier = 'ii42_am_delta_record_states'
+    xid_classifier_definition = re.compile(
+        rf'\nbool\n{re.escape(xid_classifier)}\('
+    )
+    xid_classifier_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if xid_classifier_definition.search(implementation_source)
+    ]
+    if xid_classifier_owners != [AM_MUTATION_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in xid_classifier_owners
+        )
+        errors.append(
+            f'{xid_classifier}: linked-L0 XID classification does not have '
+            f'one mutation-module owner: {owner_names or "<none>"}'
+        )
+    if mutation_header.count(f'{xid_classifier}(') != 1:
+        errors.append(
+            f'{AM_MUTATION_HEADER_PATH.name}: linked-L0 XID classifier does '
+            'not have one declaration'
+        )
+    if source.count(f'{xid_classifier}(') != 4:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: linked-L0 XID classifier does not have '
+            'the four frozen callers'
+        )
+    for layout in (
+        '#define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId',
+        'typedef enum ii42_am_delta_xid_state',
+    ):
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if layout in path.read_text(encoding='utf-8')
+        ]
+        if owners != [AM_MUTATION_HEADER_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{layout}: linked-L0 XID value does not have one mutation '
+                f'header owner: {owner_names or "<none>"}'
+            )
+    xid_classifier_start = mutation_source.find(
+        f'\nbool\n{xid_classifier}('
+    )
+    if xid_classifier_start < 0:
+        errors.append(
+            f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 XID classifier '
+            'closure not found'
+        )
+    else:
+        xid_classifier_block = mutation_source[xid_classifier_start:]
+        for required in (
+            'record_count > 0',
+            'TransactionIdIsNormal(record_xid)',
+            '!TransactionIdIsCurrentTransactionId(record_xid)',
+            'ii42_am_frozen_xid_audit_enabled()',
+            'LWLockAcquire(XactTruncationLock, LW_SHARED)',
+            'record_xid == II42_AM_ABORTED_DELTA_XID',
+            'record_xid == FrozenTransactionId',
+            'TransamVariables->oldestClogXid',
+            'TransactionIdDidCommit(record_xid)',
+            'TransactionIdDidAbort(record_xid)',
+            'LWLockRelease(XactTruncationLock)',
+            'return has_normal_xid;',
+        ):
+            if required not in xid_classifier_block:
+                errors.append(
+                    f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 XID '
+                    f'classifier is missing {required!r}'
+                )
+    for required in (
+        '"ii42.test_require_frozen_delta_xids"',
+        'GetConfigOptionByName(',
+        'parse_bool(setting, &enabled)',
+        'superuser_arg(GetOuterUserId())',
+        'ERRCODE_INSUFFICIENT_PRIVILEGE',
+    ):
+        if required not in mutation_source:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: frozen-XID audit is '
+                f'missing {required!r}'
+            )
+    for forbidden in (
+        'Relation ',
+        'Buffer ',
+        'ii42_am_read_meta',
+        'ii42_am_append_convergent',
+        'ii42_am_publish',
+        'ii42_segment_',
+        'BackgroundWorker',
+        'SPI_',
+        'ii42_page_query',
+        'ii42_semantic',
+        'ii42_runtime',
+    ):
+        if forbidden in mutation_source:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: XID-classification slice '
+                f'acquired forbidden authority: {forbidden!r}'
+            )
+    makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
+    if 'src/ii42_am_mutation.o \\' not in makefile:
+        errors.append('Makefile: mutation module is not linked')
     for layout, expected_owner in (
         ('typedef enum ii42_am_rebuild_builder', AM_BUILD_HEADER_PATH),
         ('typedef struct ii42_am_rebuild_workload', AM_BUILD_HEADER_PATH),

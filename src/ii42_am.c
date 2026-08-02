@@ -85,6 +85,7 @@
 #include "ii42_core.h"
 #include "ii42_am_build.h"
 #include "ii42_am_meta.h"
+#include "ii42_am_mutation.h"
 #include "ii42_am_options.h"
 #include "ii42_page_query.h"
 #include "ii42_p2_runtime.h"
@@ -119,7 +120,6 @@
 #define II42_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS INT_MAX
 #define II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION 1U
 #define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
-#define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
 #define II42_STORAGE_FLAG_HAS_VOCAB UINT16_C(0x0002)
@@ -11146,103 +11146,6 @@ semantic_append:
     {
         build_state->index_tuples += 1.0;
     }
-}
-
-typedef enum ii42_am_delta_xid_state
-{
-    II42_AM_DELTA_XID_COMMITTED = 0,
-    II42_AM_DELTA_XID_ABORTED,
-    II42_AM_DELTA_XID_UNRESOLVED
-} ii42_am_delta_xid_state;
-
-static bool
-ii42_am_delta_record_states(
-    const TransactionId *record_xids,
-    ii42_am_delta_xid_state *states_out,
-    uint32 record_count
-)
-{
-    volatile bool truncation_lock_held = false;
-    bool has_normal_xid = false;
-
-    if ((record_xids == NULL || states_out == NULL) &&
-        record_count > 0)
-    {
-        ereport(ERROR, (errmsg("ii42 delta XID batch is invalid")));
-    }
-    for (uint32 i = 0; i < record_count; i++)
-    {
-        TransactionId record_xid = record_xids[i];
-
-        if (TransactionIdIsNormal(record_xid) &&
-            !TransactionIdIsCurrentTransactionId(record_xid))
-        {
-            has_normal_xid = true;
-            break;
-        }
-    }
-    if (has_normal_xid &&
-        ii42_am_test_setting_enabled(
-            "ii42.test_require_frozen_delta_xids",
-            "delta XID freeze audit"))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 delta record XID is not frozen"))
-        );
-    }
-
-    PG_TRY();
-    {
-        if (has_normal_xid)
-        {
-            LWLockAcquire(XactTruncationLock, LW_SHARED);
-            truncation_lock_held = true;
-        }
-        for (uint32 i = 0; i < record_count; i++)
-        {
-            TransactionId record_xid = record_xids[i];
-
-            if (record_xid == II42_AM_ABORTED_DELTA_XID)
-            {
-                states_out[i] = II42_AM_DELTA_XID_ABORTED;
-            }
-            else if (!TransactionIdIsValid(record_xid) ||
-                     record_xid == FrozenTransactionId ||
-                     !TransactionIdIsNormal(record_xid))
-            {
-                states_out[i] = II42_AM_DELTA_XID_COMMITTED;
-            }
-            else if (TransactionIdIsCurrentTransactionId(record_xid))
-            {
-                states_out[i] = II42_AM_DELTA_XID_UNRESOLVED;
-            }
-            else if (TransactionIdPrecedes(
-                         record_xid,
-                         TransamVariables->oldestClogXid) ||
-                     TransactionIdDidCommit(record_xid))
-            {
-                states_out[i] = II42_AM_DELTA_XID_COMMITTED;
-            }
-            else if (TransactionIdDidAbort(record_xid))
-            {
-                states_out[i] = II42_AM_DELTA_XID_ABORTED;
-            }
-            else
-            {
-                states_out[i] = II42_AM_DELTA_XID_UNRESOLVED;
-            }
-        }
-    }
-    PG_FINALLY();
-    {
-        if (truncation_lock_held)
-        {
-            LWLockRelease(XactTruncationLock);
-        }
-    }
-    PG_END_TRY();
-    return has_normal_xid;
 }
 
 static void
