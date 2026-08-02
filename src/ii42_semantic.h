@@ -23,16 +23,9 @@ void ii42_checkout_unified_contract(
     float4 *semantic_budget_ratio_out
 );
 
-bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
-void ii42_unified_delta_records_maybe_committed(
-    const TransactionId *record_xids,
-    bool *committed_out,
-    uint32 record_count
-);
 void ii42_unified_require_shared_runtime(void);
 void ii42_unified_delta_append_lock(Oid index_oid);
 void ii42_unified_delta_append_unlock(Oid index_oid);
-bool ii42_unified_delta_current_xact_modified(Oid index_oid);
 bool ii42_shared_preload_available(void);
 
 #endif

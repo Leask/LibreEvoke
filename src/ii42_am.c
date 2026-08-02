@@ -2370,48 +2370,17 @@ ii42_am_generation_identity_matches(
         return false;
     }
 
-    /*
-     * In v3 the checked read-root blob is the complete physical identity.
-     * Legacy base/delta fields are deliberately zero and must not become a
-     * second source of cache authority.
-     */
-    if (ii42_am_meta_uses_convergent_segment_storage(current))
+    if (!ii42_am_meta_uses_convergent_segment_storage(current))
     {
-        return memcmp(
-            cached->segment_read_root_bytes,
-            current->segment_read_root_bytes,
-            sizeof(current->segment_read_root_bytes)
-        ) == 0;
+        return false;
     }
 
-    /*
-     * V2 shared generation entries represent either the immutable BM25
-     * payload or the relation-owned unified posting generation.
-     * Eventual-consistency debt is intentionally excluded because it may
-     * change on every write; the published base identity and posting
-     * signature are immutable.
-     */
-    return cached->magic == current->magic &&
-        cached->version == current->version &&
-        cached->page_kind == current->page_kind &&
-        cached->cache_epoch == current->cache_epoch &&
-        cached->storage_version == current->storage_version &&
-        cached->source_type == current->source_type &&
-        cached->active_generation == current->active_generation &&
-        cached->active_start_blkno == current->active_start_blkno &&
-        cached->active_data_pages == current->active_data_pages &&
-        cached->num_docs == current->num_docs &&
-        cached->tid_bytes_len == current->tid_bytes_len &&
-        cached->index_bytes_len == current->index_bytes_len &&
-        cached->semantic_start_blkno == current->semantic_start_blkno &&
-        cached->semantic_data_pages == current->semantic_data_pages &&
-        cached->semantic_record_count == current->semantic_record_count &&
-        cached->semantic_bytes_len == current->semantic_bytes_len &&
-        memcmp(
-            cached->semantic_signature,
-            current->semantic_signature,
-            sizeof(cached->semantic_signature)
-        ) == 0;
+    /* The checked v3 read-root blob is the complete physical identity. */
+    return memcmp(
+        cached->segment_read_root_bytes,
+        current->segment_read_root_bytes,
+        sizeof(current->segment_read_root_bytes)
+    ) == 0;
 }
 
 static uint64
@@ -5173,12 +5142,6 @@ ii42_am_pinned_maintenance_mode(Oid index_oid)
         }
     }
     return NoLock;
-}
-
-bool
-ii42_unified_delta_current_xact_modified(Oid index_oid)
-{
-    return ii42_am_pinned_maintenance_mode(index_oid) != NoLock;
 }
 
 static void
@@ -12295,59 +12258,6 @@ ii42_am_page_query_resolve_l0_visibility(
     }
     PG_END_TRY();
 }
-
-bool
-ii42_unified_delta_record_maybe_committed(TransactionId record_xid)
-{
-    ii42_am_delta_xid_state state;
-
-    /*
-     * Early version-2 delta headers left the aligned XID field zeroed.
-     * Their cache users force a statement-local rebuild before reuse.
-     */
-    ii42_am_delta_record_states(&record_xid, &state, 1);
-    return state == II42_AM_DELTA_XID_COMMITTED;
-}
-
-void
-ii42_unified_delta_records_maybe_committed(
-    const TransactionId *record_xids,
-    bool *committed_out,
-    uint32 record_count
-)
-{
-    ii42_am_delta_xid_state *states;
-
-    if ((record_xids == NULL || committed_out == NULL) &&
-        record_count > 0)
-    {
-        ereport(ERROR, (errmsg("ii42 delta XID batch is invalid")));
-    }
-    if (record_count == 0)
-    {
-        return;
-    }
-    states = palloc(sizeof(*states) * (Size) record_count);
-    PG_TRY();
-    {
-        ii42_am_delta_record_states(
-            record_xids,
-            states,
-            record_count
-        );
-        for (uint32 i = 0; i < record_count; i++)
-        {
-            committed_out[i] =
-                states[i] == II42_AM_DELTA_XID_COMMITTED;
-        }
-    }
-    PG_FINALLY();
-    {
-        pfree(states);
-    }
-    PG_END_TRY();
-}
-
 
 static void
 ii42_am_set_generic_page_content_len(Page page, Size content_len)

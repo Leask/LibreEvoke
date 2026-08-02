@@ -2576,6 +2576,52 @@ ARCH-3 slice 4t closure evidence:
   inventory, modified-script `py_compile`, and `git diff --check` pass. No
   score, root, lock/WAL, memory, lifecycle, SQL, or BM25 behavior changed.
 
+ARCH-3 slice 4u legacy-identity-helper boundary:
+
+- Both callers of `ii42_am_generation_identity_matches()` compare either a
+  shared warm/fold entry or the private checked-segment oracle cache against a
+  metapage already constrained to v3. Remove its unreachable comparison of
+  active-generation, base, and semantic-v2 fields; v3 cache identity remains
+  the fixed read-root blob plus the existing relation locator and kind guards.
+- Repository-wide caller analysis finds no use of the exported
+  `ii42_unified_delta_record_maybe_committed()`, batch variant, or
+  `ii42_unified_delta_current_xact_modified()`. Remove these dead compatibility
+  helpers and their header declarations. Keep the current page-query linked-L0
+  visibility classifier and transaction writer barrier unchanged.
+- Do not rename or move the live linked-L0 append lock in this slice. Current
+  helpers that still carry `unified_delta` naming are a separate mechanical
+  authority-naming pass so deletion and broad symbol movement remain isolated.
+- Freeze the removed identity branch and dead exports in product inventory,
+  then run the full fresh staged golden/lifecycle/recovery/replication/preload,
+  ACL, storage-boundary, and SQL-regression matrix before committing.
+
+ARCH-3 slice 4u closure evidence:
+
+- Generation identity now accepts only checked v3 storage and compares its
+  fixed read-root blob after the existing cache-epoch, source-type, relation
+  locator, and entry-kind guards. The unreachable v2 payload identity fields
+  and three zero-caller compatibility exports are absent from both source and
+  semantic header; current linked-L0 XID visibility is unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4u-stage.RFHm67`; evidence is under
+  `/tmp/ii42-arch3-4u-evidence.Qhcp7B`. Source, staged, and installed dylibs
+  share SHA-256
+  `3967aa2fe288a8c6ade279f6fad43e26f0d6241412192ffad0234465e8144931`.
+  Version SQL and control remain byte-identical at
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`
+  and
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 rejection boundaries
+  plus explicit `REINDEX` recovery, schema and privilege smokes, and staged SQL
+  regression `1/1` pass. PG18 and CMake builds, CTest `1/1`, inventory,
+  modified-script `py_compile`, and `git diff --check` pass. No score, root,
+  lock/WAL, memory, lifecycle, SQL, or BM25 behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
