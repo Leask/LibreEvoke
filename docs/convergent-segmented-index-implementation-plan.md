@@ -4569,6 +4569,58 @@ CSG-I122 closure evidence:
   No debt, status, root, builder, action, lock/WAL, score, lifecycle, RSS, or
   BM25 performance change was observed. Slice 4g is closed.
 
+#### ARCH-4 Slice 4h: Metapage Rebuild-Ordinal Projection Contract
+
+The next extraction moves only the two read-only rebuild ordinals from
+`ii42_am.c` into the metapage authority. MAIN rebuild publication consumes the
+next rebuild count, while explicit build orchestration consumes the next cache
+epoch. Keeping either projection private to the AM entry module forces build
+ownership to depend on an unrelated callback implementation detail.
+
+Move `ii42_am_next_rebuild_count()` and `ii42_am_next_cache_epoch()` to
+`ii42_am_meta.c/.h` without changing their arithmetic or error behavior:
+
+- a zero-block relation returns `1` without attempting a metapage read;
+- an existing relation is read through the sole checked metapage decoder;
+- rebuild count advances by one and saturates at `UINT64_MAX`;
+- cache epoch advances by one and wraps `UINT16_MAX` to `1`, preserving the
+  existing nonzero epoch convention;
+- relation lifetime and PostgreSQL lock ownership remain entirely caller-owned.
+
+Boundary rules:
+
+- the meta module gains no fork initialization, truncation, root publication,
+  generation barrier, runtime-contract, preload, scheduler, builder, mutation,
+  VACUUM, query, SQL-control, or reloption authority;
+- the helpers may inspect relation block count and call `ii42_am_read_meta()`.
+  They may not open a relation, acquire a lock, write a page, mutate the
+  metapage, or silently recover from a malformed existing root;
+- MAIN/INIT publisher structure, explicit builder selection, cache retirement,
+  auto-preload scheduling, JSON/status output, and all callers remain in place;
+- the old AM-local definitions are deleted immediately. No wrapper, alias, or
+  alternate epoch arithmetic may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_meta.c/.h` have the sole two definitions and declarations;
+   `ii42_am.c` has calls only. Inventory proves the empty/existing relation
+   branches, exact saturation/wrap arithmetic, checked read, and forbidden
+   authority absence.
+2. Object inspection finds AM callers and the meta-module definitions but no
+   exported dylib symbols. MAIN and INIT root bytes, rebuild count, cache epoch,
+   generation status, index details, and preload identity remain unchanged.
+3. Golden parity, empty/UNLOGGED, native lifecycle, mutable real-model, SAE,
+   transaction/2PC, restart, physical replication, compact/spill builders,
+   storage plateau, schema/ACL, and the frozen 40K performance matrix pass
+   against one staged artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any root, ordinal, status, builder,
+   lock/WAL, score, lifecycle, RSS, or BM25 performance change stops the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb relation initialization, rebuild publication, build
+orchestration, preload scheduling, or another metapage helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
