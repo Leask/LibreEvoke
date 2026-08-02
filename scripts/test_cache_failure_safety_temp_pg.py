@@ -23,8 +23,8 @@ RSS_GROWTH_LIMIT_KIB = 32 * 1024
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Exercise cache allocation, DSM publication, overlay, query, '
-            'and failure cleanup in one surviving backend.'
+            'Exercise page-native query, L0, operator, scan, and failure '
+            'cleanup in one surviving backend.'
         ),
     )
     parser.add_argument(
@@ -274,20 +274,6 @@ def assert_query_operators_retry(
                 )
 
 
-def descriptor_files(data_dir: Path) -> list[Path]:
-    descriptor_dir = data_dir / 'ii42_generation_cache'
-    if not descriptor_dir.exists():
-        return []
-    return sorted(descriptor_dir.glob('*.desc'))
-
-
-def dsm_files(data_dir: Path) -> list[Path]:
-    dsm_dir = data_dir / 'pg_dynshmem'
-    if not dsm_dir.exists():
-        return []
-    return sorted(path for path in dsm_dir.iterdir() if path.is_file())
-
-
 def setup(connection: psycopg.Connection[Any]) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -320,8 +306,6 @@ def setup(connection: psycopg.Connection[Any]) -> None:
 
 def run_failure_matrix(
     connection: psycopg.Connection[Any],
-    data_dir: Path,
-    port: int,
     iterations: int,
 ) -> None:
     with connection.cursor() as cursor:
@@ -353,149 +337,7 @@ def run_failure_matrix(
     if scan_count(connection) != 5000:
         raise AssertionError('index scan cleanup retry returned wrong count')
 
-    for _ in range(iterations):
-        clear_cache(connection)
-        expect_fault(
-            connection,
-            'ii42.test_payload_error_after_alloc',
-            'injected ii42 payload allocation error',
-        )
-        clear_cache(connection)
-        expect_fault(
-            connection,
-            'ii42.test_generation_fill_error',
-            'injected ii42 generation fill error',
-        )
-        clear_cache(connection)
-
     with connection.cursor() as cursor:
-        cursor.execute(
-            '''
-            SELECT set_config(
-                'ii42.test_shared_generation_min_size_bytes',
-                '1',
-                false
-            )
-            '''
-        )
-    for _ in range(iterations):
-        clear_cache(connection)
-        expect_fault(
-            connection,
-            'ii42.test_generation_dsm_error_after_pin',
-            'injected ii42 generation DSM publication error',
-        )
-        if descriptor_files(data_dir):
-            raise AssertionError(
-                'failed DSM publication left a generation descriptor'
-            )
-
-    if query_count(connection) != 20:
-        raise AssertionError('DSM retry did not return 20 hits')
-    published_descriptors = descriptor_files(data_dir)
-    if not published_descriptors:
-        raise AssertionError('DSM retry did not publish a descriptor')
-
-    with connect(data_dir, port) as attach_connection:
-        with attach_connection.cursor() as cursor:
-            cursor.execute('SELECT pg_backend_pid()')
-            attach_backend_pid = int(cursor.fetchone()[0])
-            cursor.execute(
-                '''
-                SELECT set_config(
-                    'ii42.test_shared_generation_min_size_bytes',
-                    '1',
-                    false
-                )
-                '''
-            )
-        attach_rss_before = backend_rss_kib(attach_backend_pid)
-        for _ in range(iterations):
-            expect_fault(
-                attach_connection,
-                'ii42.test_generation_dsm_attach_error_after_pin',
-                'injected ii42 generation DSM attachment error',
-            )
-            if descriptor_files(data_dir) != published_descriptors:
-                raise AssertionError(
-                    'transient DSM attach failure changed the descriptor'
-                )
-        if query_count(attach_connection) != 20:
-            raise AssertionError('DSM attachment retry did not return 20 hits')
-        attach_rss_after = backend_rss_kib(attach_backend_pid)
-        if attach_rss_after - attach_rss_before > RSS_GROWTH_LIMIT_KIB:
-            raise AssertionError(
-                'DSM attachment failure loop retained too much memory: '
-                f'before={attach_rss_before}KiB '
-                f'after={attach_rss_after}KiB '
-                f'growth={attach_rss_after - attach_rss_before}KiB'
-            )
-
-    clear_cache(connection)
-    with connect(data_dir, port) as publisher_connection:
-        with publisher_connection.cursor() as cursor:
-            cursor.execute(
-                '''
-                SELECT set_config(
-                    'ii42.test_shared_generation_min_size_bytes',
-                    '1',
-                    false
-                )
-                '''
-            )
-        if query_count(publisher_connection) != 20:
-            raise AssertionError('DSM publisher did not return 20 hits')
-
-    invalid_baseline_count = len(dsm_files(data_dir))
-    if invalid_baseline_count == 0:
-        raise AssertionError('mmap DSM publication did not create a segment')
-    for _ in range(iterations):
-        with connect(data_dir, port) as invalid_connection:
-            with invalid_connection.cursor() as cursor:
-                cursor.execute(
-                    '''
-                    SELECT set_config(
-                        'ii42.test_shared_generation_min_size_bytes',
-                        '1',
-                        false
-                    )
-                    '''
-                )
-                cursor.execute(
-                    '''
-                    SELECT set_config(
-                        'ii42.test_generation_dsm_attach_invalid_after_pin',
-                        'on',
-                        false
-                    )
-                    '''
-                )
-            if query_count(invalid_connection) != 20:
-                raise AssertionError(
-                    'invalid DSM attachment fallback did not return 20 hits'
-                )
-        if len(dsm_files(data_dir)) > invalid_baseline_count:
-            raise AssertionError(
-                'invalid DSM attachment leaked a globally pinned segment'
-            )
-        if not descriptor_files(data_dir):
-            raise AssertionError(
-                'invalid DSM attachment fallback did not republish a descriptor'
-            )
-
-    clear_cache(connection)
-    if descriptor_files(data_dir):
-        raise AssertionError('cache clear left a generation descriptor')
-    with connection.cursor() as cursor:
-        cursor.execute(
-            '''
-            SELECT set_config(
-                'ii42.test_shared_generation_min_size_bytes',
-                '',
-                false
-            )
-            '''
-        )
         cursor.execute(
             '''
             INSERT INTO failure_test.docs
@@ -505,30 +347,20 @@ def run_failure_matrix(
             FROM generate_series(5001, 5020) AS value
             '''
         )
-        cursor.execute(
-            '''
-            ALTER INDEX failure_test.docs_idx
-            SET (consistency = 'realtime')
-            '''
-        )
 
     clear_cache(connection)
     for _ in range(iterations):
         expect_fault(
             connection,
-            'ii42.test_overlay_error_after_load',
-            'injected ii42 overlay construction error',
-        )
-        clear_cache(connection)
-        expect_fault(
-            connection,
-            'ii42.test_overlay_error_after_visibility_begin',
-            'injected ii42 overlay visibility cleanup error',
+            'ii42.test_search_error_after_rank',
+            'injected ii42 page-native search result construction error',
         )
         clear_cache(connection)
 
     if query_count(connection) != 20:
-        raise AssertionError('overlay retry did not return 20 hits')
+        raise AssertionError('L0 query retry did not return 20 hits')
+    if scan_count(connection) != 5020:
+        raise AssertionError('L0 scan retry returned wrong count')
     rss_after = backend_rss_kib(backend_pid)
     if rss_after - rss_before > RSS_GROWTH_LIMIT_KIB:
         raise AssertionError(
@@ -586,8 +418,6 @@ def main() -> None:
             setup(connection)
             run_failure_matrix(
                 connection,
-                data_dir,
-                port,
                 args.iterations,
             )
         print('cache failure-safety smoke passed')

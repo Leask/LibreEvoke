@@ -1374,6 +1374,75 @@ ARCH-3 slice 4c-mechanical-2 closure evidence:
   deletion boundary; the next commit may address only legacy read/cache
   dispatch.
 
+ARCH-3 slice 4c-mechanical-3 read-dispatch boundary:
+
+- Every installed query entry already calls
+  `ii42_am_require_convergent_segment_storage`; therefore the v3 branch in
+  `ii42_am_get_cached_index_internal` is the only reachable cache attach.
+  Replace the post-return generation-v2 payload/DSM dispatch with one direct
+  call to the existing checked segment-snapshot attach.
+- Stop invoking generation-delta merge wrappers after page-native token,
+  field-aware, raw-query, and id scoring. Linked-L0 is already attached by
+  `ii42_am_get_cached_segment_index` through the same immutable root and
+  statement snapshot, so a second decoded overlay is both unreachable and a
+  duplicate lifecycle.
+- Keep the page-native cache entry, lease/workspace reclamation, root pinning,
+  shared exact-root preload, visibility filtering, scorer, and all SQL result
+  shapes byte-for-byte unchanged. The dispatch cutover makes the decoded
+  generation-v2 cache closure unreachable; remove that closure in the same
+  mechanical commit so the product build remains warning-clean. This does not
+  widen the slice into status, preload policy, or maintenance control-plane
+  changes.
+- Freeze the cutover in product inventory and validate independent golden
+  rows, native and real-model lifecycle, weighted/raw/field/id query surfaces,
+  restart, and warning-clean PG18. Any TID, score, root, cache residency, RSS,
+  or BM25 baseline change stops this slice.
+
+ARCH-3 slice 4c-mechanical-3 implementation checkpoint:
+
+- Installed query cache dispatch now attaches only the checked convergent-v3
+  segment snapshot. Token, field-aware, raw, and id paths no longer invoke the
+  duplicate generation-delta merge after page-native scoring.
+- The now-unreachable decoded payload loader, local delta-overlay merger,
+  generation descriptor/DSM attach path, and their private helpers have been
+  mechanically removed. Current segment snapshots, statement-snapshot L0
+  attachment, exact-root shared preload, leases, workspaces, and scorers remain
+  unchanged.
+- A warning-clean PG18 build is the current reachability checkpoint. The
+  remaining generation-v2 symbols belong to a separate preload/status health
+  island; they require an explicit control-plane contract slice and are not
+  silently folded into this query-dispatch commit.
+
+ARCH-3 slice 4c-mechanical-3 closure evidence:
+
+- The staged root is
+  `/tmp/ii42-arch3-4c-mech3-read-stage.Hjrfl8`; source and staged dylibs share
+  SHA-256
+  `d3c9637197cbafe80e4c4bdec9872c63786c60867a65fb8b025ca5a969a34ce0`.
+  The staged lifecycle report records the staged library and control roots.
+- Independent page-native golden parity passes at
+  `/tmp/ii42-arch3-4c-mech3-golden.json`. Native lifecycle passes `80/80` at
+  `/tmp/ii42-arch3-4c-mech3-native.json`; real-model lifecycle passes `71/71`
+  at `/tmp/ii42-arch3-4c-mech3-sae-lifecycle.json`; transaction, savepoint,
+  2PC, MVCC, VACUUM, and crash-restart pass `21/21` at
+  `/tmp/ii42-arch3-4c-mech3-transactional.json`.
+- Physical replication passes initial and linked-L0 replay, prepared
+  transactions, maintained CRUD, REINDEX, BM25/SAE conversion, and DROP at
+  `/tmp/ii42-arch3-4c-mech3-replication.json`. Storage-v2 is rejected at all
+  12 product boundaries and explicit REINDEX recovers v3 at
+  `/tmp/ii42-arch3-4c-mech3-storage-boundary.json`.
+- The cache failure fixture now tests only current page-native query,
+  operator, scan, linked-L0 retry, and same-backend RSS ownership; retired
+  payload/DSM/decoded-overlay injections are no longer product requirements.
+  It passes against the staged root. Isolated SQL regression passes `1/1`
+  under `/tmp/ii42-arch3-4c-mech3-regression-20260801`; the core CMake test
+  passes `1/1`; product inventory, modified-script `py_compile`, warning-clean
+  PG18 build, and `git diff --check` pass.
+- This independently closes installed query dispatch and its unreachable
+  decoded-cache closure. The next contract slice is limited to the remaining
+  generation-v2 preload/status health island and its obsolete telemetry; it
+  must preserve exact-root shared preload and all v3 scheduler authority.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

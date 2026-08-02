@@ -885,7 +885,7 @@ def check_c_contract(errors: list[str]) -> None:
     longjmp_ownership_required = (
         'struct ii42_am_convergent_completion_cleanup',
         'ii42_am_query_operator_cleanup_create(void)',
-        'ii42_am_visibility_ctx *visibility;',
+        'ii42_am_visibility_ctx visibility;',
         'ii42_am_semantic_builder contract;',
     )
     for needle in longjmp_ownership_required:
@@ -898,7 +898,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_reindex_relation('
     )
     reindex_end = source.find(
-        '\nstatic void\nii42_am_rebuild_index_oid(',
+        '\ntypedef enum ii42_am_convergent_tail_cleanup_outcome',
         reindex_start,
     )
     if reindex_start < 0 or reindex_end < 0:
@@ -1486,16 +1486,39 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{STORAGE_HEADER_PATH.name}: missing exact storage boundary '
                 f'{contract!r}'
             )
+    if 'version != II42_STORAGE_CURRENT_VERSION' not in storage_source:
+        errors.append(
+            f'{STORAGE_SOURCE_PATH.name}: current-only storage boundary '
+            'is missing'
+        )
+    cache_dispatch_start = source.find(
+        '\nstatic ii42_am_cache_entry *\n'
+        'ii42_am_get_cached_index_internal('
+    )
+    cache_dispatch_end = source.find(
+        '\nstatic ii42_am_cache_entry *\n'
+        'ii42_am_get_cached_index(',
+        cache_dispatch_start,
+    )
+    if cache_dispatch_start < 0 or cache_dispatch_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: current cache dispatch was not found'
+        )
+    else:
+        cache_dispatch = source[cache_dispatch_start:cache_dispatch_end]
+        for contract in (
+            'ii42_am_require_convergent_segment_storage(&meta);',
+            'return ii42_am_get_cached_segment_index(',
+        ):
+            if contract not in cache_dispatch:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: current cache dispatch is '
+                    f'missing {contract!r}'
+                )
     for path, storage_contract_source in (
         (STORAGE_SOURCE_PATH, storage_source),
         (AM_SOURCE_PATH, source),
     ):
-        if 'version != II42_STORAGE_CURRENT_VERSION' not in (
-            storage_contract_source
-        ):
-            errors.append(
-                f'{path.name}: current-only storage boundary is missing'
-            )
         if re.search(
             r'\bII42_STORAGE_[A-Z0-9_]*(?:COMPAT|LEGACY)[A-Z0-9_]*\b',
             storage_contract_source,
