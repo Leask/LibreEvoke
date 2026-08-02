@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4e qualified; slice 4f blocked by CSG-I121
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4e qualified; CSG-I121 closed and slice 4f unblocked
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4334,6 +4334,47 @@ The CSG-I121 contract and implementation are separate commits. Slice 4f remains
 uncommitted until the repaired parent passes this gate, after which the exact
 accounting extraction is reapplied and qualified independently.
 
+CSG-I121 closure evidence:
+
+- Commit `97cba0aa` makes convergent `VACUUM` acquire the transaction-scoped
+  per-index maintenance authority before writer pin, root read, document-COW
+  traversal, and linked-L0 discovery. The existing short writer-barrier
+  upgrade still owns tuple-version publication; ordinary foreground append
+  remains outside the maintenance critical section.
+- The deterministic pre-fix probe at
+  `/private/tmp/ii42-csg-i121-pre-fix.json` observed `VACUUM` waiting on the
+  writer-barrier tag `844317250`. The fixed probe at
+  `/private/tmp/ii42-csg-i121-post-fix-1x1.json` observes the maintenance tag
+  `844317261`, then completes paused seal and `VACUUM` with normal/oracle
+  equality and zero debt. Two independent 8-writer/8-reader, 24-cycle runs at
+  `/private/tmp/ii42-csg-i121-post-fix-8x8x24.json` and
+  `/private/tmp/ii42-csg-i121-post-fix-8x8x24-r2.json` complete all actors,
+  query parity, eight staging-reuse cycles, and clean convergence.
+- Tests that deliberately own the public session maintenance gate now issue
+  `VACUUM` through that owner rather than constructing a cross-backend test
+  deadlock. The full real-model mutable lifecycle passes `71/71` at
+  `/private/tmp/ii42-csg-i121-native-r2.json`; SAE lifecycle passes `15/15` at
+  `/private/tmp/ii42-csg-i121-sae-r2.json`; transaction/2PC/restart passes
+  `21/21` at `/private/tmp/ii42-csg-i121-transaction-r2.json`; and the complete
+  runtime-service product smoke passes at
+  `/private/tmp/ii42-csg-i121-runtime-service.log`.
+- The 140,000-row bounded retirement frontier passes `10/10` at
+  `/private/tmp/ii42-csg-i121-vacuum-frontier-140k.json`. Native page/scorer
+  lifecycle passes `80/80` at
+  `/private/tmp/ii42-csg-i121-native-segment.json`, and physical replication
+  passes prepared transactions, linked L0, maintained CRUD, layout conversion,
+  and REINDEX at `/private/tmp/ii42-csg-i121-replication.json`.
+- Eight staging-reuse cycles retain an exact `3192`-page plateau across all 16
+  snapshots. The 40,000-document, five-trial paired matrix passes all `22`
+  exactness/performance gates at
+  `/private/tmp/ii42-csg-i121-perf-40k.json`; static, fragmented, folded, and
+  impact-specialized top-100 IDs and scores are exact with maximum score drift
+  `0.0`. Folded/static mean, p50, p95, p99, and QPS ratios are `0.9954x`,
+  `0.9904x`, `1.0053x`, `1.0201x`, and `1.0046x`.
+
+CSG-I121 is closed. Slice 4f may now be restored from its isolated worktree
+state and qualified as an independent arithmetic-only extraction.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
@@ -5277,7 +5318,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I118 | P1 | The mutable gate changed a BM25 tokenizer reloption and then expected ordinary `ii42_index_maintain()` to perform a hidden full-heap rebuild. That contradicts the v3 contract that incremental maintenance is bounded and contract changes require an explicit rebuild. | Require status and query to fail closed on contract drift, prove incremental maintenance does not reinterpret the old root, and recover with explicit `REINDEX` or refresh. Keep full-corpus work outside the ordinary maintenance selector. | Resolved |
 | CSG-I119 | P0 | The page-native overlay is exact against the independent oracle, but worker semantic completion and explicit REINDEX can assign materially different scores to the same live rows. Mixed CRUD measured a maximum pending-to-converged delta near `54.28`; TID reuse measured a compaction-to-REINDEX delta near `41.57`. The differential localized the mismatch to semantic admission: REINDEX allocates one corpus-global semantic budget and prunes every document together, while eventual completion appends every positive atom for one document. A new row can therefore change old keep-counts, which cannot converge through bounded maintenance. | Define `document_semantic_budget_ratio` as a deterministic per-document ratio over that document's mapped lexical posting count. Full build and worker completion must apply the same impact-first, atom-id-tiebroken keep rule, then persist atom-id order. Measure the deliberate root-byte/score change against ARCH-0, require overlay-oracle, converged, restart, and REINDEX score parity, and retain bounded ordinary maintenance with no heap or whole-index scan. | Resolved |
 | CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
-| CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Acquire the transaction-scoped per-index maintenance authority before VACUUM discovery, retain the short writer-barrier publication upgrade, and add a deterministic paused-seal/VACUUM serialization gate plus repeated full concurrency, exactness, lifecycle, replication, storage, and performance qualification. | Open |
+| CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Convergent `VACUUM` now acquires transaction-scoped per-index maintenance authority before root/COW/L0 discovery while retaining its short writer-barrier publication upgrade. A deterministic paused-seal probe proves the lock boundary, repeated 8x8x24 stress is exact, and native 80/80, mutable 71/71, SAE 15/15, transaction 21/21, 140k frontier 10/10, replication, runtime-service, storage-plateau, and 40k performance gates pass. | Resolved |
 
 ### CSG-I119 closure slices
 
