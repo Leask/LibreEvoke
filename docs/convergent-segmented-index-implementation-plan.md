@@ -5479,12 +5479,16 @@ Close CSG-I123 on the pre-5d parent before restoring the scan extraction:
 The first ownership implementation proved the deterministic fence and passed
 the 8x8 12-cycle gate, but one 8x8 24-cycle run still reproduced both the L0
 retirement-target and document-COW patch failures. The same binary then passed
-both 1-reader/8-writer and 8-reader/1-writer 24-cycle controls. Current-root
-diagnostics also accounted for every interior unreachable page as either a
-retired hint or a recyclable marker. Therefore the initial fence is necessary
-but not sufficient: the remaining defect requires simultaneous reader and
-mutation pressure and is not explained by a retired hint overlapping the
-current root.
+both 1-reader/8-writer and 8-reader/1-writer 24-cycle controls. Two later
+8-reader/8-writer 24-cycle repeats also completed 576/576 mutations without a
+query or maintenance error. The mixed-pressure failure remains timing-sensitive
+and cannot yet be dismissed. Current-root diagnostics additionally exposed a
+separate storage-lifetime defect: one repeat left 30 interior-unreachable pages
+and another left one page that was neither a retained retirement hint nor a
+recyclable marker. This accounting gap does not explain the observed query/COW
+corruption because the reuse allocator consumes only manifest-authenticated
+retired ranges, but it invalidates a storage-plateau closure claim and is now
+tracked independently by CSG-I124.
 
 Before CSG-I123 can close, the implementation must additionally:
 
@@ -5504,6 +5508,38 @@ Before CSG-I123 can close, the implementation must additionally:
 The CSG-I123 contract, implementation, closure evidence, and restored 5d
 extraction remain separate commits. Slice 5d stays uncommitted until the
 repaired parent passes this stop gate.
+
+#### ARCH-4 Stop Gate: CSG-I124 Lossless Retirement Overflow
+
+`ii42_segment_pages_prepare_retired_ranges()` currently bounds the manifest to
+64 ranges by deleting the smallest ranges from its in-memory inventory. Those
+pages are no longer reachable from the new root, are no longer authenticated by
+the manifest, and have not been converted to WAL-logged recyclable markers.
+High-churn 8x8x24 evidence observed exactly this leak: all query and mutation
+checks passed, but retired hints plus recyclable markers did not account for all
+interior-unreachable blocks. Silent range deletion is not an acceptable bounded
+metadata policy because ordinary maintenance can never recover those pages.
+
+Close CSG-I124 without introducing a persistent free-list or second lifecycle:
+
+1. Never publish a root that drops retirement evidence. Before publication,
+   either coalesce exact adjacent ranges, convert excess ranges to recyclable
+   markers while holding the existing reader fence, or defer the maintenance
+   action without changing the current root.
+2. Keep the manifest limit fixed and keep foreground mutation nonblocking.
+   Expensive orphan discovery remains an explicit scrub concern; this repair
+   only preserves pages retired by the current checked transition.
+3. Add a deterministic overflow regression with more than 64 disjoint retired
+   ranges. Require every interior-unreachable block to be either a current
+   manifest retirement hint or a valid recyclable marker before and after
+   restart, then prove later maintenance can reuse the blocks.
+4. Repeat mixed 8x8x24 stress and the fixed-live storage plateau. Any lost
+   range, unbounded manifest growth, relation-lock wait in foreground mutation,
+   score/root-format change, or unexplained physical growth rejects the repair.
+
+The CSG-I124 contract, implementation, and closure evidence are separate
+commits. CSG-I123 remains the corruption stop gate; neither issue may be closed
+using evidence from the other.
 
 For every extraction:
 
@@ -6450,7 +6486,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
 | CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Convergent `VACUUM` now acquires transaction-scoped per-index maintenance authority before root/COW/L0 discovery while retaining its short writer-barrier publication upgrade. A deterministic paused-seal probe proves the lock boundary, repeated 8x8x24 stress is exact, and native 80/80, mutable 71/71, SAE 15/15, transaction 21/21, 140k frontier 10/10, replication, runtime-service, storage-plateau, and 40k performance gates pass. | Resolved |
 | CSG-I122 | P1 | The orphaned May storage-bloat smoke races `auto_preload`, then requires retired generation-page diagnostics and pre-v3 reuse result strings. Bounded waiting proves the first race, but translating the remaining assertions would restore an obsolete lifecycle. | Preserve the non-blocking single-publisher runtime contract, retire the unreferenced smoke, and qualify storage through the current same-index fixed-live native/oracle, zero-debt, 24-cycle page/byte plateau gate. The 8x8 run completes 288/288 mutations and all 24 fixed-live cycles plateau at 1,778 pages. | Resolved |
-| CSG-I123 | P0 | Retired-page reuse originally released its reader fence before reused-page writes and root publication. Retaining the fence closed the deterministic gap and passed 8x8x12, but one 8x8x24 run still reproduced L0 retirement-target and document-COW failures. Both 1-reader/8-writer and 8-reader/1-writer 24-cycle controls passed, and current-root reachability exactly accounted for retired hints plus FSM markers. The residual defect therefore requires mixed reader/mutation pressure and is either a stale-root lifetime edge outside the initial fence or an L0 ordering/idempotence failure. | Preserve the successful fence ownership, capture the failing mixed-pressure root/FSM/L0 timeline, select exactly one authority boundary from that evidence, and require repeated 8x8x24 success plus the complete staged lifecycle/storage/performance matrix before restoring slice 5d. | Open |
+| CSG-I123 | P0 | Retired-page reuse originally released its reader fence before reused-page writes and root publication. Retaining the fence closed the deterministic gap and passed 8x8x12, but one 8x8x24 run still reproduced L0 retirement-target and document-COW failures. Both one-axis controls and two later mixed 8x8x24 repeats passed, so the corruption remains timing-sensitive. A separate retirement-accounting leak is tracked by CSG-I124 and does not explain this authenticated-range reuse failure. | Preserve the successful fence ownership, capture the failing mixed-pressure root/FSM/L0 timeline, select exactly one authority boundary from that evidence, and require repeated 8x8x24 success plus the complete staged lifecycle/storage/performance matrix before restoring slice 5d. | Open |
+| CSG-I124 | P1 | Retirement metadata is capped at 64 ranges by silently deleting the smallest excess ranges before root publication. Mixed 8x8x24 runs completed correctly but left interior-unreachable pages that were neither manifest retirement hints nor WAL-logged recyclable markers, so those pages cannot return through ordinary maintenance. | Preserve every checked retirement: coalesce adjacent ranges, hand excess ranges to FSM under the existing reader fence, or defer publication. Add deterministic greater-than-64-range accounting/restart/reuse coverage and repeat mixed-pressure plus storage-plateau gates without adding another free-list lifecycle. | Open |
 
 ### CSG-I119 closure slices
 
