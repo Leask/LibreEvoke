@@ -37,6 +37,8 @@ POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 AM_BUILD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_build.c'
 AM_BUILD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_build.h'
+AM_MAINTENANCE_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_maintenance.c'
+AM_MAINTENANCE_HEADER_PATH = REPO_ROOT / 'src/ii42_am_maintenance.h'
 AM_META_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_meta.c'
 AM_META_HEADER_PATH = REPO_ROOT / 'src/ii42_am_meta.h'
 AM_MUTATION_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_mutation.c'
@@ -873,6 +875,12 @@ def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     build_source = AM_BUILD_SOURCE_PATH.read_text(encoding='utf-8')
     build_header = AM_BUILD_HEADER_PATH.read_text(encoding='utf-8')
+    maintenance_source = AM_MAINTENANCE_SOURCE_PATH.read_text(
+        encoding='utf-8'
+    )
+    maintenance_header = AM_MAINTENANCE_HEADER_PATH.read_text(
+        encoding='utf-8'
+    )
     meta_source = AM_META_SOURCE_PATH.read_text(encoding='utf-8')
     meta_header = AM_META_HEADER_PATH.read_text(encoding='utf-8')
     mutation_source = AM_MUTATION_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1874,6 +1882,146 @@ def check_c_contract(errors: list[str]) -> None:
         path: path.read_text(encoding='utf-8')
         for path in sorted((REPO_ROOT / 'src').glob('*.c'))
     }
+    maintenance_authorities = {
+        'ii42_am_try_maintenance_lock': 2,
+        'ii42_am_lock_maintenance_xact': 1,
+        'ii42_am_try_session_maintenance_lock': 1,
+        'ii42_am_maintenance_lock_held': 2,
+        'ii42_am_maintenance_unlock': 4,
+        'ii42_am_session_maintenance_unlock': 1,
+        'ii42_am_lock_writer_barrier_oid': 3,
+        'ii42_am_unlock_writer_barrier_oid': 4,
+        'ii42_am_pin_maintenance_xact': 6,
+        'ii42_am_pinned_maintenance_mode': 3,
+        'ii42_am_pinned_maintenances_present': 1,
+        'ii42_am_reparent_pinned_maintenances': 1,
+        'ii42_am_clear_pinned_maintenances': 2,
+        'ii42_am_maintenance_tracking_enabled': 5,
+        'ii42_am_eventual_policy_enabled': 6,
+        'ii42_am_automatic_policy_enabled': 1,
+        'ii42_am_foreground_maintenance_enabled': 1,
+    }
+    for authority, am_caller_count in maintenance_authorities.items():
+        definition = re.compile(
+            rf'\n(?:bool|void|LOCKMODE|LockAcquireResult)\n'
+            rf'{re.escape(authority)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_MAINTENANCE_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{authority}: maintenance authority does not have one '
+                f'module owner: {owner_names or "<none>"}'
+            )
+        if maintenance_header.count(f'{authority}(') != 1:
+            errors.append(
+                f'{AM_MAINTENANCE_HEADER_PATH.name}: {authority} does not '
+                'have one typed declaration'
+            )
+        if source.count(f'{authority}(') != am_caller_count:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: {authority} caller count changed '
+                f'from {am_caller_count}'
+            )
+    for layout in (
+        '#define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)',
+        '#define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)',
+        'typedef struct ii42_am_scoped_index',
+        'static List *ii42_am_pinned_maintenances = NIL;',
+    ):
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if layout in implementation_source
+        ]
+        if owners != [AM_MAINTENANCE_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{layout}: maintenance state does not have one owner: '
+                f'{owner_names or "<none>"}'
+            )
+    for required in (
+        'LockAcquire(&tag, ExclusiveLock, false, true)',
+        'LockAcquire(&tag, ExclusiveLock, false, false)',
+        'LockAcquire(&tag, ExclusiveLock, true, true)',
+        'LockHeldByMe(&tag, ExclusiveLock, false)',
+        'LockRelease(&tag, ExclusiveLock, false)',
+        'LockRelease(&tag, ExclusiveLock, true)',
+        'LockAcquire(&tag, lock_mode, false, dont_wait)',
+        'LockRelease(&tag, lock_mode, false)',
+        'MemoryContextSwitchTo(TopTransactionContext)',
+        'GetCurrentSubTransactionId()',
+        'entry->index_oid = InvalidOid;',
+        'entry->subxid = parent_subid;',
+        'ii42_am_pinned_maintenances = NIL;',
+        'ii42_am_foreground_maintenance_enabled(index_relation)',
+        '!ii42_am_sae_enabled(index_relation)',
+        'ii42_am_validate_relation_policy(index_relation);',
+        'II42_AM_CONSISTENCY_EVENTUAL',
+        'II42_AM_CONSISTENCY_MANUAL',
+        'II42_AM_CONSISTENCY_REALTIME',
+    ):
+        if required not in maintenance_source:
+            errors.append(
+                f'{AM_MAINTENANCE_SOURCE_PATH.name}: transaction-scoped '
+                f'maintenance authority is missing {required!r}'
+            )
+    for required in (
+        'bool modified_delta = '
+        'ii42_am_pinned_maintenances_present();',
+        'ii42_am_reparent_pinned_maintenances(',
+    ):
+        if required not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: transaction callback is missing '
+                f'typed maintenance coordination {required!r}'
+            )
+    if source.count('ii42_am_clear_pinned_maintenances();') != 2:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: top-level transaction cleanup does not '
+            'clear maintenance pins on both terminal paths'
+        )
+    for forbidden in (
+        'ii42_am_pinned_maintenances =',
+        'typedef struct ii42_am_scoped_index',
+        'II42_AM_MAINTENANCE_LOCK_TAG',
+        'II42_AM_WRITER_BARRIER_LOCK_TAG',
+    ):
+        if forbidden in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: retained maintenance-private '
+                f'authority {forbidden!r}'
+            )
+    for forbidden in (
+        'II42_AM_APPEND_LOCK_TAG',
+        'II42_AM_MAINTENANCE_WORKER_LOCK_TAG',
+        'BackgroundWorker',
+        'PG_FUNCTION_INFO',
+        'SPI_',
+        'Buffer ',
+        'ReadBuffer',
+        'GenericXLog',
+        'XLog',
+        'ii42_am_read_meta',
+        'ii42_am_publish',
+        'ii42_am_work_hint',
+        'ii42_segment_',
+        'ii42_page_query',
+        'ii42_semantic',
+        'ii42_runtime',
+    ):
+        if forbidden in maintenance_source:
+            errors.append(
+                f'{AM_MAINTENANCE_SOURCE_PATH.name}: lock/pin slice acquired '
+                f'forbidden authority {forbidden!r}'
+            )
+    makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
+    if 'src/ii42_am_maintenance.o \\' not in makefile:
+        errors.append('Makefile: maintenance module is not linked')
     xid_classifier = 'ii42_am_delta_record_states'
     xid_classifier_definition = re.compile(
         rf'\nbool\n{re.escape(xid_classifier)}\('
@@ -3207,11 +3355,12 @@ def check_c_contract(errors: list[str]) -> None:
             generation_barrier_block,
             '',
         )
-    if source.count(
+    if maintenance_source.count(
             '#define II42_AM_WRITER_BARRIER_LOCK_TAG '
             'UINT32_C(0x32534242)') != 1:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: writer barrier ownership changed'
+            f'{AM_MAINTENANCE_SOURCE_PATH.name}: writer barrier ownership '
+            'changed'
         )
     if 'II42_AM_WRITER_BARRIER_LOCK_TAG' in meta_source:
         errors.append(

@@ -84,6 +84,7 @@
 
 #include "ii42_core.h"
 #include "ii42_am_build.h"
+#include "ii42_am_maintenance.h"
 #include "ii42_am_meta.h"
 #include "ii42_am_mutation.h"
 #include "ii42_am_options.h"
@@ -130,9 +131,7 @@
      II42_STORAGE_FLAG_HAS_VOCAB |                                    \
      II42_STORAGE_FLAG_HAS_EMPTY_TOKEN |                              \
      II42_STORAGE_FLAG_HAS_EXACT_STATS)
-#define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
-#define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define II42_AM_SHARED_PRELOAD_VERSION 27
@@ -860,13 +859,6 @@ typedef struct ii42_am_lexical_atom_parts
     uint32 doc_length;
 } ii42_am_lexical_atom_parts;
 
-typedef struct ii42_am_scoped_index
-{
-    Oid index_oid;
-    SubTransactionId subxid;
-    LOCKMODE lock_mode;
-} ii42_am_scoped_index;
-
 typedef struct ii42_am_vacuum_stats
 {
     IndexBulkDeleteResult base;
@@ -1478,11 +1470,6 @@ static void ii42_am_note_background_worker_phase(
     ii42_am_background_worker_phase phase
 );
 static bool ii42_am_maintenance_result_counts(text *result);
-static bool ii42_am_eventual_policy_enabled(Relation indexRelation);
-static bool ii42_am_automatic_policy_enabled(Relation indexRelation);
-static bool ii42_am_foreground_maintenance_enabled(
-    Relation indexRelation
-);
 static void ii42_am_lock_append(Relation indexRelation);
 static void ii42_am_unlock_append(Relation indexRelation);
 static void ii42_am_append_convergent_l0_upsert(
@@ -1490,15 +1477,6 @@ static void ii42_am_append_convergent_l0_upsert(
     Datum *values,
     bool *isnull,
     ItemPointer heap_tid
-);
-static LockAcquireResult ii42_am_lock_writer_barrier_oid(
-    Oid index_oid,
-    LOCKMODE lock_mode,
-    bool dont_wait
-);
-static void ii42_am_unlock_writer_barrier_oid(
-    Oid index_oid,
-    LOCKMODE lock_mode
 );
 static void ii42_am_cache_reset_all(void);
 static void ii42_am_cleanup_reserved_preload_slot(void);
@@ -1509,7 +1487,6 @@ PGDLLEXPORT void ii42_maintenance_supervisor_main(Datum main_arg);
 PGDLLEXPORT Datum ii42_touch_maintenance(PG_FUNCTION_ARGS);
 
 static ii42_am_cache_state ii42_am_cache = {0};
-static List *ii42_am_pinned_maintenances = NIL;
 static List *ii42_am_background_launch_stamps = NIL;
 static bool ii42_am_pending_background_maintenance = false;
 static bool ii42_am_xact_callback_registered = false;
@@ -2083,75 +2060,6 @@ ii42_am_shared_preload_entry_key_hash(
 
 
 static bool
-ii42_am_try_maintenance_lock(Oid index_oid)
-{
-    LOCKTAG tag;
-    LockAcquireResult result;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    /*
-     * A maintenance root can become buffer-visible before its WAL reaches the
-     * durable commit boundary. Keep ownership until transaction end so another
-     * maintenance action cannot use that root as an ancestor prematurely.
-     */
-    result = LockAcquire(&tag, ExclusiveLock, false, true);
-    return result != LOCKACQUIRE_NOT_AVAIL;
-}
-
-static void
-ii42_am_lock_maintenance_xact(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    (void) LockAcquire(&tag, ExclusiveLock, false, false);
-}
-
-static bool
-ii42_am_try_session_maintenance_lock(Oid index_oid)
-{
-    LOCKTAG tag;
-    LockAcquireResult result;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    result = LockAcquire(&tag, ExclusiveLock, true, true);
-    return result != LOCKACQUIRE_NOT_AVAIL;
-}
-
-static bool
-ii42_am_maintenance_lock_held(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    return LockHeldByMe(&tag, ExclusiveLock, false);
-}
-
-static bool
 ii42_am_try_maintenance_worker_slot(int *slot_out)
 {
     int limit;
@@ -2203,36 +2111,6 @@ ii42_am_release_maintenance_worker_slot(int slot)
         0
     );
     LockRelease(&tag, ExclusiveLock, false);
-}
-
-static void
-ii42_am_maintenance_unlock(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    LockRelease(&tag, ExclusiveLock, false);
-}
-
-static void
-ii42_am_session_maintenance_unlock(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_MAINTENANCE_LOCK_TAG,
-        index_oid,
-        0
-    );
-    LockRelease(&tag, ExclusiveLock, true);
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_try_maintenance_lock);
@@ -4738,46 +4616,6 @@ ii42_am_saturating_add_u32(uint32 lhs, uint32 rhs)
     return lhs + rhs;
 }
 
-static bool
-ii42_am_has_pinned_maintenance(Oid index_oid)
-{
-    ListCell *cell;
-
-    foreach (cell, ii42_am_pinned_maintenances)
-    {
-        const ii42_am_scoped_index *entry = lfirst(cell);
-
-        if (entry != NULL && entry->index_oid == index_oid)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-static LOCKMODE
-ii42_am_pinned_maintenance_mode(Oid index_oid)
-{
-    ListCell *cell;
-
-    foreach (cell, ii42_am_pinned_maintenances)
-    {
-        const ii42_am_scoped_index *entry = lfirst(cell);
-
-        if (entry != NULL && entry->index_oid == index_oid)
-        {
-            return entry->lock_mode;
-        }
-    }
-    return NoLock;
-}
-
-static void
-ii42_am_clear_pinned_maintenances(void)
-{
-    ii42_am_pinned_maintenances = NIL;
-}
-
 static void
 ii42_am_clear_pending_background_maintenance(void)
 {
@@ -4789,91 +4627,6 @@ static void
 ii42_am_note_pending_background_maintenance(void)
 {
     ii42_am_pending_background_maintenance = true;
-}
-
-static void
-ii42_am_pin_maintenance_xact(Relation indexRelation)
-{
-    MemoryContext oldcontext;
-    ii42_am_scoped_index *entry;
-    LOCKMODE lock_mode;
-    Oid index_oid;
-
-    if (!IsTransactionState())
-    {
-        return;
-    }
-
-    index_oid = RelationGetRelid(indexRelation);
-    if (ii42_am_has_pinned_maintenance(index_oid))
-    {
-        return;
-    }
-
-    /*
-     * BM25-only realtime queries rebuild exact corpus statistics from a stable
-     * committed sealed-root-plus-linked-L0 snapshot, so one writer transaction
-     * owns the barrier until commit, abort, or prepared-transaction resolution.
-     * SAE writes are exact through heap-MVCC-filtered linked L0 and therefore
-     * share the transaction barrier, serializing only their physical append.
-     */
-    lock_mode =
-        ii42_am_foreground_maintenance_enabled(indexRelation) &&
-        !ii42_am_sae_enabled(indexRelation)
-            ? ExclusiveLock
-            : ShareLock;
-    (void) ii42_am_lock_writer_barrier_oid(
-        index_oid,
-        lock_mode,
-        false
-    );
-
-    oldcontext = MemoryContextSwitchTo(TopTransactionContext);
-    entry = palloc0(sizeof(*entry));
-    entry->index_oid = index_oid;
-    entry->subxid = GetCurrentSubTransactionId();
-    entry->lock_mode = lock_mode;
-    ii42_am_pinned_maintenances = lappend(
-        ii42_am_pinned_maintenances,
-        entry
-    );
-    MemoryContextSwitchTo(oldcontext);
-}
-
-static bool
-ii42_am_maintenance_tracking_enabled(Relation indexRelation)
-{
-    return ii42_am_get_consistency(indexRelation) !=
-        II42_AM_CONSISTENCY_MANUAL;
-}
-
-
-static bool
-ii42_am_eventual_consistency_enabled(Relation indexRelation)
-{
-    return ii42_am_get_consistency(indexRelation) ==
-        II42_AM_CONSISTENCY_EVENTUAL;
-}
-
-static bool
-ii42_am_eventual_policy_enabled(Relation indexRelation)
-{
-    ii42_am_validate_relation_policy(indexRelation);
-    return ii42_am_eventual_consistency_enabled(indexRelation);
-}
-
-static bool
-ii42_am_automatic_policy_enabled(Relation indexRelation)
-{
-    return ii42_am_get_consistency(indexRelation) !=
-        II42_AM_CONSISTENCY_MANUAL;
-}
-
-static bool
-ii42_am_foreground_maintenance_enabled(Relation indexRelation)
-{
-    return ii42_am_get_consistency(indexRelation) ==
-        II42_AM_CONSISTENCY_REALTIME;
 }
 
 static int
@@ -12631,46 +12384,6 @@ ii42_am_append_convergent_l0_upsert(
     PG_END_TRY();
 }
 
-static LockAcquireResult
-ii42_am_lock_writer_barrier_oid(
-    Oid index_oid,
-    LOCKMODE lock_mode,
-    bool dont_wait
-)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_WRITER_BARRIER_LOCK_TAG,
-        index_oid,
-        0
-    );
-    return LockAcquire(&tag, lock_mode, false, dont_wait);
-}
-
-static void
-ii42_am_unlock_writer_barrier_oid(
-    Oid index_oid,
-    LOCKMODE lock_mode
-)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_WRITER_BARRIER_LOCK_TAG,
-        index_oid,
-        0
-    );
-    if (!LockRelease(&tag, lock_mode, false))
-    {
-        ereport(ERROR, (errmsg("ii42 writer barrier is not held")));
-    }
-}
-
 static void
 ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
@@ -13091,35 +12804,6 @@ typedef struct ii42_am_overlay_cleanup
 } ii42_am_overlay_cleanup;
 
 static void
-ii42_am_reparent_scoped_indexes(
-    List *entries,
-    SubTransactionId mySubid,
-    SubTransactionId parentSubid,
-    bool aborting
-)
-{
-    ListCell *cell;
-
-    foreach (cell, entries)
-    {
-        ii42_am_scoped_index *entry = lfirst(cell);
-
-        if (entry == NULL || entry->subxid != mySubid)
-        {
-            continue;
-        }
-        if (aborting)
-        {
-            entry->index_oid = InvalidOid;
-        }
-        else
-        {
-            entry->subxid = parentSubid;
-        }
-    }
-}
-
-static void
 ii42_am_subxact_callback(
     SubXactEvent event,
     SubTransactionId mySubid,
@@ -13136,8 +12820,7 @@ ii42_am_subxact_callback(
         return;
     }
     aborting = event == SUBXACT_EVENT_ABORT_SUB;
-    ii42_am_reparent_scoped_indexes(
-        ii42_am_pinned_maintenances,
+    ii42_am_reparent_pinned_maintenances(
         mySubid,
         parentSubid,
         aborting
@@ -13157,7 +12840,7 @@ ii42_am_subxact_callback(
 static void
 ii42_am_xact_callback(XactEvent event, void *arg)
 {
-    bool modified_delta = ii42_am_pinned_maintenances != NIL;
+    bool modified_delta = ii42_am_pinned_maintenances_present();
 
     (void) arg;
 
