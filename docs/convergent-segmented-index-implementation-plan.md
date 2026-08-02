@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4d qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4d qualified; slice 4e contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4123,6 +4123,67 @@ ARCH-4 slice 4d closure evidence:
   `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 4e: Rebuild Sealed-Bundle Publisher Contract
+
+The rebuild publisher can now cross the build-module boundary without a
+reverse callback or broad private header. Rebuild output ownership lives in
+`ii42_am_build`, metapage publication has a narrow typed API, and fingerprint
+validation has one internal definition. The remaining AM-local dependency is
+relation-derived runtime-contract hashing.
+
+Move the complete `ii42_am_publish_replacement_segments()` closure to
+`ii42_am_build.c/.h` and pass it an immutable
+`II42_SEGMENT_CONTRACT_HASH_BYTES` value. The two AM callers derive that value
+from the relation immediately before publication. The moved function retains
+replacement validation, deterministic manifest/segment/L0 ids, manifest and
+document-version construction, exact lexical/semantic payload assembly,
+sealed-bundle writing, rebuild-metapage publication, and all cleanup.
+
+Boundary rules:
+
+- `ii42_am.c` retains runtime-contract derivation, MAIN/INIT fork selection,
+  generation-barrier ownership, rebuild-count and cache-epoch selection,
+  relation truncation, initial metapage creation, auto-preload scheduling, and
+  all CREATE INDEX/REINDEX/`ambuildempty` orchestration;
+- `ii42_am_build` receives an already-derived immutable hash and must not read
+  relation options, model/runtime state, GUCs, or shared-runtime state. It may
+  use the relation only for existing sealed page and metapage publication;
+- MAIN publication still occurs after the caller holds the generation barrier,
+  truncates the relation, and writes the initial metapage. INIT publication
+  still occurs only after `ii42_am_write_init_page_at()` initializes the fork;
+- the exact validation and error order inside the publisher, id derivation,
+  query-contract build, sealed-bundle write, metapage switch, and `PG_TRY`/
+  `PG_FINALLY` cleanup order remain unchanged. Moving hash derivation to the
+  caller must not introduce another relation read after publication begins;
+- the public build header exposes only the typed publisher declaration and
+  existing rebuild-output type. It gains no lock, scheduler, model, scan,
+  mutation, VACUUM, preload, or global mutable-state authority;
+- do not move replacement construction, low-memory builder selection,
+  relation allocation/truncation, incremental publication, or any query or
+  scoring path in this slice.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_build.c` has the sole publisher implementation; its header has one
+   declaration and `ii42_am.c` has exactly the MAIN and INIT calls. The old
+   static prototype/body are absent.
+2. Inventory proves the immutable hash parameter/copy, exact validation/id/
+   payload/write/meta/cleanup closure, caller-owned hash derivation and fork
+   preparation, and forbidden authority absence. Object inspection finds one
+   AM caller object, one build-module implementation, and no exported symbol.
+3. Empty/UNLOGGED, golden parity, native lifecycle, real-model SAE lifecycle,
+   failed rebuild, restart, VACUUM, compact/spill builders, and physical replay
+   preserve exact bytes, rows, order, scores, errors, and durability.
+4. Warning-clean PG18, fresh CMake/CTest, schema/ACL, isolated regression,
+   package identity, inventory, modified-script `py_compile`,
+   `git diff --check`, and the frozen 40K matrix pass.
+5. Any root byte, error order, lock/WAL, memory owner, status, lifecycle,
+   score/order, or BM25 performance change stops the slice for diagnosis.
+
+This is a planning-only contract. The mechanical move is a separate commit
+and may not absorb the surrounding rebuild orchestrator or another ARCH-4
+authority boundary.
 
 For every extraction:
 
