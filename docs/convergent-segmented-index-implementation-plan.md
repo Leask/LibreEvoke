@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4g qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4k qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4996,6 +4996,85 @@ publication, generation-barrier scope, INIT build, or another helper.
   `1.0067x`, and `0.9938x`. Slice 4k is closed with no observed ordering,
   lock, page byte, fork, WAL, root, ordinal, score, lifecycle, RSS, storage,
   package, or BM25 regression.
+
+#### ARCH-4 Slice 5a: Linked-L0 XID Classification Authority Contract
+
+The VACUUM, page-native query, semantic-quarantine, overlay, and pending-seal
+closures all consume the same linked-L0 transaction-visibility classifier.
+That classifier is currently embedded in the AM entry module, so extracting
+VACUUM or scan first would require a reverse call into `ii42_am.c`. Establish
+the mutation module as the sole owner before either larger authority moves.
+
+Add `ii42_am_mutation.c/.h` and move exactly:
+
+```c
+typedef enum ii42_am_delta_xid_state {
+    II42_AM_DELTA_XID_COMMITTED = 0,
+    II42_AM_DELTA_XID_ABORTED,
+    II42_AM_DELTA_XID_UNRESOLVED
+} ii42_am_delta_xid_state;
+
+bool ii42_am_delta_record_states(
+    const TransactionId *record_xids,
+    ii42_am_delta_xid_state *states_out,
+    uint32 record_count
+);
+```
+
+The function must preserve the current batch classification exactly:
+
+1. reject null input/output only when `record_count > 0`;
+2. identify whether any non-current normal XID requires clog inspection;
+3. preserve the superuser-only
+   `ii42.test_require_frozen_delta_xids` audit before acquiring the truncation
+   lock;
+4. hold `XactTruncationLock` shared across the complete clog-status batch and
+   release it through the same `PG_TRY`/`PG_FINALLY` cleanup;
+5. classify the aborted sentinel as aborted, invalid/frozen/non-normal XIDs as
+   committed, current-transaction XIDs as unresolved, old-clog or committed
+   XIDs as committed, aborted XIDs as aborted, and every other XID as
+   unresolved;
+6. return the unchanged `has_normal_xid` projection.
+
+Boundary rules:
+
+- mutation owns only this linked-L0 transaction-visibility primitive and its
+  specialized test-audit lookup in this slice. It retains no XID array,
+  snapshot, relation, root, buffer, lock, or backend-sized state after return;
+- every existing caller, including the page-query adapter, full-overlay
+  oracle, pending-seal safety check, semantic-quarantine scan, and VACUUM,
+  continues to allocate and interpret its own result array;
+- no append, rotation, transaction queue, COW publication, VACUUM callback,
+  semantic inference, query scoring, maintenance policy, preload, or SQL
+  control may move in this slice;
+- the AM-local enum, sentinel definition, and classifier are deleted
+  immediately. No wrapper, callback, duplicate classifier, alternate snapshot
+  rule, or reverse dependency on `ii42_am.c` may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_mutation.c/.h` have the sole enum, sentinel, implementation, and
+   declaration. Existing AM callers include the typed header and retain their
+   exact call/result branches. Inventory freezes caller count, classification
+   order, fault gate, lock scope, return value, and forbidden authority.
+2. Object inspection finds one mutation-object definition, unresolved AM
+   callers, and no exported dylib symbol. Query L0 visibility, overlay replay,
+   seal safety, semantic quarantine, VACUUM retirement, and current-XID
+   behavior remain exact.
+3. Golden parity, native/mutable/SAE lifecycle, transaction/savepoint/2PC,
+   restart, physical replication, 140K VACUUM frontier, same-index 8x8x24,
+   storage rejection/recovery, compact/spill builders, schema/ACL, and the
+   frozen 40K matrix pass against one staged artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any MVCC, lock, root, WAL, score,
+   lifecycle, RSS, storage, package, or BM25 performance change stops the
+   slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb another mutation helper or modify an existing
+caller's visibility policy. The dependency-audit result intentionally moves
+this shared mutation primitive before the larger VACUUM and scan slices;
+otherwise those modules could not depend one-way on mutation authority.
 
 For every extraction:
 
