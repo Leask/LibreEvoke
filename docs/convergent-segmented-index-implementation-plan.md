@@ -2477,6 +2477,58 @@ ARCH-3 slice 4r closure evidence:
   No score, rank, root, lock/WAL, memory, lifecycle, SQL, or BM25 behavior
   changed.
 
+ARCH-3 slice 4s retired-layout-normalization boundary:
+
+- No product builder can publish generation-delta storage, and every installed
+  query, mutation, VACUUM, maintenance, status, signature, and preload boundary
+  rejects a non-v3 metapage before it can consume physical state. The remaining
+  generation-delta normalizer therefore interprets an unsupported page layout
+  without providing migration or recovery authority.
+- Stop parsing active, delta, and semantic block ranges for retired storage.
+  A non-v3 metapage must only be marked `REBUILD_REQUIRED`; the existing
+  boundary guard continues to emit the frozen `0A000` error and explicit v3
+  `REINDEX` hint. Preserve the metapage struct and every serialized byte so an
+  explicit rebuild remains the sole recovery operation.
+- Retain the complete v3 root normalization exactly: reject nonzero retired
+  physical fields, validate the fixed read-root blob, and reject a published
+  high-water mark beyond the relation. Remove only the range-overlap helper and
+  storage-v2 constant that lose their final runtime caller.
+- Freeze the deletion in product inventory. Qualify the same staged package
+  through the independent golden, native and real-model mutable lifecycle,
+  transaction/2PC/restart, quarantine, replication, preload/restart,
+  storage-v2 fail-closed recovery, schema/privilege, and SQL-regression gates.
+  Stop on any score, root byte, lock/WAL, RSS, lifecycle, or BM25 change.
+
+ARCH-3 slice 4s closure evidence:
+
+- Runtime metapage normalization no longer recognizes or validates
+  generation-delta block ranges. Every non-v3 version is marked rebuild-only;
+  the v3 fixed-root checks and serialized metapage layout are unchanged.
+  Product inventory rejects the retired storage constant and range-overlap
+  helper, while the physical version-2 fixture remains an independent negative
+  input rather than runtime compatibility code.
+- The fresh staged root is `/tmp/ii42-arch3-4s-stage.v9QgmQ`; full evidence is
+  under `/tmp/ii42-arch3-4s-evidence.ywgzIY`. Source, staged, and installed
+  dylibs share SHA-256
+  `d6e95f351ab3461d03bc237e25c7f002ca4fc9b73950d8bc82fd4b4fa5262a8f`.
+  Version SQL and control remain byte-identical at
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`
+  and
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- The physical fixture rejects all 12 installed boundaries, leaves background
+  scheduling at zero, and recovers `2 -> 3`, ten query hits, and one subsequent
+  INSERT only through explicit `REINDEX`. Independent golden parity retains
+  manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`. Quarantine, physical
+  replication, exact-root preload, standby replay/auto-preload, runtime-service
+  restart, schema and privilege smokes, and staged SQL regression `1/1` pass.
+  Warning-clean PG18/CMake builds, CTest `1/1`, inventory, modified-script
+  `py_compile`, and `git diff --check` pass. No score, root, lock/WAL, memory,
+  lifecycle, SQL, or BM25 behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

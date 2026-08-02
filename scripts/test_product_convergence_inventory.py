@@ -1941,6 +1941,8 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'next_zero_doc_id',
         'legacy_pos',
         'legacy_end',
+        'II42_AM_STORAGE_GENERATION_DELTA',
+        'ii42_am_block_ranges_overlap(',
     )
     paths = (
         AM_SOURCE_PATH,

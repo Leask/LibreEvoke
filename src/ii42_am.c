@@ -106,7 +106,6 @@
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
 #define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
 #define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
-#define II42_AM_STORAGE_GENERATION_DELTA 2
 #define II42_AM_STORAGE_CONVERGENT_SEGMENTS 3
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER 12
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
@@ -1184,12 +1183,6 @@ static bool ii42_am_shared_hot_fold_publish(
     uint32 term_id,
     const ii42_term_fold_bundle *impact_fold,
     const ii42_segment_storage_snapshot *snapshot
-);
-static bool ii42_am_block_ranges_overlap(
-    BlockNumber left_start,
-    BlockNumber left_end,
-    BlockNumber right_start,
-    BlockNumber right_end
 );
 static bool ii42_am_semantic_signature_valid(const char *signature);
 static Datum ii42_am_generation_status_datum(
@@ -15687,17 +15680,6 @@ ii42_am_generation_status_datum(
     return ii42_am_convergent_generation_status_datum(indexRelation, meta);
 }
 
-static bool
-ii42_am_block_ranges_overlap(
-    BlockNumber left_start,
-    BlockNumber left_end,
-    BlockNumber right_start,
-    BlockNumber right_end
-)
-{
-    return left_start < right_end && right_start < left_end;
-}
-
 static void
 ii42_am_normalize_meta_storage(
     ii42_am_meta_page *meta,
@@ -15706,9 +15688,6 @@ ii42_am_normalize_meta_storage(
 {
     ii42_segment_read_root read_root;
     ii42_status root_status;
-    uint64 end_blkno;
-    uint64 delta_end_blkno;
-    uint64 semantic_end_blkno;
 
     if (meta == NULL)
     {
@@ -15755,64 +15734,8 @@ ii42_am_normalize_meta_storage(
         }
         return;
     }
-    if (meta->storage_version != II42_AM_STORAGE_GENERATION_DELTA)
-    {
-        meta->flags |= II42_AM_FLAG_REBUILD_REQUIRED;
-        return;
-    }
-    end_blkno = (uint64) meta->active_start_blkno +
-        (uint64) meta->active_data_pages;
-    delta_end_blkno = (uint64) meta->delta_start_blkno +
-        (uint64) meta->delta_data_pages;
-    if (meta->active_start_blkno == 0 ||
-        end_blkno > (uint64) nblocks ||
-        meta->delta_start_blkno == 0 ||
-        (uint64) meta->delta_start_blkno < end_blkno ||
-        meta->delta_start_blkno > nblocks ||
-        delta_end_blkno > (uint64) nblocks)
-    {
-        meta->flags |= II42_AM_FLAG_CORRUPT |
-            II42_AM_FLAG_REBUILD_REQUIRED;
-        return;
-    }
 
-    if (meta->semantic_data_pages == 0)
-    {
-        if (meta->semantic_start_blkno != 0 ||
-            meta->semantic_record_count != 0 ||
-            meta->semantic_bytes_len != 0 ||
-            !ii42_am_semantic_signature_valid(
-                meta->semantic_signature
-            ))
-        {
-            meta->flags |= II42_AM_FLAG_CORRUPT |
-                II42_AM_FLAG_REBUILD_REQUIRED;
-        }
-        return;
-    }
-
-    semantic_end_blkno = (uint64) meta->semantic_start_blkno +
-        (uint64) meta->semantic_data_pages;
-    if (meta->semantic_start_blkno == 0 ||
-        meta->semantic_bytes_len == 0 ||
-        semantic_end_blkno > (uint64) nblocks ||
-        ii42_am_block_ranges_overlap(
-            meta->semantic_start_blkno,
-            (BlockNumber) semantic_end_blkno,
-            meta->active_start_blkno,
-            (BlockNumber) end_blkno
-        ) ||
-        (meta->delta_data_pages > 0 &&
-         ii42_am_block_ranges_overlap(
-             meta->semantic_start_blkno,
-             (BlockNumber) semantic_end_blkno,
-             meta->delta_start_blkno,
-             (BlockNumber) delta_end_blkno
-         )))
-    {
-        meta->flags |= II42_AM_FLAG_CORRUPT |
-            II42_AM_FLAG_REBUILD_REQUIRED;
-    }
+    meta->flags |= II42_AM_FLAG_REBUILD_REQUIRED;
 }
 
 static void
