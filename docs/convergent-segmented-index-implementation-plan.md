@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4k qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5a qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -5079,6 +5079,46 @@ commit and may not absorb another mutation helper or modify an existing
 caller's visibility policy. The dependency-audit result intentionally moves
 this shared mutation primitive before the larger VACUUM and scan slices;
 otherwise those modules could not depend one-way on mutation authority.
+
+#### ARCH-4 Slice 5a Closure Evidence
+
+- Commit `b3cba56b` adds `ii42_am_mutation.c/.h`, moves the enum, aborted-XID
+  sentinel, frozen-XID audit, and batch classifier exactly once, and deletes
+  the AM-local implementation. `ii42_am.c` retains the four typed consumers;
+  pending seal retains its distinct safe-horizon audit while sharing only the
+  result type. The entry module falls from `44,730` to `44,633` lines without
+  moving append, rotation, COW publication, VACUUM, query, or semantic work.
+- Inventory proves one mutation-object definition and one header declaration,
+  the frozen caller count and branch order, shared `XactTruncationLock` scope,
+  superuser-only fault gate, and absence of relation, buffer, segment, query,
+  semantic, runtime, background-worker, and SPI authority. Object inspection
+  finds unresolved AM callers, the sole mutation-object definition, and no
+  exported classifier in the final dylib.
+- A warning-clean PG18 PGXS build, fresh CMake build, CTest `1/1`, modified
+  script `py_compile`, product inventory, and `git diff --check` pass. Source,
+  staged, and installed artifacts are byte-identical at dylib SHA-256
+  `ce0a53913ced2d28ed941653b36a5c0b85d5cff86d294177b7fbde50a64c42a0`.
+  The independent golden manifest remains
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  with runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- The one-artifact staged matrix passes native page/scorer `80/80`, empty and
+  UNLOGGED `7/7`, transaction/savepoint/2PC/restart `21/21`, mutable real-model
+  `71/71`, SAE lifecycle `15/15`, schema/ACL, runtime-required, privilege,
+  restart, compact/spill builders, all twelve storage rejection/recovery
+  boundaries, isolated SQL regression `1/1`, and physical replication.
+- The 140,000-document VACUUM frontier passes `10/10`. Same-index concurrency
+  passes eight writers, eight readers, and all `288/288` operations; final
+  semantic completion is converged with zero active/pending records and no
+  runtime failure. This exercises query visibility, semantic quarantine,
+  maintenance pinning, segment seal/compaction/reclamation, and VACUUM through
+  the moved classifier.
+- The 40,000-base/10,000-delta five-trial matrix passes all `22` gates. Static,
+  fragmented, folded, impact-specialized, and static-reference top-100
+  IDs/scores are exact with maximum drift `0.0`. Folded/static mean, p50, p95,
+  p99, and QPS ratios are `1.0009x`, `0.9970x`, `1.0031x`, `1.0189x`, and
+  `0.9991x`; fragmented/static ratios are `1.0031x`, `1.0040x`, `0.9966x`,
+  `1.0005x`, and `0.9969x`. Slice 5a is closed with no observed MVCC, lock,
+  root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
 For every extraction:
 
