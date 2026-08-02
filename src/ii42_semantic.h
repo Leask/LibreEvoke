@@ -161,52 +161,6 @@ typedef struct Ii42UnifiedDeltaDocument
     float4 *semantic_atom_weights;
 } Ii42UnifiedDeltaDocument;
 
-typedef struct Ii42UnifiedDeltaIdentity
-{
-    RelFileLocator locator;
-    uint32 meta_magic;
-    uint16 meta_version;
-    uint16 page_kind;
-    uint16 cache_epoch;
-    uint16 flags;
-    Oid source_type;
-    uint32 storage_version;
-    uint32 active_generation;
-    BlockNumber active_start_blkno;
-    uint32 active_data_pages;
-    uint32 base_doc_count;
-    uint64 tid_bytes_len;
-    uint64 index_bytes_len;
-    BlockNumber semantic_start_blkno;
-    uint32 semantic_data_pages;
-    uint32 semantic_record_count;
-    uint64 semantic_bytes_len;
-    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
-    BlockNumber delta_start_blkno;
-    uint32 delta_data_pages;
-    uint32 delta_record_count;
-    uint64 delta_bytes_len;
-    uint32 pending_write_tuples;
-    uint32 pending_delete_tuples;
-} Ii42UnifiedDeltaIdentity;
-
-typedef struct Ii42UnifiedDelta
-{
-    Ii42UnifiedDeltaIdentity identity;
-    uint32 record_base_count;
-    uint32 document_base_count;
-    uint64 payload_base_bytes;
-    BlockNumber scan_end_blkno;
-    uint32 scan_end_offset;
-    Ii42UnifiedDeltaDocument *documents;
-    uint32 document_count;
-    uint32 *tombstone_doc_ords;
-    TransactionId *tombstone_xids;
-    uint32 tombstone_count;
-    uint32 record_count;
-    uint64 payload_bytes;
-} Ii42UnifiedDelta;
-
 Ii42SemanticReader *ii42_semantic_reader_open_expected(
     Oid index_oid,
     const char *expected_signature,
@@ -282,21 +236,6 @@ void ii42_semantic_document_cursor_close(
     Ii42SemanticDocumentCursor *cursor
 );
 
-void ii42_unified_delta_load(Oid index_oid, Ii42UnifiedDelta *delta_out);
-void ii42_unified_delta_load_snapshot(
-    const Ii42SemanticReader *reader,
-    Ii42UnifiedDelta *delta_out
-);
-void ii42_unified_delta_load_snapshot_range(
-    const Ii42SemanticReader *reader,
-    uint32 record_base_count,
-    uint64 payload_base_bytes,
-    uint32 document_base_count,
-    BlockNumber scan_start_blkno,
-    uint32 scan_start_offset,
-    Ii42UnifiedDelta *delta_out
-);
-void ii42_unified_delta_free(Ii42UnifiedDelta *delta);
 bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
 void ii42_unified_delta_records_maybe_committed(
     const TransactionId *record_xids,

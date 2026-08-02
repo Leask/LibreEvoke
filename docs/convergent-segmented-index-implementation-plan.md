@@ -1731,6 +1731,69 @@ Closure evidence:
   reconciliation, semantic telemetry, and all durable relation authority are
   unchanged.
 
+ARCH-3 slice 4e generation-delta loader closure:
+
+- A source-level caller audit found a second, narrower generation-v2 reader
+  island after the installed query cache was removed. The global
+  `ii42_unified_delta_load*` APIs and `Ii42UnifiedDelta` identity/container have
+  no caller outside their own implementation and header declarations. Hidden
+  symbol visibility does not make this product code acceptable.
+- Remove only those loader APIs, their prefix scanner, generation-delta identity
+  initializer, and helpers that lose their final caller. Keep the typed
+  `Ii42UnifiedDeltaDocument` decoder for now: the installed owner-only semantic
+  quarantine diagnostic still calls it. Keep linked-L0 page/record codecs, XID
+  visibility, append serialization, the v3 full-overlay oracle, and current
+  document-COW semantic completion unchanged.
+- Do not remove the old semantic-generation reader/cursor API in this commit.
+  It is independently uncalled and will be a later mechanical slice after its
+  generation-page closure is separated from current payload writing. Do not
+  combine that larger deletion with the narrow delta-loader removal.
+- Extend the product inventory to reject the retired loader API and container
+  types. Rebuild warning-clean after root deletion and prune only newly unused
+  static leaves. Validate independent golden parity, native lifecycle,
+  real-model mutable lifecycle, storage-v2 rejection/recovery, preload,
+  isolated SQL regression, and source/staged artifact identity before commit.
+- Stop on any result, root, lock/WAL, RSS, linked-L0, semantic-completion,
+  preload-residency, or BM25 change. This slice changes no installed SQL or
+  supported storage behavior.
+
+Closure evidence:
+
+- The fresh staged root is `/tmp/ii42-arch3-4e-stage.CgGpmx`. Source and staged
+  dylibs share SHA-256
+  `3d7ac69043d02537fb05646ad52f8c0cc303e95eff8fa4dbe863e05320ae6621`;
+  staged control and SQL SHA-256 values are respectively
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity passes every frozen surface at
+  `/tmp/ii42-arch3-4e-golden.json`; native v3 lifecycle passes `80/80` at
+  `/tmp/ii42-arch3-4e-native.json`; and real-model lexical-first mutable
+  lifecycle passes `71/71` at `/tmp/ii42-arch3-4e-mutable.json`.
+- Exact-root preload lifecycle passes. All 12 storage-v2 product boundaries
+  reject the retired layout and explicit REINDEX restores v3 at
+  `/tmp/ii42-arch3-4e-storage-boundary.json`. Isolated staged SQL regression
+  passes `1/1` under `/tmp/ii42-arch3-4e-regression`.
+- The Homebrew PG18 build and CMake build are warning-clean, core CTest passes
+  `1/1`, and product inventory, modified-script `py_compile`, retired-name
+  source scan, source/staged artifact identity, and `git diff --check` pass.
+  No installed SQL, result, root, linked-L0, completion, preload, lock/WAL, RSS,
+  or BM25 contract changed.
+
+CSG-I121 diagnostic follow-up:
+
+- `ii42_index_semantic_quarantine_internal()` correctly rejects unsupported
+  storage before execution, but its detail scanner still reads generation-v2
+  `meta.delta_*` pages. A valid v3 metapage requires those fields to be zero, so
+  the installed owner-only diagnostic cannot enumerate durable v3 quarantine
+  rows even though the document-COW/linked-L0 authority and aggregate telemetry
+  can contain them.
+- Do not hide this by retaining the v2 scanner or weakening the storage guard.
+  After slice 4e, establish a dedicated contract slice that projects exact
+  quarantine details from the checked v3 document authority and matching
+  linked-L0 transitions, preserving owner-only ACL, bounded memory, restart,
+  replication, update/delete supersession, and existing JSON shape. Only then
+  remove the v2 quarantine scanner and shared legacy document representation.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

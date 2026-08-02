@@ -1154,7 +1154,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_xact_callback('
     )
     callback_end = source.find(
-        '\nstatic bool\nii42_am_meta_uses_generation_delta_storage(',
+        '\nstatic bool\nii42_am_meta_uses_convergent_segment_storage(',
         callback_start,
     )
     if callback_start < 0 or callback_end < 0:
@@ -1893,6 +1893,14 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_unified_delta_cache_preload',
         'ii42_unified_delta_shared_',
         'ii42_unified_local_delta_cache',
+        'Ii42UnifiedDeltaIdentity',
+        'typedef struct Ii42UnifiedDelta\n',
+        'ii42_unified_delta_load(',
+        'ii42_unified_delta_load_snapshot',
+        'ii42_unified_delta_free(',
+        'ii42_am_unified_delta_load_prefix(',
+        'ii42_am_unified_delta_identity_init(',
+        'ii42_am_meta_uses_generation_delta_storage(',
     )
     paths = (
         AM_SOURCE_PATH,
