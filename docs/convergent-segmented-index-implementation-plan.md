@@ -3587,6 +3587,51 @@ ARCH-4 slice 3a.1 closure evidence:
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
+#### ARCH-4 Slice 3b: Payload-Health Projection Contract
+
+Move only `ii42_am_payload_health_state` and
+`ii42_am_payload_health()` into `ii42_am_meta.c/.h`. Health is an immutable
+projection over one copied metapage plus the relation's physical block count;
+it is not recovery, validation of the complete segment closure, or publication
+authority.
+
+Boundary rules:
+
+- preserve exact zero initialization, status/reason precedence, expected and
+  capacity byte calculations, root-deserialization result, out-of-bounds test,
+  and stale/corrupt/rebuild flag interpretation;
+- use the existing checked `ii42_am_relation_nblocks()` projection. The health
+  function may deserialize the fixed copied root but must not load a manifest,
+  linked L0, COW object, relation page beyond the metapage already read by the
+  caller, mutation debt, cache state, or model/runtime state;
+- expose only the fixed value result and a typed read-projection function.
+  `ii42_am.c` retains call-site policy: whether corruption is diagnostic,
+  fail-closed, refreshable, preloadable, or maintenance work;
+- do not move payload status JSON, error construction, rebuild admission,
+  relation description, query/preload/maintenance execution, metapage writers,
+  root publication, locks, WAL, callbacks, or SQL entrypoints;
+- the function becomes a hidden internal module symbol, never an installed C or
+  SQL API. No second health implementation or compatibility wrapper remains.
+
+Mechanical acceptance gate:
+
+1. The health struct and function have one owner in `ii42_am_meta`; `ii42_am.c`
+   has no definition or private prototype and only typed calls.
+2. Inventory rejects forbidden traversal/publication/runtime dependencies in
+   the health closure and rejects duplicate ownership. Object/symbol inspection
+   proves the implementation resides only in `ii42_am_meta.o` and is not a
+   public dylib symbol.
+3. The metapage boundary and one-page corruption gates preserve every exact
+   reason and recovery result. Golden parity, native `80/80`, real-model SAE
+   lifecycle, SQL regression, schema/ACL, warning-clean PG18, CMake/CTest,
+   artifact identity, inventory, `py_compile`, and diff gates pass.
+4. Any output, reason, root/score byte, lock/WAL, lifecycle, memory, or BM25
+   baseline change stops the slice. No neighboring metapage or publication
+   helper may move to make the extraction easier.
+
+This is a planning-only contract. The health projection moves in a separate
+mechanical commit.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
