@@ -5476,6 +5476,31 @@ Close CSG-I123 on the pre-5d parent before restoring the scan extraction:
    BM25 performance gates. Any deadlock, blocking fallback, root/score change,
    storage growth, or measurable no-reuse regression rejects the repair.
 
+The first ownership implementation proved the deterministic fence and passed
+the 8x8 12-cycle gate, but one 8x8 24-cycle run still reproduced both the L0
+retirement-target and document-COW patch failures. The same binary then passed
+both 1-reader/8-writer and 8-reader/1-writer 24-cycle controls. Current-root
+diagnostics also accounted for every interior unreachable page as either a
+retired hint or a recyclable marker. Therefore the initial fence is necessary
+but not sufficient: the remaining defect requires simultaneous reader and
+mutation pressure and is not explained by a retired hint overlapping the
+current root.
+
+Before CSG-I123 can close, the implementation must additionally:
+
+6. Capture a failing mixed-pressure root, retirement set, FSM marker set, and
+   actor timeline before temporary-cluster teardown. Distinguish a stale-root
+   lifetime violation from L0 event-order corruption; do not add another lock
+   or validation scan until that evidence selects one boundary.
+7. Prove that every root which can still be used by a page-native query is
+   drained before any referenced page becomes an FSM marker, including
+   repeated query calls and fixed-root progressive scans. If this is already
+   guaranteed, prove instead that pending/active L0 events remain ordered and
+   idempotent across concurrent writer, VACUUM, rotation, seal, and compaction.
+8. Require repeated, not one-shot, 8x8 24-cycle success after the selected
+   repair. The two one-axis controls remain mandatory diagnostics but cannot
+   substitute for the mixed-pressure gate.
+
 The CSG-I123 contract, implementation, closure evidence, and restored 5d
 extraction remain separate commits. Slice 5d stays uncommitted until the
 repaired parent passes this stop gate.
@@ -6425,7 +6450,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
 | CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Convergent `VACUUM` now acquires transaction-scoped per-index maintenance authority before root/COW/L0 discovery while retaining its short writer-barrier publication upgrade. A deterministic paused-seal probe proves the lock boundary, repeated 8x8x24 stress is exact, and native 80/80, mutable 71/71, SAE 15/15, transaction 21/21, 140k frontier 10/10, replication, runtime-service, storage-plateau, and 40k performance gates pass. | Resolved |
 | CSG-I122 | P1 | The orphaned May storage-bloat smoke races `auto_preload`, then requires retired generation-page diagnostics and pre-v3 reuse result strings. Bounded waiting proves the first race, but translating the remaining assertions would restore an obsolete lifecycle. | Preserve the non-blocking single-publisher runtime contract, retire the unreferenced smoke, and qualify storage through the current same-index fixed-live native/oracle, zero-debt, 24-cycle page/byte plateau gate. The 8x8 run completes 288/288 mutations and all 24 fixed-live cycles plateau at 1,778 pages. | Resolved |
-| CSG-I123 | P0 | Retired-page reuse drains old readers and authenticates the current root under a conditional relation `AccessExclusiveLock`, but releases that fence before reused pages are written and the replacement root is published. A new reader can therefore pin the still-current old root during that gap and read overwritten immutable COW/L0 pages. Slice 5d timing exposed the CSG-I120/I121 corruption signature; disabling reuse removed corruption but deliberately prevented reclamation convergence. | Transfer successful reader-fence ownership to each reuse caller and retain it through reused-page write, root publication, WAL flush, and FSM handoff, with unconditional cleanup and append fallback when the nonblocking fence is unavailable. Prove the boundary with a deterministic paused-reuse reader probe, repeated 8x8 stress, and the complete staged lifecycle/storage/performance matrix before restoring slice 5d. | Open |
+| CSG-I123 | P0 | Retired-page reuse originally released its reader fence before reused-page writes and root publication. Retaining the fence closed the deterministic gap and passed 8x8x12, but one 8x8x24 run still reproduced L0 retirement-target and document-COW failures. Both 1-reader/8-writer and 8-reader/1-writer 24-cycle controls passed, and current-root reachability exactly accounted for retired hints plus FSM markers. The residual defect therefore requires mixed reader/mutation pressure and is either a stale-root lifetime edge outside the initial fence or an L0 ordering/idempotence failure. | Preserve the successful fence ownership, capture the failing mixed-pressure root/FSM/L0 timeline, select exactly one authority boundary from that evidence, and require repeated 8x8x24 success plus the complete staged lifecycle/storage/performance matrix before restoring slice 5d. | Open |
 
 ### CSG-I119 closure slices
 
