@@ -3064,6 +3064,54 @@ ARCH-4 slice 1b closure evidence:
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
+#### ARCH-4 Slice 1c: Private Parsed-Layout Contract
+
+The final options-only slice makes the PostgreSQL reloptions varlena layout an
+implementation detail of `ii42_am_options.c`. It removes the last three direct
+`rd_options` readers from the AM entry module without moving runtime or text
+processing into the options authority.
+
+Expose only two immutable projections:
+
+- a borrowed per-index `model_path`, or `NULL` when the relation has no such
+  option;
+- a typed text policy containing lowercase, stemming, diacritic-folding, and a
+  borrowed raw comma-separated stopword string. When reloptions are absent it
+  returns the existing `true/false/false/NULL` defaults.
+
+Boundary rules:
+
+- returned strings remain owned by the relation's relcache `rd_options`; the
+  caller must keep the already-open `Relation` valid and may neither retain nor
+  free those pointers after relation/relcache lifetime;
+- the options module allocates nothing and acquires no lock, snapshot, catalog
+  tuple, buffer, root, WAL, runtime lease, or model session for either
+  projection;
+- the AM owner retains the `ii42.sae_model_path` fallback, missing-model error,
+  checkout signature, stopword splitting/normalization, palloc/free lifecycle,
+  and runtime-contract digest assembly;
+- `ii42_am_options` and `GET_STRING_RELOPTION` become private to
+  `ii42_am_options.c`. No generic string lookup API or second configuration
+  representation is introduced.
+
+Mechanical acceptance gate:
+
+1. No source except `ii42_am_options.c` names `ii42_am_options`, dereferences
+   `rd_options`, or uses `GET_STRING_RELOPTION`; product inventory enforces the
+   boundary.
+2. Both current model-path call sites and the index text-policy reader consume
+   the typed projections. No fallback, parser, normalizer, allocator, runtime
+   signature, or caller behavior moves.
+3. Golden parity, native v3 `80/80`, real-model SAE `15/15`, schema/ACL,
+   isolated regression, warning-clean PG18, CMake/CTest, hidden-symbol,
+   artifact-identity, inventory, `py_compile`, and diff gates all pass from
+   fresh directories.
+4. Any error-text, default, score/order, root, SQL/control, lock/WAL, RSS, or
+   BM25 behavior change stops the slice.
+
+This is a planning-only contract. The mechanical privacy move is a separate
+commit and may not absorb text parsing, runtime contract, build, or SQL logic.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
