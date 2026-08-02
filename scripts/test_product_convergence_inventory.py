@@ -868,8 +868,6 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_schedule_background_maintenance(indexRelation)',
         'AND NOT COALESCE(c.reloptions, ARRAY[]::text[])',
         "@> ARRAY['consistency=manual']::text[]",
-        'ii42_semantic_reader_open_delta_snapshot(Oid index_oid)',
-        'ii42_semantic_reader_refresh_delta_snapshot(',
         'must be superuser to clear the ii42 generation cache',
         'ii42.onnxruntime_intra_op_threads',
     )
@@ -1120,36 +1118,6 @@ def check_c_contract(errors: list[str]) -> None:
                     f'missing {needle!r}'
                 )
 
-    reader_start = source.find(
-        'ii42_semantic_reader_open_expected_internal('
-    )
-    reader_end = source.find(
-        '\nIi42SemanticReader *\nii42_semantic_reader_open_expected(',
-        reader_start,
-    )
-    if reader_start < 0 or reader_end < 0:
-        errors.append(
-            f'{AM_SOURCE_PATH.name}: stable semantic reader block not found'
-        )
-    else:
-        reader_block = source[reader_start:reader_end]
-        reader_order = (
-            'reader->index_relation = index_open(index_oid, AccessShareLock)',
-            'ii42_unified_delta_snapshot_lock(index_oid)',
-            'ii42_am_read_meta(reader->index_relation, &meta)',
-        )
-        reader_positions = [
-            reader_block.find(needle) for needle in reader_order
-        ]
-        if (
-            any(position < 0 for position in reader_positions)
-            or reader_positions != sorted(reader_positions)
-        ):
-            errors.append(
-                f'{AM_SOURCE_PATH.name}: semantic reader no longer acquires '
-                'relation and delta snapshot in the required order'
-            )
-
     callback_start = source.find(
         '\nstatic void\nii42_am_xact_callback('
     )
@@ -1183,35 +1151,6 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: transaction callback retains '
                     f'foreground model or generation work {forbidden!r}'
                 )
-
-    reader_close_start = source.find(
-        '\nvoid\nii42_semantic_reader_close('
-    )
-    reader_close_end = source.find(
-        '\nstatic uint64\nii42_am_segment_object_bytes_add(',
-        reader_close_start,
-    )
-    if reader_close_start < 0 or reader_close_end < 0:
-        errors.append(
-            f'{AM_SOURCE_PATH.name}: semantic reader close block not found'
-        )
-    else:
-        reader_close_block = source[reader_close_start:reader_close_end]
-        release_position = reader_close_block.find(
-            'ii42_semantic_reader_release_delta_snapshot(reader)'
-        )
-        relation_position = reader_close_block.find(
-            'index_close(reader->index_relation, AccessShareLock)'
-        )
-        if (
-            release_position < 0
-            or relation_position < 0
-            or release_position > relation_position
-        ):
-            errors.append(
-                f'{AM_SOURCE_PATH.name}: semantic reader close does not '
-                'release the delta snapshot before its relation lock'
-            )
 
     if 'SetIntraOpNumThreads' not in semantic_source:
         errors.append(
@@ -1339,7 +1278,6 @@ def check_c_contract(errors: list[str]) -> None:
         '"batch completion"',
         '"generation publication"',
         'response_checkout_signature',
-        'ii42_semantic_reader_open_delta_snapshot_expected(',
     )
     for contract in checkout_generation_contracts:
         if contract not in source:
@@ -1924,6 +1862,19 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_am_delta_record_header',
         'ii42_am_unified_delta_header',
         'II42_AM_PAGE_DELTA',
+        'Ii42SemanticReader',
+        'Ii42SemanticDocumentCursor',
+        'Ii42SemanticGenerationInfo',
+        'ii42_semantic_reader_',
+        'ii42_semantic_document_cursor_',
+        'SaeEvidenceResidentPayload',
+        'SaeEvidenceResidentReadFn',
+        'ii42_unified_delta_snapshot_lock',
+        'ii42_unified_delta_snapshot_unlock',
+        'ii42_am_test_unified_delta_snapshot_pause',
+        'ii42.test_unified_delta_snapshot_pause_ms',
+        'ii42_am_delta_generation_identity_matches',
+        'II42_AM_PAGE_GENERATION_DATA',
     )
     paths = (
         AM_SOURCE_PATH,

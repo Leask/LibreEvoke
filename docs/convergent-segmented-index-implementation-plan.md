@@ -1943,6 +1943,70 @@ ARCH-3 slice 4g closure evidence:
   no installed SQL, storage bytes, JSON, score, root publication, lock/WAL,
   preload, semantic-completion, RSS ownership, or BM25 contract.
 
+ARCH-3 slice 4h direct-reader deletion boundary:
+
+- The post-4g whole-repository caller audit finds no consumer of
+  `Ii42SemanticReader`, `Ii42SemanticDocumentCursor`, or their exported header
+  APIs outside their own implementation closure and inventory assertions. The
+  document cursor is the only consumer of the callback-backed resident payload
+  decoder in `ii42_semantic.c`; the reader is the only consumer of the shared
+  generation-snapshot lock wrappers, reader-only pause hook, generation-delta
+  identity comparator, generation-data TID-page kind, and TID cache.
+- Remove that complete reader/cursor closure and make product inventory reject
+  its names. Convert the inventory's old lock-order assertions into absence
+  assertions; they described an unsupported generation-v2 reader rather than a
+  current product invariant.
+- Retain the exclusive generation barrier used to serialize full relation
+  replacement and `REINDEX`. Retain the semantic-data page header/helper,
+  durable metapage fields, and storage-layout validation that still provide the
+  explicit fail-closed/REINDEX boundary for unsupported on-disk generations.
+  Retain the unified payload magic/version constants used by the current
+  page-native semantic compiler.
+- This is a mechanical unreachable-code deletion only. It must not change
+  installed SQL, metapage bytes, root identity, scores, JSON, lock/WAL order,
+  semantic completion, preload ownership, RSS, or BM25 behavior. Qualify it with
+  the same warning-clean builds, exactness, lifecycle, transaction, replication,
+  preload, storage-boundary, staged-package, and artifact-identity gates as 4g.
+  Stop if any deleted name has a caller or any retained v3 path depends on the
+  reader's ShareLock side of the generation barrier.
+
+ARCH-3 slice 4h closure evidence:
+
+- The direct semantic reader, document cursor, callback-backed resident
+  decoder, reader-only generation snapshot ShareLock wrappers, pause hook,
+  delta-identity comparator, generation-data TID page kind, and public header
+  surface are deleted. Product inventory rejects every retired name. The
+  exclusive generation barrier remains around full replacement and `REINDEX`;
+  semantic-data validation and the durable metapage rejection boundary remain
+  unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4h-stage.EA81Gt`. Source, staged,
+  and installed dylibs share SHA-256
+  `e2d18349e6544238bd2867ebee807bc65318e003e47c1ab7f7448e8b0340d763`.
+  Source, staged, and installed control and version SQL artifacts are also
+  byte-identical, with SHA-256 values
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity passes at `/tmp/ii42-arch3-4h-golden.json` with
+  unchanged manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`.
+  Native lifecycle passes `80/80` at `/tmp/ii42-arch3-4h-native.json`,
+  real-model mutable lifecycle passes `71/71` at
+  `/tmp/ii42-arch3-4h-mutable.json`, and transaction/2PC/restart passes `21/21`
+  at `/tmp/ii42-arch3-4h-transaction.json`.
+- Exact quarantine diagnostics pass at
+  `/tmp/ii42-arch3-4h-quarantine.json`; physical replication passes at
+  `/tmp/ii42-arch3-4h-replication.json`; exact-root preload, standby replay and
+  auto-preload, and runtime-service restart pass. All 12 retired storage-v2
+  product boundaries fail closed and explicit `REINDEX` restores v3 at
+  `/tmp/ii42-arch3-4h-storage-boundary.json`. Isolated staged SQL regression
+  passes `1/1` under `/tmp/ii42-arch3-4h-regression.A5xaUT`.
+- PG18 and CMake builds are warning-clean; CTest passes `1/1`; product
+  inventory, modified-script `py_compile`, retired-name source scan, and
+  `git diff --check` pass. The slice changes no installed SQL, metapage/root
+  bytes, result IDs/order/scores, current completion/preload ownership, or BM25
+  contract.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

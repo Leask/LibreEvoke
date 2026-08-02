@@ -116,97 +116,6 @@ void ii42_semantic_write_unified_payload(
     void *write_context
 );
 
-typedef struct Ii42SemanticReader Ii42SemanticReader;
-typedef struct Ii42SemanticDocumentCursor Ii42SemanticDocumentCursor;
-
-typedef struct Ii42SemanticGenerationInfo
-{
-    uint32 doc_count;
-    uint32 lexical_dims;
-    uint32 semantic_dims;
-    uint32 method;
-    uint32 idf_method;
-    float4 k1;
-    float4 b;
-    float4 delta;
-    float4 semantic_budget_ratio;
-} Ii42SemanticGenerationInfo;
-
-Ii42SemanticReader *ii42_semantic_reader_open_expected(
-    Oid index_oid,
-    const char *expected_signature,
-    uint32 expected_record_count
-);
-Ii42SemanticReader *ii42_semantic_reader_open(Oid index_oid);
-Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot(Oid index_oid);
-Ii42SemanticReader *ii42_semantic_reader_open_delta_snapshot_expected(
-    Oid index_oid,
-    const char *expected_signature
-);
-bool ii42_semantic_reader_refresh_delta_snapshot(
-    Ii42SemanticReader *reader
-);
-void ii42_semantic_reader_release_delta_snapshot(
-    Ii42SemanticReader *reader
-);
-Size ii42_semantic_reader_length(const Ii42SemanticReader *reader);
-uint32 ii42_semantic_reader_doc_count(
-    const Ii42SemanticReader *reader
-);
-bool ii42_semantic_reader_read_tid(
-    Ii42SemanticReader *reader,
-    uint32 doc_ord,
-    ItemPointerData *destination
-);
-void ii42_semantic_reader_copy_tids(
-    Ii42SemanticReader *reader,
-    ItemPointerData *destination,
-    uint32 destination_count
-);
-void ii42_semantic_reader_copy(
-    void *reader_context,
-    Size offset,
-    void *destination,
-    Size length
-);
-void ii42_semantic_reader_close(Ii42SemanticReader *reader);
-Ii42SemanticDocumentCursor *ii42_semantic_document_cursor_open(
-    Ii42SemanticReader *reader
-);
-void ii42_semantic_document_cursor_info(
-    const Ii42SemanticDocumentCursor *cursor,
-    Ii42SemanticGenerationInfo *info_out
-);
-uint32 ii42_semantic_document_cursor_doc_length(
-    const Ii42SemanticDocumentCursor *cursor,
-    uint32 doc_ord
-);
-uint32 ii42_semantic_document_cursor_lexical_count(
-    const Ii42SemanticDocumentCursor *cursor,
-    uint32 doc_ord
-);
-void ii42_semantic_document_cursor_lexical_pair(
-    const Ii42SemanticDocumentCursor *cursor,
-    uint32 doc_ord,
-    uint32 pair_offset,
-    uint32 *atom_id_out,
-    uint32 *term_frequency_out
-);
-uint32 ii42_semantic_document_cursor_semantic_count(
-    const Ii42SemanticDocumentCursor *cursor,
-    uint32 doc_ord
-);
-void ii42_semantic_document_cursor_semantic_pair(
-    const Ii42SemanticDocumentCursor *cursor,
-    uint32 doc_ord,
-    uint32 pair_offset,
-    uint32 *atom_id_out,
-    float4 *impact_out
-);
-void ii42_semantic_document_cursor_close(
-    Ii42SemanticDocumentCursor *cursor
-);
-
 bool ii42_unified_delta_record_maybe_committed(TransactionId record_xid);
 void ii42_unified_delta_records_maybe_committed(
     const TransactionId *record_xids,
@@ -214,8 +123,6 @@ void ii42_unified_delta_records_maybe_committed(
     uint32 record_count
 );
 void ii42_unified_require_shared_runtime(void);
-void ii42_unified_delta_snapshot_lock(Oid index_oid);
-void ii42_unified_delta_snapshot_unlock(Oid index_oid);
 void ii42_unified_delta_append_lock(Oid index_oid);
 void ii42_unified_delta_append_unlock(Oid index_oid);
 bool ii42_unified_delta_current_xact_modified(Oid index_oid);
