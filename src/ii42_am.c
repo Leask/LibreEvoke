@@ -855,16 +855,12 @@ typedef struct ii42_am_cache_generation
 {
     RelFileLocator locator;
     ii42_am_meta_page meta;
-    void *block;
     ii42_segment_storage_snapshot *segment_snapshot;
     ItemPointerData *doc_tids;
     ii42_index index;
-    size_t *vocab_offsets;
     uint32_t *sorted_vocab_ids;
     ii42_am_vocab_item *sorted_vocab;
-    bool delta_overlay_materialized;
     bool snapshot_sensitive;
-    bool index_owns_allocations;
 } ii42_am_cache_generation;
 
 typedef struct ii42_am_cache_workspace
@@ -884,7 +880,6 @@ typedef struct ii42_am_cache_entry
     MemoryContext mcxt;
     ii42_am_cache_generation generation;
     ii42_am_cache_workspace workspace;
-    struct ii42_am_cache_entry *delta_overlay;
 } ii42_am_cache_entry;
 
 typedef struct ii42_am_tombstone_view
@@ -1157,7 +1152,6 @@ static void ii42_init_reloptions(void);
 static void ii42_am_cache_build_sorted_vocab(
     ii42_am_cache_entry *entry
 );
-static char *ii42_am_generation_ptr(void *block, size_t offset);
 static bool ii42_am_shared_preload_available(void);
 static bool ii42_am_shared_preload_cache_available(void);
 static Size ii42_am_shared_preload_arena_size(void);
@@ -1955,13 +1949,6 @@ ii42_am_generation_vocab_token(
     uint32_t token_id
 )
 {
-    if (entry->generation.vocab_offsets != NULL)
-    {
-        return ii42_am_generation_ptr(
-            entry->generation.block,
-            entry->generation.vocab_offsets[token_id]
-        );
-    }
     return entry->generation.index.vocab[token_id];
 }
 
@@ -2064,18 +2051,6 @@ ii42_am_checked_add_size(size_t a, size_t b, size_t *out)
     return true;
 }
 
-
-static char *
-ii42_am_generation_ptr(void *block, size_t offset)
-{
-    if (offset == 0)
-    {
-        return NULL;
-    }
-
-    return ((char *) block) + offset;
-}
-
 pg_noreturn static void
 ii42_am_oom(void)
 {
@@ -2117,10 +2092,6 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
         return;
     }
 
-    if (entry->delta_overlay != NULL)
-    {
-        ii42_am_cache_entry_reset(entry->delta_overlay);
-    }
     if (entry->generation.segment_snapshot != NULL)
     {
         ii42_segment_storage_snapshot_free(
@@ -2131,21 +2102,12 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
     {
         MemoryContextDelete(entry->mcxt);
     }
-    if (entry->generation.index_owns_allocations)
-    {
-        ii42_index_free(&entry->generation.index);
-    }
-    else
-    {
-        ii42_index_init(&entry->generation.index);
-    }
+    ii42_index_init(&entry->generation.index);
     memset(&entry->generation.locator, 0, sizeof(entry->generation.locator));
     memset(&entry->generation.meta, 0, sizeof(entry->generation.meta));
     entry->mcxt = NULL;
-    entry->generation.block = NULL;
     entry->generation.segment_snapshot = NULL;
     entry->generation.doc_tids = NULL;
-    entry->generation.vocab_offsets = NULL;
     entry->generation.sorted_vocab_ids = NULL;
     entry->generation.sorted_vocab = NULL;
     entry->workspace.score_workspace = NULL;
@@ -2154,10 +2116,7 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
     entry->workspace.touched_doc_capacity = 0;
     entry->workspace.touched_doc_len = 0;
     entry->workspace.last_used = 0;
-    entry->delta_overlay = NULL;
-    entry->generation.delta_overlay_materialized = false;
     entry->generation.snapshot_sensitive = false;
-    entry->generation.index_owns_allocations = false;
     entry->lease_count = 0;
 }
 
@@ -2178,28 +2137,11 @@ ii42_am_cache_acquire_lease(ii42_am_cache_entry *entry)
 static void
 ii42_am_cache_release_lease(ii42_am_cache_entry *entry)
 {
-    Oid index_oid;
-
     if (entry == NULL || entry->lease_count == 0)
     {
         return;
     }
     entry->lease_count--;
-    if (entry->lease_count > 0 ||
-        !entry->generation.delta_overlay_materialized)
-    {
-        return;
-    }
-
-    /*
-     * A materialized delta overlay is filtered through the statement's heap
-     * snapshot. It must never survive that statement: generation metadata
-     * cannot distinguish two PostgreSQL snapshots over the same physical
-     * append-only delta.
-     */
-    index_oid = entry->index_oid;
-    ii42_am_cache_entry_reset(entry);
-    entry->index_oid = index_oid;
 }
 
 static Size
@@ -4647,19 +4589,7 @@ ii42_am_cache_entry_matches(
     {
         return false;
     }
-
-    if (!entry->generation.delta_overlay_materialized)
-    {
-        return true;
-    }
-
-    return entry->generation.meta.flags == meta->flags &&
-        entry->generation.meta.delta_record_count == meta->delta_record_count &&
-        entry->generation.meta.delta_bytes_len == meta->delta_bytes_len &&
-        entry->generation.meta.pending_write_tuples ==
-            meta->pending_write_tuples &&
-        entry->generation.meta.pending_delete_tuples ==
-            meta->pending_delete_tuples;
+    return true;
 }
 
 static void
@@ -22956,8 +22886,6 @@ ii42_am_get_cached_segment_index(
             entry->generation.segment_snapshot->doc_tids;
         entry->generation.locator = indexRelation->rd_locator;
         entry->generation.meta = meta;
-        entry->generation.index_owns_allocations = false;
-        entry->generation.delta_overlay_materialized = false;
         ii42_am_cache_build_sorted_vocab(entry);
         MemoryContextSwitchTo(oldcontext);
 

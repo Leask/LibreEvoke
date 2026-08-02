@@ -2388,6 +2388,48 @@ ARCH-3 slice 4p closure evidence:
   `git diff --check` pass. Result identity, score, root authority, lock/WAL,
   bounded memory, runtime ownership, and BM25 behavior did not change.
 
+ARCH-3 slice 4q dead-flat-cache-state boundary:
+
+- Every product cache entry is loaded by
+  `ii42_am_get_cached_segment_index`, which allocates a checked
+  `segment_snapshot` and aliases its index metadata. No remaining producer
+  assigns a flat generation block, vocabulary offsets, owned flat index,
+  materialized delta overlay, or nested overlay cache entry.
+- Remove only those zero-producer fields, their reset/match/release branches,
+  and the unreachable offset-based vocabulary accessor. Preserve snapshot
+  sensitivity, segment ownership, sorted vocabulary lookup, workspace leases,
+  and all page-native scoring unchanged.
+- This mechanical state deletion is separate from removing the still-compiled
+  flat sparse scorer. Require warning-clean PG18/CMake builds, inventory and
+  full staged lifecycle/recovery/replication gates before committing it.
+
+ARCH-3 slice 4q closure evidence:
+
+- Flat generation block/offset ownership, nested/materialized overlay state,
+  and owned-flat-index cleanup are deleted. Cache entries now express their
+  actual product ownership: one checked segment snapshot, current metadata,
+  sorted vocabulary projection, bounded workspace, and a lease count.
+  Snapshot-sensitive active-L0 entries retain their existing no-reuse rule.
+- The fresh staged root is `/tmp/ii42-arch3-4q-stage.aA9EtX`; full evidence is
+  under `/tmp/ii42-arch3-4q-evidence.jNjVKp`. Source, staged, and installed
+  dylibs share SHA-256
+  `4760633bb93703d8565244a1f376327365fc51e23ca3953742cdbcb126bd1727`.
+  Version SQL and control remain byte-identical to 4p at
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`
+  and
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+  PG18/CMake builds, CTest `1/1`, inventory, modified-script `py_compile`, and
+  `git diff --check` pass. No score, root, lock/WAL, memory, runtime ownership,
+  SQL, or BM25 behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

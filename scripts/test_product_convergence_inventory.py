@@ -1921,6 +1921,12 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'delta_cache_hits',
         'delta_cache_misses',
         'delta_cache_decoded_postings',
+        'generation.block',
+        'generation.vocab_offsets',
+        'delta_overlay_materialized',
+        'index_owns_allocations',
+        '->delta_overlay',
+        'ii42_am_generation_ptr(',
     )
     paths = (
         AM_SOURCE_PATH,
