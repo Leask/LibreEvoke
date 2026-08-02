@@ -1052,6 +1052,44 @@ ARCH-3 slice 4b-contract closure evidence:
   now-unreachable decoded-cache implementation; generation-delta storage stays
   reserved for slice 4c.
 
+ARCH-3 slice 4b-mechanical active boundary:
+
+- A fresh Clang call graph over the current source identifies the decoded
+  semantic closure at `sae_semantic_reader_read_raw_tid` through end of
+  `ii42_semantic.c`: 54 definitions plus cache-owned types and declarations.
+  The apparent inbound edge to `sae_unified_delta_document_at` originates from
+  that same unreachable helper. Earlier resident-reader primitives remain
+  live through the page-native document cursor and are explicitly excluded.
+- In `ii42_am.c`, remove only decoded-payload APIs, the cache-only registry
+  kind, oversized-identity admission state, chain-publication telemetry, and
+  obsolete local-cache invalidation calls. Preserve ordinary generation wait
+  stripes/counters, exact-root prewarm markers, PostgreSQL buffer-cache
+  prewarming, lexical/tombstone/HOT_FOLD residency, linked-L0 authority, and
+  generation-delta storage interfaces reserved for slice 4c.
+- Deletion is compiler-driven: remove roots first, rebuild with explicit
+  unused-function and unused-variable diagnostics, and prune only newly
+  unreachable leaves. Any unexpected caller reclassifies the symbol instead
+  of broadening the deletion.
+
+ARCH-3 slice 4b validation correction:
+
+- The shared-registry capacity benchmark still required the retired
+  `tier=shared_preload` generation payload even though 4b-contract had already
+  made page-native prewarm plus one exact-root marker authoritative. The same
+  assertion fails against the untouched 4b-contract staged binary, so it is a
+  stale test contract rather than a 4b-mechanical regression.
+- The benchmark now keeps its original 1K/10K/65K occupancy,
+  eviction/clear/reload, exact-result, and 1/64-client pressure measurements,
+  but verifies `tier=postgres_buffer_cache` and exactly one real unified-warm
+  marker above synthetic occupancy. Its raw-state parser is local rather than
+  imported from the decoded-cache test that 4b removes.
+- A bounded replay against the 4b-contract binary passes exact query results,
+  one real marker, nine forced evictions, clear-to-zero, reload-to-one, and
+  invalid-capacity startup rejection at
+  `/tmp/ii42-arch3-4b-contract-registry-baseline-fixed.json`. This test-only
+  correction is committed before the mechanical product deletion; the full
+  capacity gate must run again against the new staged binary.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

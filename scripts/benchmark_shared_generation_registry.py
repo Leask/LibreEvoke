@@ -6,6 +6,7 @@ import argparse
 import concurrent.futures
 import json
 import math
+import re
 import statistics
 import tempfile
 import threading
@@ -22,9 +23,6 @@ from test_p2_mutable_lifecycle_smoke import (
     start_cluster,
     stop_cluster,
 )
-from test_unified_delta_incremental_cache import raw_state_integer
-
-
 SCHEMA = 'cap3_registry'
 INDEX_NAME = f'{SCHEMA}.docs_idx'
 DEFAULT_CAPACITIES = (1024, 10000, 65536)
@@ -32,11 +30,24 @@ DEFAULT_CLIENTS = (1, 16, 64)
 QUERY = 'shared generation registry'
 
 
+def raw_state_integer(state: dict[str, Any], name: str) -> int:
+    raw_state = str(state.get('raw_state', ''))
+    match = re.search(
+        rf'(?:^|, ){re.escape(name)}=([0-9]+)',
+        raw_state,
+    )
+    if match is None:
+        raise AssertionError(
+            f'shared registry state is missing {name}: {raw_state}'
+        )
+    return int(match.group(1))
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Measure production generation attach/release at 1K/10K/65K '
-            'registry occupancy.'
+            'Measure page-native query and exact-root marker behavior at '
+            '1K/10K/65K shared-registry occupancy.'
         ),
     )
     parser.add_argument(
@@ -143,8 +154,23 @@ def setup(connection: psycopg.Connection[Any]) -> tuple[tuple[int, float], ...]:
             (INDEX_NAME,),
         )
         preload = str(cursor.fetchone()[0])
-    if 'tier=shared_preload' not in preload:
-        raise AssertionError(f'index did not preload into shared arena: {preload}')
+    if 'tier=postgres_buffer_cache' not in preload:
+        raise AssertionError(
+            f'index did not use page-native buffer prewarm: {preload}'
+        )
+    state = registry_state(connection)
+    warm_entries = raw_state_integer(
+        {'raw_state': state},
+        'shared_preload_unified_warm_entries',
+    )
+    synthetic_entries = raw_state_integer(
+        {'raw_state': state},
+        'shared_preload_test_registry_fill',
+    )
+    if warm_entries != synthetic_entries + 1:
+        raise AssertionError(
+            f'index did not publish one exact-root marker: {state}'
+        )
     expected = query_rows(connection)
     if not expected:
         raise AssertionError('registry benchmark query returned no rows')
@@ -188,9 +214,9 @@ def registry_lifecycle_audit(
                 (f'{SCHEMA}.{index_name}',),
             )
             preload = str(cursor.fetchone()[0])
-        if 'tier=shared_preload' not in preload:
+        if 'tier=postgres_buffer_cache' not in preload:
             raise AssertionError(
-                f'churn index {index_name} did not enter shared preload'
+                f'churn index {index_name} did not use page-native prewarm'
             )
 
     after_churn = registry_state(connection)
@@ -223,7 +249,7 @@ def registry_lifecycle_audit(
         after_evictions > before_evictions and
         churn_query_exact and
         clear_entries == 0 and
-        'tier=shared_preload' in reload_result and
+        'tier=postgres_buffer_cache' in reload_result and
         recovered_query_exact and
         reload_entries == 1
     )
@@ -642,7 +668,7 @@ def main() -> int:
     )
     gates = evaluate_gates(observations, invalid_startup, args)
     report = {
-        'route': 'shared generation registry capacity',
+        'route': 'shared preload registry capacity',
         'capacities': list(capacities),
         'client_counts': list(clients),
         'queries_per_client': args.queries_per_client,
