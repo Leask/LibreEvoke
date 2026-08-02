@@ -381,9 +381,6 @@ typedef struct ii42_am_semantic_builder
     BufFile *lexical_pairs;
     uint32 *lexical_starts;
     uint32 lexical_pair_count;
-    BufFile *semantic_frontier_pairs;
-    uint32 *semantic_frontier_starts;
-    uint32 semantic_frontier_pair_count;
     size_t pair_len;
     uint32 max_atom_id;
     bool has_atoms;
@@ -11602,10 +11599,6 @@ ii42_am_semantic_merge_unified_rows(
     ii42_am_semantic_pair *semantic_pairs = NULL;
     BufFile *semantic_source_file = builder->doc_pairs;
     uint32 *semantic_source_starts = builder->doc_starts;
-    BufFile *semantic_frontier_file;
-    uint32 *semantic_frontier_starts;
-    uint32 semantic_frontier_count;
-    uint32 semantic_frontier_cursor = 0;
     BufFile *unified_file;
     uint32 *unified_starts;
     uint32 unified_count = 0;
@@ -11615,16 +11608,10 @@ ii42_am_semantic_merge_unified_rows(
     {
         ereport(ERROR, (errmsg("P2 semantic frontier is too large")));
     }
-    semantic_frontier_count = (uint32) builder->pair_len;
-
     lexical = ii42_am_semantic_build_lexical_rows(
         builder,
         lexical_index,
         doc_count
-    );
-    semantic_frontier_file = BufFileCreateTemp(false);
-    semantic_frontier_starts = palloc0(
-        sizeof(*semantic_frontier_starts) * ((Size) doc_count + 1)
     );
     for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
     {
@@ -11713,17 +11700,6 @@ ii42_am_semantic_merge_unified_rows(
                 ii42_am_semantic_pair_weight_cmp
             );
         }
-        for (uint32 offset = 0; offset < semantic_length; offset++)
-        {
-            BufFileWrite(
-                semantic_frontier_file,
-                &semantic_pairs[offset],
-                sizeof(*semantic_pairs)
-            );
-            semantic_frontier_cursor++;
-        }
-        semantic_frontier_starts[doc_ord + 1] =
-            semantic_frontier_cursor;
         if (keep > 1)
         {
             qsort(
@@ -11749,10 +11725,6 @@ ii42_am_semantic_merge_unified_rows(
         semantic_kept_count += keep;
         unified_starts[doc_ord + 1] = unified_count;
     }
-    if (semantic_frontier_cursor != semantic_frontier_count)
-    {
-        ereport(ERROR, (errmsg("P2 semantic frontier count diverged")));
-    }
     if (semantic_kept_count > UINT32_MAX ||
         unified_count != lexical.pair_count + semantic_kept_count)
     {
@@ -11764,20 +11736,12 @@ ii42_am_semantic_merge_unified_rows(
     builder->lexical_pair_count = lexical.pair_count;
     lexical.file = NULL;
     lexical.starts = NULL;
-    builder->semantic_frontier_pairs = semantic_frontier_file;
-    builder->semantic_frontier_starts = semantic_frontier_starts;
-    builder->semantic_frontier_pair_count = semantic_frontier_count;
     builder->doc_pairs = unified_file;
     builder->doc_starts = unified_starts;
     builder->doc_starts_len = (size_t) doc_count + 1;
     builder->doc_starts_cap = builder->doc_starts_len;
     builder->pair_len = unified_count;
     ii42_am_semantic_file_rewind(builder->doc_pairs, "unified document pairs");
-    ii42_am_semantic_file_rewind(
-        builder->semantic_frontier_pairs,
-        "semantic frontier document pairs"
-    );
-
     BufFileClose(semantic_source_file);
     pfree(semantic_source_starts);
     ii42_am_semantic_doc_pair_file_close(&lexical);
@@ -11786,9 +11750,6 @@ ii42_am_semantic_merge_unified_rows(
         pfree(semantic_pairs);
     }
 }
-
-
-
 
 static void
 ii42_am_semantic_build_segment_source(
@@ -12028,8 +11989,6 @@ ii42_am_semantic_builder_finish(
     builder->doc_pairs = NULL;
     BufFileClose(builder->lexical_pairs);
     builder->lexical_pairs = NULL;
-    BufFileClose(builder->semantic_frontier_pairs);
-    builder->semantic_frontier_pairs = NULL;
 }
 
 static void
@@ -12068,11 +12027,6 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
     {
         BufFileClose(builder->lexical_pairs);
         builder->lexical_pairs = NULL;
-    }
-    if (builder != NULL && builder->semantic_frontier_pairs != NULL)
-    {
-        BufFileClose(builder->semantic_frontier_pairs);
-        builder->semantic_frontier_pairs = NULL;
     }
 }
 

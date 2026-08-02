@@ -1906,6 +1906,9 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_am_semantic_build_lexical_atom_rows',
         'ii42_am_semantic_build_frontier_indexes',
         'ii42_am_semantic_auxiliary_files_close',
+        'builder->semantic_frontier_pairs',
+        'builder->semantic_frontier_starts',
+        'builder->semantic_frontier_pair_count',
     )
     paths = (
         AM_SOURCE_PATH,
