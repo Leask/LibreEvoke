@@ -75,6 +75,7 @@ endif
 
 OBJS = \
     src/ii42_am.o \
+    src/ii42_am_meta.o \
     src/ii42_am_options.o \
     src/ii42_am_sql.o \
     src/ii42_pg.o \

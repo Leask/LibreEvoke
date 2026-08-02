@@ -35,6 +35,8 @@ ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
+AM_META_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_meta.c'
+AM_META_HEADER_PATH = REPO_ROOT / 'src/ii42_am_meta.h'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
@@ -63,6 +65,9 @@ VACUUM_FRONTIER_SMOKE_PATH = (
 )
 STORAGE_LAYOUT_BOUNDARY_PATH = (
     REPO_ROOT / 'scripts/test_storage_layout_boundary.py'
+)
+METAPAGE_READ_BOUNDARY_PATH = (
+    REPO_ROOT / 'scripts/test_metapage_read_boundary.py'
 )
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
 REPLICATION_SMOKE_PATH = (
@@ -856,6 +861,8 @@ def check_active_scripts(errors: list[str]) -> None:
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    meta_source = AM_META_SOURCE_PATH.read_text(encoding='utf-8')
+    meta_header = AM_META_HEADER_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1135,7 +1142,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_xact_callback('
     )
     callback_end = source.find(
-        '\nstatic bool\nii42_am_meta_uses_convergent_segment_storage(',
+        '\nstatic bool\nii42_am_semantic_signature_valid(',
         callback_start,
     )
     if callback_start < 0 or callback_end < 0:
@@ -1578,6 +1585,8 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: retired SAE implementation module remains')
     if 'src/ii42_am_options.o' not in makefile:
         errors.append('Makefile: reloption authority module is missing')
+    if makefile.count('src/ii42_am_meta.o') != 1:
+        errors.append('Makefile: metapage authority does not have one owner')
     if makefile.count('src/ii42_am_sql.o') != 1:
         errors.append('Makefile: SQL authority module does not have one owner')
     for path, implementation_source in (
@@ -1870,6 +1879,129 @@ def check_c_contract(errors: list[str]) -> None:
                     f'remains: {retired_constructor}'
                 )
 
+    if '#include "ii42_am_meta.h"' not in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: checked metapage authority is not used'
+        )
+    meta_layout = 'typedef struct ii42_am_meta_page'
+    meta_layout_owners = []
+    for path in sorted((REPO_ROOT / 'src').glob('*.[ch]')):
+        if meta_layout in path.read_text(encoding='utf-8'):
+            meta_layout_owners.append(path)
+    if meta_layout_owners != [AM_META_HEADER_PATH]:
+        owners = ', '.join(path.name for path in meta_layout_owners)
+        errors.append(
+            'metapage wire layout does not have one header owner: '
+            f'{owners or "<none>"}'
+        )
+    for constant in (
+        'II42_AM_MAGIC',
+        'II42_AM_VERSION',
+        'II42_AM_PAGE_META',
+        'II42_AM_FLAG_STALE',
+        'II42_AM_FLAG_CORRUPT',
+        'II42_AM_FLAG_REBUILD_REQUIRED',
+        'II42_AM_FLAG_SEMANTIC_QUARANTINE',
+        'II42_AM_STORAGE_CONVERGENT_SEGMENTS',
+    ):
+        definition = re.compile(rf'^#define {constant}\b', re.MULTILINE)
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if definition.search(path.read_text(encoding='utf-8'))
+        ]
+        if owners != [AM_META_HEADER_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{constant}: metapage constant does not have one header '
+                f'owner: {owner_names or "<none>"}'
+            )
+    meta_read_functions = (
+        'ii42_am_meta_uses_convergent_segment_storage',
+        'ii42_am_require_convergent_segment_storage',
+        'ii42_am_segment_read_root_from_meta',
+        'ii42_am_relation_nblocks',
+        'ii42_am_read_meta',
+        'ii42_am_meta_has_pending_maintenance',
+    )
+    for function in meta_read_functions:
+        definition = re.compile(
+            rf'\n(?:bool|void|ii42_status|BlockNumber)\n'
+            rf'{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: checked metapage read does not have one owner: '
+                f'{owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: checked metapage read does not '
+                f'have one declaration: {function}'
+            )
+    normalize_definition = re.compile(
+        r'\nstatic void\nii42_am_normalize_meta_storage\('
+    )
+    if len(normalize_definition.findall(meta_source)) != 1:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: metapage normalization is not '
+            'private'
+        )
+    for path in sorted((REPO_ROOT / 'src').glob('*.[ch]')):
+        if path == AM_META_SOURCE_PATH:
+            continue
+        if 'ii42_am_normalize_meta_storage' in path.read_text(
+            encoding='utf-8'
+        ):
+            errors.append(
+                f'{path.name}: private metapage normalization escaped its '
+                'read authority'
+            )
+    if 'sizeof(ii42_am_meta_page)' not in meta_source:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: metapage size guard is missing'
+        )
+    for forbidden_meta_dependency in (
+        'MarkBufferDirty',
+        'GenericXLog',
+        'XLog',
+        'START_CRIT_SECTION',
+        'LWLock',
+        'LockRelation',
+        'ii42_am_cache',
+        'ii42_am_publish',
+        'ii42_am_schedule',
+        'ii42_am_write',
+        'ii42_runtime',
+        'ii42_model',
+        'ii42_segment_read_root_serialize',
+        'ii42_segment_publish',
+    ):
+        if forbidden_meta_dependency in meta_source:
+            errors.append(
+                f'{AM_META_SOURCE_PATH.name}: checked metapage reader '
+                f'acquired forbidden authority: {forbidden_meta_dependency!r}'
+            )
+    for forbidden_meta_header_dependency in (
+        'storage/bufmgr.h',
+        'storage/bufpage.h',
+        'ii42_page_query.h',
+        'ii42_runtime_service.h',
+        'ii42_segment_pages.h',
+        'ii42_storage.h',
+    ):
+        if forbidden_meta_header_dependency in meta_header:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: metapage wire contract exposes '
+                f'forbidden authority: {forbidden_meta_header_dependency!r}'
+            )
+
 
 def check_lifecycle_smoke(errors: list[str]) -> None:
     smoke = LIFECYCLE_SMOKE_PATH.read_text(encoding='utf-8')
@@ -1995,6 +2127,26 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
                 f'gate {needle!r}'
             )
 
+    metapage_smoke = METAPAGE_READ_BOUNDARY_PATH.read_text(
+        encoding='utf-8'
+    )
+    required_metapage_smoke = (
+        'META_MAGIC_OFFSET = PAGE_HEADER_SIZE',
+        'META_TID_BYTES_OFFSET = PAGE_HEADER_SIZE + 24',
+        'META_ROOT_OFFSET = PAGE_HEADER_SIZE + 153',
+        "'invalid ii42 index metapage'",
+        "'Validation failed: marked_corrupt.'",
+        "'Validation failed: invalid_segment_read_root.'",
+        "'Validation failed: segment_root_out_of_bounds.'",
+        "'REINDEX INDEX docs_control_idx;'",
+    )
+    for needle in required_metapage_smoke:
+        if needle not in metapage_smoke:
+            errors.append(
+                f'{METAPAGE_READ_BOUNDARY_PATH.name}: missing checked '
+                f'metapage gate {needle!r}'
+            )
+
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     if source.count('ii42_am_require_convergent_segment_storage(') < 18:
         errors.append(
@@ -2059,6 +2211,7 @@ def check_maturity_suite(errors: list[str]) -> None:
         'scripts/test_convergent_segment_read_smoke.py',
         'scripts/test_convergent_vacuum_frontier_smoke.py',
         'scripts/test_storage_layout_boundary.py',
+        'scripts/test_metapage_read_boundary.py',
         'scripts/test_runtime_service_temp_pg.py',
         'scripts/test_transactional_delta_lifecycle.py',
         'scripts/test_sae_transaction_many_index_budget.py',

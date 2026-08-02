@@ -83,6 +83,7 @@
 #include "common/sha2.h"
 
 #include "ii42_core.h"
+#include "ii42_am_meta.h"
 #include "ii42_am_options.h"
 #include "ii42_page_query.h"
 #include "ii42_p2_runtime.h"
@@ -95,19 +96,9 @@
 #include "ii42_storage.h"
 #include "ii42_text.h"
 
-#define II42_AM_MAGIC UINT32_C(0x53323542)
-#define II42_AM_VERSION 2
-
-#define II42_AM_PAGE_META 1
-
 #define II42_AM_SEMANTIC_MAX_INFLIGHT \
     II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
 
-#define II42_AM_FLAG_STALE UINT16_C(0x0001)
-#define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
-#define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
-#define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
-#define II42_AM_STORAGE_CONVERGENT_SEGMENTS 3
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER 12
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
 #define II42_AM_DML_BATCH_MAX_ROWS 256
@@ -472,43 +463,6 @@ typedef enum ii42_am_auto_preload_attempt
     II42_AM_AUTO_PRELOAD_DONE,
     II42_AM_AUTO_PRELOAD_BUSY
 } ii42_am_auto_preload_attempt;
-
-typedef struct ii42_am_meta_page
-{
-    uint32 magic;
-    uint16 version;
-    uint16 page_kind;
-    uint16 flags;
-    uint16 cache_epoch;
-    Oid source_type;
-    uint32 num_docs;
-    uint64 tid_bytes_len;
-    uint64 index_bytes_len;
-    uint32 delta_record_count;
-    uint64 delta_bytes_len;
-    uint32 pending_write_tuples;
-    uint32 pending_delete_tuples;
-    uint64 rebuild_count;
-    uint32 storage_version;
-    uint32 active_generation;
-    BlockNumber active_start_blkno;
-    uint32 active_data_pages;
-    BlockNumber delta_start_blkno;
-    uint32 delta_data_pages;
-    BlockNumber semantic_start_blkno;
-    uint32 semantic_data_pages;
-    uint32 semantic_record_count;
-    uint64 semantic_bytes_len;
-    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
-    uint8 segment_read_root_bytes[
-        II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE
-    ];
-} ii42_am_meta_page;
-
-StaticAssertDecl(
-    sizeof(ii42_am_meta_page) <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData),
-    "ii42 metapage payload exceeds one PostgreSQL page"
-);
 
 typedef struct ii42_am_payload_health_state
 {
@@ -1342,25 +1296,10 @@ static void ii42_am_read_all_field_specs(
     float **field_weights_out,
     size_t *num_fields_out
 );
-static void ii42_am_read_meta(
-    Relation indexRelation,
-    ii42_am_meta_page *meta_out
-);
-static BlockNumber ii42_am_relation_nblocks(Relation indexRelation);
 static void ii42_am_payload_health(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     ii42_am_payload_health_state *health_out
-);
-static bool ii42_am_meta_uses_convergent_segment_storage(
-    const ii42_am_meta_page *meta
-);
-static void ii42_am_require_convergent_segment_storage(
-    const ii42_am_meta_page *meta
-);
-static ii42_status ii42_am_segment_read_root_from_meta(
-    const ii42_am_meta_page *meta,
-    ii42_segment_read_root *root_out
 );
 static char *ii42_am_semantic_input_text_from_values(
     Relation indexRelation,
@@ -1429,9 +1368,6 @@ static bool ii42_am_rotate_convergent_semantic_transitions(
 static bool ii42_am_convergent_semantic_completion_due(
     Relation index_relation,
     const ii42_segment_read_root *root
-);
-static bool ii42_am_meta_has_pending_maintenance(
-    const ii42_am_meta_page *meta
 );
 static void ii42_am_collect_query_candidate_ids(
     ii42_am_cache_entry *entry,
@@ -14134,57 +14070,6 @@ ii42_am_xact_callback(XactEvent event, void *arg)
 }
 
 static bool
-ii42_am_meta_uses_convergent_segment_storage(
-    const ii42_am_meta_page *meta
-)
-{
-    return meta != NULL &&
-        meta->storage_version == II42_AM_STORAGE_CONVERGENT_SEGMENTS;
-}
-
-static void
-ii42_am_require_convergent_segment_storage(
-    const ii42_am_meta_page *meta
-)
-{
-    if (ii42_am_meta_uses_convergent_segment_storage(meta))
-    {
-        return;
-    }
-
-    ereport(
-        ERROR,
-        (
-            errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-            errmsg("unsupported ii42 index storage layout"),
-            errdetail(
-                "Storage version %u is not part of the current product path.",
-                meta == NULL ? 0 : meta->storage_version
-            ),
-            errhint("REINDEX the ii42 index to publish page-native v3 storage.")
-        )
-    );
-}
-
-static ii42_status
-ii42_am_segment_read_root_from_meta(
-    const ii42_am_meta_page *meta,
-    ii42_segment_read_root *root_out
-)
-{
-    if (!ii42_am_meta_uses_convergent_segment_storage(meta) ||
-        root_out == NULL)
-    {
-        return II42_ERR_INVALID;
-    }
-    return ii42_segment_read_root_deserialize(
-        meta->segment_read_root_bytes,
-        sizeof(meta->segment_read_root_bytes),
-        root_out
-    );
-}
-
-static bool
 ii42_am_semantic_signature_valid(const char *signature)
 {
     size_t i;
@@ -14807,149 +14692,6 @@ ii42_am_generation_status_datum(
     }
     ii42_am_require_convergent_segment_storage(meta);
     return ii42_am_convergent_generation_status_datum(indexRelation, meta);
-}
-
-static void
-ii42_am_normalize_meta_storage(
-    ii42_am_meta_page *meta,
-    BlockNumber nblocks
-)
-{
-    ii42_segment_read_root read_root;
-    ii42_status root_status;
-
-    if (meta == NULL)
-    {
-        return;
-    }
-    if (ii42_am_meta_uses_convergent_segment_storage(meta))
-    {
-        /*
-         * The fixed root blob is the only physical authority in v3. Retired
-         * fixed-layout fields must not silently describe a second
-         * base/delta/semantic layout beside it. Pending counters are
-         * non-physical manual-mode debt: manual writes leave the root
-         * unchanged while reporting that an explicit refresh is required.
-         */
-        if (meta->tid_bytes_len != 0 ||
-            meta->index_bytes_len != 0 ||
-            meta->delta_record_count != 0 ||
-            meta->delta_bytes_len != 0 ||
-            meta->active_generation != 0 ||
-            meta->active_start_blkno != 0 ||
-            meta->active_data_pages != 0 ||
-            meta->delta_start_blkno != 0 ||
-            meta->delta_data_pages != 0 ||
-            meta->semantic_start_blkno != 0 ||
-            meta->semantic_data_pages != 0 ||
-            meta->semantic_record_count != 0 ||
-            meta->semantic_bytes_len != 0 ||
-            meta->semantic_signature[0] != '\0')
-        {
-            meta->flags |= II42_AM_FLAG_CORRUPT |
-                II42_AM_FLAG_REBUILD_REQUIRED;
-            return;
-        }
-        root_status = ii42_am_segment_read_root_from_meta(
-            meta,
-            &read_root
-        );
-        if (root_status != II42_OK ||
-            read_root.published_block_high_watermark >
-                (uint32) nblocks)
-        {
-            meta->flags |= II42_AM_FLAG_CORRUPT |
-                II42_AM_FLAG_REBUILD_REQUIRED;
-        }
-        return;
-    }
-
-    meta->flags |= II42_AM_FLAG_REBUILD_REQUIRED;
-}
-
-static void
-ii42_am_read_meta(
-    Relation indexRelation,
-    ii42_am_meta_page *meta_out
-)
-{
-    Buffer buffer;
-    Page page;
-    ii42_am_meta_page *meta;
-
-    if (ii42_am_relation_nblocks(indexRelation) == 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 index relation %u (%s) is empty",
-                    RelationGetRelid(indexRelation),
-                    RelationGetRelationName(indexRelation)
-                )
-            )
-        );
-    }
-
-    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
-    LockBuffer(buffer, BUFFER_LOCK_SHARE);
-    page = BufferGetPage(buffer);
-    meta = (ii42_am_meta_page *) PageGetContents(page);
-
-    if (meta->magic != II42_AM_MAGIC ||
-        meta->version != II42_AM_VERSION ||
-        meta->page_kind != II42_AM_PAGE_META)
-    {
-        uint32 magic = meta->magic;
-        uint32 version = meta->version;
-        uint32 page_kind = meta->page_kind;
-        Oid relid = RelationGetRelid(indexRelation);
-        const char *relname = RelationGetRelationName(indexRelation);
-
-        UnlockReleaseBuffer(buffer);
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "invalid ii42 index metapage for relation %u (%s): "
-                    "magic=%u version=%u page_kind=%u",
-                    relid,
-                    relname != NULL ? relname : "<unknown>",
-                    magic,
-                    version,
-                    page_kind
-                )
-            )
-        );
-    }
-
-    *meta_out = *meta;
-    ii42_am_normalize_meta_storage(
-        meta_out,
-        ii42_am_relation_nblocks(indexRelation)
-    );
-    UnlockReleaseBuffer(buffer);
-}
-
-static BlockNumber
-ii42_am_relation_nblocks(Relation indexRelation)
-{
-    BlockNumber nblocks;
-
-    nblocks = RelationGetNumberOfBlocks(indexRelation);
-    if (nblocks != 0)
-    {
-        return nblocks;
-    }
-
-    /*
-     * Full rewrites truncate then extend the relation. The smgr nblocks cache
-     * can transiently retain the post-truncate zero size after new pages are
-     * visible. Close/reopen only on this rare zero-size path, so normal query
-     * scans keep the cheap cached nblocks check.
-     */
-    RelationCloseSmgr(indexRelation);
-    return RelationGetNumberOfBlocks(indexRelation);
 }
 
 static uint64
@@ -15621,16 +15363,6 @@ ii42_am_note_maintenance_activity(
     UnlockReleaseBuffer(buffer);
     ii42_am_unlock_append(indexRelation);
 }
-
-static bool
-ii42_am_meta_has_pending_maintenance(
-    const ii42_am_meta_page *meta
-)
-{
-    return meta != NULL &&
-        (meta->pending_write_tuples > 0 || meta->pending_delete_tuples > 0);
-}
-
 
 typedef struct ii42_am_l0_term_key
 {

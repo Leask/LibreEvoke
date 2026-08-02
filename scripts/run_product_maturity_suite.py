@@ -530,6 +530,7 @@ def main() -> int:
                 'scripts/test_convergent_segment_read_smoke.py',
                 'scripts/test_convergent_vacuum_frontier_smoke.py',
                 'scripts/test_storage_layout_boundary.py',
+                'scripts/test_metapage_read_boundary.py',
                 'scripts/benchmark_maintenance_churn.py',
                 'scripts/benchmark_maintenance_policy_sweep.py',
                 'scripts/benchmark_maintenance_policy_matrix.py',
@@ -622,6 +623,23 @@ def main() -> int:
                 '--json-output',
                 args.output.with_name(
                     f'{args.output.stem}.v3-storage-boundary.json'
+                ),
+            ],
+        ),
+        (
+            'checked metapage read boundary smoke',
+            [
+                sys.executable,
+                'scripts/test_metapage_read_boundary.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--json-output',
+                args.output.with_name(
+                    f'{args.output.stem}.metapage-read-boundary.json'
                 ),
             ],
         ),

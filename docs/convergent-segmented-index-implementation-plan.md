@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3451,6 +3451,55 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. Module creation and the exact read closure
 move in a separate mechanical commit.
+
+ARCH-4 slice 3a closure evidence:
+
+- `ii42_am_meta.h` now solely owns the 360-byte fixed metapage value layout,
+  magic/version/page/flag/storage constants, and the smallest typed projection
+  API. `ii42_am_meta.c` solely owns the checked share-lock read, copied-snapshot
+  normalization, serialized-root projection, zero-block smgr refresh, and
+  pending-debt predicate. Every moved function body, constant, wire field, and
+  size assertion compares exactly with the pre-move source.
+- Product inventory enforces one layout/constant/function owner, keeps
+  normalization file-local, and rejects writer/WAL, lock-manager, cache,
+  runtime/model, scheduler, publication, page-query, and storage authority in
+  the metapage module. Object inspection places the six cross-module readers
+  only in `ii42_am_meta.o`; `ii42_am.o` contains undefined references only and
+  the final dylib exports no new public symbol. `ii42_am.c` is reduced by 268
+  net lines to 45,917 without moving a writer or callback.
+- The new permanent staged boundary smoke at
+  `/tmp/ii42-arch4-meta-read-evidence.8z90dG/metapage-boundary.json` rejects a
+  malformed header, one nonzero retired physical field, a checksum-invalid
+  serialized root, an out-of-bounds root, and a zero-block relation with the
+  exact current errors. A clean control index remains `10 -> 10` queryable
+  across REINDEX. The smoke is wired into the maturity suite and inventory.
+- Retired storage independently rejects all 12 installed boundaries and
+  recovers `2 -> 3`, ten hits, and one INSERT at
+  `/tmp/ii42-arch4-meta-read-evidence.8z90dG/storage-boundary.json`. Independent
+  golden parity passes at
+  `/tmp/ii42-arch4-meta-read-evidence.8z90dG/golden.json`, retaining manifest
+  SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- Native v3 lifecycle passes `80/80`; the current real-model default-SAE
+  lifecycle passes `71/71`; isolated full SQL regression passes `1/1` under
+  `/tmp/ii42-arch4-meta-read-evidence.8z90dG/regression`. Schema and runtime
+  privilege smokes, fresh warning-clean PG18, fresh CMake/CTest `1/1` at
+  `/tmp/ii42-arch4-meta-read-cmake.kYOrNt`, inventory, modified-script
+  `py_compile`, and diff checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `20d4f3dffad81712c87842bb4dec4142007cc035edc55c788b1542e226451166`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- The older broad payload-health fixture still assumes raw generation-cache
+  status can materialize a manifest after the relation is truncated to one
+  page. Both the preceding accepted dylib and this slice fail earlier with
+  `invalid ii42 segment page reference`; therefore this is not a slice-3a
+  regression. Keep it as an explicit ARCH-5 fixture-alignment blocker rather
+  than weakening checked page reads or mixing that correction into this
+  mechanical commit.
 
 For every extraction:
 

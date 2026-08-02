@@ -1,0 +1,73 @@
+#ifndef II42_AM_META_H
+#define II42_AM_META_H
+
+#include "postgres.h"
+
+#include "utils/rel.h"
+
+#include "ii42_core.h"
+#include "ii42_semantic.h"
+#include "ii42_segments.h"
+
+#define II42_AM_MAGIC UINT32_C(0x53323542)
+#define II42_AM_VERSION 2
+#define II42_AM_PAGE_META 1
+
+#define II42_AM_FLAG_STALE UINT16_C(0x0001)
+#define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
+#define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
+#define II42_AM_FLAG_SEMANTIC_QUARANTINE UINT16_C(0x0008)
+#define II42_AM_STORAGE_CONVERGENT_SEGMENTS 3
+
+typedef struct ii42_am_meta_page
+{
+    uint32 magic;
+    uint16 version;
+    uint16 page_kind;
+    uint16 flags;
+    uint16 cache_epoch;
+    Oid source_type;
+    uint32 num_docs;
+    uint64 tid_bytes_len;
+    uint64 index_bytes_len;
+    uint32 delta_record_count;
+    uint64 delta_bytes_len;
+    uint32 pending_write_tuples;
+    uint32 pending_delete_tuples;
+    uint64 rebuild_count;
+    uint32 storage_version;
+    uint32 active_generation;
+    BlockNumber active_start_blkno;
+    uint32 active_data_pages;
+    BlockNumber delta_start_blkno;
+    uint32 delta_data_pages;
+    BlockNumber semantic_start_blkno;
+    uint32 semantic_data_pages;
+    uint32 semantic_record_count;
+    uint64 semantic_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    uint8 segment_read_root_bytes[
+        II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE
+    ];
+} ii42_am_meta_page;
+
+bool ii42_am_meta_uses_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+);
+void ii42_am_require_convergent_segment_storage(
+    const ii42_am_meta_page *meta
+);
+ii42_status ii42_am_segment_read_root_from_meta(
+    const ii42_am_meta_page *meta,
+    ii42_segment_read_root *root_out
+);
+void ii42_am_read_meta(
+    Relation indexRelation,
+    ii42_am_meta_page *meta_out
+);
+BlockNumber ii42_am_relation_nblocks(Relation indexRelation);
+bool ii42_am_meta_has_pending_maintenance(
+    const ii42_am_meta_page *meta
+);
+
+#endif
