@@ -1202,6 +1202,16 @@ ARCH-3 slice 4c-contract closure evidence:
   4c mechanical deletion, so current v3 sealed-snapshot diagnostics and typed
   linked-L0 oracles are not removed by name-based matching.
 
+ARCH-3 slice 4c qualification correction:
+
+- `scripts/test_payload_health_corruption_smoke.py` now asserts the current v3
+  fail-fast error and exact `segment_root_out_of_bounds` health reason rather
+  than the retired decoded-payload error. It also uses explicit
+  `ii42_index_refresh` for corruption recovery instead of requiring ordinary
+  maintenance to perform a forbidden whole-index rebuild. The
+  corruption/refresh scenario passes end to end; this is a test-only correction
+  and changes no runtime contract.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

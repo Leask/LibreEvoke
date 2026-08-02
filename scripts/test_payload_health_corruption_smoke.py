@@ -194,9 +194,14 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     )
     if query.returncode == 0:
         raise AssertionError('corrupt payload query unexpectedly succeeded')
-    if 'corrupt ii42 index payload' not in query.stderr:
+    if 'invalid ii42 convergent segment payload' not in query.stderr:
         raise AssertionError(
             'corrupt payload did not fail fast with the expected error: '
+            f'{query.stderr}'
+        )
+    if 'segment_root_out_of_bounds' not in query.stderr:
+        raise AssertionError(
+            'corrupt payload did not report the expected health reason: '
             f'{query.stderr}'
         )
 
@@ -204,10 +209,12 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_index_try_maintain('docs_bm25_idx');",
+        "SELECT public.ii42_index_refresh('docs_bm25_idx');",
     ).stdout.strip()
-    if 'maintained=true' not in repair:
-        raise AssertionError(f'corrupt payload was not rebuilt: {repair}')
+    if 'payload_health=ok' not in repair:
+        raise AssertionError(
+            f'corrupt payload was not explicitly rebuilt: {repair}'
+        )
 
     repaired_state = psql(
         args,
