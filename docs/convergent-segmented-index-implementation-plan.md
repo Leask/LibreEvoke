@@ -5120,6 +5120,93 @@ otherwise those modules could not depend one-way on mutation authority.
   `1.0005x`, and `0.9969x`. Slice 5a is closed with no observed MVCC, lock,
   root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
+#### ARCH-4 Slice 5b: Transaction-Scoped Maintenance Ownership Contract
+
+Mutation append, VACUUM COW retirement, manual maintenance, page-reuse
+preparation, and realtime maintenance probes share one relation-scoped lock
+protocol. The lock tags, writer barrier, transaction pin list, and consistency
+predicates are currently embedded in the AM entry module. Moving mutation or
+VACUUM first would either reverse-call `ii42_am.c` or duplicate lock policy.
+Establish `ii42_am_maintenance.c/.h` as the sole owner of that protocol before
+moving either larger lifecycle authority.
+
+Move exactly these existing authorities without changing names, lock modes, or
+wait semantics:
+
+- the maintenance and writer-barrier advisory lock tags;
+- transaction-level try/blocking maintenance lock, session-level try/unlock,
+  held-state projection, and explicit transaction-level early unlock;
+- writer-barrier acquire/release with the existing caller-selected
+  `LOCKMODE` and `dont_wait` behavior;
+- the transaction-local pinned-index value/list, duplicate-index check,
+  mode lookup, pin operation, subtransaction reparent/abort invalidation,
+  present-state projection, and transaction-end clear;
+- maintenance-tracking, eventual-policy, automatic-policy, and foreground
+  maintenance predicates. The internal raw eventual-consistency predicate may
+  remain private to this module.
+
+The AM keeps the sole PostgreSQL transaction and subtransaction callbacks.
+Those callbacks coordinate cache invalidation and deferred worker wakeup, but
+must access pin state only through narrow maintenance APIs: present,
+reparent/abort, and clear. The pending-background-wakeup flag remains AM-owned.
+The pin operation keeps its current policy exactly: BM25 realtime acquires an
+`ExclusiveLock`; SAE and non-realtime paths acquire a `ShareLock`; one index is
+pinned once per top transaction; entries live in `TopTransactionContext` and
+carry their originating subtransaction ID.
+
+Boundary rules:
+
+- transaction locks remain PostgreSQL transaction-owned and session locks
+  remain explicitly session-owned. No module-local unlock is added at normal
+  transaction end; PostgreSQL releases transaction locks. Early unlock remains
+  only where the current no-publication paths already call it;
+- aborting a subtransaction invalidates only its pin entry; committing one
+  reparents it. Top-level clear drops the list reference and relies on
+  `TopTransactionContext` cleanup exactly as today. The module retains no
+  relation pointer, root, buffer, snapshot, model session, posting data, or
+  index-sized backend state;
+- maintenance may depend on immutable relation policy from
+  `ii42_am_options.h`. Options, mutation, VACUUM, scan, semantic maintenance,
+  preload, and the AM entry module may depend one-way on maintenance; no
+  reverse include or callback into `ii42_am.c` is allowed;
+- append-lock ownership, worker-slot locks, shared worker counters, scheduling,
+  debt classification, candidate/action selection, COW publication, semantic
+  inference, VACUUM callbacks, query scoring, preload residency, SQL wrappers,
+  and transaction-callback registration do not move in this slice;
+- the old lock tags, scoped-index type, pin list, predicates, prototypes, and
+  implementations are deleted immediately. No wrapper, duplicate tag, second
+  pin list, or alternate mode decision may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_maintenance.c/.h` have the sole moved definitions and state. The AM
+   callback contains no direct pin-list access and preserves cache reset,
+   precommit fault injection, deferred wakeup, and event ordering. Inventory
+   freezes definition/caller counts, exact advisory tag fields, session flags,
+   lock modes, allocation context, subtransaction handling, and cleanup.
+2. Object inspection finds one maintenance-object definition per moved symbol,
+   unresolved typed callers, and no new product export. The module has no root,
+   WAL, segment, scorer, model/runtime, worker-policy, SPI, or SQL authority and
+   no index-sized retained memory.
+3. Current-XID/query visibility, writer serialization, maintenance busy/held
+   probes, manual refresh rejection after writes, savepoint/abort/2PC, pending
+   seal, semantic completion/quarantine, VACUUM COW retirement, page reuse,
+   worker concurrency, restart, and physical replay remain exact.
+4. Golden parity, native/mutable/SAE lifecycle, transaction and UNLOGGED gates,
+   same-index 8x8 concurrency, 140K VACUUM frontier, replication, storage
+   recovery, schema/ACL, isolated regression, builders, warning-clean PG18,
+   fresh CMake/CTest, artifact identity, inventory, `py_compile`,
+   `git diff --check`, and the frozen 40K matrix pass from one staged artifact.
+5. Any lock acquisition/release change, deadlock, MVCC difference, root/WAL or
+   score drift, lifecycle/RSS/storage/package change, or BM25 regression stops
+   the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb append publication, maintenance scheduling, action
+selection, VACUUM, semantic, scan, preload, or SQL-control code. Closing this
+slice is the prerequisite for one-way mutation and VACUUM extraction; it is
+not itself a new maintenance lifecycle.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
