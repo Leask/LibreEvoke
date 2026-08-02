@@ -131,7 +131,6 @@
      II42_STORAGE_FLAG_HAS_VOCAB |                                    \
      II42_STORAGE_FLAG_HAS_EMPTY_TOKEN |                              \
      II42_STORAGE_FLAG_HAS_EXACT_STATS)
-#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
 #define II42_AM_SHARED_PRELOAD_VERSION 27
@@ -1470,8 +1469,6 @@ static void ii42_am_note_background_worker_phase(
     ii42_am_background_worker_phase phase
 );
 static bool ii42_am_maintenance_result_counts(text *result);
-static void ii42_am_lock_append(Relation indexRelation);
-static void ii42_am_unlock_append(Relation indexRelation);
 static void ii42_am_append_convergent_l0_upsert(
     Relation indexRelation,
     Datum *values,
@@ -10971,44 +10968,6 @@ ii42_am_set_generic_page_content_len(Page page, Size content_len)
         ereport(ERROR, (errmsg("ii42 page content overlaps page storage")));
     }
     header->pd_lower = (LocationIndex) content_end;
-}
-
-static void
-ii42_am_lock_append(Relation indexRelation)
-{
-    LOCKTAG tag;
-
-    /*
-     * Linked-L0 pages are append-only until a generation publication retires
-     * them. Serialize physical appends and short metapage counter updates
-     * without blocking readers of an immutable, already-snapshotted prefix.
-     */
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_APPEND_LOCK_TAG,
-        RelationGetRelid(indexRelation),
-        0
-    );
-    (void) LockAcquire(&tag, ExclusiveLock, false, false);
-}
-
-static void
-ii42_am_unlock_append(Relation indexRelation)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_APPEND_LOCK_TAG,
-        RelationGetRelid(indexRelation),
-        0
-    );
-    if (!LockRelease(&tag, ExclusiveLock, false))
-    {
-        ereport(ERROR, (errmsg("ii42 append lock is not held")));
-    }
 }
 
 static Size

@@ -908,7 +908,6 @@ def check_c_contract(errors: list[str]) -> None:
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
-        'II42_AM_APPEND_LOCK_TAG',
         'ii42_am_lock_maintenance_xact(',
         'ii42_am_lock_writer_barrier_oid(',
         'ii42_am_schedule_background_maintenance(indexRelation)',
@@ -1889,6 +1888,8 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_maintenance_lock_held': 2,
         'ii42_am_maintenance_unlock': 4,
         'ii42_am_session_maintenance_unlock': 1,
+        'ii42_am_lock_append': 6,
+        'ii42_am_unlock_append': 8,
         'ii42_am_lock_writer_barrier_oid': 3,
         'ii42_am_unlock_writer_barrier_oid': 4,
         'ii42_am_pin_maintenance_xact': 6,
@@ -1928,6 +1929,7 @@ def check_c_contract(errors: list[str]) -> None:
                 f'from {am_caller_count}'
             )
     for layout in (
+        '#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)',
         '#define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)',
         '#define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)',
         'typedef struct ii42_am_scoped_index',
@@ -1951,6 +1953,8 @@ def check_c_contract(errors: list[str]) -> None:
         'LockHeldByMe(&tag, ExclusiveLock, false)',
         'LockRelease(&tag, ExclusiveLock, false)',
         'LockRelease(&tag, ExclusiveLock, true)',
+        'RelationGetRelid(index_relation)',
+        'errmsg("ii42 append lock is not held")',
         'LockAcquire(&tag, lock_mode, false, dont_wait)',
         'LockRelease(&tag, lock_mode, false)',
         'MemoryContextSwitchTo(TopTransactionContext)',
@@ -1990,6 +1994,7 @@ def check_c_contract(errors: list[str]) -> None:
         'typedef struct ii42_am_scoped_index',
         'II42_AM_MAINTENANCE_LOCK_TAG',
         'II42_AM_WRITER_BARRIER_LOCK_TAG',
+        'II42_AM_APPEND_LOCK_TAG',
     ):
         if forbidden in source:
             errors.append(
@@ -1997,7 +2002,6 @@ def check_c_contract(errors: list[str]) -> None:
                 f'authority {forbidden!r}'
             )
     for forbidden in (
-        'II42_AM_APPEND_LOCK_TAG',
         'II42_AM_MAINTENANCE_WORKER_LOCK_TAG',
         'BackgroundWorker',
         'PG_FUNCTION_INFO',

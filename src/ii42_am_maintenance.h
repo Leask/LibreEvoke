@@ -14,6 +14,9 @@ bool ii42_am_maintenance_lock_held(Oid index_oid);
 void ii42_am_maintenance_unlock(Oid index_oid);
 void ii42_am_session_maintenance_unlock(Oid index_oid);
 
+void ii42_am_lock_append(Relation index_relation);
+void ii42_am_unlock_append(Relation index_relation);
+
 LockAcquireResult ii42_am_lock_writer_barrier_oid(
     Oid index_oid,
     LOCKMODE lock_mode,

@@ -9,6 +9,7 @@
 #include "ii42_am_maintenance.h"
 #include "ii42_am_options.h"
 
+#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
 #define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 
@@ -135,6 +136,44 @@ ii42_am_session_maintenance_unlock(Oid index_oid)
         0
     );
     LockRelease(&tag, ExclusiveLock, true);
+}
+
+void
+ii42_am_lock_append(Relation index_relation)
+{
+    LOCKTAG tag;
+
+    /*
+     * Linked-L0 pages are append-only until a generation publication retires
+     * them. Serialize physical appends and short metapage counter updates
+     * without blocking readers of an immutable, already-snapshotted prefix.
+     */
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_APPEND_LOCK_TAG,
+        RelationGetRelid(index_relation),
+        0
+    );
+    (void) LockAcquire(&tag, ExclusiveLock, false, false);
+}
+
+void
+ii42_am_unlock_append(Relation index_relation)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_APPEND_LOCK_TAG,
+        RelationGetRelid(index_relation),
+        0
+    );
+    if (!LockRelease(&tag, ExclusiveLock, false))
+    {
+        ereport(ERROR, (errmsg("ii42 append lock is not held")));
+    }
 }
 
 LockAcquireResult
