@@ -2301,6 +2301,46 @@ ARCH-3 slice 4n closure evidence:
   No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
   completion/preload ownership, RSS authority, or BM25 contract changed.
 
+ARCH-3 slice 4o dead-legacy-guard boundary:
+
+- Five private `LEGACY_*` rebuild, overlay, and decoded-cache guard macros have
+  no source consumer after slices 4a-4n. Delete only these definitions and make
+  product inventory reject their return. Retain storage-version `2` recognition
+  solely for explicit fail-closed diagnostics and v3 `REINDEX` recovery.
+- Rebuild both products and require the dylib to remain byte-identical to 4n.
+  If it does, reuse the complete 4n runtime matrix as exact executable evidence;
+  otherwise stop and run the full matrix before accepting the slice.
+
+ARCH-3 slice 4o closure evidence:
+
+- All five zero-consumer legacy guard macros are absent and product inventory
+  rejects their return. Retired storage-version `2` recognition remains only
+  in the fail-closed boundary; it cannot select a build, query, mutation,
+  maintenance, preload, or fallback implementation.
+- The rebuilt dylib was not byte-identical to 4n because relinking changed its
+  Mach-O UUID (`2E3C...` to `18F6...`), although its exported symbol set was
+  identical. The artifact-identity shortcut was therefore rejected and the
+  full runtime matrix was rerun rather than inferred.
+- The fresh staged root is `/tmp/ii42-arch3-4o-stage.AAwGYw`; full evidence is
+  under `/tmp/ii42-arch3-4o-evidence.bq92pw`. Source, staged, and installed
+  dylibs share SHA-256
+  `6def3c208dac8d7587022763c19f6c3422e20ffd0e81a51cbdc1d2788c936ac7`.
+  Control and version SQL remain byte-identical across all three boundaries at
+  SHA-256
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`, real-model mutable lifecycle passes `71/71`, and
+  transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+  PG18/CMake builds, CTest `1/1`, inventory, modified-script `py_compile`, and
+  `git diff --check` pass. No product behavior or public contract changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

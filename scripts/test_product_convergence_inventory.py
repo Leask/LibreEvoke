@@ -1909,6 +1909,11 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'builder->semantic_frontier_pairs',
         'builder->semantic_frontier_starts',
         'builder->semantic_frontier_pair_count',
+        'II42_AM_LEGACY_EVENTUAL_REBUILD_THRESHOLD',
+        'II42_AM_LEGACY_SAE_EVENTUAL_REBUILD_DELTA_BYTES',
+        'II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS',
+        'II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES',
+        'II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT',
     )
     paths = (
         AM_SOURCE_PATH,
