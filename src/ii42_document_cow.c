@@ -5,11 +5,11 @@
 #include <string.h>
 
 #define II42_DOCUMENT_COW_MAGIC UINT32_C(0x44434932)
-#define II42_DOCUMENT_COW_VERSION UINT16_C(4)
+#define II42_DOCUMENT_COW_VERSION UINT16_C(5)
 #define II42_DOCUMENT_COW_HEADER_SIZE 136U
 #define II42_DOCUMENT_COW_REF_SIZE 128U
 #define II42_DOCUMENT_COW_CHILD_SIZE 136U
-#define II42_DOCUMENT_COW_RECORD_SIZE 160U
+#define II42_DOCUMENT_COW_RECORD_SIZE 176U
 #define II42_DOCUMENT_COW_CHECKSUM_OFFSET 48U
 
 #define II42_DOCUMENT_COW_KNOWN_VERSION_FLAGS                         \
@@ -216,6 +216,8 @@ ii42_document_cow_semantic_state_equal(
         left->record_xid == right->record_xid &&
         left->error_code == right->error_code &&
         left->retry_after == right->retry_after &&
+        left->pending_since == right->pending_since &&
+        left->error_hash == right->error_hash &&
         left->flags == right->flags &&
         left->failure_count == right->failure_count &&
         left->reserved == right->reserved &&
@@ -505,13 +507,16 @@ ii42_document_cow_record_validate(
         {
             if (semantic->error_code != 0 ||
                 semantic->retry_after != 0 ||
+                semantic->pending_since != 0 ||
+                semantic->error_hash != 0 ||
                 semantic->failure_count != 0)
             {
                 return II42_ERR_FORMAT;
             }
         }
         else if (semantic->error_code == 0 ||
-                 semantic->retry_after < 0 ||
+                 semantic->pending_since <= 0 ||
+                 semantic->retry_after < semantic->pending_since ||
                  semantic->failure_count == 0)
         {
             return II42_ERR_FORMAT;
@@ -521,6 +526,8 @@ ii42_document_cow_record_validate(
              semantic->record_xid != 0 ||
              semantic->error_code != 0 ||
              semantic->retry_after != 0 ||
+             semantic->pending_since != 0 ||
+             semantic->error_hash != 0 ||
              semantic->flags != 0 ||
              semantic->failure_count != 0 ||
              semantic->reserved != 0 ||
@@ -3956,14 +3963,19 @@ ii42_document_cow_serialize_record(
     );
     ii42_document_cow_write_u64(
         bytes + 136,
+        (uint64_t) semantic->pending_since
+    );
+    ii42_document_cow_write_u64(bytes + 144, semantic->error_hash);
+    ii42_document_cow_write_u64(
+        bytes + 152,
         record->lexical_residency
     );
     ii42_document_cow_write_u64(
-        bytes + 144,
+        bytes + 160,
         record->semantic_residency
     );
     ii42_document_cow_write_u64(
-        bytes + 152,
+        bytes + 168,
         record->event_residency
     );
 }
@@ -4026,12 +4038,15 @@ ii42_document_cow_deserialize_record(
         bytes + 120,
         II42_DOCUMENT_FINGERPRINT_BYTES
     );
-    record->lexical_residency =
+    semantic->pending_since = (int64_t)
         ii42_document_cow_read_u64(bytes + 136);
-    record->semantic_residency =
-        ii42_document_cow_read_u64(bytes + 144);
-    record->event_residency =
+    semantic->error_hash = ii42_document_cow_read_u64(bytes + 144);
+    record->lexical_residency =
         ii42_document_cow_read_u64(bytes + 152);
+    record->semantic_residency =
+        ii42_document_cow_read_u64(bytes + 160);
+    record->event_residency =
+        ii42_document_cow_read_u64(bytes + 168);
 }
 
 static ii42_status

@@ -1223,6 +1223,24 @@ typedef struct ii42_am_semantic_quarantine_state
     bool exact;
 } ii42_am_semantic_quarantine_state;
 
+typedef struct ii42_am_semantic_quarantine_detail
+{
+    ItemPointerData heap_tid;
+    TimestampTz pending_since;
+    TimestampTz retry_after;
+    uint64 error_hash;
+    uint32 error_code;
+    uint16 failure_count;
+} ii42_am_semantic_quarantine_detail;
+
+typedef struct ii42_am_semantic_quarantine_v3_state
+{
+    ii42_am_semantic_quarantine_detail *rows;
+    uint32 row_count;
+    uint32 row_capacity;
+    bool exact;
+} ii42_am_semantic_quarantine_v3_state;
+
 typedef struct ii42_am_unified_delta_lexical_parts
 {
     ii42_am_unified_delta_lexical_pair *pairs;
@@ -13466,7 +13484,7 @@ ii42_am_delta_record_header_size(void)
     return MAXALIGN(sizeof(ii42_am_delta_record_header));
 }
 
-static Size
+static Size pg_attribute_unused()
 ii42_am_delta_page_max_payload(void)
 {
     return BLCKSZ - SizeOfPageHeaderData -
@@ -13683,7 +13701,7 @@ ii42_unified_delta_records_maybe_committed(
     PG_END_TRY();
 }
 
-static bool
+static bool pg_attribute_unused()
 ii42_am_decode_tombstone(
     const char *value_ptr,
     uint32 value_bytes_len,
@@ -13726,7 +13744,7 @@ ii42_am_decode_tombstone(
     return true;
 }
 
-static bool
+static bool pg_attribute_unused()
 ii42_am_semantic_frontier_is_checkpoint(
     const ii42_am_semantic_frontier_tombstone *frontier
 )
@@ -13786,7 +13804,7 @@ ii42_am_unified_delta_semantic_state_valid(
 }
 
 
-static bool
+static bool pg_attribute_unused()
 ii42_am_delta_payload_is_semantic_quarantined(
     const char *value_ptr,
     uint32 value_bytes_len
@@ -16417,7 +16435,7 @@ ii42_am_unified_delta_payload_size(
         semantic_bytes;
 }
 
-static void
+static void pg_attribute_unused()
 ii42_am_unified_delta_document_from_payload(
     const ItemPointerData *heap_tid,
     TransactionId record_xid,
@@ -21611,6 +21629,9 @@ ii42_am_pending_seal_build(
                 view->semantic_error_code;
             semantic_state->retry_after =
                 view->semantic_retry_after;
+            semantic_state->pending_since =
+                view->semantic_pending_since;
+            semantic_state->error_hash = view->semantic_error_hash;
             semantic_state->flags =
                 II42_SEMANTIC_STATE_FLAG_QUARANTINED |
                 II42_SEMANTIC_STATE_FLAG_FROZEN_XID;
@@ -27406,6 +27427,10 @@ ii42_am_append_convergent_semantic_quarantine(
         PG_INT64_MAX - now < retry_ms * INT64_C(1000)
             ? PG_INT64_MAX
             : now + retry_ms * INT64_C(1000);
+    record.semantic_pending_since = prior_failure_count > 0
+        ? source->semantic_state.pending_since
+        : now;
+    record.semantic_error_hash = failure->error_hash;
     record.semantic_input_fingerprint =
         source->version.semantic_input_fingerprint;
     if (!ii42_am_append_convergent_l0_record(
@@ -27925,6 +27950,463 @@ ii42_am_compile_convergent_semantic_batch_isolated(
     }
 }
 
+typedef struct ii42_am_semantic_quarantine_event
+{
+    const ii42_l0_record_view *view;
+} ii42_am_semantic_quarantine_event;
+
+typedef struct ii42_am_semantic_quarantine_document
+{
+    ItemPointerData heap_tid;
+    uint8 fingerprint[II42_DOCUMENT_FINGERPRINT_BYTES];
+    uint64 last_sequence;
+    uint32 document_slot;
+    uint32 document_length;
+    int64 pending_since;
+    int64 retry_after;
+    uint64 error_hash;
+    uint32 error_code;
+    uint16 failure_count;
+    bool present;
+    bool live;
+    bool quarantined;
+} ii42_am_semantic_quarantine_document;
+
+typedef struct ii42_am_semantic_quarantine_visit_context
+{
+    const ii42_am_semantic_quarantine_event *events;
+    ii42_am_semantic_quarantine_v3_state *state;
+    uint32 event_count;
+    uint32 event_index;
+    uint64 expected_document_slot;
+} ii42_am_semantic_quarantine_visit_context;
+
+static int
+ii42_am_semantic_quarantine_compare_events(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_semantic_quarantine_event *left_event = left;
+    const ii42_am_semantic_quarantine_event *right_event = right;
+
+    if (left_event->view->document_slot <
+        right_event->view->document_slot)
+    {
+        return -1;
+    }
+    if (left_event->view->document_slot >
+        right_event->view->document_slot)
+    {
+        return 1;
+    }
+    if (left_event->view->sequence < right_event->view->sequence)
+    {
+        return -1;
+    }
+    if (left_event->view->sequence > right_event->view->sequence)
+    {
+        return 1;
+    }
+    return (left_event->view->kind > right_event->view->kind) -
+        (left_event->view->kind < right_event->view->kind);
+}
+
+static void
+ii42_am_semantic_quarantine_v3_state_free(
+    ii42_am_semantic_quarantine_v3_state *state
+)
+{
+    if (state == NULL)
+    {
+        return;
+    }
+    if (state->rows != NULL)
+    {
+        pfree(state->rows);
+    }
+    memset(state, 0, sizeof(*state));
+}
+
+static void
+ii42_am_semantic_quarantine_v3_reserve(
+    ii42_am_semantic_quarantine_v3_state *state
+)
+{
+    uint32 next_capacity;
+    Size bytes;
+
+    if (state->row_count < state->row_capacity)
+    {
+        return;
+    }
+    next_capacity = state->row_capacity == 0
+        ? 8u
+        : state->row_capacity * 2u;
+    if (next_capacity < state->row_capacity ||
+        !ii42_am_checked_mul_size(
+            (Size) next_capacity,
+            sizeof(*state->rows),
+            &bytes))
+    {
+        ereport(ERROR, (errmsg("ii42 semantic quarantine is too large")));
+    }
+    if (state->rows == NULL)
+    {
+        state->rows = palloc(bytes);
+    }
+    else
+    {
+        state->rows = repalloc(state->rows, bytes);
+    }
+    state->row_capacity = next_capacity;
+}
+
+static void
+ii42_am_semantic_quarantine_v3_append(
+    ii42_am_semantic_quarantine_v3_state *state,
+    const ii42_am_semantic_quarantine_document *document
+)
+{
+    ii42_am_semantic_quarantine_detail *row;
+
+    if (!document->present || !document->live ||
+        !document->quarantined)
+    {
+        return;
+    }
+    ii42_am_semantic_quarantine_v3_reserve(state);
+    row = &state->rows[state->row_count++];
+    memset(row, 0, sizeof(*row));
+    row->heap_tid = document->heap_tid;
+    row->pending_since = document->pending_since;
+    row->retry_after = document->retry_after;
+    row->error_hash = document->error_hash;
+    row->error_code = document->error_code;
+    row->failure_count = document->failure_count;
+}
+
+static void
+ii42_am_semantic_quarantine_document_from_cow(
+    const ii42_document_cow_record *record,
+    ii42_am_semantic_quarantine_document *document
+)
+{
+    bool aborted;
+    bool l0_placeholder;
+
+    memset(document, 0, sizeof(*document));
+    if (record->version.document_slot > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document slot is too large")));
+    }
+    aborted =
+        (record->version.flags &
+         II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0;
+    l0_placeholder = aborted &&
+        ii42_document_cow_record_is_l0_owned(record);
+    document->document_slot = (uint32) record->version.document_slot;
+    document->last_sequence = l0_placeholder
+        ? 0
+        : ii42_document_cow_record_last_sequence(record);
+    document->present = !aborted;
+    document->live = document->present &&
+        record->retirement.retirement_sequence == 0;
+    if (!document->present)
+    {
+        return;
+    }
+    ItemPointerSet(
+        &document->heap_tid,
+        record->version.heap_block,
+        record->version.heap_offset
+    );
+    document->document_length = record->version.document_length;
+    memcpy(
+        document->fingerprint,
+        record->version.semantic_input_fingerprint,
+        sizeof(document->fingerprint)
+    );
+    if (document->live &&
+        (record->semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_QUARANTINED) != 0)
+    {
+        document->pending_since =
+            record->semantic_state.pending_since;
+        document->retry_after = record->semantic_state.retry_after;
+        document->error_hash = record->semantic_state.error_hash;
+        document->error_code = record->semantic_state.error_code;
+        document->failure_count =
+            record->semantic_state.failure_count;
+        document->quarantined = true;
+    }
+}
+
+static bool
+ii42_am_semantic_quarantine_apply_event(
+    ii42_am_semantic_quarantine_document *document,
+    const ii42_l0_record_view *view
+)
+{
+    if (view->document_slot != document->document_slot)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic event slot")));
+    }
+    if (view->sequence <= document->last_sequence)
+    {
+        return true;
+    }
+    document->last_sequence = view->sequence;
+    if (view->kind == II42_L0_RECORD_UPSERT)
+    {
+        if (document->present)
+        {
+            ereport(ERROR, (errmsg("duplicate ii42 semantic L0 upsert")));
+        }
+        ItemPointerSet(
+            &document->heap_tid,
+            view->heap_block,
+            view->heap_offset
+        );
+        document->document_length = view->document_length;
+        memcpy(
+            document->fingerprint,
+            view->semantic_input_fingerprint,
+            sizeof(document->fingerprint)
+        );
+        document->present = true;
+        document->live = true;
+        document->quarantined = false;
+        return true;
+    }
+    if (view->kind == II42_L0_RECORD_RETIRE)
+    {
+        if (!document->present || !document->live ||
+            view->document_length != document->document_length)
+        {
+            document->live = false;
+            document->quarantined = false;
+            return false;
+        }
+        document->live = false;
+        document->quarantined = false;
+        return true;
+    }
+    if (view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+        view->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic L0 record kind")));
+    }
+    if (!document->present || !document->live ||
+        memcmp(
+            document->fingerprint,
+            view->semantic_input_fingerprint,
+            sizeof(document->fingerprint)) != 0)
+    {
+        document->quarantined = false;
+        return false;
+    }
+    if (view->kind == II42_L0_RECORD_SEMANTIC_COMPLETE)
+    {
+        document->quarantined = false;
+        return true;
+    }
+    document->pending_since = view->semantic_pending_since;
+    document->retry_after = view->semantic_retry_after;
+    document->error_hash = view->semantic_error_hash;
+    document->error_code = view->semantic_error_code;
+    document->failure_count = view->semantic_failure_count;
+    document->quarantined = true;
+    return true;
+}
+
+static void
+ii42_am_semantic_quarantine_apply_slot_events(
+    ii42_am_semantic_quarantine_visit_context *context,
+    ii42_am_semantic_quarantine_document *document
+)
+{
+    while (context->event_index < context->event_count &&
+           context->events[context->event_index].view->document_slot ==
+                document->document_slot)
+    {
+        if (!ii42_am_semantic_quarantine_apply_event(
+                document,
+                context->events[context->event_index].view))
+        {
+            context->state->exact = false;
+        }
+        context->event_index++;
+    }
+}
+
+static void
+ii42_am_semantic_quarantine_visit_document(
+    void *visitor_context,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_am_semantic_quarantine_visit_context *context =
+        visitor_context;
+    ii42_am_semantic_quarantine_document document;
+
+    if (record->version.document_slot !=
+        context->expected_document_slot)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic COW slot order")));
+    }
+    if (context->event_index < context->event_count &&
+        context->events[context->event_index].view->document_slot <
+            record->version.document_slot)
+    {
+        ereport(ERROR, (errmsg("missing ii42 semantic COW document")));
+    }
+    ii42_am_semantic_quarantine_document_from_cow(record, &document);
+    ii42_am_semantic_quarantine_apply_slot_events(context, &document);
+    ii42_am_semantic_quarantine_v3_append(context->state, &document);
+    context->expected_document_slot++;
+}
+
+static void
+ii42_am_semantic_quarantine_scan_v3(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_am_semantic_quarantine_v3_state *state_out
+)
+{
+    ii42_l0_storage_snapshot l0;
+    ii42_am_semantic_quarantine_event *events = NULL;
+    ii42_am_delta_xid_state *xid_states = NULL;
+    TransactionId *record_xids = NULL;
+    ii42_am_semantic_quarantine_visit_context context;
+    uint32 event_count = 0;
+
+    memset(state_out, 0, sizeof(*state_out));
+    state_out->exact = true;
+    if ((manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) == 0)
+    {
+        return;
+    }
+    if (root->next_document_slot > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic document range is too large")));
+    }
+    ii42_l0_storage_snapshot_init(&l0);
+    ii42_segment_pages_load_l0_snapshot(index_relation, root, &l0);
+    if (l0.record_count > 0)
+    {
+        events = palloc(
+            sizeof(*events) * (Size) l0.record_count
+        );
+        xid_states = palloc(
+            sizeof(*xid_states) * (Size) l0.record_count
+        );
+        record_xids = palloc(
+            sizeof(*record_xids) * (Size) l0.record_count
+        );
+        for (uint32 record_index = 0;
+             record_index < l0.record_count;
+             record_index++)
+        {
+            record_xids[record_index] =
+                l0.records[record_index].view.record_xid;
+        }
+        ii42_am_delta_record_states(
+            record_xids,
+            xid_states,
+            l0.record_count
+        );
+        for (uint32 record_index = 0;
+             record_index < l0.record_count;
+             record_index++)
+        {
+            const ii42_l0_record_view *view =
+                &l0.records[record_index].view;
+
+            if (view->document_slot >= root->next_document_slot ||
+                (view->kind != II42_L0_RECORD_UPSERT &&
+                 view->kind != II42_L0_RECORD_RETIRE &&
+                 view->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+                 view->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE))
+            {
+                ereport(ERROR, (errmsg("invalid ii42 semantic L0 event")));
+            }
+            if (xid_states[record_index] ==
+                II42_AM_DELTA_XID_UNRESOLVED)
+            {
+                state_out->exact = false;
+            }
+            if (xid_states[record_index] !=
+                II42_AM_DELTA_XID_COMMITTED)
+            {
+                continue;
+            }
+            events[event_count++].view = view;
+        }
+    }
+    if (event_count > 1)
+    {
+        qsort(
+            events,
+            event_count,
+            sizeof(*events),
+            ii42_am_semantic_quarantine_compare_events
+        );
+    }
+
+    memset(&context, 0, sizeof(context));
+    context.events = events;
+    context.event_count = event_count;
+    context.state = state_out;
+    ii42_segment_pages_visit_document_records(
+        index_relation,
+        root,
+        manifest,
+        ii42_am_semantic_quarantine_visit_document,
+        &context
+    );
+    if (context.expected_document_slot !=
+        manifest->document_slot_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic COW document count")));
+    }
+    while (context.event_index < context.event_count)
+    {
+        ii42_am_semantic_quarantine_document document;
+        uint64 document_slot =
+            context.events[context.event_index].view->document_slot;
+
+        if (document_slot < manifest->document_slot_count)
+        {
+            ereport(ERROR, (errmsg("missing ii42 semantic COW event slot")));
+        }
+        memset(&document, 0, sizeof(document));
+        document.document_slot = (uint32) document_slot;
+        ii42_am_semantic_quarantine_apply_slot_events(
+            &context,
+            &document
+        );
+        ii42_am_semantic_quarantine_v3_append(state_out, &document);
+    }
+
+    if (record_xids != NULL)
+    {
+        pfree(record_xids);
+    }
+    if (xid_states != NULL)
+    {
+        pfree(xid_states);
+    }
+    if (events != NULL)
+    {
+        pfree(events);
+    }
+    ii42_l0_storage_snapshot_free(&l0);
+}
+
+/* Disabled in 4f; deleted mechanically in the following 4g slice. */
+#if 0
 
 
 static void
@@ -28278,6 +28760,8 @@ ii42_am_semantic_quarantine_scan(
         }
     }
 }
+
+#endif
 
 
 
@@ -44822,6 +45306,8 @@ ii42_am_test_l0_record_view_equal(
         left->document_length == right->document_length &&
         left->semantic_error_code == right->semantic_error_code &&
         left->semantic_retry_after == right->semantic_retry_after &&
+        left->semantic_pending_since == right->semantic_pending_since &&
+        left->semantic_error_hash == right->semantic_error_hash &&
         left->atom_count == right->atom_count &&
         memcmp(
             left->semantic_input_fingerprint,
@@ -47155,22 +47641,38 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
     ii42_am_meta_page meta;
-    ii42_am_semantic_quarantine_state quarantine;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    ii42_am_semantic_quarantine_v3_state quarantine;
     StringInfoData json;
     Datum result = (Datum) 0;
+    ii42_status status;
 
     memset(&quarantine, 0, sizeof(quarantine));
+    ii42_segment_manifest_init(&manifest);
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
     PG_TRY();
     {
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
+        ii42_am_pin_maintenance_xact(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
         ii42_am_require_convergent_segment_storage(&meta);
-        ii42_am_semantic_quarantine_scan(
+        status = ii42_am_segment_read_root_from_meta(&meta, &root);
+        if (status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 semantic read root")));
+        }
+        ii42_segment_pages_load_maintenance_manifest(
             indexRelation,
-            &meta,
+            &root,
+            &manifest
+        );
+        ii42_am_semantic_quarantine_scan_v3(
+            indexRelation,
+            &root,
+            &manifest,
             &quarantine
         );
         initStringInfo(&json);
@@ -47178,14 +47680,14 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
             &json,
             "{\"exact\":%s,\"count\":%u,\"rows\":[",
             quarantine.exact ? "true" : "false",
-            quarantine.document_count
+            quarantine.row_count
         );
-        for (uint32 i = 0; i < quarantine.document_count; i++)
+        for (uint32 i = 0; i < quarantine.row_count; i++)
         {
-            const Ii42UnifiedDeltaDocument *document =
-                &quarantine.documents[i];
+            const ii42_am_semantic_quarantine_detail *row =
+                &quarantine.rows[i];
             char *sqlstate = unpack_sql_state(
-                (int) document->semantic_error_code
+                (int) row->error_code
             );
 
             appendStringInfo(
@@ -47195,17 +47697,17 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
                 "\"failure_count\":%u,\"sqlstate\":\"%s\","
                 "\"error_hash\":\"%016llx\"}",
                 i == 0 ? "" : ",",
-                ItemPointerGetBlockNumber(&document->heap_tid),
-                ItemPointerGetOffsetNumber(&document->heap_tid),
+                ItemPointerGetBlockNumber(&row->heap_tid),
+                ItemPointerGetOffsetNumber(&row->heap_tid),
                 (long long) ii42_am_timestamp_age_ms(
-                    document->pending_since
+                    row->pending_since
                 ),
                 (long long) ii42_am_timestamp_until_ms(
-                    document->semantic_retry_after
+                    row->retry_after
                 ),
-                document->semantic_failure_count,
+                row->failure_count,
                 sqlstate,
-                (unsigned long long) document->semantic_error_hash
+                (unsigned long long) row->error_hash
             );
         }
         appendStringInfoChar(&json, ']');
@@ -47218,7 +47720,8 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
     }
     PG_FINALLY();
     {
-        ii42_am_semantic_quarantine_state_free(&quarantine);
+        ii42_am_semantic_quarantine_v3_state_free(&quarantine);
+        ii42_segment_manifest_free(&manifest);
         index_close(indexRelation, AccessShareLock);
     }
     PG_END_TRY();

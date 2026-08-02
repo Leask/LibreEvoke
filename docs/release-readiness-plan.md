@@ -106,7 +106,7 @@ first beta:
 
 ### Accepted Asynchronous Eventual Contract
 
-For `sae=true, consistency=eventual`:
+For `sae=true`, which always selects `consistency=eventual`:
 
 - foreground `INSERT` and changed `UPDATE` compile and append the exact lexical
   posting map plus a semantic-pending identity; they do not invoke the model;
@@ -114,25 +114,19 @@ For `sae=true, consistency=eventual`:
   semantic contribution is absent until the matching completion is durable;
 - a completion belongs to one exact mutation identity. A newer update, delete,
   `REINDEX`, or model-contract change makes an older completion inapplicable;
-- query combines base, lexical-pending records, semantic completions, and
-  tombstones as one logical unified posting surface;
-- the existing maintenance scheduler first drains semantic-pending work in
-  bounded model batches, then performs larger generation compaction only after
-  the eligible pending prefix is complete;
-- compaction carries unresolved pending records forward. It must never discard,
-  reinterpret, or force synchronous encoding of them;
-- `realtime` retains synchronous complete-record semantics, while `manual`
-  retains explicit operator-controlled convergence;
+- query reads one checked manifest/document-COW authority plus snapshot-visible
+  active and pending linked-L0 records as one logical posting surface;
+- the existing maintenance scheduler performs one bounded action per
+  transaction. Required active-L0 rotation and pending-L0 sealing may precede
+  semantic completion; later compaction preserves unresolved semantic state;
+- SAE realtime and manual definitions are rejected. Pure BM25 retains realtime,
+  eventual, and manual policies without model inference;
 - status exposes lexical freshness separately from semantic convergence,
-  including pending records/bytes, oldest age, effective admission limits,
-  completion throughput, retries, and the last encoding error;
-- if completion remains unavailable, foreground writes may use the bounded
-  lexical-first window only until physical delta debt reaches the larger of
-  4,096 records or four times the effective record threshold, or the larger of
-  64 MiB or four times the effective byte threshold. The next mutation batch
-  then fails with SQLSTATE `54000` until completion and compaction restore
-  headroom. One admitted batch may cross a threshold by at most 256 records or
-  8 MiB.
+  including exact pending state, completion throughput, retries, failures, and
+  the last runtime error. Exact failed-row identity remains owner-only;
+- foreground append is bounded by the physical active/pending linked-L0 hard
+  frontier. There is no operator threshold or decoded-cache admission policy;
+  exhaustion fails closed until bounded maintenance restores capacity.
 
 The implementation must close these lifecycle requirements:
 
@@ -145,59 +139,56 @@ The implementation must close these lifecycle requirements:
   model-contract change;
 - how rollback, savepoints, prepared transactions, immediate crash, physical
   replication, and failover preserve or resume pending work;
-- what limits bound pending records, bytes, oldest age, retries, and worker
-  backlog, and when the system applies backpressure or fails closed;
+- what physical frontiers bound pending work, retries, and worker backlog, and
+  when the system fails closed;
 - which status fields expose lexical freshness, semantic freshness, completion
   throughput, failures, and lag without introducing a second lifecycle.
 
 Implementation order is fixed:
 
-1. version the native delta record state and prove pending/complete/tombstone
-   parsing and supersession without a model runtime;
+1. version linked-L0 and immutable semantic state and prove
+   pending/complete/quarantine/retire parsing and supersession without a model
+   runtime;
 2. make query lexical-first and exact for the durable state it exposes;
 3. add bounded background batch encoding and completion publication;
-4. prioritize semantic completion ahead of compaction and carry unresolved work;
-5. prove transaction, crash, replication, replacement-generation, and backlog
-   limits before enabling the mode in product examples.
+4. preserve one bounded scheduler across rotation, sealing, completion,
+   compaction, VACUUM, and reclamation;
+5. prove transaction, crash, replication, root replacement, and hard-frontier
+   behavior before enabling the mode in product examples.
 
 ### Asynchronous Eventual Implementation Evidence
 
 The current tree implements the basic single-relation contract shape without
 adding another relation, scheduler, cache policy, or public API:
 
-- native unified-delta format version 5 distinguishes complete,
-  lexical-pending, semantic-completion, quarantine, frontier, and tombstone
-  records;
-- a pending record stores the exact heap TID, raw tuple xmin, semantic-input
-  fingerprint, lexical posting map, model contract, and pending timestamp.
+- linked-L0 record version 4 distinguishes lexical upsert, retire, semantic
+  completion, and quarantine transitions. Immutable segment payload version 5
+  and document-COW version 5 preserve the same semantic identity;
+- an upsert stores the exact heap TID, transaction identity, document slot,
+  semantic-input fingerprint, and lexical posting map.
   Completion follows a HOT chain and accepts a visible descendant only when
   the semantic-input fingerprint still matches;
-- a completion appends the full posting record and retires its exact pending
-  record. Heap MVCC, mutation identity, and generation/runtime contracts reject
-  stale HOT descendants, non-HOT supersession, CTID reuse, and deletes;
-- query composition treats base, lexical-pending records, completions, and
-  tombstones as one surface. No path drops a pending lexical record or publishes
-  a semantic-only generation;
-- completion runs in batches of at most 256 rows and is ordered ahead of larger
-  compaction. The phase policy forces periodic compaction after bounded
-  completion debt, carries unresolved pending tail records, and re-arms work
-  after concurrent ingress;
-- `ii42_index_status(...)` exposes pending count and bytes, oldest age,
-  convergence, batch limit, foreground record/byte admission limits, attempts,
-  completions, retirements, retries, failures, quarantine, frontier scan cost,
-  throughput, and last error under
-  `generation.delta.semantic_completion`.
+- a completion or quarantine transition belongs to the exact fingerprint and
+  sequence. Heap MVCC, mutation identity, and runtime contracts reject stale HOT
+  descendants, non-HOT supersession, CTID reuse, and deletes;
+- a quarantined state durably stores its original pending time, latest retry
+  time, failure count, SQLSTATE, and error hash. Update, delete, successful
+  completion, or `REINDEX` supersedes it through the same COW/L0 chronology;
+- the owner-only diagnostic walks the checked document COW and applies committed
+  linked-L0 transitions under one transaction-status classification window.
+  An unresolved transaction reports `exact=false` without exposing its identity;
+- `ii42_index_status(...)` exposes aggregate completion state and bounded
+  telemetry under `generation.delta.semantic_completion`. It does not recreate
+  a decoded corpus-sized delta or a second lifecycle.
 
-The staged PostgreSQL 18 mutable lifecycle passes 80/80 gates, including zero
-foreground inference for eventual `INSERT` and changed `UPDATE`, exactly one
-applicable background completion, completion-before-compaction ordering,
-bounded telemetry, single-writer backlog admission, VACUUM/CTID reuse,
-restart, and crash recovery. With maintenance blocked, one writer can append
-4,096 pending records and the next write fails with SQLSTATE `54000` at the
-reported 4,096-record / 64-MiB limits without invoking the model. The
-transaction/2PC suite passes 21/21, physical replication preserves and resumes
-pending work, and the runtime product smoke proves progressive maintenance
-instead of assuming one call always publishes a descendant manifest.
+The current staged PostgreSQL 18 evidence passes native v3 lifecycle `80/80`,
+real-model mutable lifecycle `71/71`, and transaction/2PC/crash/VACUUM lifecycle
+`21/21`. The dedicated quarantine gate passes head/middle/tail failures,
+runtime-wide rollback, bounded retry, owner ACL, exact JSON identity,
+update/delete/REINDEX supersession, unresolved-XID suppression, restart, and
+normal/oracle parity. Physical replication, standby exact-root preload,
+runtime-service restart, storage-boundary recovery, and isolated extension
+regression also pass against the staged package.
 
 The focused adversarial gates now cover HOT update before completion, poison
 rows, concurrent threshold crossing, sustained ingress, cross-index fairness,
@@ -249,7 +240,7 @@ lifecycle both pass.
 | --- | --- | --- |
 | EVT-1 | Closed | Unified pending payload v4 fingerprints the semantic input, completion follows the HOT chain through table index-fetch semantics, and accepts a descendant only when the fingerprint is unchanged. The HOT/VACUUM/CTID-reuse gate and the complete mutable lifecycle pass. |
 | EVT-2 | Closed | One relation-owned frontier marker resumes pending discovery without the removed full-overlay pending-cache path. Status exposes exactness, records, bytes, transaction-status lock windows, and reconstruction events. The dedicated benchmark passes 1K/10K locally and 50K/200K remotely. The 50K row drains at 168.668 rows/s in 195 semantic batches with a 579-record steady scan maximum and 134,333 total scans against a 304,096 linear bound. The 200K row drains at 130.705 rows/s in 782 batches with a 578-record steady maximum and 520,256 total scans against a 1,204,096 bound. Both restart, resume without stale state, and finish with exact pending/oracle state and zero delta debt. |
-| EVT-3 | Closed | Unified payload v5 records durable row-local quarantine state, bounded exponential retry, SQLSTATE/error hash, and semantic-input identity in the same delta lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The dedicated gate proves repeated retry accounting, aggregate public status, owner-only identity diagnostics, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
+| EVT-3 | Closed | Linked-L0 v4, immutable segment payload v5, and document-COW v5 record durable row-local quarantine state, bounded retry, SQLSTATE/error hash, pending time, and semantic-input identity in the same v3 lifecycle. Failed batches are bisected under subtransactions; runtime-wide failures roll back, while head/middle/tail poison rows remain lexical-visible and later rows complete. The current dedicated gate additionally proves exact COW plus linked-L0 owner diagnostics, unresolved-XID identity suppression, update/delete/REINDEX recovery, normal/oracle parity, and restart persistence. |
 | EVT-4 | Closed | Serialized append-time admission is authoritative under the per-index append fence; concurrent threshold and atomic-rejection gates pass. |
 | EVT-5 | Closed | The semantic phase policy forces periodic exact compaction after bounded completion debt, carries unresolved pending tail records into the replacement generation, and re-arms the work hint when concurrent ingress remains. The sustained-ingress gate observes compaction while writers remain active, bounded drain, zero hint overflow, and exact normal/oracle results with one and four workers. The complete mutable lifecycle passes 80/80. |
 | EVT-6 | Closed | Maintenance candidates use one database-local last-served cursor within their priority class, work hints are cleared only when their observed sequence remains unchanged, and the shared supervisor limit is hot-reloaded through one atomic shared control. The focused gate gives all four indexes first service within 3.668 seconds with one worker and observes four concurrent index-maintenance workers at a configured limit of four. After postmaster restart, catalog reconciliation drains four eventual SAE indexes, one realtime SAE index, and one realtime BM25 index without a new query or write wakeup. Normal/oracle parity and the complete mutable lifecycle pass. |
@@ -257,13 +248,12 @@ lifecycle both pass.
 | EVT-8 | Closed | The dedicated aggregate-memory gate writes one approximately 768-KiB mutation through 24 SAE indexes under a 16-MiB transaction budget. It observes 72 precommit-flushed delta records, exact read-your-writes normal/oracle parity, 11.5 MiB peak RSS growth against a 96-MiB ceiling, and zero retained mutation contexts after savepoint rollback, commit, injected late precommit failure, `PREPARE TRANSACTION`, and `COMMIT PREPARED`. |
 
 The current source passes the dedicated EVT-3 quarantine and EVT-5/EVT-6
-sustained-ingress/fairness gates after the frontier instrumentation and removal
-of the obsolete duplicate pending-discovery API. The complete mutable
-lifecycle passes 80/80, including a two-round bounded convergence after
-concurrent CRUD: shared-delta publication followed by incremental compaction
-to four table rows, four postings, and zero write/delete debt. The current
-package-bound suite also passes physical replication. The final authorized
-clean-commit package rerun remains an external publication gate.
+sustained-ingress/fairness gates after the linked-L0/COW cutover and removal of
+the obsolete decoded-cache authority. Native v3 lifecycle passes `80/80`, the
+real-model mutable lifecycle passes `71/71`, transaction/2PC/crash/VACUUM
+passes `21/21`, and the package-bound suite passes physical replication. The
+final authorized clean-commit package rerun remains an external publication
+gate.
 
 ### Promotion And Stop Rules
 

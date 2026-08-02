@@ -1128,6 +1128,8 @@ test_l0_record_and_frame_roundtrip(void)
     record.semantic_failure_count = 3;
     record.semantic_error_code = 17;
     record.semantic_retry_after = 12345;
+    record.semantic_pending_since = 12000;
+    record.semantic_error_hash = UINT64_C(0x123456789abcdef0);
     record.semantic_input_fingerprint = fingerprint;
     ASSERT_STATUS_OK(ii42_l0_record_serialize(
         &record,
@@ -1140,6 +1142,10 @@ test_l0_record_and_frame_roundtrip(void)
     ASSERT_TRUE(view.semantic_failure_count == 3);
     ASSERT_TRUE(view.semantic_error_code == 17);
     ASSERT_TRUE(view.semantic_retry_after == 12345);
+    ASSERT_TRUE(view.semantic_pending_since == 12000);
+    ASSERT_TRUE(
+        view.semantic_error_hash == UINT64_C(0x123456789abcdef0)
+    );
     ASSERT_TRUE(memcmp(
         view.semantic_input_fingerprint,
         fingerprint,
@@ -1147,12 +1153,12 @@ test_l0_record_and_frame_roundtrip(void)
     ) == 0);
     free(bytes);
 
-    record.semantic_retry_after = -1;
+    record.semantic_retry_after = 11999;
     ASSERT_TRUE(ii42_l0_record_serialized_size(
         &record,
         &size
     ) == II42_ERR_FORMAT);
-    record.semantic_retry_after = 0;
+    record.semantic_retry_after = 12345;
     record.semantic_input_fingerprint = NULL;
     ASSERT_TRUE(ii42_l0_record_serialized_size(
         &record,
@@ -2818,6 +2824,7 @@ test_segment_payload_roundtrip_and_validation(void)
     ii42_segment_manifest manifest;
     ii42_segment_payload payload;
     ii42_segment_payload restored;
+    ii42_segment_payload quarantine_restored;
     ii42_segment_term_run runs[] = {
         {
             .term_id = 0,
@@ -2861,8 +2868,11 @@ test_segment_payload_roundtrip_and_validation(void)
     ii42_posting_block_record disk_block;
     uint8_t *bytes = NULL;
     uint8_t *mutated = NULL;
+    uint8_t *quarantine_bytes = NULL;
     size_t size = 0;
+    size_t quarantine_size = 0;
     uint64_t checksum = 0;
+    uint64_t quarantine_checksum = 0;
 
     memset(values, 0, sizeof(values));
     values[0].term_frequency = 2;
@@ -2887,6 +2897,7 @@ test_segment_payload_roundtrip_and_validation(void)
     manifest.segments[1].semantic_state_count = 1;
     ii42_segment_payload_init(&payload);
     ii42_segment_payload_init(&restored);
+    ii42_segment_payload_init(&quarantine_restored);
     payload.segment_id = 2;
     payload.vocab_size = 4;
     payload.flags = II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP;
@@ -2983,6 +2994,69 @@ test_segment_payload_roundtrip_and_validation(void)
         II42_SEMANTIC_STATE_FLAG_COMPLETE
     );
 
+    semantic_state.flags = II42_SEMANTIC_STATE_FLAG_QUARANTINED;
+    semantic_state.failure_count = 2;
+    semantic_state.error_code = 7;
+    semantic_state.pending_since = 100;
+    semantic_state.retry_after = 200;
+    semantic_state.error_hash = UINT64_C(0x123456789abcdef0);
+    payload.run_count = 1;
+    payload.posting_count = 1;
+    manifest.segments[1].posting_count = 1;
+    manifest.segments[1].flags |=
+        II42_SEGMENT_FLAG_PENDING | II42_SEGMENT_FLAG_QUARANTINE;
+    manifest.segments[1].payload_bytes = 0;
+    manifest.segments[1].payload_checksum = 0;
+    ASSERT_STATUS_OK(ii42_segment_payload_serialize(
+        &payload,
+        &manifest,
+        &manifest.segments[1],
+        &quarantine_bytes,
+        &quarantine_size,
+        &quarantine_checksum
+    ));
+    manifest.segments[1].payload_bytes = quarantine_size;
+    manifest.segments[1].payload_checksum = quarantine_checksum;
+    ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
+        quarantine_bytes,
+        quarantine_size,
+        &manifest,
+        &manifest.segments[1],
+        &quarantine_restored
+    ));
+    ASSERT_TRUE(
+        quarantine_restored.semantic_states[0].pending_since == 100
+    );
+    ASSERT_TRUE(
+        quarantine_restored.semantic_states[0].retry_after == 200
+    );
+    ASSERT_TRUE(
+        quarantine_restored.semantic_states[0].error_hash ==
+        UINT64_C(0x123456789abcdef0)
+    );
+    quarantine_bytes[quarantine_size - 1] ^= 0x1U;
+    ASSERT_TRUE(ii42_segment_payload_deserialize(
+        quarantine_bytes,
+        quarantine_size,
+        &manifest,
+        &manifest.segments[1],
+        &quarantine_restored
+    ) == II42_ERR_FORMAT);
+    quarantine_bytes[quarantine_size - 1] ^= 0x1U;
+    semantic_state.flags = II42_SEMANTIC_STATE_FLAG_COMPLETE;
+    semantic_state.failure_count = 0;
+    semantic_state.error_code = 0;
+    semantic_state.pending_since = 0;
+    semantic_state.retry_after = 0;
+    semantic_state.error_hash = 0;
+    payload.run_count = 2;
+    payload.posting_count = 2;
+    manifest.segments[1].posting_count = 2;
+    manifest.segments[1].flags &=
+        ~(II42_SEGMENT_FLAG_PENDING | II42_SEGMENT_FLAG_QUARANTINE);
+    manifest.segments[1].payload_bytes = size;
+    manifest.segments[1].payload_checksum = checksum;
+
     manifest.doc_frequencies = realloc(
         manifest.doc_frequencies,
         5 * sizeof(*manifest.doc_frequencies)
@@ -3051,6 +3125,7 @@ test_segment_payload_roundtrip_and_validation(void)
     semantic_state.failure_count = 1;
     semantic_state.error_code = 1;
     semantic_state.retry_after = 1;
+    semantic_state.pending_since = 1;
     ASSERT_TRUE(ii42_segment_payload_validate(
         &payload,
         &manifest,
@@ -3060,6 +3135,8 @@ test_segment_payload_roundtrip_and_validation(void)
     semantic_state.failure_count = 0;
     semantic_state.error_code = 0;
     semantic_state.retry_after = 0;
+    semantic_state.pending_since = 0;
+    semantic_state.error_hash = 0;
     semantic_state.semantic_input_fingerprint[0] ^= 0x1U;
     ASSERT_TRUE(ii42_segment_payload_validate(
         &payload,
@@ -3076,7 +3153,9 @@ test_segment_payload_roundtrip_and_validation(void)
 
     free(bytes);
     free(mutated);
+    free(quarantine_bytes);
     ii42_segment_payload_free(&restored);
+    ii42_segment_payload_free(&quarantine_restored);
     ii42_segment_manifest_free(&manifest);
 }
 
@@ -3388,6 +3467,7 @@ test_attach_semantic_postings_to_lexical_payload(void)
             .transition_sequence = 3,
             .error_code = 9,
             .retry_after = 100,
+            .pending_since = 90,
             .flags =
                 II42_SEMANTIC_STATE_FLAG_QUARANTINED |
                 II42_SEMANTIC_STATE_FLAG_FROZEN_XID,
@@ -3406,6 +3486,7 @@ test_attach_semantic_postings_to_lexical_payload(void)
         .transition_sequence = 5,
         .error_code = 11,
         .retry_after = 200,
+        .pending_since = 190,
         .flags =
             II42_SEMANTIC_STATE_FLAG_QUARANTINED |
             II42_SEMANTIC_STATE_FLAG_FROZEN_XID,
@@ -8030,6 +8111,8 @@ quarantine_document_cow_record(
         transition_sequence;
     record->semantic_state.error_code = 7;
     record->semantic_state.retry_after = retry_after;
+    record->semantic_state.pending_since = 1;
+    record->semantic_state.error_hash = UINT64_C(0x123456789abcdef0);
     record->semantic_state.failure_count = 1;
     record->semantic_state.flags =
         II42_SEMANTIC_STATE_FLAG_QUARANTINED |

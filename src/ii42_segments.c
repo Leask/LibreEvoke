@@ -28,10 +28,10 @@
 #define II42_TERM_FOLD_VERSION UINT16_C(2)
 #define II42_TERM_FOLD_CHECKSUM_OFFSET 96U
 #define II42_SEGMENT_PAYLOAD_MAGIC UINT32_C(0x50534932)
-#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(4)
+#define II42_SEGMENT_PAYLOAD_VERSION UINT16_C(5)
 #define II42_DOCUMENT_VERSION_RECORD_SIZE 48U
 #define II42_DOCUMENT_RETIREMENT_RECORD_SIZE 32U
-#define II42_SEMANTIC_STATE_RECORD_SIZE 56U
+#define II42_SEMANTIC_STATE_RECORD_SIZE 72U
 #define II42_SEGMENT_PAYLOAD_CHECKSUM_OFFSET 168U
 #define II42_SEGMENT_PAGE_MAGIC UINT32_C(0x47504932)
 #define II42_SEGMENT_PAGE_VERSION UINT16_C(2)
@@ -40,8 +40,8 @@
 #define II42_ACTIVE_L0_PAGE_VERSION UINT16_C(1)
 #define II42_ACTIVE_L0_PAGE_CHECKSUM_OFFSET 56U
 #define II42_L0_RECORD_MAGIC UINT32_C(0x524C4932)
-#define II42_L0_RECORD_VERSION UINT16_C(3)
-#define II42_L0_RECORD_CHECKSUM_OFFSET 88U
+#define II42_L0_RECORD_VERSION UINT16_C(4)
+#define II42_L0_RECORD_CHECKSUM_OFFSET 104U
 #define II42_L0_FRAME_MAGIC UINT32_C(0x464C4932)
 #define II42_L0_FRAME_VERSION UINT16_C(1)
 #define II42_SEGMENT_READ_ROOT_MAGIC UINT32_C(0x52524932)
@@ -860,6 +860,8 @@ ii42_l0_record_input_validate(
             record->semantic_failure_count != 0 ||
             record->semantic_error_code != 0 ||
             record->semantic_retry_after != 0 ||
+            record->semantic_pending_since != 0 ||
+            record->semantic_error_hash != 0 ||
             record->semantic_input_fingerprint != NULL)
         {
             return II42_ERR_FORMAT;
@@ -876,7 +878,8 @@ ii42_l0_record_input_validate(
             record->semantic_atoms != NULL ||
             record->semantic_failure_count == 0 ||
             record->semantic_error_code == 0 ||
-            record->semantic_retry_after < 0 ||
+            record->semantic_pending_since <= 0 ||
+            record->semantic_retry_after < record->semantic_pending_since ||
             ii42_l0_fingerprint_is_zero(
                 record->semantic_input_fingerprint))
         {
@@ -893,6 +896,8 @@ ii42_l0_record_input_validate(
             record->semantic_failure_count != 0 ||
             record->semantic_error_code != 0 ||
             record->semantic_retry_after != 0 ||
+            record->semantic_pending_since != 0 ||
+            record->semantic_error_hash != 0 ||
             ii42_l0_fingerprint_is_zero(
                 record->semantic_input_fingerprint) ||
             (record->atom_count > 0 &&
@@ -932,6 +937,8 @@ ii42_l0_record_input_validate(
         record->semantic_failure_count != 0 ||
         record->semantic_error_code != 0 ||
         record->semantic_retry_after != 0 ||
+        record->semantic_pending_since != 0 ||
+        record->semantic_error_hash != 0 ||
         (record->atom_count > 0 && record->atoms == NULL))
     {
         return II42_ERR_FORMAT;
@@ -1092,6 +1099,11 @@ ii42_l0_record_serialize(
             II42_DOCUMENT_FINGERPRINT_BYTES
         );
     }
+    ii42_write_u64_le(
+        bytes + 88,
+        (uint64_t) record->semantic_pending_since
+    );
+    ii42_write_u64_le(bytes + 96, record->semantic_error_hash);
 
     for (atom_index = 0; atom_index < record->atom_count; atom_index++)
     {
@@ -1183,6 +1195,8 @@ ii42_l0_record_view_validate_payload(
             view->semantic_failure_count != 0 ||
             view->semantic_error_code != 0 ||
             view->semantic_retry_after != 0 ||
+            view->semantic_pending_since != 0 ||
+            view->semantic_error_hash != 0 ||
             !ii42_l0_fingerprint_is_zero(
                 view->semantic_input_fingerprint))
         {
@@ -1198,7 +1212,8 @@ ii42_l0_record_view_validate_payload(
             view->atom_count != 0 || view->payload_size != 0 ||
             view->semantic_failure_count == 0 ||
             view->semantic_error_code == 0 ||
-            view->semantic_retry_after < 0 ||
+            view->semantic_pending_since <= 0 ||
+            view->semantic_retry_after < view->semantic_pending_since ||
             ii42_l0_fingerprint_is_zero(
                 view->semantic_input_fingerprint))
         {
@@ -1214,6 +1229,8 @@ ii42_l0_record_view_validate_payload(
             view->semantic_failure_count != 0 ||
             view->semantic_error_code != 0 ||
             view->semantic_retry_after != 0 ||
+            view->semantic_pending_since != 0 ||
+            view->semantic_error_hash != 0 ||
             ii42_l0_fingerprint_is_zero(
                 view->semantic_input_fingerprint) ||
             view->atom_count >
@@ -1250,7 +1267,9 @@ ii42_l0_record_view_validate_payload(
         view->heap_offset == 0 ||
         view->semantic_failure_count != 0 ||
         view->semantic_error_code != 0 ||
-        view->semantic_retry_after != 0)
+        view->semantic_retry_after != 0 ||
+        view->semantic_pending_since != 0 ||
+        view->semantic_error_hash != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -1376,6 +1395,8 @@ ii42_l0_record_view_parse(
         bytes + 72,
         sizeof(view.semantic_input_fingerprint)
     );
+    view.semantic_pending_since = (int64_t) ii42_read_u64_le(bytes + 88);
+    view.semantic_error_hash = ii42_read_u64_le(bytes + 96);
     view.payload = bytes + II42_L0_RECORD_HEADER_SIZE;
     view.payload_size = payload_size;
     if (view.flags != 0 || view.sequence == 0 || view.record_xid == 0)
@@ -4422,14 +4443,17 @@ ii42_semantic_state_records_validate(
         if (complete &&
             (state->failure_count != 0 ||
              state->error_code != 0 ||
-             state->retry_after != 0))
+             state->retry_after != 0 ||
+             state->pending_since != 0 ||
+             state->error_hash != 0))
         {
             return II42_ERR_FORMAT;
         }
         if (quarantined &&
             (state->failure_count == 0 ||
              state->error_code == 0 ||
-             state->retry_after < 0))
+             state->pending_since <= 0 ||
+             state->retry_after < state->pending_since))
         {
             return II42_ERR_FORMAT;
         }
@@ -9749,6 +9773,8 @@ ii42_serialize_semantic_state(
         record->semantic_input_fingerprint,
         II42_DOCUMENT_FINGERPRINT_BYTES
     );
+    ii42_write_u64_le(bytes + 56, (uint64_t) record->pending_since);
+    ii42_write_u64_le(bytes + 64, record->error_hash);
 }
 
 ii42_status
@@ -10023,6 +10049,8 @@ ii42_deserialize_semantic_state(
         bytes + 40,
         II42_DOCUMENT_FINGERPRINT_BYTES
     );
+    record->pending_since = (int64_t) ii42_read_u64_le(bytes + 56);
+    record->error_hash = ii42_read_u64_le(bytes + 64);
 }
 
 ii42_status

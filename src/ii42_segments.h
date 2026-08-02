@@ -15,7 +15,7 @@
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
 #define II42_ACTIVE_L0_PAGE_HEADER_SIZE 64U
-#define II42_L0_RECORD_HEADER_SIZE 96U
+#define II42_L0_RECORD_HEADER_SIZE 112U
 #define II42_L0_FRAME_HEADER_SIZE 40U
 #define II42_TERM_FOLD_HEADER_SIZE 128U
 #define II42_TERM_FOLD_RUN_SIZE 48U
@@ -203,6 +203,8 @@ typedef struct ii42_l0_record
     uint32_t document_length;
     uint32_t semantic_error_code;
     int64_t semantic_retry_after;
+    int64_t semantic_pending_since;
+    uint64_t semantic_error_hash;
     const uint8_t *semantic_input_fingerprint;
     const ii42_l0_lexical_atom *atoms;
     const ii42_l0_semantic_atom *semantic_atoms;
@@ -223,6 +225,8 @@ typedef struct ii42_l0_record_view
     uint32_t document_length;
     uint32_t semantic_error_code;
     int64_t semantic_retry_after;
+    int64_t semantic_pending_since;
+    uint64_t semantic_error_hash;
     uint32_t atom_count;
     uint8_t semantic_input_fingerprint[
         II42_DOCUMENT_FINGERPRINT_BYTES
@@ -436,6 +440,8 @@ typedef struct ii42_semantic_state_record
     uint32_t record_xid;
     uint32_t error_code;
     int64_t retry_after;
+    int64_t pending_since;
+    uint64_t error_hash;
     uint16_t flags;
     uint16_t failure_count;
     uint32_t reserved;

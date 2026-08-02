@@ -6,7 +6,7 @@ import argparse
 import json
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import psycopg
 
@@ -136,6 +136,87 @@ def maintain(connection: psycopg.Connection[Any]) -> str:
     return str(row[0])
 
 
+def vacuum_documents(connection: psycopg.Connection[Any]) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(f'VACUUM {SCHEMA}.docs')
+
+
+def maintain_until(
+    connection: psycopg.Connection[Any],
+    condition: Callable[[], bool],
+    description: str,
+    *,
+    max_actions: int = 16,
+    diagnostics: Callable[[], Any] | None = None,
+) -> list[str]:
+    actions: list[str] = []
+
+    for _ in range(max_actions):
+        if condition():
+            return actions
+        actions.append(maintain(connection))
+    if condition():
+        return actions
+    raise AssertionError(
+        f'maintenance did not reach {description}: actions={actions}, '
+        f'state={completion_state(connection)}, '
+        f'diagnostics={diagnostics() if diagnostics else None}'
+    )
+
+
+def maintain_until_error(
+    connection: psycopg.Connection[Any],
+    *,
+    max_actions: int = 16,
+) -> tuple[list[str], dict[str, str]]:
+    actions: list[str] = []
+
+    for _ in range(max_actions):
+        try:
+            actions.append(maintain(connection))
+        except psycopg.Error as error:
+            return actions, {
+                'sqlstate': str(error.sqlstate),
+                'message': str(error).splitlines()[0],
+            }
+    raise AssertionError(
+        'maintenance did not surface the expected global error: '
+        f'actions={actions}, state={completion_state(connection)}'
+    )
+
+
+def quarantine_reached(
+    connection: psycopg.Connection[Any],
+    failure_count: int,
+) -> bool:
+    state = completion_state(connection)
+
+    if (
+        int(state['pending']) != 1
+        or state.get('pending_exact') is not True
+        or state.get('converged') is True
+    ):
+        return False
+    details = quarantine_details(connection)
+    return (
+        details.get('exact') is True
+        and int(details.get('count', 0)) == 1
+        and int(details['rows'][0]['failure_count']) == failure_count
+    )
+
+
+def convergence_reached(
+    connection: psycopg.Connection[Any],
+) -> bool:
+    state = completion_state(connection)
+
+    return (
+        state.get('converged') is True
+        and int(state['pending']) == 0
+        and int(state.get('quarantined', 0)) == 0
+    )
+
+
 def setup(
     connection: psycopg.Connection[Any],
     model_path: Path,
@@ -239,12 +320,10 @@ def assert_quarantine(
     normal = query_rows(connection, marker, oracle=False)
     oracle = query_rows(connection, marker, oracle=True)
 
-    if int(completion['pending']) != 0:
-        raise AssertionError(f'pending rows remain: {completion}')
-    if int(completion['quarantined']) != 1:
-        raise AssertionError(f'quarantine count is not one: {completion}')
-    if completion['quarantine_exact'] is not True:
-        raise AssertionError(f'quarantine is not exact: {completion}')
+    if int(completion['pending']) != 1:
+        raise AssertionError(f'quarantine debt is not one: {completion}')
+    if completion['pending_exact'] is not True:
+        raise AssertionError(f'pending state is not exact: {completion}')
     if completion['converged'] is not False:
         raise AssertionError(f'quarantine reported convergence: {completion}')
     if int(details['count']) != 1 or details['exact'] is not True:
@@ -275,8 +354,6 @@ def assert_converged(
         raise AssertionError(f'index did not converge: {completion}')
     if int(completion['pending']) != 0:
         raise AssertionError(f'pending rows remain: {completion}')
-    if int(completion['quarantined']) != 0:
-        raise AssertionError(f'quarantine remains: {completion}')
     if int(details['count']) != 0 or details['exact'] is not True:
         raise AssertionError(f'quarantine diagnostics remain: {details}')
     return completion
@@ -353,6 +430,31 @@ def assert_owner_only_diagnostics(
     return denied
 
 
+def assert_unresolved_identity_hidden(
+    writer: psycopg.Connection[Any],
+    unresolved: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    unresolved.autocommit = False
+    with unresolved.cursor() as cursor:
+        cursor.execute(
+            f'INSERT INTO {SCHEMA}.docs (id, body) VALUES (%s, %s)',
+            ('unresolved', 'uncommitted semantic identity'),
+        )
+    during = quarantine_details(writer)
+    if during.get('exact') is not False or during.get('rows') != []:
+        raise AssertionError(
+            f'unresolved semantic identity was exposed: {during}'
+        )
+    unresolved.rollback()
+    unresolved.autocommit = True
+    after = quarantine_details(writer)
+    if after.get('exact') is not True or after.get('rows') != []:
+        raise AssertionError(
+            f'aborted semantic identity remained visible: {after}'
+        )
+    return {'during': during, 'after': after}
+
+
 def run_retry_scenario(
     writer: psycopg.Connection[Any],
     maintenance: psycopg.Connection[Any],
@@ -372,14 +474,22 @@ def run_retry_scenario(
         'ii42.test_semantic_completion_fail_pattern',
         'POISON_retry',
     )
-    first_result = maintain(maintenance)
+    first_result = maintain_until(
+        maintenance,
+        lambda: quarantine_reached(writer, 1),
+        'first row-local quarantine',
+    )
     first = assert_quarantine(
         writer,
         poison_id,
         LEXICAL_MARKERS['retry'][poison_position],
         failure_count=1,
     )
-    second_result = maintain(maintenance)
+    second_result = maintain_until(
+        maintenance,
+        lambda: quarantine_reached(writer, 2),
+        'second row-local quarantine',
+    )
     second = assert_quarantine(
         writer,
         poison_id,
@@ -391,7 +501,11 @@ def run_retry_scenario(
         'ii42.test_semantic_completion_fail_pattern',
         '',
     )
-    recovery_result = maintain(maintenance)
+    recovery_result = maintain_until(
+        maintenance,
+        lambda: convergence_reached(writer),
+        'retry recovery convergence',
+    )
     final = assert_converged(writer)
     set_test_setting(
         maintenance,
@@ -423,7 +537,11 @@ def run_scenario(
         'ii42.test_semantic_completion_fail_pattern',
         f'POISON_{prefix}',
     )
-    result = maintain(maintenance)
+    result = maintain_until(
+        maintenance,
+        lambda: quarantine_reached(writer, 1),
+        f'{prefix} row-local quarantine',
+    )
     observation = assert_quarantine(
         writer,
         poison_id,
@@ -443,15 +561,26 @@ def run_scenario(
                 f'UPDATE {SCHEMA}.docs SET body = %s WHERE id = %s',
                 (f'fixed_{prefix} semantic completion document', poison_id),
             )
-        observation['retire_result'] = maintain(maintenance)
-        observation['complete_result'] = maintain(maintenance)
+        vacuum_documents(writer)
+        observation['recovery_actions'] = maintain_until(
+            maintenance,
+            lambda: convergence_reached(writer),
+            f'{prefix} update recovery',
+            diagnostics=lambda: quarantine_details(writer),
+        )
     elif recovery == 'delete':
         with writer.cursor() as cursor:
             cursor.execute(
                 f'DELETE FROM {SCHEMA}.docs WHERE id = %s',
                 (poison_id,),
             )
-        observation['delete_result'] = maintain(maintenance)
+        vacuum_documents(writer)
+        observation['delete_result'] = maintain_until(
+            maintenance,
+            lambda: convergence_reached(writer),
+            f'{prefix} delete recovery',
+            diagnostics=lambda: quarantine_details(writer),
+        )
     elif recovery == 'reindex':
         set_test_setting(
             maintenance,
@@ -524,6 +653,13 @@ def main() -> None:
     try:
         setup(writer, args.model_path)
         acquire_guard(maintenance)
+        unresolved = connect(socket_dir, args.port)
+        try:
+            report['unresolved_identity'] = (
+                assert_unresolved_identity_hidden(writer, unresolved)
+            )
+        finally:
+            unresolved.close()
 
         insert_batch(writer, 'global', None)
         set_test_setting(
@@ -531,14 +667,7 @@ def main() -> None:
             'ii42.test_semantic_completion_fail_global',
             'on',
         )
-        global_error: dict[str, str] = {}
-        try:
-            maintain(maintenance)
-        except psycopg.Error as error:
-            global_error = {
-                'sqlstate': str(error.sqlstate),
-                'message': str(error).splitlines()[0],
-            }
+        global_actions, global_error = maintain_until_error(maintenance)
         global_state = completion_state(writer)
         if not global_error.get('sqlstate', '').startswith('08'):
             raise AssertionError(f'global error was not propagated: {global_error}')
@@ -546,11 +675,15 @@ def main() -> None:
             raise AssertionError(
                 f'global failure lost pending rows: {global_state}'
             )
-        if global_state['pending_exact'] is not False:
+        if global_state['pending_exact'] is not True:
             raise AssertionError(
-                f'global failure unexpectedly drained frontier: {global_state}'
+                f'global failure left an inexact frontier: {global_state}'
             )
-        if int(global_state['quarantined']) != 0:
+        if int(global_state['sealed_pending']) < 1:
+            raise AssertionError(
+                f'global failure did not preserve sealed work: {global_state}'
+            )
+        if int(global_state.get('quarantined', 0)) != 0:
             raise AssertionError(
                 f'global failure quarantined rows: {global_state}'
             )
@@ -561,8 +694,13 @@ def main() -> None:
         )
         report['global_failure'] = {
             'error': global_error,
+            'actions': global_actions,
             'state': global_state,
-            'recovery_result': maintain(maintenance),
+            'recovery_result': maintain_until(
+                maintenance,
+                lambda: convergence_reached(writer),
+                'global failure recovery',
+            ),
             'final': assert_converged(writer),
         }
         report['owner_only_diagnostics'] = (
@@ -601,7 +739,11 @@ def main() -> None:
             'ii42.test_semantic_completion_fail_pattern',
             'POISON_restart',
         )
-        maintain(maintenance)
+        restart_actions = maintain_until(
+            maintenance,
+            lambda: quarantine_reached(writer, 1),
+            'restart quarantine',
+        )
         before_restart = quarantine_details(writer)
         release_guard(maintenance)
         writer.close()
@@ -620,11 +762,17 @@ def main() -> None:
                 f'UPDATE {SCHEMA}.docs SET body = %s WHERE id = %s',
                 ('restart fixed semantic completion document', 'restart-1'),
             )
-        maintain(maintenance)
-        maintain(maintenance)
+        vacuum_documents(writer)
+        recovery_actions = maintain_until(
+            maintenance,
+            lambda: convergence_reached(writer),
+            'restart recovery',
+        )
         report['restart'] = {
+            'quarantine_actions': restart_actions,
             'before': before_restart,
             'after': after_restart,
+            'recovery_actions': recovery_actions,
             'final': assert_converged(writer),
         }
         report['passed'] = True

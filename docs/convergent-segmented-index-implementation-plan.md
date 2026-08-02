@@ -1794,6 +1794,98 @@ CSG-I121 diagnostic follow-up:
   replication, update/delete supersession, and existing JSON shape. Only then
   remove the v2 quarantine scanner and shared legacy document representation.
 
+ARCH-3 slice 4f contract, v3 quarantine identity closure:
+
+- The migration gap is now located precisely. Generation-v2 payload v5 stored
+  `pending_since` and `error_hash`, while the linked-L0 v3 quarantine record,
+  immutable semantic-state record, and document-COW record retained only
+  failure count, SQLSTATE, retry time, and semantic-input fingerprint. The v3
+  append path already computes the failure timestamp and receives the error
+  hash, but discards both. Consequently, neither the documented JSON shape nor
+  restart-stable failed-row identity can be reconstructed from current v3
+  authority.
+- Preserve the existing owner-only diagnostic contract rather than deriving
+  approximate values. Add durable `pending_since` and `error_hash` fields to
+  the quarantine transition and semantic-state record. A first failure records
+  the current timestamp; a retry of the same quarantined document retains its
+  original `pending_since` while replacing retry time, failure count,
+  SQLSTATE, and error hash with the latest failure. Complete, upsert, and retire
+  records must require these quarantine-only fields to be zero.
+- This is an intentional beta storage-contract correction, not a mechanical
+  refactor. Bump the linked-L0 record, immutable segment payload, and
+  document-COW object versions and their checked record sizes. The project does
+  not support upgrades between experimental v3 layouts; the retained upgrade
+  boundary remains old `psql_bm25s` to the current product. Existing stale
+  layouts must fail closed and recover through explicit `REINDEX`.
+- Replace the installed diagnostic with one exact root-relative projection.
+  Classify the bounded pending and active L0 frontiers under one XID-status
+  window, reduce their visible events by document slot and sequence, then walk
+  the COW document authority. Emit only live quarantined incarnations, including
+  linked-L0-only tail slots, and let visible upsert/retire/complete transitions
+  supersede older quarantine state. Memory may scale with the hard-bounded L0
+  frontier plus returned quarantine rows, never corpus size or posting payload.
+  Any unresolved XID makes `exact=false`; no uncommitted identity is exposed.
+- Correct the dedicated smoke driver so it advances maintenance until the
+  semantic-completion action under test is selected. It must not assume that
+  the first maintenance call skips required rotate/seal work. This changes only
+  the test's scheduling assumption, not product maintenance policy.
+- Qualification must cover codec round trips and corruption rejection, exact
+  owner ACL and JSON identity, retry age/hash persistence, update/delete/REINDEX
+  supersession, restart, physical replication, normal/oracle parity, native and
+  real-model mutable lifecycles, 2PC, storage-version rejection/recovery,
+  preload, isolated staged SQL, and source/staged artifact identity. Record the
+  expected format/hash changes separately; stop on score, visible result,
+  query-root semantics, lock/WAL order, RSS, or BM25 regression.
+
+ARCH-3 slice 4f contract closure evidence:
+
+- Linked-L0 record version `3 -> 4`, immutable segment payload version `4 -> 5`,
+  and document-COW version `4 -> 5` are the only durable format changes. The
+  corresponding records grow by 16 bytes to persist `pending_since` and
+  `error_hash`; the isolated SQL golden updates only those physical byte counts.
+  Ordered IDs, scores, checked-root semantics, and the independent golden
+  manifest digest remain unchanged at
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`.
+- Core codec tests now directly round-trip and corruption-check the new fields
+  in linked-L0, immutable quarantine state, and document COW. CMake builds
+  warning-clean and CTest passes `1/1`.
+- The dedicated staged quarantine report at
+  `/tmp/ii42-arch3-4f-quarantine.json` passes. It proves owner-only ACL, stable
+  CTID/SQLSTATE/error-hash identity, first-failure age preservation across
+  retries and restart, head/middle/tail and runtime-wide failure behavior,
+  update/delete/REINDEX supersession, and normal/oracle parity. An unresolved
+  transaction reports `exact=false` with no uncommitted row identity and returns
+  to exact empty state after rollback.
+- Native v3 lifecycle passes `80/80` at
+  `/tmp/ii42-arch3-4f-native.json`; real-model mutable lifecycle passes `71/71`
+  at `/tmp/ii42-arch3-4f-mutable.json`; transaction, savepoint, 2PC, crash, and
+  VACUUM lifecycle passes `21/21` at
+  `/tmp/ii42-arch3-4f-transaction.json`. Physical replication passes at
+  `/tmp/ii42-arch3-4f-replication.json`.
+- Runtime-service restart, exact-root shared preload, standby replay and
+  auto-preload, and storage-version rejection/recovery pass. The latter reports
+  current storage version 3 and recovers a version-2 fixture only through the
+  explicit supported recovery boundary. Isolated staged SQL regression passes
+  `1/1` under `/tmp/ii42-arch3-4f-regression-rerun`.
+- The staged root is `/tmp/ii42-arch3-4f-stage.ZxUywa`. Source and staged
+  dylibs share SHA-256
+  `6119d762731215dc33ec8204957883404f63e47c8b2ac276a563d64fa0163223`;
+  control and installed SQL artifacts are also byte-identical. PG18 builds
+  warning-clean; product inventory, modified-script `py_compile`, and
+  `git diff --check` pass.
+- This closes CSG-I121's installed diagnostic gap without changing public JSON,
+  query results, root publication, lock/WAL order, shared-runtime ownership, or
+  BM25 behavior. The disabled generation-v2 scanner remains only as the explicit
+  4g mechanical deletion boundary and is not compiled or reachable.
+
+ARCH-3 slice 4g mechanical quarantine cleanup:
+
+- Only after slice 4f passes, remove the generation-v2 quarantine page scanner,
+  its reserve/remove/free closure, and `Ii42UnifiedDeltaDocument` fields/helpers
+  that lose their final installed caller. Extend the product inventory to reject
+  those retired names. This commit must not change SQL, storage bytes, JSON,
+  scores, roots, locks, WAL, memory ownership, or lifecycle behavior.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

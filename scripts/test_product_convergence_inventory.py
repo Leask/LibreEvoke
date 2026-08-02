@@ -1474,6 +1474,19 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: asynchronous eventual contract is '
                 f'missing {contract!r}'
             )
+    quarantine_projection_contracts = (
+        'ii42_am_semantic_quarantine_scan_v3(',
+        'ii42_segment_pages_visit_document_records(',
+        'view->semantic_pending_since',
+        'view->semantic_error_hash',
+        'ii42_am_delta_record_states(',
+    )
+    for contract in quarantine_projection_contracts:
+        if contract not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: exact v3 quarantine projection is '
+                f'missing {contract!r}'
+            )
     required_storage_contract = (
         '#define II42_STORAGE_CURRENT_VERSION 2U',
     )
