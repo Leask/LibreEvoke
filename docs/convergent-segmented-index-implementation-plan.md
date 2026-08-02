@@ -2978,6 +2978,58 @@ ARCH-4 slice 1a closure evidence:
   Product inventory now rejects reloption state or validators returning to the
   AM entry module; modified-script `py_compile` and `git diff --check` pass.
 
+#### ARCH-4 Slice 1b: Immutable Option Projection Contract
+
+The second options slice moves only relation-option interpretation into the
+existing options authority. It does not move maintenance policy, recommendation
+generation, runtime signatures, text tokenization, or SQL control.
+
+Move these existing functions without changing names or behavior:
+
+- the private explicit-reloptions catalog check;
+- `ii42_am_get_consistency()` and `ii42_am_validate_relation_policy()`;
+- `ii42_am_auto_preload_priority()`, `ii42_am_field_aware_enabled()`, and
+  `ii42_am_sae_enabled()`;
+- `ii42_am_read_params()` for validated BM25 parameters and empty-token policy.
+
+Keep `ii42_am_eventual_policy_enabled()`, automatic/foreground maintenance
+selection, policy recommendation, and every meta/debt reader in their current
+owners. A recommendation depends on checked root and maintenance debt, so
+placing it in the options module would invert the intended dependency graph.
+The module table's options row therefore means definition and relation-policy
+validation, not root-aware operational recommendation.
+
+Boundary rules:
+
+- callers pass an already-open `Relation`; the options module neither opens nor
+  closes relations and acquires no index lock, snapshot, buffer, root, WAL,
+  runtime lease, or model session;
+- the explicit-reloptions check may pin `pg_class` through `SearchSysCache1`
+  and must release the tuple before return. Parsed `rd_options` remains borrowed
+  immutable relcache memory and is never retained;
+- the only non-PostgreSQL dependency is the current `ii42_params`/BM25 method
+  contract from `ii42_core.h`;
+- the AM module may retain direct access only to model-path and text-normalizer
+  offsets needed by later dedicated slices. It must no longer interpret SAE,
+  consistency, auto-preload, field-aware, or BM25 numeric fields directly.
+
+Mechanical acceptance gate:
+
+1. Each moved projection has exactly one definition in `ii42_am_options.c` and
+   no duplicate state, default, catalog check, or validation in `ii42_am.c`.
+2. Temporary-index rejection, omitted/default consistency, SAE/BM25 conversion,
+   field-aware checks, auto-preload selection, and BM25 finite-range errors are
+   byte-for-byte behavior compatible.
+3. Golden parity, default-SAE lifecycle `15/15`, native v3 lifecycle `80/80`,
+   schema/ACL, isolated regression, PG18/CMake builds, inventory, `py_compile`,
+   and artifact identity pass from fresh stage/evidence directories.
+4. Any root, score/order, SQL/control, lock/WAL, memory-ownership, or BM25
+   baseline change stops the slice. The implementation commit may not absorb
+   text parsing, runtime-contract, recommendation, or maintenance code.
+
+This is a planning-only contract and must be committed before the mechanical
+projection move.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
