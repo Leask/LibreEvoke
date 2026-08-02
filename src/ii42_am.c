@@ -98,7 +98,6 @@
 #define II42_AM_VERSION 2
 
 #define II42_AM_PAGE_META 1
-#define II42_AM_PAGE_SEMANTIC_DATA 5
 
 #define II42_AM_SEMANTIC_IMPACT_HEAD_SIZE 256
 #define II42_AM_SEMANTIC_MAX_INFLIGHT \
@@ -574,16 +573,6 @@ StaticAssertDecl(
     sizeof(ii42_am_meta_page) <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData),
     "ii42 metapage payload exceeds one PostgreSQL page"
 );
-
-typedef struct ii42_am_generation_data_page
-{
-    uint32 magic;
-    uint16 version;
-    uint16 page_kind;
-    uint32 used_bytes;
-    uint32 generation;
-    uint32 ordinal;
-} ii42_am_generation_data_page;
 
 typedef struct ii42_am_payload_health_state
 {
@@ -1653,11 +1642,6 @@ static void ii42_am_runtime_contract_hash(
 );
 static void ii42_am_contract_hash_signature(
     const uint8 hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
-    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
-);
-static void ii42_am_runtime_signature_for_generation(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
     char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
 );
 static void ii42_am_require_segment_runtime_contract(
@@ -13298,19 +13282,6 @@ semantic_append:
     }
 }
 
-static Size
-ii42_am_generation_page_header_size(void)
-{
-    return MAXALIGN(sizeof(ii42_am_generation_data_page));
-}
-
-static Size
-ii42_am_generation_page_max_payload(void)
-{
-    return BLCKSZ - SizeOfPageHeaderData -
-        ii42_am_generation_page_header_size();
-}
-
 typedef enum ii42_am_delta_xid_state
 {
     II42_AM_DELTA_XID_COMMITTED = 0,
@@ -16246,145 +16217,6 @@ ii42_am_semantic_signature_valid(const char *signature)
     }
     return true;
 }
-
-static bool
-ii42_am_semantic_metadata_valid(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    const char **reason_out
-)
-{
-    const Size max_payload = ii42_am_generation_page_max_payload();
-    BlockNumber nblocks;
-    uint64 end_blkno;
-    uint64 expected_pages64;
-    uint32 expected_pages;
-
-    *reason_out = "ok";
-    if (meta == NULL || meta->semantic_data_pages == 0)
-    {
-        *reason_out = "absent";
-        return true;
-    }
-    if (meta->semantic_start_blkno == 0 ||
-        meta->active_generation == 0 ||
-        meta->semantic_bytes_len < 8 ||
-        !ii42_am_semantic_signature_valid(meta->semantic_signature))
-    {
-        *reason_out = "invalid_semantic_metadata";
-        return false;
-    }
-    expected_pages64 = 1 +
-        (meta->semantic_bytes_len - 1) / (uint64) max_payload;
-    if (expected_pages64 > UINT32_MAX)
-    {
-        *reason_out = "semantic_too_large";
-        return false;
-    }
-    expected_pages = (uint32) expected_pages64;
-    if (expected_pages != meta->semantic_data_pages)
-    {
-        *reason_out = "semantic_page_count_mismatch";
-        return false;
-    }
-
-    nblocks = ii42_am_relation_nblocks(indexRelation);
-    end_blkno = (uint64) meta->semantic_start_blkno +
-        (uint64) meta->semantic_data_pages;
-    if (end_blkno > (uint64) nblocks)
-    {
-        *reason_out = "semantic_out_of_bounds";
-        return false;
-    }
-    return true;
-}
-
-static uint32
-ii42_am_persisted_generation_contract_version(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-)
-{
-    const Size header_size = ii42_am_generation_page_header_size();
-    Buffer buffer;
-    Page page;
-    ii42_am_generation_data_page *page_header;
-    const char *page_data;
-    const char *reason;
-    char magic[8];
-
-    if (!ii42_am_sae_enabled(indexRelation))
-    {
-        return II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION;
-    }
-    if (meta == NULL || meta->semantic_data_pages == 0)
-    {
-        return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
-    }
-    if (!ii42_am_semantic_metadata_valid(indexRelation, meta, &reason))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("invalid ii42 unified generation contract"),
-                errdetail("Validation failed: %s.", reason)
-            )
-        );
-    }
-
-    buffer = ReadBufferExtended(
-        indexRelation,
-        MAIN_FORKNUM,
-        meta->semantic_start_blkno,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(buffer, BUFFER_LOCK_SHARE);
-    page = BufferGetPage(buffer);
-    page_header = (ii42_am_generation_data_page *) PageGetContents(page);
-    page_data = (const char *) PageGetContents(page) + header_size;
-    if (page_header->magic != II42_AM_MAGIC ||
-        page_header->version != II42_AM_VERSION ||
-        page_header->page_kind != II42_AM_PAGE_SEMANTIC_DATA ||
-        page_header->generation != meta->active_generation ||
-        page_header->ordinal != 0 ||
-        page_header->used_bytes < sizeof(magic))
-    {
-        UnlockReleaseBuffer(buffer);
-        ereport(ERROR, (errmsg("invalid ii42 unified generation header")));
-    }
-    memcpy(magic, page_data, sizeof(magic));
-    UnlockReleaseBuffer(buffer);
-
-    if (memcmp(magic, "EATMH004", sizeof(magic)) != 0)
-    {
-        ereport(
-            ERROR,
-            (errmsg("unsupported ii42 unified generation contract"))
-        );
-    }
-    return II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION;
-}
-
-static void
-ii42_am_runtime_signature_for_generation(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
-)
-{
-    if (ii42_am_meta_uses_convergent_segment_storage(meta))
-    {
-        ii42_am_runtime_signature(indexRelation, signature_out);
-        return;
-    }
-    ii42_am_runtime_signature_for_contract(
-        indexRelation,
-        ii42_am_persisted_generation_contract_version(indexRelation, meta),
-        signature_out
-    );
-}
-
 
 static uint64
 ii42_am_segment_object_bytes_add(uint64 left, uint64 right)
@@ -46227,11 +46059,7 @@ ii42_index_runtime_signature_internal_c(PG_FUNCTION_ARGS)
         {
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
-            ii42_am_runtime_signature_for_generation(
-                indexRelation,
-                &meta,
-                signature
-            );
+            ii42_am_runtime_signature(indexRelation, signature);
         }
         else
         {
@@ -50341,9 +50169,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         ii42_am_require_index_read(cleanup->index_relation);
         ii42_am_read_meta(cleanup->index_relation, &meta);
         ii42_am_require_convergent_segment_storage(&meta);
-        ii42_am_runtime_signature_for_generation(
+        ii42_am_runtime_signature(
             cleanup->index_relation,
-            &meta,
             runtime_signature
         );
         expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(4));

@@ -1875,6 +1875,13 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42.test_unified_delta_snapshot_pause_ms',
         'ii42_am_delta_generation_identity_matches',
         'II42_AM_PAGE_GENERATION_DATA',
+        'II42_AM_PAGE_SEMANTIC_DATA',
+        'ii42_am_generation_data_page',
+        'ii42_am_generation_page_header_size',
+        'ii42_am_generation_page_max_payload',
+        'ii42_am_semantic_metadata_valid',
+        'ii42_am_persisted_generation_contract_version',
+        'ii42_am_runtime_signature_for_generation',
     )
     paths = (
         AM_SOURCE_PATH,

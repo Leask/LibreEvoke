@@ -2007,6 +2007,63 @@ ARCH-3 slice 4h closure evidence:
   bytes, result IDs/order/scores, current completion/preload ownership, or BM25
   contract.
 
+ARCH-3 slice 4i runtime-signature fallback boundary:
+
+- The post-4h call audit finds exactly two callers of
+  `ii42_am_runtime_signature_for_generation()`: the internal runtime-signature
+  SQL function and the native semantic scorer. Both read the metapage and call
+  `ii42_am_require_convergent_segment_storage()` before requesting the
+  signature. Its non-v3 branch, persisted-generation contract reader,
+  semantic-page metadata validator, page header helpers, and semantic-data page
+  representation are therefore unreachable in the installed product.
+- Replace both calls with the current runtime-signature authority and remove
+  only that unreachable closure. Retain `II42_AM_STORAGE_GENERATION_DELTA`, the
+  fixed metapage fields, and `ii42_am_normalize_meta_storage()` because current
+  storage-boundary tests require enough v2 identity to reject every product
+  operation and direct users to explicit `REINDEX`.
+- Add inventory absence checks for the removed fallback. This slice changes no
+  public SQL declaration, storage bytes, runtime signature value, root, score,
+  lock/WAL, shared state, or build/compiler behavior. Run the full 4h matrix and
+  stop if either caller can reach the removed branch or any signature/golden
+  identity changes.
+
+ARCH-3 slice 4i closure evidence:
+
+- Both post-v3-gate callers now invoke the current runtime-signature authority
+  directly. The generation-specific dispatcher, persisted semantic-page
+  contract reader, metadata validator, page-size helpers, page representation,
+  and semantic-data page kind are deleted, and product inventory rejects every
+  retired name. The fixed metapage shape, storage-v2 identity, normalization,
+  fail-closed message, and explicit `REINDEX` recovery remain unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4i-stage.ImnGP7`. Source, staged,
+  and installed dylibs share SHA-256
+  `dcec24f9a5d7ec8250f14ef608478e7bcbcc2cb9123c58b82a9e4464ca140b37`.
+  Source, staged, and installed control and version SQL artifacts remain
+  byte-identical, with SHA-256 values
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity passes at `/tmp/ii42-arch3-4i-golden.json` with
+  unchanged manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native lifecycle
+  passes `80/80` at `/tmp/ii42-arch3-4i-native.json`, real-model mutable
+  lifecycle passes `71/71` at `/tmp/ii42-arch3-4i-mutable.json`, and
+  transaction/2PC/restart passes `21/21` at
+  `/tmp/ii42-arch3-4i-transaction.json`.
+- Exact quarantine diagnostics pass at
+  `/tmp/ii42-arch3-4i-quarantine.json`; physical replication passes at
+  `/tmp/ii42-arch3-4i-replication.json`; exact-root preload, standby replay and
+  auto-preload, and runtime-service restart pass. All 12 storage-v2 product
+  boundaries fail closed and explicit `REINDEX` restores v3 at
+  `/tmp/ii42-arch3-4i-storage-boundary.json`. Isolated staged SQL regression
+  passes `1/1` under `/tmp/ii42-arch3-4i-regression`.
+- PG18 and CMake builds are warning-clean; CTest passes `1/1`; product
+  inventory, modified-script `py_compile`, retired-name source scan, and
+  `git diff --check` pass. The slice changes no public SQL, metapage/root bytes,
+  runtime signature, golden score/order, lock/WAL, completion/preload ownership,
+  or BM25 contract.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
