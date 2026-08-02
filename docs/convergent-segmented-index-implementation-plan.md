@@ -4511,6 +4511,21 @@ The planning contract and obsolete-smoke removal are separate commits. After
 the removal, rerun the canonical storage-plateau gate against the same staged
 binary; any current-contract failure returns to product diagnosis.
 
+CSG-I122 closure evidence:
+
+- Commit `e9a7aa94` removes only the orphaned May smoke. Repository search and
+  product inventory find no caller, suite, package route, or second current
+  storage contract; runtime code and installed artifacts are unchanged.
+- `/private/tmp/ii42-arch4-4g-evidence.jmbQhy/same-index-8x8x24.json`
+  completes 8 writers, 8 readers, all `288/288` model mutations, concurrent
+  maintenance/VACUUM, exact normal/oracle rows, and the logical-prefix and
+  VACUUM-authority gates. The fixed-live stage passes all 24 insert/delete
+  cycles, drains L0 debt, and keeps every steady snapshot at `1778` physical
+  pages, below the `1780`-page gate.
+- The same staged artifact then passes the full 40K performance matrix. No
+  runtime preload wait, duplicate publisher, legacy diagnostic alias, or second
+  plateau harness was introduced. CSG-I122 is closed.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
@@ -5455,7 +5470,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I119 | P0 | The page-native overlay is exact against the independent oracle, but worker semantic completion and explicit REINDEX can assign materially different scores to the same live rows. Mixed CRUD measured a maximum pending-to-converged delta near `54.28`; TID reuse measured a compaction-to-REINDEX delta near `41.57`. The differential localized the mismatch to semantic admission: REINDEX allocates one corpus-global semantic budget and prunes every document together, while eventual completion appends every positive atom for one document. A new row can therefore change old keep-counts, which cannot converge through bounded maintenance. | Define `document_semantic_budget_ratio` as a deterministic per-document ratio over that document's mapped lexical posting count. Full build and worker completion must apply the same impact-first, atom-id-tiebroken keep rule, then persist atom-id order. Measure the deliberate root-byte/score change against ARCH-0, require overlay-oracle, converged, restart, and REINDEX score parity, and retain bounded ordinary maintenance with no heap or whole-index scan. | Resolved |
 | CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
 | CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Convergent `VACUUM` now acquires transaction-scoped per-index maintenance authority before root/COW/L0 discovery while retaining its short writer-barrier publication upgrade. A deterministic paused-seal probe proves the lock boundary, repeated 8x8x24 stress is exact, and native 80/80, mutable 71/71, SAE 15/15, transaction 21/21, 140k frontier 10/10, replication, runtime-service, storage-plateau, and 40k performance gates pass. | Resolved |
-| CSG-I122 | P1 | The orphaned May storage-bloat smoke races `auto_preload`, then requires retired generation-page diagnostics and pre-v3 reuse result strings. Bounded waiting proves the first race, but translating the remaining assertions would restore an obsolete lifecycle. | Preserve the non-blocking single-publisher runtime contract, retire the unreferenced smoke, and qualify storage through the current same-index fixed-live native/oracle, zero-debt, 24-cycle page/byte plateau gate. | Open |
+| CSG-I122 | P1 | The orphaned May storage-bloat smoke races `auto_preload`, then requires retired generation-page diagnostics and pre-v3 reuse result strings. Bounded waiting proves the first race, but translating the remaining assertions would restore an obsolete lifecycle. | Preserve the non-blocking single-publisher runtime contract, retire the unreferenced smoke, and qualify storage through the current same-index fixed-live native/oracle, zero-debt, 24-cycle page/byte plateau gate. The 8x8 run completes 288/288 mutations and all 24 fixed-live cycles plateau at 1,778 pages. | Resolved |
 
 ### CSG-I119 closure slices
 
