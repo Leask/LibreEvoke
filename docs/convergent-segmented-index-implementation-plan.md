@@ -3676,6 +3676,66 @@ ARCH-4 slice 3b closure evidence:
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
+#### ARCH-4 Slice 4a: Rebuild Memory Admission Contract
+
+Begin the build authority with the dependency-closed resource-admission core,
+not the relation build callback or maintenance scheduler. Move only the
+rebuild-builder enum, measured-workload value, builder-name projection, and
+pure standard/compact/spill/semantic-stream memory admission calculation into
+new private `ii42_am_build.h` and `ii42_am_build.c` modules.
+
+The existing owners continue to measure the workload and decide when work is
+required. The explicit build path still handles the documented over-budget
+fallback and `NOTICE`; the maintenance selector still decides whether to skip
+an unaffordable action. Both pass immutable typed inputs to one admission
+function:
+
+- whether the relation uses semantic streaming;
+- measured live-payload, identity-source, and linked-L0 mutation bytes;
+- the configured rebuild-memory budget in MiB;
+- the current PostgreSQL `work_mem` value in KiB.
+
+Boundary rules:
+
+- the build module opens no relation, heap, metapage, manifest, buffer,
+  snapshot, model session, or runtime lease and acquires no lock or WAL
+  resource;
+- it owns no GUC or process-global state. Callers read the existing
+  `ii42.maintenance_rebuild_memory_budget` and PostgreSQL `work_mem` values and
+  pass them by value, so the module cannot become a second policy authority;
+- convergent reachable-byte measurement, linked-L0 debt reading, conservative
+  heap-size fallback, explicit-build fallback/notice, and automatic
+  maintenance action selection remain in their current owners;
+- overflow saturation, fixed semantic workspace, builder order, headroom,
+  large-allocation guards, estimate outputs, names, and error/notice behavior
+  remain unchanged. This slice does not tune any threshold or budget;
+- the private header exposes only the enum, three-counter workload value, and
+  two typed functions. It must not expose AM implementation state, relation
+  callbacks, a generic policy interface, or an `extern` GUC;
+- PGXS adds `ii42_am_build.o`. The PG-independent CMake core remains unchanged.
+
+Mechanical acceptance gate:
+
+1. The enum, workload value, memory estimator, and builder-name projection
+   have exactly one owner in `ii42_am_build.*`; no calculation or constant copy
+   remains in `ii42_am.c`.
+2. Explicit CREATE INDEX/REINDEX and automatic maintenance select the same
+   builders and emit the same status fields/notices at the same configured
+   budgets. Focused compact, spill, over-budget, and semantic-stream gates pass.
+3. The new module has no relation, meta, segment-page, runtime, lock, WAL, GUC,
+   or retained-memory dependency; object/symbol inventory proves its private
+   boundary.
+4. Golden parity, native v3 `80/80`, real-model SAE lifecycle, schema/ACL,
+   isolated regression, warning-clean PG18, CMake/CTest, artifact identity,
+   inventory, modified-script `py_compile`, and `git diff --check` pass from
+   fresh directories.
+5. Any builder-selection, status, notice, score/order, root, lock/WAL, RSS, or
+   BM25 performance change stops the slice for diagnosis.
+
+This is a planning-only contract. The subsequent mechanical extraction is a
+separate commit and may not absorb workload measurement, relation build,
+publication, or maintenance dispatch.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
