@@ -2791,6 +2791,34 @@ ARCH-3 slice 4x closure evidence:
   No score, root bytes, lock/WAL order, RSS ownership, query result, or BM25
   behavior changed.
 
+ARCH-3 slice 4y installed-boundary absence contract:
+
+- The source, installed-version SQL, Mach-O export table, and compiled-string
+  audit now find no generation-delta builder, scorer, mutation, maintenance,
+  decoded-cache, or fallback runtime. `Makefile` installs only the current
+  `ii42--0.2.0.sql`; the current binary exports only the native semantic scorer.
+- Three remaining design phrases are stale or ambiguous: a slot-reuse gate is
+  described as preserving `v2/v3` rows, a benchmark revision is called the
+  `v2 gate`, and zero-score ordering claims unsupported v2 roots remain
+  readable. Replace them with current v3/control terminology and state the
+  actual boundary: any non-v3 root fails closed and only explicit `REINDEX`
+  publishes a current root.
+- Retain the current model ABI string `ii42_p2_unified_text_atoms_v2`, ONNX
+  Runtime's CUDA-provider V2 API, and the isolated storage-version-2 corruption
+  fixture. They are respectively an immutable model checkout contract, an
+  upstream API name, and negative fail-closed evidence; none is an alternate
+  index lifecycle. Retain page-native `generation_cache_*` diagnostics because
+  they operate on exact root identity, shared markers, PostgreSQL buffers, and
+  HOT_FOLD residency rather than a decoded generation payload.
+- Extend static inventory to reject the stale public design claims and require
+  the fail-closed v3 boundary. Then repeat source/SQL/binary absence commands,
+  inventory, documentation checks, staged schema/privilege/regression gates,
+  storage-v2 rejection plus `REINDEX` recovery, and the frozen golden.
+- On closure, mark ARCH-3 checklist items 4 and 5 and CSG-I113 resolved. This is
+  a documentation/static-contract commit with no score, root, lock/WAL, memory,
+  API, SQL, or installed-binary change. ARCH-4 may begin only from that clean
+  boundary.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
