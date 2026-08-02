@@ -4230,6 +4230,62 @@ ARCH-4 slice 4e closure evidence:
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
+#### ARCH-4 Slice 4f: Root Object-Byte Accounting Contract
+
+The next extraction moves only checked v3 root/manifest object-byte accounting
+from `ii42_am.c` into the existing metapage/root authority. This is a shared
+dependency of status projection, explicit-build admission, diagnostics, and
+maintenance policy; leaving it AM-private would force later modules to depend
+back on the callback entry module.
+
+Move these exact functions to `ii42_am_meta.c/.h` without renaming or changing
+their arithmetic:
+
+- `ii42_am_segment_object_bytes_add()` performs saturating `uint64` addition;
+- `ii42_am_segment_manifest_object_bytes()` sums the manifest object,
+  query-contract, term-directory, neutral-fold, impact-fold, sealed segment
+  payload, active-L0, and pending-L0 bytes, and reports sealed payload bytes
+  separately;
+- `ii42_am_convergent_object_bytes()` deserializes the checked root, loads one
+  sealed manifest, applies the same accounting, and releases the manifest in
+  the existing `PG_TRY`/`PG_FINALLY` order.
+
+Boundary rules:
+
+- the meta module may include the existing segment-page reader needed to load
+  the sealed manifest. It gains no mutation, scheduler, query, model/runtime,
+  reloption, preload, VACUUM, or SQL-control authority;
+- no physical range is scanned and no reachability, retired-range, recyclable
+  marker, relation-capacity, or heap byte is added. This function reports the
+  same logical live-object measure, not allocated or reclaimable storage;
+- overflow remains saturating rather than throwing, and the existing invalid
+  root/accounting errors and cleanup order remain byte-for-byte unchanged;
+- all current AM callers continue through the typed private meta header. This
+  slice does not move generation JSON, mutation debt, health policy, builder
+  selection, or preload decisions;
+- the old static definitions are deleted immediately. No wrapper, callback,
+  alias, or duplicate accounting route may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_meta.c` has the sole three implementations; its header has one
+   declaration for each and `ii42_am.c` has calls only. Inventory proves the
+   exact accounted fields, saturation behavior, sealed-manifest lifecycle, and
+   forbidden authority absence.
+2. Object inspection finds AM callers and meta-module definitions but no
+   exported dylib symbol. Status/index byte fields and build-memory builder
+   selection are unchanged on the same fixtures.
+3. Golden parity, native lifecycle, real-model SAE lifecycle, restart,
+   physical replication, compact/spill builder selection, storage plateau,
+   schema/ACL, and isolated regression preserve exact results and state.
+4. Warning-clean PG18, fresh CMake/CTest, package identity, inventory,
+   modified-script `py_compile`, `git diff --check`, and the frozen 40K matrix
+   pass. Any score, root, builder, lock/WAL, lifecycle, RSS, or BM25 performance
+   change stops the slice for diagnosis.
+
+This is a planning-only contract. Its mechanical move is a separate commit and
+may not absorb generation status, workload admission, or another root helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
