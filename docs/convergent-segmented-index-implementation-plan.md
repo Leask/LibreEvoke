@@ -4774,6 +4774,67 @@ publication, builder orchestration, metapage policy, or another helper.
   open until substantive build, VACUUM, scan, mutation, maintenance, semantic,
   and preload authorities are extracted.
 
+#### ARCH-4 Slice 4j: Generation-Barrier Ownership Contract
+
+Move the generation-identity advisory barrier from the AM callback module into
+the metapage/root authority before extracting rebuild publication. The barrier
+serializes full replacement, truncation, and explicit `REINDEX` around one
+index OID; it is not the writer barrier used by incremental mutation and
+VACUUM.
+
+Move `II42_AM_GENERATION_BARRIER_LOCK_TAG` plus
+`ii42_am_lock_generation_barrier_oid()`,
+`ii42_am_unlock_generation_barrier_oid()`,
+`ii42_am_lock_generation_barrier()`, and
+`ii42_am_unlock_generation_barrier()` to `ii42_am_meta.c/.h` without changing
+their lock identity or callers:
+
+- the OID helpers remain file-local implementation details;
+- the private header exposes only the Relation-typed acquire and release
+  operations required by rebuild publication and explicit `REINDEX`;
+- the advisory lock tag remains `(MyDatabaseId, 0x32534255, index_oid, 0)`;
+- acquire remains blocking, transaction-owner independent, session-lock false,
+  `ExclusiveLock`; release uses the same key/mode and preserves the exact
+  `ii42 generation barrier is not held` failure.
+
+Boundary rules:
+
+- this slice does not move the writer-barrier tag or helpers, relation locks,
+  truncation, page writes, metapage publication, build/rebuild orchestration,
+  VACUUM, mutation, maintenance, semantic completion, query, preload, runtime,
+  or SQL control;
+- callers retain their existing `PG_TRY`/`PG_FINALLY` cleanup and relation
+  lifetime. The barrier module retains no OID, lock token, relation, root,
+  buffer, or backend-sized state;
+- no wrapper, alternate advisory key, conditional acquire, lock conversion,
+  timeout, retry, or second generation-barrier policy may remain in the AM;
+- the generation barrier and writer barrier stay separate because they protect
+  different publication scopes and use different lock tags.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_meta.c` has the sole tag and four definitions; only the two
+   Relation wrappers are declared in `ii42_am_meta.h`. `ii42_am.c` retains the
+   two rebuild/reindex call pairs and no private prototype or lock-tag copy.
+   Inventory freezes key fields, `ExclusiveLock`, blocking/session flags,
+   release failure, caller counts, private OID helpers, and forbidden authority.
+2. Object inspection finds unresolved Relation-wrapper calls in the AM, sole
+   definitions in the meta object, and no exported dylib symbol. Writer-barrier
+   object ownership, lock key, mode, callers, and behavior remain unchanged.
+3. Golden parity, empty/UNLOGGED, native/mutable/SAE lifecycle,
+   transaction/2PC/restart, physical replication, 140K VACUUM frontier,
+   same-index 8x8x24 authority/plateau, storage rejection/recovery,
+   compact/spill builders, schema/ACL, and the frozen 40K matrix pass against
+   one staged artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any lock wait, deadlock, root,
+   fork, WAL, score, lifecycle, RSS, storage, or BM25 performance change stops
+   the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb rebuild publication, truncation, writer-barrier
+ownership, or another helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
