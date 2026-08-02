@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 next
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1a closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -2945,6 +2945,38 @@ Mechanical acceptance gate:
 
 This contract is a planning-only commit. The subsequent mechanical move is a
 separate commit and may not widen into policy or SQL-control extraction.
+
+ARCH-4 slice 1a closure evidence:
+
+- `ii42_am_options.c` is now the sole owner of reloption registration, schema,
+  parsing, SAE eventual defaulting, and definition-time policy validation. Its
+  private header exposes only the immutable relcache layout and the two planned
+  entrypoints. `ii42_am.c` retains callback wiring and typed `rd_options` reads;
+  policy recommendation, GUCs, status, runtime contracts, and all lifecycle
+  authorities remain unmoved. The monolith is reduced by 475 lines without a
+  second parser or compatibility route.
+- The PGXS object is added without changing the PG-independent CMake core.
+  Normal PostgreSQL 18 compilation is warning-clean; fresh CMake build and
+  CTest pass `1/1`. `nm -gU` confirms neither private options entrypoint is a
+  product export.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-options-stage.KH5U5z` passes independent golden parity with
+  manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Default-SAE lexical-first lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-options-evidence.AadKML/sae-lifecycle.json`; native BM25/v3
+  lifecycle passes `80/80` at
+  `/tmp/ii42-arch4-options-evidence.AadKML/native80.json`. Extension schema,
+  runtime privilege, and isolated SQL regression `1/1` also pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `27fa22ca156f6ce04e01fab681229ba232f7931592f0ab89a2eded370339b7f3`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+  Product inventory now rejects reloption state or validators returning to the
+  AM entry module; modified-script `py_compile` and `git diff --check` pass.
 
 For every extraction:
 

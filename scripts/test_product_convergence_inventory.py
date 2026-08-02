@@ -35,6 +35,7 @@ ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
+AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
@@ -851,6 +852,7 @@ def check_active_scripts(errors: list[str]) -> None:
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
     p2_runtime_source = P2_RUNTIME_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1566,8 +1568,11 @@ def check_c_contract(errors: list[str]) -> None:
     makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
     if 'ii42_sae_blockmax' in makefile:
         errors.append('Makefile: retired SAE implementation module remains')
+    if 'src/ii42_am_options.o' not in makefile:
+        errors.append('Makefile: reloption authority module is missing')
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
+        (AM_OPTIONS_SOURCE_PATH, options_source),
         (SEMANTIC_SOURCE_PATH, semantic_source),
         (SEMANTIC_HEADER_PATH, semantic_header),
     ):
@@ -1591,23 +1596,42 @@ def check_c_contract(errors: list[str]) -> None:
 
     relopt_table = re.search(
         r'static const relopt_parse_elt ii42_relopt_elems\[\][\s\S]*?\n\};',
-        source,
+        options_source,
     )
     if relopt_table is None:
-        errors.append(f'{AM_SOURCE_PATH.name}: reloption table not found')
+        errors.append(
+            f'{AM_OPTIONS_SOURCE_PATH.name}: reloption table not found'
+        )
     else:
         for option in DISALLOWED_SPLIT_LIFECYCLE_OPTIONS:
             if f'"{option}"' in relopt_table.group(0):
                 errors.append(
-                    f'{AM_SOURCE_PATH.name}: sidecar reloption remains: '
+                    f'{AM_OPTIONS_SOURCE_PATH.name}: sidecar reloption '
+                    'remains: '
                     f'{option}'
                 )
         for option in RETIRED_PRODUCT_RELOPTIONS:
             if f'"{option}"' in relopt_table.group(0):
                 errors.append(
-                    f'{AM_SOURCE_PATH.name}: retired reloption remains: '
+                    f'{AM_OPTIONS_SOURCE_PATH.name}: retired reloption '
+                    'remains: '
                     f'{option}'
                 )
+    if 'static const relopt_parse_elt ii42_relopt_elems' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: duplicate reloption table remains'
+        )
+    for retired_options_owner in (
+        'static relopt_kind ii42_relopt_kind',
+        'static bool ii42_relopts_initialized',
+        'ii42_am_validate_policy_reloptions(',
+        'ii42_am_apply_reloption_defaults_and_flags(',
+    ):
+        if retired_options_owner in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: reloption ownership returned to '
+                f'the AM entry module: {retired_options_owner}'
+            )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:
