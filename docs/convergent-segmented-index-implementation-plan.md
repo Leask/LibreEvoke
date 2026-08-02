@@ -3493,13 +3493,61 @@ ARCH-4 slice 3a closure evidence:
   `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
-- The older broad payload-health fixture still assumes raw generation-cache
-  status can materialize a manifest after the relation is truncated to one
-  page. Both the preceding accepted dylib and this slice fail earlier with
-  `invalid ii42 segment page reference`; therefore this is not a slice-3a
-  regression. Keep it as an explicit ARCH-5 fixture-alignment blocker rather
-  than weakening checked page reads or mixing that correction into this
-  mechanical commit.
+- The older broad payload-health fixture exposed a pre-existing operator-read
+  defect: after the relation is truncated to one page, diagnostics classify
+  the checked root only after trying to load linked-L0 or manifest pages and
+  therefore raise `invalid ii42 segment page reference`. The preceding
+  accepted dylib and this slice fail identically, so this is not a slice-3a
+  regression. ARCH-4 slice 3a.1 below closes the product defect without
+  weakening checked page reads or mixing behavior into this mechanical commit.
+
+#### ARCH-4 Slice 3a.1: Corrupt Operator-Read Fail-Safe Contract
+
+Pure operator diagnostics must remain usable when the copied metapage already
+proves that the v3 root is invalid, out of bounds, or explicitly corrupt. This
+is a read-order correction, not a second recovery path: query, preload,
+mutation, and maintenance execution continue to fail closed until explicit
+`ii42_index_refresh()` or `REINDEX` publishes a valid root.
+
+Boundary rules:
+
+- `ii42_am_payload_health()` runs before any manifest, linked-L0, object-byte,
+  document-summary, reachability, or warm-generation traversal in
+  `ii42_index_details()`, generation status, generation-cache state, and the
+  textual relation description;
+- healthy and merely stale/rebuild-marked roots retain their exact existing
+  output and traversal behavior. Only `health.corrupt` takes the bounded
+  diagnostic path;
+- the bounded path may read the copied metapage, relation block count,
+  reloptions, and process/shared-service counters. It must not fabricate
+  manifest, mutation-debt, posting, semantic, reachability, or rebuild-workload
+  facts. Unknown fields are null or omitted and the status explicitly reports
+  incomplete diagnostics, `valid=false`, the health reason, and
+  `rebuild_required=true`;
+- `ii42_index_details()` reports physical relation bytes and null pending-debt
+  fields for a corrupt root. It must not call active-generation object-byte or
+  linked-L0 debt readers;
+- `ii42_generation_cache_state()` returns a stable bounded corruption record
+  containing health, expected/capacity bytes, flags, relation blocks, document
+  snapshot, and locator. Existing regexp consumers must still recover the
+  health fields;
+- no callback, score, root byte, lock order, WAL record, publication,
+  scheduler, cache admission, or healthy-path SQL representation may change.
+
+Acceptance gate:
+
+1. A staged corruption smoke truncates a valid relation to one page and proves
+   generation-cache state, generation status, index details, index status, and
+   textual description return bounded diagnostics without touching invalid
+   segment pages.
+2. The same corrupt root is rejected by native query and preload with the exact
+   health reason; explicit refresh restores health and exact top-k results.
+3. Healthy diagnostic output, golden rows/scores, native lifecycle, real-model
+   SAE lifecycle, SQL regression, schema/ACL, warning-clean PG18, CMake/CTest,
+   package identity, inventory, `py_compile`, and diff gates pass.
+
+This is a planning-only contract. The fail-safe branch and strengthened staged
+smoke belong to a separate implementation commit.
 
 For every extraction:
 
