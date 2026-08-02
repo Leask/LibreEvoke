@@ -2211,6 +2211,51 @@ ARCH-3 slice 4l closure evidence:
   No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
   completion/preload ownership, RSS authority, or BM25 contract changed.
 
+ARCH-3 slice 4m discarded-auxiliary-index boundary:
+
+- After 4l, finish still derives three temporary inverted views from current
+  build intermediates: lexical atom postings, semantic atom postings, and
+  semantic local-rank candidates. Their result structure is local to finish;
+  no segment source, publisher, root, scorer, SQL/status surface, test oracle,
+  or later build step reads it before all three files are closed.
+- Delete only the auxiliary result/type closure and its two builders. Retain
+  the current lexical document rows used by unified merge, the semantic
+  frontier producer and validation, current segment-source construction, and
+  every relation-page publication path. The frontier becomes an explicit
+  zero-consumer candidate for a later, independently qualified slice.
+- Product inventory must reject the removed auxiliary symbols. Qualify the
+  complete 4l matrix and stop on any posting count, root/signature,
+  score/order, lifecycle, lock/WAL, RSS, or BM25 difference.
+
+ARCH-3 slice 4m closure evidence:
+
+- The lexical-atom, semantic-atom, and semantic-rank auxiliary builders and
+  their zero-consumer result closure are absent. Product inventory rejects all
+  removed symbols. Unified lexical rows, semantic frontier construction,
+  semantic budget, current segment source, relation-page publication, and the
+  independent golden oracle remain unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4m-stage.cOwWMI`; full evidence is
+  under `/tmp/ii42-arch3-4m-evidence.gWqzFL`. Source, staged, and installed
+  dylibs share SHA-256
+  `fa5b1a3b052d6c598f520b9fac0c2b1381f458e0bfca072e64fc758d53ec6796`.
+  Control and version SQL remain byte-identical across all three boundaries at
+  SHA-256
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`, real-model mutable lifecycle passes `71/71`, and
+  transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+- PG18 and CMake builds are warning-clean; CTest passes `1/1`; inventory,
+  modified-script `py_compile`, retired-name scan, and `git diff --check` pass.
+  No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
+  completion/preload ownership, RSS authority, or BM25 contract changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

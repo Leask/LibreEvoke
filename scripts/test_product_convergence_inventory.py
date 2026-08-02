@@ -1901,6 +1901,11 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'builder->head_sort_desc',
         'builder->head_sort_input_slot',
         'builder->head_sort_output_slot',
+        'ii42_am_ordinal_pair',
+        'ii42_am_semantic_auxiliary_files',
+        'ii42_am_semantic_build_lexical_atom_rows',
+        'ii42_am_semantic_build_frontier_indexes',
+        'ii42_am_semantic_auxiliary_files_close',
     )
     paths = (
         AM_SOURCE_PATH,
