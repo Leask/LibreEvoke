@@ -1,5 +1,8 @@
 #include "postgres.h"
 
+#include "access/xlog.h"
+#include "access/xloginsert.h"
+#include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
 #include "utils/builtins.h"
@@ -276,6 +279,115 @@ ii42_am_read_meta(
         ii42_am_relation_nblocks(indexRelation)
     );
     UnlockReleaseBuffer(buffer);
+}
+
+void
+ii42_am_publish_rebuild_meta(
+    Relation indexRelation,
+    ForkNumber fork_number,
+    const ii42_segment_read_root *root,
+    Oid source_type,
+    uint32 num_docs,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+    ii42_am_meta_page next_meta;
+    uint8 root_bytes[II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE];
+    ii42_status status;
+    XLogRecPtr publish_lsn = InvalidXLogRecPtr;
+    BlockNumber nblocks;
+
+    if ((fork_number != MAIN_FORKNUM &&
+         fork_number != INIT_FORKNUM) ||
+        root == NULL || rebuild_count == 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid ii42 convergent segment publication"))
+        );
+    }
+    status = ii42_segment_read_root_serialize(
+        root,
+        root_bytes,
+        sizeof(root_bytes)
+    );
+    if (status != II42_OK)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 convergent segment root"),
+                errdetail("Validation failed: %s.", ii42_strerror(status))
+            )
+        );
+    }
+    nblocks = RelationGetNumberOfBlocksInFork(
+        indexRelation,
+        fork_number
+    );
+    if (nblocks > UINT32_MAX ||
+        root->published_block_high_watermark != (uint32) nblocks)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent segment high-water mark is stale"))
+        );
+    }
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        fork_number,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    memset(&next_meta, 0, sizeof(next_meta));
+    next_meta.magic = II42_AM_MAGIC;
+    next_meta.version = II42_AM_VERSION;
+    next_meta.page_kind = II42_AM_PAGE_META;
+    next_meta.flags = flags;
+    next_meta.cache_epoch = cache_epoch;
+    next_meta.source_type = source_type;
+    next_meta.num_docs = num_docs;
+    next_meta.rebuild_count = rebuild_count;
+    next_meta.storage_version = II42_AM_STORAGE_CONVERGENT_SEGMENTS;
+    memcpy(
+        next_meta.segment_read_root_bytes,
+        root_bytes,
+        sizeof(next_meta.segment_read_root_bytes)
+    );
+
+    START_CRIT_SECTION();
+    *meta = next_meta;
+    MarkBufferDirty(meta_buffer);
+    if (fork_number == INIT_FORKNUM || RelationNeedsWAL(indexRelation))
+    {
+        (void) log_newpage_buffer(meta_buffer, false);
+        publish_lsn = PageGetLSN(meta_page_raw);
+    }
+    END_CRIT_SECTION();
+    UnlockReleaseBuffer(meta_buffer);
+
+    if (publish_lsn != InvalidXLogRecPtr)
+    {
+        XLogFlush(publish_lsn);
+    }
 }
 
 bool

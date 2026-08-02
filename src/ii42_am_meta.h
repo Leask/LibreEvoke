@@ -75,6 +75,16 @@ void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
 );
+void ii42_am_publish_rebuild_meta(
+    Relation indexRelation,
+    ForkNumber fork_number,
+    const ii42_segment_read_root *root,
+    Oid source_type,
+    uint32 num_docs,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
+);
 BlockNumber ii42_am_relation_nblocks(Relation indexRelation);
 void ii42_am_payload_health(
     Relation indexRelation,

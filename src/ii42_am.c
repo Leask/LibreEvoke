@@ -1410,15 +1410,6 @@ static bool ii42_am_tid_visible_as(
     ItemPointerData *visible_tid_out
 );
 static void ii42_am_visibility_end(ii42_am_visibility_ctx *visibility);
-static void ii42_am_publish_convergent_segment_meta(
-    Relation indexRelation,
-    ForkNumber fork_number,
-    const ii42_segment_read_root *root,
-    const ii42_am_replacement *replacement,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint64 rebuild_count
-);
 static void ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
     const ii42_am_replacement *replacement,
@@ -13024,116 +13015,6 @@ ii42_am_unlock_generation_barrier(Relation indexRelation)
 }
 
 static void
-ii42_am_publish_convergent_segment_meta(
-    Relation indexRelation,
-    ForkNumber fork_number,
-    const ii42_segment_read_root *root,
-    const ii42_am_replacement *replacement,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint64 rebuild_count
-)
-{
-    Buffer meta_buffer;
-    Page meta_page_raw;
-    ii42_am_meta_page *meta;
-    ii42_am_meta_page next_meta;
-    uint8 root_bytes[II42_SEGMENT_READ_ROOT_SERIALIZED_SIZE];
-    ii42_status status;
-    XLogRecPtr publish_lsn = InvalidXLogRecPtr;
-    BlockNumber nblocks;
-
-    if ((fork_number != MAIN_FORKNUM &&
-         fork_number != INIT_FORKNUM) ||
-        root == NULL || replacement == NULL ||
-        !replacement->index_valid ||
-        rebuild_count == 0)
-    {
-        ereport(
-            ERROR,
-            (errmsg("invalid ii42 convergent segment publication"))
-        );
-    }
-    status = ii42_segment_read_root_serialize(
-        root,
-        root_bytes,
-        sizeof(root_bytes)
-    );
-    if (status != II42_OK)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("invalid ii42 convergent segment root"),
-                errdetail("Validation failed: %s.", ii42_strerror(status))
-            )
-        );
-    }
-    nblocks = RelationGetNumberOfBlocksInFork(
-        indexRelation,
-        fork_number
-    );
-    if (nblocks > UINT32_MAX ||
-        root->published_block_high_watermark != (uint32) nblocks)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 convergent segment high-water mark is stale"))
-        );
-    }
-
-    meta_buffer = ReadBufferExtended(
-        indexRelation,
-        fork_number,
-        0,
-        RBM_NORMAL,
-        NULL
-    );
-    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
-    meta_page_raw = BufferGetPage(meta_buffer);
-    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
-    if (meta->magic != II42_AM_MAGIC ||
-        meta->version != II42_AM_VERSION ||
-        meta->page_kind != II42_AM_PAGE_META)
-    {
-        UnlockReleaseBuffer(meta_buffer);
-        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
-    }
-
-    memset(&next_meta, 0, sizeof(next_meta));
-    next_meta.magic = II42_AM_MAGIC;
-    next_meta.version = II42_AM_VERSION;
-    next_meta.page_kind = II42_AM_PAGE_META;
-    next_meta.flags = flags;
-    next_meta.cache_epoch = cache_epoch;
-    next_meta.source_type = replacement->source_type;
-    next_meta.num_docs = (uint32) replacement->num_docs;
-    next_meta.rebuild_count = rebuild_count;
-    next_meta.storage_version = II42_AM_STORAGE_CONVERGENT_SEGMENTS;
-    memcpy(
-        next_meta.segment_read_root_bytes,
-        root_bytes,
-        sizeof(next_meta.segment_read_root_bytes)
-    );
-
-    START_CRIT_SECTION();
-    *meta = next_meta;
-    MarkBufferDirty(meta_buffer);
-    if (fork_number == INIT_FORKNUM || RelationNeedsWAL(indexRelation))
-    {
-        (void) log_newpage_buffer(meta_buffer, false);
-        publish_lsn = PageGetLSN(meta_page_raw);
-    }
-    END_CRIT_SECTION();
-    UnlockReleaseBuffer(meta_buffer);
-
-    if (publish_lsn != InvalidXLogRecPtr)
-    {
-        XLogFlush(publish_lsn);
-    }
-}
-
-static void
 ii42_am_publish_replacement_segments(
     Relation indexRelation,
     ForkNumber fork_number,
@@ -13436,11 +13317,12 @@ ii42_am_publish_replacement_segments(
             manifest->max_sequence + 1,
             &root
         );
-        ii42_am_publish_convergent_segment_meta(
+        ii42_am_publish_rebuild_meta(
             indexRelation,
             fork_number,
             &root,
-            replacement,
+            replacement->source_type,
+            (uint32) replacement->num_docs,
             cache_epoch,
             flags,
             rebuild_count

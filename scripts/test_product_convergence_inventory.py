@@ -888,7 +888,7 @@ def check_c_contract(errors: list[str]) -> None:
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
-        'ii42_am_publish_convergent_segment_meta(',
+        'ii42_am_publish_rebuild_meta(',
         'II42_AM_APPEND_LOCK_TAG',
         'II42_AM_GENERATION_BARRIER_LOCK_TAG',
         'ii42_am_lock_writer_barrier_oid(',
@@ -2059,6 +2059,92 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_META_HEADER_PATH.name}: checked metapage read does not '
                 f'have one declaration: {function}'
             )
+    rebuild_meta_publish = 'ii42_am_publish_rebuild_meta'
+    rebuild_meta_publish_definition = re.compile(
+        rf'\nvoid\n{re.escape(rebuild_meta_publish)}\('
+    )
+    rebuild_meta_publish_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if rebuild_meta_publish_definition.search(implementation_source)
+    ]
+    if rebuild_meta_publish_owners != [AM_META_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in rebuild_meta_publish_owners
+        )
+        errors.append(
+            f'{rebuild_meta_publish}: rebuild metapage publication does not '
+            f'have one owner: {owner_names or "<none>"}'
+        )
+    if meta_header.count(f'{rebuild_meta_publish}(') != 1:
+        errors.append(
+            f'{AM_META_HEADER_PATH.name}: rebuild metapage publication does '
+            f'not have one declaration: {rebuild_meta_publish}'
+        )
+    if source.count(f'{rebuild_meta_publish}(') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: rebuild metapage publication does not '
+            'have exactly one typed caller'
+        )
+    if 'ii42_am_publish_convergent_segment_meta' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: retired rebuild metapage writer remains'
+        )
+    rebuild_publish_start = meta_source.find(
+        f'\nvoid\n{rebuild_meta_publish}('
+    )
+    rebuild_publish_end = meta_source.find(
+        '\n\nbool\nii42_am_meta_has_pending_maintenance(',
+        rebuild_publish_start,
+    )
+    meta_read_source = meta_source
+    if rebuild_publish_start < 0 or rebuild_publish_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: rebuild metapage publication '
+            'closure not found'
+        )
+    else:
+        rebuild_publish_block = meta_source[
+            rebuild_publish_start:rebuild_publish_end
+        ]
+        meta_read_source = (
+            meta_source[:rebuild_publish_start] +
+            meta_source[rebuild_publish_end:]
+        )
+        for required in (
+            'fork_number != MAIN_FORKNUM',
+            'fork_number != INIT_FORKNUM',
+            'ii42_segment_read_root_serialize(',
+            'root->published_block_high_watermark != (uint32) nblocks',
+            'LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);',
+            'START_CRIT_SECTION();',
+            'MarkBufferDirty(meta_buffer);',
+            'log_newpage_buffer(meta_buffer, false);',
+            'XLogFlush(publish_lsn);',
+        ):
+            if required not in rebuild_publish_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: rebuild metapage '
+                    f'publication is missing {required!r}'
+                )
+        for forbidden in (
+            'RelationTruncate(',
+            'ExtendBufferedRel(',
+            'P_NEW',
+            'GenericXLog',
+            'ii42_am_lock_generation_barrier',
+            'ii42_am_replacement',
+            'ii42_segment_pages_',
+            'ii42_runtime',
+            'ii42_model',
+            'ii42_am_schedule',
+            'ii42_am_update_meta_flags',
+        ):
+            if forbidden in rebuild_publish_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: rebuild metapage '
+                    f'publication acquired forbidden authority: {forbidden!r}'
+                )
     normalize_definition = re.compile(
         r'\nstatic void\nii42_am_normalize_meta_storage\('
     )
@@ -2101,7 +2187,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_rebuild',
         'ii42_document_cow',
     ):
-        if forbidden_meta_dependency in meta_source:
+        if forbidden_meta_dependency in meta_read_source:
             errors.append(
                 f'{AM_META_SOURCE_PATH.name}: checked metapage reader '
                 f'acquired forbidden authority: {forbidden_meta_dependency!r}'

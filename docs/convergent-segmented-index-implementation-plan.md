@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4a qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4b qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3846,6 +3846,58 @@ This is a planning-only contract. The subsequent mechanical move is a
 separate commit and may not absorb sealed-bundle construction, relation
 truncation, page allocation, `ambuildempty`, generation barriers, or any
 incremental publication path.
+
+ARCH-4 slice 4b closure evidence:
+
+- `ii42_am_meta.c/.h` now solely own the hidden
+  `ii42_am_publish_rebuild_meta` implementation and typed declaration.
+  `ii42_am.c` retains replacement validation, immutable-bundle writing,
+  generation-barrier ownership, relation truncation/allocation, and the sole
+  typed call. Object inspection finds one undefined caller in `ii42_am.o`, one
+  implementation in `ii42_am_meta.o`, and no exported dylib symbol.
+- Product inventory requires the exact MAIN/INIT validation, root
+  serialization, physical high-water check, metapage content lock, critical
+  section, full-page WAL record, and publication-LSN flush. It rejects
+  replacement/build, segment-page, runtime/model, scheduler, truncation,
+  allocation, generation-barrier, Generic WAL, or incremental-publication
+  authority in the moved closure. The old writer name, prototype, and body are
+  absent.
+- Fresh empty/UNLOGGED lifecycle passes `7/7`, including crash recovery to a
+  valid empty INIT generation. Independent golden parity passes at
+  `/tmp/ii42-arch4-meta-publish-golden.json`, retaining manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `71/71` at
+  `/tmp/ii42-arch4-meta-publish-native.json`; real-model lexical-first SAE
+  lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-meta-publish-sae.json`.
+- Physical replication, bounded payload-corruption/explicit-refresh, schema,
+  runtime-role privilege, compact builder, spill builder, and isolated SQL
+  regression gates pass. Fresh warning-clean PG18, CMake/CTest `1/1`, modified
+  script `py_compile`, product inventory, artifact/symbol inspection, and diff
+  checks pass.
+- Both old and new 40,000-document, five-trial artifacts pass all 22 internal
+  exactness/performance gates at
+  `/tmp/ii42-arch4-meta-publish-perf-old.json` and
+  `/tmp/ii42-arch4-meta-publish-perf-new-r2.json`. IDs and scores are exact;
+  static-before, static-after, fragmented, workload-folded, and
+  static-reference paired ratios pass every frozen threshold.
+- The first 96-sample cross-binary impact p99 comparison was red and stopped
+  the slice. A second interleaved run reproduced small-sample p99 variance, so
+  the route was diagnosed without changing the product or gate. Native
+  impact-specialized diagnostics then used the same physical setup and index,
+  nine interleaved trials, and 4,096 samples per trial in
+  `/tmp/ii42-arch4-meta-publish-impact-diag-old-v2.json` and
+  `/tmp/ii42-arch4-meta-publish-impact-diag-new-v2.json`. New/old
+  mean/p50/p95/p99/QPS ratios are `0.9944x`, `0.9985x`, `0.9900x`, `1.0598x`,
+  and `1.0056x`; all frozen thresholds pass. The earlier red p99 was therefore
+  not a reproducible hot-path regression.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `b367863232c187da886a927acb85addd1a4e4038b0f2d4174b3720f1cd2d3fbb`.
+  Installed SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
