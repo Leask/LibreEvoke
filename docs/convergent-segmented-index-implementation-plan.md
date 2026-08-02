@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1c closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2a contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3142,6 +3142,52 @@ ARCH-4 slice 1c closure evidence:
   `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 2a: Immutable Distance-Operator Contract
+
+Start the SQL authority with the smallest dependency-closed product surface.
+Move only the two immutable overlap entrypoints and their private array helpers
+from `ii42_am.c` to a new `ii42_am_sql.c`:
+
+- `ii42_score_ids_op()` and `ii42_score_tokens_op()`;
+- the private int4/text overlap implementations;
+- the private text-array element-type validator used only by the text overlap
+  implementation.
+
+This slice does not move match, prepared-query, highlight, snippet,
+normalization, tokenization, cache, status, preload, policy, or maintenance SQL
+entrypoints. Those surfaces share query, text-policy, root, or runtime
+authorities and require separate dependency contracts.
+
+Boundary rules:
+
+- the new module consumes only PostgreSQL array/type/Datum APIs and owns no
+  relation, relcache, snapshot, buffer, root, lock, WAL, cache, model session,
+  memory context, or retained backend state;
+- the exact nested-loop membership semantics, NULL-element handling,
+  one-dimensional validation, text/varchar acceptance, negative-distance
+  convention, SQL symbol names, volatility, strictness, and parallel-safety
+  contract remain unchanged;
+- no generic SQL dispatch layer, callback table, AM-private header, or exported
+  helper API is introduced. Only the two existing SQL symbols remain globally
+  visible; all three helpers stay file-local;
+- PGXS adds `ii42_am_sql.o`. The PG-independent CMake core remains unchanged.
+
+Mechanical acceptance gate:
+
+1. Each SQL symbol has exactly one owner in `ii42_am_sql.c`; neither wrapper nor
+   helper remains in `ii42_am.c`. Product inventory enforces this ownership.
+2. Existing int4[], text[], varchar[], mixed text/varchar, duplicate-token,
+   NULL-element, empty-array, and invalid-shape behavior remains byte-for-byte
+   compatible through installed SQL operators.
+3. Golden parity, native v3 `80/80`, real-model SAE `15/15`, isolated SQL
+   regression, schema/ACL, warning-clean PG18, CMake/CTest, symbol inventory,
+   artifact identity, `py_compile`, and diff gates pass from fresh directories.
+4. Any SQL definition, result/error, score/order, root, lock/WAL, RSS, or BM25
+   baseline change stops the slice.
+
+This is a planning-only contract. The source addition and exact mechanical
+move are a separate commit.
 
 For every extraction:
 
