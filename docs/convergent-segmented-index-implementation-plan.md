@@ -4185,6 +4185,51 @@ This is a planning-only contract. The mechanical move is a separate commit
 and may not absorb the surrounding rebuild orchestrator or another ARCH-4
 authority boundary.
 
+ARCH-4 slice 4e closure evidence:
+
+- `ii42_am_build.c` now solely implements the complete rebuild sealed-bundle
+  publisher and `ii42_am_build.h` exposes its typed declaration. The MAIN and
+  INIT AM callers retain fork preparation, generation/truncation authority,
+  derive one immutable runtime-contract hash immediately before publication,
+  and pass it into the build authority. The moved closure retains validation,
+  deterministic ids, lexical/semantic payload construction, sealed-bundle
+  writing, metapage publication, and `PG_TRY`/`PG_FINALLY` cleanup unchanged.
+- Product inventory proves the sole implementation/declaration, exactly two AM
+  callers, immutable hash copy, caller setup/hash/publication order, complete
+  publisher closure, and forbidden authority absence. Object inspection finds
+  one unresolved AM call and one build-module definition; the final dylib does
+  not export either the bundle publisher or metapage publisher. Warning-clean
+  PG18 and fresh CMake/CTest `1/1` pass.
+- Fresh empty/UNLOGGED lifecycle passes `7/7` at
+  `/tmp/ii42-arch4-publisher-unlogged.json`. Independent golden parity passes
+  at `/tmp/ii42-arch4-publisher-golden.json`, retaining manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- The first native mutable lifecycle run stopped at `70/71` in
+  `/tmp/ii42-arch4-publisher-native.json`. Transaction rollback, one-record WAL
+  atomicity, and eventual convergence were exact; the sole failure was a
+  fault-injection accounting heuristic that observed one inactive aborted
+  physical record while all `17` pending semantic records remained correctly
+  represented. An independent confirmation passes `71/71` at
+  `/tmp/ii42-arch4-publisher-native-confirm.json`. No test or product behavior
+  was weakened to hide the first result.
+- Real-model convergent SAE lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-publisher-sae.json`; physical replication passes at
+  `/tmp/ii42-arch4-publisher-replication.json`. Compact and spill builders,
+  schema, runtime-role privilege, and isolated SQL regression also pass.
+- The standard 40,000-document, five-trial artifact passes all 22 internal
+  exactness/performance gates at
+  `/tmp/ii42-arch4-publisher-perf.json`. IDs, order, and scores are exact.
+  Folded/static mean, p50, p95, p99, and QPS ratios are `1.0000x`, `0.9964x`,
+  `1.0040x`, `1.0036x`, and `1.0000x`; folded-over-fragmented normalized
+  ratios are `1.0028x`, `1.0054x`, `1.0020x`, `1.0023x`, and `0.9972x`.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `0b25f8f152b250bf3cf0b95393c26e5a022fed63224694abcf2815d10993307e`.
+  Installed SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.

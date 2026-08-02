@@ -896,7 +896,6 @@ def check_c_contract(errors: list[str]) -> None:
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
-        'ii42_am_publish_rebuild_meta(',
         'II42_AM_APPEND_LOCK_TAG',
         'II42_AM_GENERATION_BARRIER_LOCK_TAG',
         'ii42_am_lock_writer_barrier_oid(',
@@ -1944,7 +1943,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nvoid\nii42_am_rebuild_output_release('
     )
     rebuild_release_end = build_source.find(
-        '\n\nstatic uint64\nii42_am_rebuild_estimate_add(',
+        '\n\n/* Publish one checked rebuild bundle',
         rebuild_release_start,
     )
     if rebuild_release_start < 0 or rebuild_release_end < 0:
@@ -1987,6 +1986,150 @@ def check_c_contract(errors: list[str]) -> None:
                 errors.append(
                     f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release '
                     f'acquired forbidden authority: {forbidden!r}'
+                )
+    rebuild_publisher = 'ii42_am_publish_replacement_segments'
+    rebuild_publisher_definition = re.compile(
+        rf'\nvoid\n{re.escape(rebuild_publisher)}\('
+    )
+    rebuild_publisher_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if rebuild_publisher_definition.search(implementation_source)
+    ]
+    if rebuild_publisher_owners != [AM_BUILD_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in rebuild_publisher_owners
+        )
+        errors.append(
+            f'{rebuild_publisher}: rebuild publisher does not have one '
+            f'build-module owner: {owner_names or "<none>"}'
+        )
+    if build_header.count(f'{rebuild_publisher}(') != 1:
+        errors.append(
+            f'{AM_BUILD_HEADER_PATH.name}: rebuild publisher does not have '
+            'one declaration'
+        )
+    if source.count(f'{rebuild_publisher}(') != 2:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: rebuild publisher does not have exactly '
+            'the MAIN and INIT callers'
+        )
+    rebuild_publisher_start = build_source.find(
+        f'\nvoid\n{rebuild_publisher}('
+    )
+    rebuild_publisher_end = build_source.find(
+        '\n\nstatic uint64\nii42_am_rebuild_estimate_add(',
+        rebuild_publisher_start,
+    )
+    if rebuild_publisher_start < 0 or rebuild_publisher_end < 0:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: rebuild publisher closure not '
+            'found'
+        )
+    else:
+        rebuild_publisher_block = build_source[
+            rebuild_publisher_start:rebuild_publisher_end
+        ]
+        for required in (
+            'const uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES]',
+            'replacement == NULL || !replacement->index_valid',
+            'manifest_id = (rebuild_count << 2) | UINT64_C(1);',
+            'segment_id = (rebuild_count << 2) | UINT64_C(2);',
+            'active_l0_segment_id = (rebuild_count << 2) | UINT64_C(3);',
+            'memcpy(\n            manifest->contract_hash,',
+            'ii42_segment_payload_build_lexical(',
+            'ii42_segment_payload_attach_semantic(',
+            'ii42_segment_query_contract_build(',
+            'ii42_segment_pages_write_sealed_bundle_fork(',
+            'ii42_am_publish_rebuild_meta(',
+            'PG_TRY();',
+            'PG_FINALLY();',
+            'ii42_segment_payload_free(&cleanup->payload);',
+            'ii42_segment_query_contract_free(&cleanup->query_contract);',
+            'ii42_segment_manifest_free(&cleanup->manifest);',
+        ):
+            if required not in rebuild_publisher_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: rebuild publisher is '
+                    f'missing {required!r}'
+                )
+        for forbidden in (
+            'ii42_am_runtime_contract_hash(',
+            'RelationTruncate(',
+            'ii42_am_lock_generation_barrier',
+            'ii42_am_next_rebuild_count(',
+            'ii42_am_next_cache_epoch(',
+            'ii42_am_write_new_page(',
+            'ii42_am_write_init_page_at(',
+            'ii42_am_schedule',
+            'ii42_am_preload',
+            'ii42_runtime',
+            'ii42_model',
+            'rd_options',
+            'GetConfigOption',
+            'DefineCustom',
+            'IndexScan',
+            'ambulkdelete',
+        ):
+            if forbidden in rebuild_publisher_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: rebuild publisher '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
+    main_publish_start = source.find(
+        '\nstatic void\nii42_am_write_convergent_segment_relation('
+    )
+    main_publish_end = source.find(
+        '\n\nstatic uint16\nii42_am_next_cache_epoch(',
+        main_publish_start,
+    )
+    init_publish_start = source.find('\nstatic void\nii42_ambuildempty(')
+    init_publish_end = source.find(
+        '\n\nstatic char *\nii42_am_compile_semantic_documents_query(',
+        init_publish_start,
+    )
+    for label, start, end, fork_setup, fork_number in (
+        (
+            'MAIN',
+            main_publish_start,
+            main_publish_end,
+            'ii42_am_write_new_page(',
+            'MAIN_FORKNUM',
+        ),
+        (
+            'INIT',
+            init_publish_start,
+            init_publish_end,
+            'ii42_am_write_init_page_at(',
+            'INIT_FORKNUM',
+        ),
+    ):
+        if start < 0 or end < 0:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: {label} rebuild publisher caller '
+                'closure not found'
+            )
+            continue
+        caller_block = source[start:end]
+        setup_at = caller_block.find(fork_setup)
+        hash_at = caller_block.find(
+            'ii42_am_runtime_contract_hash(indexRelation, contract_hash);'
+        )
+        publish_at = caller_block.find(f'{rebuild_publisher}(')
+        if not (0 <= setup_at < hash_at < publish_at):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: {label} caller does not prepare '
+                'its fork, derive its immutable hash, then publish'
+            )
+        for required in (
+            'uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];',
+            fork_number,
+            'replacement,\n            contract_hash,',
+        ):
+            if required not in caller_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: {label} caller is missing '
+                    f'{required!r}'
                 )
     for retired_rebuild_output_name in (
         'ii42_am_replacement',
@@ -2081,15 +2224,16 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{retired_fingerprint_name}: retired fingerprint helper '
                 f'remains in {owner_names}'
             )
-    for caller_source, expected_calls in (
-        (source, 4),
-        (segments_source, 5),
-        (document_cow_source, 2),
+    for caller_name, caller_source, expected_calls in (
+        (AM_SOURCE_PATH.name, source, 3),
+        (AM_BUILD_SOURCE_PATH.name, build_source, 1),
+        (SEGMENTS_SOURCE_PATH.name, segments_source, 5),
+        (DOCUMENT_COW_SOURCE_PATH.name, document_cow_source, 2),
     ):
         if caller_source.count(f'{fingerprint_predicate}(') != expected_calls:
             errors.append(
                 f'{fingerprint_predicate}: expected {expected_calls} typed '
-                'uses in one former owner'
+                f'uses in {caller_name}'
             )
     build_common_start = source.find(
         '\nstatic IndexBuildResult *\nii42_am_build_common('
@@ -2160,6 +2304,20 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{constant}: build admission constant does not have one '
                 f'owner: {owner_names or "<none>"}'
             )
+    pure_build_source = build_source
+    if rebuild_publisher_start >= 0 and rebuild_publisher_end >= 0:
+        pure_build_source = (
+            build_source[:rebuild_publisher_start] +
+            build_source[rebuild_publisher_end:]
+        )
+    pure_build_source = '\n'.join(
+        line
+        for line in pure_build_source.splitlines()
+        if line not in (
+            '#include "ii42_am_meta.h"',
+            '#include "ii42_segment_pages.h"',
+        )
+    )
     for forbidden_build_dependency in (
         'Relation',
         'MarkBufferDirty',
@@ -2174,13 +2332,12 @@ def check_c_contract(errors: list[str]) -> None:
         'ereport(',
         'palloc',
     ):
-        if forbidden_build_dependency in build_source:
+        if forbidden_build_dependency in pure_build_source:
             errors.append(
                 f'{AM_BUILD_SOURCE_PATH.name}: pure build admission acquired '
                 f'forbidden authority: {forbidden_build_dependency!r}'
             )
     for forbidden_build_header_dependency in (
-        'utils/rel.h',
         'storage/bufmgr.h',
         'ii42_am_meta.h',
         'ii42_segment_pages.h',
@@ -2325,10 +2482,15 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_META_HEADER_PATH.name}: rebuild metapage publication does '
             f'not have one declaration: {rebuild_meta_publish}'
         )
-    if source.count(f'{rebuild_meta_publish}(') != 1:
+    if source.count(f'{rebuild_meta_publish}(') != 0:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: rebuild metapage publication does not '
-            'have exactly one typed caller'
+            f'{AM_SOURCE_PATH.name}: rebuild metapage publication caller '
+            'escaped the build authority'
+        )
+    if build_source.count(f'{rebuild_meta_publish}(') != 1:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: rebuild metapage publication '
+            'does not have exactly one typed caller'
         )
     if 'ii42_am_publish_convergent_segment_meta' in source:
         errors.append(

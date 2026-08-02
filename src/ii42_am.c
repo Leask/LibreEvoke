@@ -12959,334 +12959,6 @@ ii42_am_unlock_generation_barrier(Relation indexRelation)
 }
 
 static void
-ii42_am_publish_replacement_segments(
-    Relation indexRelation,
-    ForkNumber fork_number,
-    const ii42_am_rebuild_output *replacement,
-    uint16 cache_epoch,
-    uint16 flags,
-    uint64 rebuild_count
-)
-{
-    struct ii42_am_segment_publish_cleanup
-    {
-        ii42_segment_manifest manifest;
-        ii42_segment_query_contract query_contract;
-        ii42_segment_payload payload;
-        ii42_document_version_record *versions;
-    } *cleanup;
-    ii42_segment_read_root root;
-    ii42_segment_descriptor *segment = NULL;
-    uint64 manifest_id;
-    uint64 segment_id;
-    uint64 active_l0_segment_id;
-    uint64 total_document_length = 0;
-    ii42_status status;
-    size_t document_index;
-
-    if (replacement == NULL || !replacement->index_valid ||
-        replacement->index.num_docs != replacement->num_docs ||
-        (replacement->num_docs > 0 && replacement->doc_tids == NULL) ||
-        (replacement->segment_sae &&
-         replacement->segment_semantic_input_fingerprint_count !=
-             replacement->num_docs) ||
-        (replacement->segment_sae &&
-         replacement->num_docs > 0 &&
-         replacement->segment_semantic_input_fingerprints == NULL) ||
-        (replacement->segment_semantic_posting_count > 0 &&
-         replacement->segment_semantic_postings == NULL) ||
-        (!replacement->segment_sae &&
-         (replacement->segment_semantic_postings != NULL ||
-          replacement->segment_semantic_posting_count != 0 ||
-          replacement->segment_semantic_input_fingerprints != NULL ||
-          replacement->segment_semantic_input_fingerprint_count != 0)) ||
-        replacement->num_docs > UINT32_MAX ||
-        rebuild_count == 0 ||
-        rebuild_count > (UINT64_MAX >> 2))
-    {
-        ereport(ERROR, (errmsg("invalid ii42 convergent replacement")));
-    }
-
-    manifest_id = (rebuild_count << 2) | UINT64_C(1);
-    segment_id = (rebuild_count << 2) | UINT64_C(2);
-    active_l0_segment_id = (rebuild_count << 2) | UINT64_C(3);
-    cleanup = palloc0(sizeof(*cleanup));
-    ii42_segment_manifest_init(&cleanup->manifest);
-    ii42_segment_query_contract_init(&cleanup->query_contract);
-    ii42_segment_payload_init(&cleanup->payload);
-    memset(&root, 0, sizeof(root));
-
-    PG_TRY();
-    {
-        ii42_segment_manifest *manifest = &cleanup->manifest;
-        const ii42_index *index = &replacement->index;
-
-        manifest->manifest_id = manifest_id;
-        manifest->max_sequence = replacement->num_docs;
-        manifest->statistics_epoch = manifest_id;
-        manifest->visible_document_count = replacement->num_docs;
-        manifest->document_slot_count = replacement->num_docs;
-        manifest->vocab_size = index->vocab_size;
-        if (replacement->segment_sae)
-        {
-            manifest->flags |= II42_SEGMENT_MANIFEST_FLAG_SAE;
-        }
-        ii42_am_runtime_contract_hash(
-            indexRelation,
-            manifest->contract_hash
-        );
-        if (manifest->vocab_size > 0)
-        {
-            manifest->doc_frequencies = calloc(
-                manifest->vocab_size,
-                sizeof(*manifest->doc_frequencies)
-            );
-            if (manifest->doc_frequencies == NULL)
-            {
-                ereport(ERROR, (errmsg("out of memory")));
-            }
-            /*
-             * An empty numeric index can retain its synthetic empty-token
-             * vocabulary while omitting exact-stat arrays. Its document
-             * frequencies are all zero, which calloc already materialized.
-             */
-            if (index->doc_frequencies != NULL)
-            {
-                memcpy(
-                    manifest->doc_frequencies,
-                    index->doc_frequencies,
-                    (size_t) manifest->vocab_size *
-                        sizeof(*manifest->doc_frequencies)
-                );
-            }
-            for (size_t posting_index = 0;
-                 posting_index <
-                     replacement->segment_semantic_posting_count;
-                 posting_index++)
-            {
-                const ii42_segment_semantic_posting *posting =
-                    &replacement->segment_semantic_postings[
-                        posting_index
-                    ];
-
-                if (posting->term_id >= manifest->vocab_size ||
-                    posting->document_slot >= replacement->num_docs ||
-                    manifest->doc_frequencies[posting->term_id] ==
-                        UINT32_MAX)
-                {
-                    ereport(
-                        ERROR,
-                        (errmsg(
-                            "invalid ii42 replacement semantic posting"
-                        ))
-                    );
-                }
-                manifest->doc_frequencies[posting->term_id]++;
-            }
-        }
-        if (replacement->num_docs > 0)
-        {
-            manifest->segment_count = 1;
-            manifest->segments = calloc(1, sizeof(*manifest->segments));
-            cleanup->versions = palloc0(
-                replacement->num_docs * sizeof(*cleanup->versions)
-            );
-            if (manifest->segments == NULL)
-            {
-                ereport(ERROR, (errmsg("out of memory")));
-            }
-
-            for (document_index = 0;
-                 document_index < replacement->num_docs;
-                 document_index++)
-            {
-                const ItemPointerData *tid =
-                    &replacement->doc_tids[document_index];
-                ii42_document_version_record *version =
-                    &cleanup->versions[document_index];
-
-                if (!ItemPointerIsValid(tid))
-                {
-                    ereport(
-                        ERROR,
-                        (errmsg("invalid ii42 replacement tuple identity"))
-                    );
-                }
-                version->document_slot = document_index;
-                version->born_sequence = document_index + 1;
-                version->heap_block = ItemPointerGetBlockNumber(tid);
-                version->heap_offset = ItemPointerGetOffsetNumber(tid);
-                version->document_length = index->doc_lengths[document_index];
-                version->flags = II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
-                if (replacement->segment_sae)
-                {
-                    version->flags |=
-                        II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
-                    memcpy(
-                        version->semantic_input_fingerprint,
-                        &replacement->
-                            segment_semantic_input_fingerprints[
-                                document_index *
-                                II42_DOCUMENT_FINGERPRINT_BYTES
-                            ],
-                        sizeof(
-                            version->semantic_input_fingerprint
-                        )
-                    );
-                    if (ii42_document_fingerprint_is_zero(
-                            version->semantic_input_fingerprint))
-                    {
-                        ereport(
-                            ERROR,
-                            (
-                                errmsg(
-                                    "invalid ii42 semantic input "
-                                    "fingerprint"
-                                ),
-                                errdetail(
-                                    "Document slot %zu has an all-zero "
-                                    "fingerprint.",
-                                    document_index
-                                )
-                            )
-                        );
-                    }
-                }
-                if (UINT64_MAX - total_document_length <
-                    version->document_length)
-                {
-                    ereport(
-                        ERROR,
-                        (errmsg(
-                            "ii42 replacement document length overflow"
-                        ))
-                    );
-                }
-                total_document_length += version->document_length;
-            }
-
-            segment = &manifest->segments[0];
-            segment->segment_id = segment_id;
-            segment->min_sequence = 1;
-            segment->max_sequence = replacement->num_docs;
-            segment->document_count = replacement->num_docs;
-            segment->total_document_length = total_document_length;
-            segment->document_slot_count = replacement->num_docs;
-            segment->flags =
-                II42_SEGMENT_FLAG_SEALED |
-                II42_SEGMENT_FLAG_LEXICAL;
-            if (replacement->segment_sae)
-            {
-                segment->flags |= II42_SEGMENT_FLAG_SEMANTIC;
-            }
-            status = ii42_segment_payload_build_lexical(
-                index,
-                segment_id,
-                0,
-                cleanup->versions,
-                replacement->num_docs,
-                &cleanup->payload
-            );
-            if (status != II42_OK)
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg("failed to build ii42 lexical segment"),
-                        errdetail(
-                            "Validation failed: %s.",
-                            ii42_strerror(status)
-                        )
-                    )
-                );
-            }
-            if (replacement->segment_semantic_posting_count > 0)
-            {
-                status = ii42_segment_payload_attach_semantic(
-                    &cleanup->payload,
-                    replacement->segment_semantic_postings,
-                    replacement->segment_semantic_posting_count,
-                    NULL,
-                    0
-                );
-                if (status != II42_OK)
-                {
-                    ereport(
-                        ERROR,
-                        (
-                            errmsg(
-                                "failed to attach ii42 semantic postings"
-                            ),
-                            errdetail(
-                                "Validation failed: %s.",
-                                ii42_strerror(status)
-                            )
-                        )
-                    );
-                }
-            }
-            segment->posting_count = cleanup->payload.posting_count;
-            segment->document_slot_count =
-                cleanup->payload.local_document_count;
-            segment->semantic_state_count =
-                cleanup->payload.semantic_state_count;
-        }
-        manifest->total_document_length = total_document_length;
-        status = ii42_segment_query_contract_build(
-            index,
-            manifest,
-            &cleanup->query_contract
-        );
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("failed to build ii42 segment query contract"),
-                    errdetail(
-                        "Validation failed: %s.",
-                        ii42_strerror(status)
-                    )
-                )
-            );
-        }
-        ii42_segment_pages_write_sealed_bundle_fork(
-            indexRelation,
-            fork_number,
-            manifest,
-            &cleanup->query_contract,
-            manifest->segment_count == 0 ? NULL : &cleanup->payload,
-            manifest->segment_count,
-            active_l0_segment_id,
-            manifest->max_sequence + 1,
-            &root
-        );
-        ii42_am_publish_rebuild_meta(
-            indexRelation,
-            fork_number,
-            &root,
-            replacement->source_type,
-            (uint32) replacement->num_docs,
-            cache_epoch,
-            flags,
-            rebuild_count
-        );
-    }
-    PG_FINALLY();
-    {
-        if (cleanup->versions != NULL)
-        {
-            pfree(cleanup->versions);
-        }
-        ii42_segment_payload_free(&cleanup->payload);
-        ii42_segment_query_contract_free(&cleanup->query_contract);
-        ii42_segment_manifest_free(&cleanup->manifest);
-        pfree(cleanup);
-    }
-    PG_END_TRY();
-}
-
-static void
 ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
     const ii42_am_rebuild_output *replacement,
@@ -13295,6 +12967,7 @@ ii42_am_write_convergent_segment_relation(
 )
 {
     ii42_am_meta_page empty_meta;
+    uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     uint64 rebuild_count;
 
     memset(&empty_meta, 0, sizeof(empty_meta));
@@ -13312,10 +12985,12 @@ ii42_am_write_convergent_segment_relation(
             &empty_meta,
             sizeof(empty_meta)
         );
+        ii42_am_runtime_contract_hash(indexRelation, contract_hash);
         ii42_am_publish_replacement_segments(
             indexRelation,
             MAIN_FORKNUM,
             replacement,
+            contract_hash,
             cache_epoch,
             flags,
             rebuild_count
@@ -22270,6 +21945,7 @@ ii42_ambuildempty(Relation indexRelation)
     uint32 total_dims = 0;
     float4 semantic_budget_ratio = 0.0f;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1] = {0};
+    uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
 
     ii42_init_reloptions();
     ii42_am_validate_relation_policy(indexRelation);
@@ -22394,10 +22070,12 @@ ii42_ambuildempty(Relation indexRelation)
             &meta,
             sizeof(meta)
         );
+        ii42_am_runtime_contract_hash(indexRelation, contract_hash);
         ii42_am_publish_replacement_segments(
             indexRelation,
             INIT_FORKNUM,
             &replacement,
+            contract_hash,
             1,
             0,
             1

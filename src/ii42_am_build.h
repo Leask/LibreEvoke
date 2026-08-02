@@ -3,7 +3,9 @@
 
 #include "postgres.h"
 
+#include "common/relpath.h"
 #include "storage/itemptr.h"
+#include "utils/rel.h"
 
 #include "ii42_core.h"
 #include "ii42_semantic.h"
@@ -45,6 +47,16 @@ typedef struct ii42_am_rebuild_output
 
 void ii42_am_rebuild_output_release(
     ii42_am_rebuild_output *output
+);
+
+void ii42_am_publish_replacement_segments(
+    Relation index_relation,
+    ForkNumber fork_number,
+    const ii42_am_rebuild_output *replacement,
+    const uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
+    uint16 cache_epoch,
+    uint16 flags,
+    uint64 rebuild_count
 );
 
 bool ii42_am_rebuild_memory_budget_choose(
