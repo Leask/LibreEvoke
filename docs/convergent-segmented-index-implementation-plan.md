@@ -4665,6 +4665,63 @@ orchestration, preload scheduling, or another metapage helper.
   until the substantive build, VACUUM, scan, mutation, maintenance, semantic,
   and preload authorities are extracted.
 
+#### ARCH-4 Slice 4i: Page Initialization And WAL Primitive Contract
+
+The next extraction removes four raw page-write primitives from the AM entry
+module before moving build or VACUUM authority. They already serve only root
+bootstrap and metapage maintenance, so their correct owner is the checked
+metapage/root module rather than a PostgreSQL callback implementation.
+
+Move `ii42_am_mark_buffer_dirty_with_wal()`, `ii42_am_write_page_at()`,
+`ii42_am_write_init_page_at()`, and `ii42_am_write_new_page()` to
+`ii42_am_meta.c/.h` without changing their names, callers, or bytes:
+
+- the dirty helper requires an already pinned, exclusively locked buffer and
+  active critical section; it marks the buffer dirty and logs one full-page
+  image only when the relation needs WAL;
+- the MAIN-fork writer may replace an existing block or append exactly at the
+  current block count. It rejects a skipped block, initializes the whole page,
+  copies the exact caller payload, and preserves the current WAL condition;
+- the INIT-fork writer appends exactly at its current block count and always
+  WAL-logs the complete initialized page so UNLOGGED crash recovery can copy a
+  valid empty generation back to MAIN;
+- the append wrapper derives the current MAIN block count and delegates to the
+  checked MAIN-fork writer. It owns no additional state or cleanup.
+
+Boundary rules:
+
+- caller-owned relation and generation locks remain unchanged. The module may
+  acquire only the existing buffer content lock and critical section required
+  to initialize one page;
+- the moved closure gains no relation open/close, truncation, generation or
+  writer barrier, builder selection, root publication, mutation, maintenance,
+  VACUUM callback, query, preload, runtime, SQL-control, or reloption authority;
+- MAIN/INIT fork choice, contiguous-write checks, `PageInit`, payload copy,
+  dirty marking, WAL condition, forced INIT WAL, and error text remain exact;
+- old AM-local definitions are deleted immediately. No wrapper, duplicate page
+  writer, alternate WAL route, or second critical-section policy may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_meta.c/.h` have the sole four definitions and declarations;
+   `ii42_am.c` retains calls only. Inventory freezes every fork, block-count,
+   buffer-lock, critical-section, page-init, payload-copy, dirty, WAL, and error
+   branch and rejects forbidden authority.
+2. Object inspection finds AM callers and the meta-module definitions but no
+   exported dylib symbols. MAIN/INIT root bytes, metapage status, rebuild
+   ordinals, generation identity, and WAL behavior remain unchanged.
+3. Golden parity, empty/UNLOGGED crash recovery, native and mutable lifecycle,
+   transaction/2PC/restart, physical replication, storage rejection/recovery,
+   concurrent VACUUM, compact/spill builders, storage plateau, schema/ACL, and
+   the frozen 40K matrix pass against one staged artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any page byte, fork, WAL, lock,
+   root, score, lifecycle, RSS, or BM25 performance change stops the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb generation barriers, relation truncation, rebuild
+publication, builder orchestration, metapage policy, or another helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
