@@ -20,7 +20,10 @@ from typing import Any, Callable, TypeVar
 
 import psycopg
 
-from ii42_test_support import extension_control_root
+from ii42_test_support import (
+    extension_control_root,
+    vacuum_with_session_maintenance_lock,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -3409,7 +3412,11 @@ def run_tid_reuse_after_vacuum_audit(
         cursor.execute(
             "DELETE FROM p2_tid_reuse.docs WHERE id = 'old-row'"
         )
-        cursor.execute('VACUUM p2_tid_reuse.docs')
+    vacuum_with_session_maintenance_lock(
+        guard_connection,
+        'p2_tid_reuse.docs',
+    )
+    with connection.cursor() as cursor:
         cursor.execute(
             """
             INSERT INTO p2_tid_reuse.docs
@@ -3658,7 +3665,10 @@ def run_unified_delta_crud_differential(
             'DELETE FROM p2_delta_trace.docs WHERE id = %s',
             ('trace-deleted-target',),
         )
-        cursor.execute('VACUUM p2_delta_trace.docs')
+    vacuum_with_session_maintenance_lock(
+        guard_connection,
+        'p2_delta_trace.docs',
+    )
 
     overlay_status = fetch_json(
         connection,
@@ -4398,8 +4408,10 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 == generation_identity(status_before_skipped_index_cleanup)
             )
 
-            with connection.cursor() as cursor:
-                cursor.execute('VACUUM p2_mutable.docs')
+            vacuum_with_session_maintenance_lock(
+                delta_guard_connection,
+                'p2_mutable.docs',
+            )
             vacuum_status = index_status(connection)
             evidence['vacuum_status'] = vacuum_status
             gates['vacuum_records_generation_pinned_tombstones'] = (
@@ -4595,7 +4607,10 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         (metadata,),
                     )
                     eventual_hot_tids.append(str(cursor.fetchone()[0]))
-                cursor.execute('VACUUM p2_eventual.docs')
+            vacuum_with_session_maintenance_lock(
+                eventual_guard_connection,
+                'p2_eventual.docs',
+            )
             eventual_runtime_after_write = fetch_json(
                 connection,
                 'SELECT ii42_runtime_service_status()',

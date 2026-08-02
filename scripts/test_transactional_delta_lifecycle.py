@@ -16,7 +16,11 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from ii42_test_support import create_short_socket_root, extension_control_root
+from ii42_test_support import (
+    create_short_socket_root,
+    extension_control_root,
+    vacuum_with_session_maintenance_lock,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1101,8 +1105,10 @@ def main() -> None:
                     )
 
                 with connect(socket_dir, port) as connection:
-                    with connection.cursor() as cursor:
-                        cursor.execute('VACUUM mvcc_docs')
+                    vacuum_with_session_maintenance_lock(
+                        lock_connection,
+                        'mvcc_docs',
+                    )
                     mvcc_after_vacuum = index_status(
                         lock_connection,
                         'mvcc_docs_body_idx',
@@ -1299,9 +1305,10 @@ def main() -> None:
                 null_maintain_results: list[str]
                 null_maintain_statuses: list[dict[str, Any]]
                 if null_convergent:
-                    with connect(socket_dir, port) as vacuum_connection:
-                        with vacuum_connection.cursor() as cursor:
-                            cursor.execute('VACUUM null_docs')
+                    vacuum_with_session_maintenance_lock(
+                        lock_connection,
+                        'null_docs',
+                    )
                     null_after_vacuum = index_status(
                         lock_connection,
                         'null_docs_body_idx',
@@ -1963,7 +1970,10 @@ def main() -> None:
                         cursor.execute(
                             "DELETE FROM bm25_docs WHERE id = 'base-a'"
                         )
-                        cursor.execute('VACUUM bm25_docs')
+                    vacuum_with_session_maintenance_lock(
+                        lock_connection,
+                        'bm25_docs',
+                    )
                     bm25_after_vacuum = index_status(
                         connection,
                         'bm25_docs_body_idx',

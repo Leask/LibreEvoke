@@ -897,6 +897,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
         'II42_AM_APPEND_LOCK_TAG',
+        'ii42_am_lock_maintenance_xact(',
         'II42_AM_GENERATION_BARRIER_LOCK_TAG',
         'ii42_am_lock_writer_barrier_oid(',
         'ii42_am_schedule_background_maintenance(indexRelation)',
@@ -913,6 +914,41 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: catalog reconciliation only covers '
             'eventual indexes'
         )
+
+    vacuum_discovery_start = source.find(
+        '\nstatic uint32\nii42_am_record_convergent_deletes('
+    )
+    vacuum_discovery_end = source.find(
+        '\nstatic IndexBulkDeleteResult *\nii42_ambulkdelete(',
+        vacuum_discovery_start,
+    )
+    if vacuum_discovery_start < 0 or vacuum_discovery_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: convergent VACUUM discovery not found'
+        )
+    else:
+        vacuum_discovery = source[
+            vacuum_discovery_start:vacuum_discovery_end
+        ]
+        lock_at = vacuum_discovery.find(
+            'ii42_am_lock_maintenance_xact('
+        )
+        writer_pin_at = vacuum_discovery.find(
+            'ii42_am_pin_maintenance_xact(indexRelation)'
+        )
+        root_read_at = vacuum_discovery.find(
+            'ii42_am_read_meta(indexRelation, &meta)'
+        )
+        l0_read_at = vacuum_discovery.find(
+            'ii42_segment_pages_load_l0_snapshot('
+        )
+        if not (
+            0 <= lock_at < writer_pin_at < root_read_at < l0_read_at
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: convergent VACUUM must own '
+                'maintenance before writer pin, root, and L0 discovery'
+            )
 
     longjmp_ownership_required = (
         'struct ii42_am_convergent_completion_cleanup',

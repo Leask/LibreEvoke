@@ -20,7 +20,10 @@ from pathlib import Path
 
 import psycopg
 
-from ii42_test_support import extension_control_root
+from ii42_test_support import (
+    extension_control_root,
+    vacuum_with_session_maintenance_lock,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -2860,8 +2863,10 @@ def run_semantic_generation_reuse_probe(
 
         acquire_lock()
         try:
-            with worker_conn.cursor() as cursor:
-                cursor.execute('VACUUM semantic_reuse_docs')
+            vacuum_with_session_maintenance_lock(
+                lock_conn,
+                'semantic_reuse_docs',
+            )
             pending_delete_status, _ = status_and_pages()
             pending_delete_generation = pending_delete_status['generation']
             pending_delete_delta = pending_delete_generation.get('delta')

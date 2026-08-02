@@ -2109,6 +2109,21 @@ ii42_am_try_maintenance_lock(Oid index_oid)
     return result != LOCKACQUIRE_NOT_AVAIL;
 }
 
+static void
+ii42_am_lock_maintenance_xact(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_MAINTENANCE_LOCK_TAG,
+        index_oid,
+        0
+    );
+    (void) LockAcquire(&tag, ExclusiveLock, false, false);
+}
+
 static bool
 ii42_am_try_session_maintenance_lock(Oid index_oid)
 {
@@ -25557,6 +25572,14 @@ ii42_am_record_convergent_deletes(
     memset(&context, 0, sizeof(context));
     PG_TRY();
     {
+        /*
+         * Discovery and publication are one root transition. Serializing
+         * only the final writer-barrier upgrade leaves a stale document/L0
+         * snapshot when online seal or compaction advances the root first.
+         */
+        ii42_am_lock_maintenance_xact(
+            RelationGetRelid(indexRelation)
+        );
         ii42_am_pin_maintenance_xact(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
         status = ii42_am_segment_read_root_from_meta(&meta, &root);

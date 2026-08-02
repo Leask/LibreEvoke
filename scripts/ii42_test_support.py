@@ -6,6 +6,10 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from typing import Any
+
+import psycopg
+from psycopg import sql
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,3 +49,32 @@ def create_short_socket_root(prefix: str) -> Path:
             f'{socket_path}'
         )
     return root
+
+
+def vacuum_with_session_maintenance_lock(
+    connection: psycopg.Connection[Any],
+    table_name: str,
+    *,
+    index_cleanup: bool | None = None,
+) -> None:
+    """Run VACUUM through the session that owns a maintenance test gate."""
+    parts = table_name.split('.')
+    if len(parts) not in (1, 2) or not all(parts):
+        raise ValueError(f'invalid table name: {table_name}')
+
+    if index_cleanup is None:
+        command = sql.SQL('VACUUM {}').format(sql.Identifier(*parts))
+    else:
+        option = sql.SQL('ON' if index_cleanup else 'OFF')
+        command = sql.SQL('VACUUM (INDEX_CLEANUP {}) {}').format(
+            option,
+            sql.Identifier(*parts),
+        )
+
+    prior_autocommit = connection.autocommit
+    connection.autocommit = True
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(command)
+    finally:
+        connection.autocommit = prior_autocommit

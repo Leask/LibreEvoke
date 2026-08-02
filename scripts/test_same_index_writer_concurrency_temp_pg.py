@@ -372,6 +372,226 @@ def maintain_model_until_clean(
     )
 
 
+def exercise_vacuum_maintenance_authority(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    index_name = 'authority_docs_body_idx'
+    maintenance_connection = connect(socket_dir, port, autocommit=True)
+    session_lock_held = False
+    try:
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                CREATE TABLE authority_docs (
+                    id text PRIMARY KEY,
+                    body text NOT NULL
+                );
+                INSERT INTO authority_docs VALUES
+                    ('retired', 'retired document boundary'),
+                    ('stable', 'stable document boundary');
+                CREATE INDEX authority_docs_body_idx
+                ON authority_docs USING ii42 (body)
+                WITH (consistency = eventual);
+                """
+            )
+            cursor.execute(
+                "SELECT ii42_index_try_maintenance_lock(%s::regclass)",
+                (index_name,),
+            )
+            lock_row = cursor.fetchone()
+            if lock_row is None or lock_row[0] is not True:
+                raise AssertionError(
+                    'authority probe could not reserve maintenance'
+                )
+            session_lock_held = True
+            cursor.execute(
+                """
+                DELETE FROM authority_docs WHERE id = 'retired';
+                INSERT INTO authority_docs VALUES
+                    ('pending', 'pending lexical boundary');
+                """
+            )
+            cursor.execute(
+                "SELECT ii42_index_try_maintain(%s::regclass)",
+                (index_name,),
+            )
+            row = cursor.fetchone()
+        rotation = str(row[0]) if row is not None else 'missing'
+        if 'reason=active_l0_rotated' not in rotation:
+            raise AssertionError(
+                f'authority probe did not rotate active L0: {rotation}'
+            )
+
+        maintenance_pid: list[int] = []
+        maintenance_ready = threading.Event()
+        vacuum_pid: list[int] = []
+        vacuum_ready = threading.Event()
+
+        def maintenance_actor() -> str:
+            nonlocal session_lock_held
+            try:
+                with maintenance_connection.cursor() as cursor:
+                    cursor.execute(
+                        "SET ii42.test_online_maintenance_pause_ms = '2000'"
+                    )
+                    cursor.execute('SELECT pg_backend_pid()')
+                    maintenance_pid.append(int(cursor.fetchone()[0]))
+                    maintenance_ready.set()
+                    cursor.execute(
+                        "SELECT ii42_index_try_maintain(%s::regclass)",
+                        (index_name,),
+                    )
+                    result = cursor.fetchone()
+                return str(result[0]) if result is not None else 'missing'
+            finally:
+                if session_lock_held:
+                    with maintenance_connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT ii42_index_maintenance_unlock("
+                            "%s::regclass)",
+                            (index_name,),
+                        )
+                    session_lock_held = False
+
+        def vacuum_actor() -> float:
+            started = time.monotonic()
+            with connect(socket_dir, port, autocommit=True) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    vacuum_pid.append(int(cursor.fetchone()[0]))
+                    vacuum_ready.set()
+                    cursor.execute('VACUUM authority_docs')
+            return (time.monotonic() - started) * 1000.0
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            maintenance_future = executor.submit(maintenance_actor)
+            if not maintenance_ready.wait(timeout=15.0):
+                raise TimeoutError('authority maintenance actor did not start')
+            with connect(socket_dir, port, autocommit=True) as observer:
+                wait_for_extension_pause(
+                    observer,
+                    maintenance_pid[0],
+                    maintenance_future,
+                    'authority pending seal',
+                )
+            vacuum_future = executor.submit(vacuum_actor)
+            if not vacuum_ready.wait(timeout=15.0):
+                raise TimeoutError('authority VACUUM actor did not start')
+            lock_deadline = time.monotonic() + 15.0
+            vacuum_wait_lock_tag = 0
+            while vacuum_wait_lock_tag == 0:
+                with connect(
+                    socket_dir,
+                    port,
+                    autocommit=True,
+                ) as observer:
+                    with observer.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT classid::bigint
+                            FROM pg_locks
+                            WHERE pid = %s
+                              AND locktype = 'advisory'
+                              AND NOT granted
+                            ORDER BY classid
+                            LIMIT 1
+                            """,
+                            (vacuum_pid[0],),
+                        )
+                        lock_row = cursor.fetchone()
+                if lock_row is not None:
+                    vacuum_wait_lock_tag = int(lock_row[0])
+                    break
+                if vacuum_future.done():
+                    break
+                if time.monotonic() >= lock_deadline:
+                    raise TimeoutError(
+                        'authority VACUUM did not reach a lock boundary'
+                    )
+                time.sleep(0.002)
+            vacuum_waited = not vacuum_future.done()
+            maintenance_result = maintenance_future.result(timeout=15.0)
+            vacuum_elapsed_ms = vacuum_future.result(timeout=15.0)
+    finally:
+        if session_lock_held:
+            with maintenance_connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_maintenance_unlock(%s::regclass)",
+                    (index_name,),
+                )
+        maintenance_connection.close()
+
+    with connect(socket_dir, port, autocommit=True) as connection:
+        convergence = maintain_index_until_clean(
+            connection,
+            index_name=index_name,
+        )
+        normal_rows = []
+        oracle_rows = []
+        with connection.cursor() as cursor:
+            for oracle, target in (
+                (False, normal_rows),
+                (True, oracle_rows),
+            ):
+                cursor.execute(
+                    "SELECT set_config("
+                    "'ii42.test_unified_overlay_oracle', %s, false)",
+                    ('on' if oracle else 'off',),
+                )
+                cursor.execute(
+                    """
+                    SELECT docs.id
+                    FROM ii42_search(
+                        'authority_docs_body_idx'::regclass,
+                        'boundary',
+                        100
+                    ) AS hit
+                    JOIN authority_docs AS docs ON docs.ctid = hit.ctid
+                    ORDER BY docs.id
+                    """
+                )
+                target.extend(str(value[0]) for value in cursor.fetchall())
+        status_value = fetch_json(
+            connection,
+            "SELECT ii42_index_status(%s::regclass)",
+            (index_name,),
+        )
+
+    details = status_value.get('details', {})
+    expected_maintenance_lock_tag = 0x3253424D
+    passed = (
+        vacuum_waited
+        and vacuum_wait_lock_tag == expected_maintenance_lock_tag
+        and 'reason=pending_l0_sealed' in maintenance_result
+        and normal_rows == oracle_rows
+        and normal_rows == ['pending', 'stable']
+        and int(details.get('delta_records', -1)) == 0
+        and int(details.get('pending_writes', -1)) == 0
+        and int(details.get('pending_deletes', -1)) == 0
+        and status_value.get('query_ready') is True
+    )
+    evidence = {
+        'rotation': rotation,
+        'vacuum_waited_for_maintenance': vacuum_waited,
+        'vacuum_wait_lock_tag': vacuum_wait_lock_tag,
+        'expected_maintenance_lock_tag': expected_maintenance_lock_tag,
+        'vacuum_elapsed_ms': round(vacuum_elapsed_ms, 3),
+        'maintenance_result': maintenance_result,
+        'convergence': convergence['results'],
+        'normal_query_ids': normal_rows,
+        'oracle_query_ids': oracle_rows,
+        'final_status': status_value,
+        'passed': passed,
+    }
+    if not passed:
+        raise AssertionError(
+            'VACUUM did not share the online-maintenance authority: '
+            f'{json.dumps(evidence, sort_keys=True)}'
+        )
+    return evidence
+
+
 def exercise_linked_l0_logical_prefix(
     socket_dir: Path,
     port: int,
@@ -1639,6 +1859,12 @@ def main() -> None:
                         )
                     )
                     evidence['online_tail_handoff'] = tail_handoff
+                    evidence['vacuum_maintenance_authority'] = (
+                        exercise_vacuum_maintenance_authority(
+                            socket_dir,
+                            port,
+                        )
+                    )
                     evidence['model_eventual_concurrency'] = (
                         exercise_model_eventual_concurrency(
                             socket_dir,

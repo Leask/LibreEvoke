@@ -20,6 +20,7 @@ import psycopg
 from ii42_test_support import (
     create_short_socket_root,
     extension_control_root,
+    vacuum_with_session_maintenance_lock,
 )
 
 
@@ -1170,10 +1171,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['delete_is_hidden_by_mvcc_immediately'] = True
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'VACUUM (INDEX_CLEANUP ON) convergent_sae.docs'
-            )
+        vacuum_with_session_maintenance_lock(
+            maintenance_guard,
+            'convergent_sae.docs',
+            index_cleanup=True,
+        )
         delete_pending_status = fetch_status(connection)
         if int(delete_pending_status['generation']['delta']['records']) == 0:
             raise AssertionError(
