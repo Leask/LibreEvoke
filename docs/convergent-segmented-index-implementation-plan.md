@@ -4835,6 +4835,54 @@ This is a planning-only contract. Its mechanical extraction is a separate
 commit and may not absorb rebuild publication, truncation, writer-barrier
 ownership, or another helper.
 
+#### ARCH-4 Slice 4j Closure Evidence
+
+- Commit `21dd564a` moves the generation-barrier advisory tag and four
+  acquire/release functions into `ii42_am_meta.c`. Only the Relation wrappers
+  enter the private header; OID helpers remain file-local. The AM retains two
+  acquire/release call pairs and no tag, prototype, wrapper, or alternate key.
+  Object inspection finds unresolved wrapper calls in `ii42_am.o`, sole
+  definitions in `ii42_am_meta.o`, and no dylib export. Inventory freezes the
+  exact database/tag/OID key, `ExclusiveLock`, blocking and session flags,
+  release failure, caller counts, private OID helpers, and forbidden authority.
+  The writer-barrier tag, helpers, modes, and callers remain in the AM.
+- The fresh staged root is
+  `/private/tmp/ii42-arch4-4j-stage.57IjKX`; evidence is under
+  `/private/tmp/ii42-arch4-4j-evidence.iVKd5N`. Source, staged, and installed
+  dylibs are byte-identical at SHA-256
+  `1f2829f3cb47a8a8d9fc99b814f21a2963aa12452e362066e95489c52c5fedd3`.
+  Control and version SQL remain byte-identical at
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`.
+- Golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Empty/UNLOGGED passes `7/7`, native page/scorer `80/80`, mutable real-model
+  lifecycle `71/71`, convergent SAE `15/15`, and transaction/2PC/restart
+  `21/21`. Physical replication, runtime-required, runtime-privilege,
+  non-public-schema, isolated SQL regression `1/1`, compact/spill builders,
+  and all 12 storage-version rejection/`REINDEX` recovery boundaries pass.
+- The 140,000-row bounded VACUUM frontier passes `10/10`. The canonical
+  same-index gate passes 8 readers, 8 writers, all `288/288` expected
+  mutations, linked-L0 logical-prefix checks, and VACUUM maintenance authority.
+  Its 24 fixed-live cycles remain at or below `1847` physical pages under the
+  frozen `1849`-page limit and finish exact with zero actionable debt.
+- The 40,000-base-document, 10,000-delta-document, five-trial matrix passes all
+  `22` gates at
+  `/private/tmp/ii42-arch4-4j-evidence.iVKd5N/perf-40k.json`. Static,
+  fragmented, folded, and impact-specialized top-100 IDs and scores are exact,
+  with maximum score drift `0.0`. Folded/static mean, p50, p95, p99, and QPS
+  ratios are `1.0014x`, `1.0008x`, `1.0029x`, `0.9903x`, and `0.9986x`;
+  fragmented/static ratios are `1.0034x`, `1.0041x`, `0.9962x`, `1.0072x`,
+  and `0.9967x`.
+- Warning-clean PG18, fresh CMake/CTest `1/1` at
+  `/private/tmp/ii42-arch4-4j-cmake.5tP9Sz`, modified-script `py_compile`,
+  product inventory, object ownership inspection, and `git diff --check` pass.
+  No lock wait, deadlock, page byte, fork, WAL, root, score, lifecycle, RSS,
+  storage, package, or BM25 performance change was observed. Slice 4j is
+  closed; the build publication transaction can now depend one-way on the
+  root-owned barrier without calling back into the AM entry module.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
