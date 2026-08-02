@@ -2740,6 +2740,57 @@ ARCH-3 slice 4w closure evidence:
   bytes, lock/WAL order, query behavior, and builder implementation do not
   change.
 
+ARCH-3 slice 4x diagnostic-snapshot contract:
+
+- The 4w real-model probe exposed an observability race: the SQL-language
+  `ii42_generation_cache_state_json()` wrapper references one STABLE C function
+  many times through an inlineable CTE. Under concurrent worker completion,
+  PostgreSQL can reevaluate that expression, so `raw_state` and JSON fields
+  parsed from it may describe different linked-L0 frontiers within one result.
+- Materialize exactly one `ii42_generation_cache_state()` value and derive all
+  structured fields from that immutable text value. Remove the unused
+  `ii42_index_details()` CTE and cross join; it contributes no selected field
+  and is a second diagnostic read, not a status authority.
+- Preserve the JSON schema, C status function, privileges, volatility and
+  parallel declarations, root/debt readers, and every maintenance behavior.
+  Add a real-worker test that repeatedly compares raw cache epoch, document
+  count, pending counts, linked-L0 records, and linked-L0 bytes with their
+  structured JSON projections from the same returned object.
+- This is one standalone SQL-contract correction before ARCH-4. Stop if the
+  staged function shape, ACL/schema placement, result keys, query results, or
+  lifecycle gates change beyond removal of the inconsistent side read.
+
+ARCH-3 slice 4x closure evidence:
+
+- Installed SQL now materializes exactly one raw generation-cache state and
+  parses every JSON projection from that value. The unused index-details read
+  is absent. The C diagnostic, result schema, ACL, volatility, root/debt
+  readers, mutation lifecycle, and maintenance behavior are unchanged.
+- The real-model runtime-service smoke checks the raw cache epoch, document
+  count, pending write/delete counts, and linked-L0 record/byte debt against
+  their structured fields before mutation, during worker completion, and after
+  convergence. Repeated observations remained internally consistent.
+- The fresh staged root is `/tmp/ii42-arch3-4x-stage.5VSOW1`; evidence is under
+  `/tmp/ii42-arch3-4x-evidence.NXYr6Y`. Source, staged, and installed dylibs
+  share SHA-256
+  `f146e385776d3da9a340f2488e2c32b728ff69df9ee344bfa340bd0f5c9bd02c`.
+  Version SQL is byte-identical across all three surfaces at
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload at 80k documents,
+  standby replay and auto-preload, runtime-service restart, all 12 storage-v2
+  rejection boundaries plus explicit `REINDEX` recovery, schema and privilege
+  smokes, and staged SQL regression `1/1` pass. PG18 and CMake builds, CTest
+  `1/1`, inventory, modified-script `py_compile`, and `git diff --check` pass.
+  No score, root bytes, lock/WAL order, RSS ownership, query result, or BM25
+  behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

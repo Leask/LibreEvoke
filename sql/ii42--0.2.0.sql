@@ -205,12 +205,8 @@ RETURNS jsonb
 LANGUAGE sql STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    WITH state AS (
+    WITH state AS MATERIALIZED (
         SELECT ii42_generation_cache_state(index_name) AS raw_state
-    ),
-    details AS (
-        SELECT *
-        FROM ii42_index_details(index_name)
     )
     SELECT jsonb_build_object(
         'raw_state', raw_state,
@@ -703,11 +699,11 @@ AS $$
                 )
         )
     )
-    FROM state, details;
+    FROM state;
 $$;
 
 COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
-'Return structured page-native generation and shared-runtime diagnostics.';
+'Return one-snapshot structured page-native generation and runtime diagnostics.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
 RETURNS boolean

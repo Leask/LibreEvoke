@@ -460,6 +460,10 @@ that logical surface and publishes one descendant COW root. A failure before
 the metapage switch leaves the previous root and valid L0 surface authoritative.
 
 `ii42_generation_cache_state_json(...)` is a privileged page-native diagnostic.
+It materializes one raw C-state observation and parses every structured field
+from that value, so concurrent maintenance cannot mix frontiers within one JSON
+result. This is statement-local diagnostic consistency, not a durable index
+snapshot or a maintenance fence.
 Current readiness comes from the checked root, physical/reachable page closure,
 linked active/pending L0, COW semantic debt, optional exact-root/HOT_FOLD
 residency, and runtime health. Decoded generation-cache fields are not part of

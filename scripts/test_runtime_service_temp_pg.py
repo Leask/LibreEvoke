@@ -38,6 +38,30 @@ def rebuild_estimate(cache_state: dict[str, object], name: str) -> int:
     return int(match.group(1))
 
 
+def assert_cache_state_snapshot(cache_state: dict[str, object]) -> None:
+    generation = cache_state['generation']
+    debt = cache_state['debt']
+    if not isinstance(generation, dict) or not isinstance(debt, dict):
+        raise AssertionError(f'invalid generation cache state: {cache_state}')
+    expected = {
+        'cache_epoch': int(cache_state['cache_epoch']),
+        'docs': int(generation['docs']),
+        'pending_writes': int(debt['pending_writes']),
+        'pending_deletes': int(debt['pending_deletes']),
+        'delta_records': int(debt['delta_records']),
+        'delta_bytes': int(debt['delta_bytes']),
+    }
+    observed = {
+        name: rebuild_estimate(cache_state, name)
+        for name in expected
+    }
+    if observed != expected:
+        raise AssertionError(
+            'generation cache JSON mixed multiple state snapshots: '
+            f'observed={observed}, expected={expected}, state={cache_state}'
+        )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Run the unified runtime-service product smoke.',
@@ -1766,6 +1790,7 @@ def run_low_memory_semantic_completion_probe(
                     """
                 )
                 initial_cache = cursor.fetchone()[0]
+                assert_cache_state_snapshot(initial_cache)
                 cursor.execute(
                     """
                     SELECT count(*)
@@ -1792,6 +1817,7 @@ def run_low_memory_semantic_completion_probe(
                     """
                 )
                 pending_cache = cursor.fetchone()[0]
+                assert_cache_state_snapshot(pending_cache)
                 budget_results: list[str] = []
                 budget_status = initial_status
                 for _ in range(32):
@@ -1811,6 +1837,14 @@ def run_low_memory_semantic_completion_probe(
                         """
                     )
                     budget_status = cursor.fetchone()[0]
+                    cursor.execute(
+                        """
+                        SELECT ii42_generation_cache_state_json(
+                            'semantic_spill_docs_idx'::regclass
+                        )
+                        """
+                    )
+                    assert_cache_state_snapshot(cursor.fetchone()[0])
                     semantic_completion = budget_status['generation'][
                         'delta'
                     ]['semantic_completion']
@@ -1858,6 +1892,7 @@ def run_low_memory_semantic_completion_probe(
                     """
                 )
                 rebuilt_cache = cursor.fetchone()[0]
+                assert_cache_state_snapshot(rebuilt_cache)
                 cursor.execute('DROP TABLE semantic_spill_docs')
             finally:
                 cursor.execute(

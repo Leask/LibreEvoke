@@ -1987,6 +1987,25 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
             'the 15-column page-native contract'
         )
 
+    current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+    state_json_sql = current_sql.split(
+        'CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)',
+        maxsplit=1,
+    )[-1].split(
+        'COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass)',
+        maxsplit=1,
+    )[0]
+    if 'WITH state AS MATERIALIZED (' not in state_json_sql:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: generation cache JSON does not '
+            'materialize one raw-state snapshot'
+        )
+    if 'ii42_index_details(index_name)' in state_json_sql:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: generation cache JSON retains an '
+            'unused second details authority'
+        )
+
     retired_cache_programs = (
         'scripts/test_unified_delta_incremental_cache.py',
         'scripts/test_unified_delta_pressure_compaction.py',
