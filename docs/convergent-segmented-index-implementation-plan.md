@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified; slice 4d contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4003,6 +4003,58 @@ ARCH-4 slice 4c closure evidence:
   `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 4d: Document Fingerprint Predicate Contract
+
+The sealed-bundle publisher cannot move while it calls an AM-local fingerprint
+predicate. The same fixed-width all-zero test is currently implemented three
+times in the AM, segment codec, and document-COW codec. Consolidate only this
+pure value predicate before changing publication authority.
+
+Promote the segment codec's predicate to the hidden internal function
+`ii42_document_fingerprint_is_zero()` in `ii42_segments.c/.h`. Replace the
+AM, linked-L0, and document-COW copies with typed calls and delete all three old
+private names.
+
+Boundary rules:
+
+- the function accepts only a pointer to the fixed
+  `II42_DOCUMENT_FINGERPRINT_BYTES` value, returns true for `NULL` or an
+  all-zero value, and returns false after the first nonzero byte. It allocates
+  nothing, retains no state, and raises no error;
+- existing callers continue to decide whether zero is valid and preserve their
+  current error text, status code, quarantine, retirement, or validation
+  behavior. No caller may delegate policy to the predicate;
+- document-COW callers already pass embedded fixed arrays. Adopting the
+  null-safe common predicate must not add a nullable runtime path or alter any
+  serialized byte, checksum, equality rule, or tree validation result;
+- the segment header gains only this value-level declaration. It acquires no
+  PostgreSQL relation, AM/build, runtime/model, metapage, lock, WAL, scheduler,
+  GUC, memory-context, or publication dependency;
+- this slice does not move the sealed-bundle publisher, derive a runtime
+  contract hash, change rebuild output, or modify lexical/semantic scoring.
+
+Mechanical acceptance gate:
+
+1. One implementation and declaration exist in `ii42_segments.*`; the old AM,
+   linked-L0, and document-COW helper names and bodies are absent.
+2. Inventory proves the exact fixed-width loop, null behavior, no allocation or
+   policy/error authority, and typed use by all former callers. Object
+   inspection finds one implementation and no exported product symbol.
+3. Segment/document-COW codec tests, independent golden parity, empty/UNLOGGED,
+   native mutable lifecycle, real-model SAE completion, failed rebuild,
+   restart, VACUUM, and physical replay preserve exact bytes, rows, order,
+   scores, errors, and durability.
+4. Warning-clean PG18, fresh CMake/CTest, schema/ACL, isolated regression,
+   artifact identity, inventory, modified-script `py_compile`,
+   `git diff --check`, and the frozen 40K BM25/impact matrix pass.
+5. Any format, root, score/order, error, lock/WAL, RSS, lifecycle, or BM25
+   baseline change stops the slice for diagnosis.
+
+This is a planning-only prerequisite contract. Its mechanical commit may only
+consolidate the predicate. The later sealed-bundle publisher extraction must
+separately receive an immutable contract hash and retain the existing page and
+metapage publication order.
 
 For every extraction:
 
