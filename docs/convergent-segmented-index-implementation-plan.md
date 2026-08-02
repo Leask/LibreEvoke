@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5a qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5b qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -5206,6 +5206,52 @@ commit and may not absorb append publication, maintenance scheduling, action
 selection, VACUUM, semantic, scan, preload, or SQL-control code. Closing this
 slice is the prerequisite for one-way mutation and VACUUM extraction; it is
 not itself a new maintenance lifecycle.
+
+#### ARCH-4 Slice 5b Closure Evidence
+
+- Commit `a8aa33c7` adds `ii42_am_maintenance.c/.h` as the sole owner of the
+  maintenance and writer-barrier lock tags, transaction/session lock helpers,
+  transaction pin list, subtransaction handling, and consistency predicates.
+  The AM keeps callback registration, cache reset, and deferred worker wakeup,
+  and now reaches pin state only through typed present, reparent, and clear
+  operations. Append locking, scheduling, action selection, VACUUM, semantic,
+  scan, preload, and SQL control do not move.
+- Inventory freezes the exact advisory tag fields, lock/session flags, BM25
+  realtime `ExclusiveLock`, SAE/eventual `ShareLock`,
+  `TopTransactionContext` ownership, subtransaction commit/abort handling,
+  caller counts, and one-way options dependency. Object inspection finds
+  unresolved AM callers, the sole maintenance-object definitions, no product
+  export, and no root, WAL, segment, scorer, runtime, worker, SPI, or retained
+  index-sized authority in the new module.
+- A warning-clean PG18 PGXS build, fresh CMake build, CTest `1/1`, modified
+  script `py_compile`, product inventory, and `git diff --check` pass. Source,
+  staged, and installed artifacts are byte-identical at dylib SHA-256
+  `5955d909d232f7c8dea62d9c404a3d8b269994595b2b29f2af352a7d245e61d0`.
+  The independent golden manifest remains
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  with runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- The one-artifact staged matrix passes native page/scorer `80/80`, empty and
+  UNLOGGED `7/7`, transaction/savepoint/2PC/restart `21/21`, mutable real-model
+  `71/71`, SAE lifecycle `15/15`, schema/ACL, runtime-required, privilege,
+  restart, compact/spill builders, all twelve storage rejection/recovery
+  boundaries, isolated SQL regression `1/1`, and physical replication.
+- The first native run overlapped another temporary-cluster gate and exhausted
+  its bounded fixed-live-set seal attempts at the safe `xid_horizon` fence. A
+  clean serial rerun passed `80/80`; the fence therefore remained fail-closed
+  rather than publishing across an unsafe snapshot. Horizon-sensitive
+  lifecycle gates remain serial in this qualification evidence.
+- The 140,000-document VACUUM frontier passes `10/10`. Same-index concurrency
+  passes eight writers, eight readers, and all `288/288` writer operations;
+  a second writer enters in `0.658 ms`, maintenance defers behind the active
+  writer, final linked-L0 debt is zero, semantic completion is converged, and
+  the shared runtime reports no failure.
+- The 40,000-base/10,000-delta five-trial matrix passes all `22` gates. Static,
+  fragmented, folded, impact-specialized, and static-reference top-100
+  IDs/scores are exact with maximum drift `0.0`. Folded/static mean, p50, p95,
+  p99, and QPS ratios are `0.9995x`, `1.0007x`, `0.9965x`, `1.0005x`, and
+  `1.0005x`; fragmented/static ratios are `1.0066x`, `1.0080x`, `1.0081x`,
+  `0.9991x`, and `0.9934x`. Slice 5b is closed with no observed MVCC, lock,
+  root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
 For every extraction:
 
