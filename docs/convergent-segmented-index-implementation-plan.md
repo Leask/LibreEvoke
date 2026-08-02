@@ -4475,6 +4475,35 @@ This is a planning-only contract. Its mechanical extraction is a separate
 commit and may not absorb generation JSON, rebuild workload construction,
 policy recommendation, maintenance dispatch, or another meta helper.
 
+#### ARCH-4 Stop Gate: CSG-I122 Preload Publisher Synchronization
+
+The slice-4g storage-plateau gate stopped before its first mutation cycle. Its
+index enables `auto_preload`, so the preload worker can reserve the exact-root
+`UNIFIED_WARM` slot before the smoke's explicit preload call. The explicit call
+then correctly avoids a duplicate publisher and returns while the existing
+slot is still `loading`; the old smoke immediately requires `resident=true`.
+This is a stale test synchronization assumption, not a root, storage, or debt
+projection failure.
+
+Close CSG-I122 before accepting slice 4g:
+
+1. Keep the product contract unchanged: the process that owns a new slot walks
+   the checked root synchronously and publishes it, while a competing caller
+   neither duplicates the walk nor waits while holding relation or shared-cache
+   authority.
+2. Add one bounded test-only wait after explicit preload. Success requires the
+   same exact root to become resident and no longer loading; timeout must report
+   the last complete generation state.
+3. Use the same wait before every storage-cycle assertion because maintenance
+   replaces the root and `auto_preload` may race the explicit warmup again.
+4. Do not add runtime waits, condition variables, sleeps, retries, alternate
+   preload APIs, or relaxed residency assertions. The storage-byte, reuse,
+   truncation, searchability, and plateau gates remain unchanged.
+
+The planning contract and smoke correction are separate commits. After the
+fix, rerun the complete storage-plateau gate against the same staged binary;
+any failure after residency is established returns to product diagnosis.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
@@ -5419,6 +5448,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I119 | P0 | The page-native overlay is exact against the independent oracle, but worker semantic completion and explicit REINDEX can assign materially different scores to the same live rows. Mixed CRUD measured a maximum pending-to-converged delta near `54.28`; TID reuse measured a compaction-to-REINDEX delta near `41.57`. The differential localized the mismatch to semantic admission: REINDEX allocates one corpus-global semantic budget and prunes every document together, while eventual completion appends every positive atom for one document. A new row can therefore change old keep-counts, which cannot converge through bounded maintenance. | Define `document_semantic_budget_ratio` as a deterministic per-document ratio over that document's mapped lexical posting count. Full build and worker completion must apply the same impact-first, atom-id-tiebroken keep rule, then persist atom-id order. Measure the deliberate root-byte/score change against ARCH-0, require overlay-oracle, converged, restart, and REINDEX score parity, and retain bounded ordinary maintenance with no heap or whole-index scan. | Resolved |
 | CSG-I120 | P0 | The first ARCH-2 current-source 8-writer/8-reader SAE replay exposed `invalid ii42 query L0 retirement target` in concurrent readers, followed by `invalid ii42 COW document-directory append patch object` during final maintenance. A minimum 1x1x1 replay fails earlier with `empty ii42 pending segment`: VACUUM has already incorporated every effective event in the frozen pending frontier into document COW, but seal rejects the resulting legal no-op payload. Native 80/80, transaction 21/21, and focused SAE 15/15 gates pass, so this is isolated to concurrent mutation/VACUUM/seal ownership rather than the retired reloptions. | A fully pre-applied frozen frontier now publishes the existing checked empty `HISTORY_BARRIER`, consuming its exact sequence range without changing root format, lock/WAL protocol, scorer, or action selection. Repeated full 8x8 replay plus native, SAE, transaction, 140k VACUUM-frontier, SQL, core, storage-plateau, and physical-replication gates pass. | Resolved |
 | CSG-I121 | P0 | After the CSG-I120 empty-frontier representation fix and its repeated 8x8 qualification, the same invalid retirement-target and COW-patch symptoms recurred once during slice-4f stress. Convergent `VACUUM` still snapshots document COW and linked L0 outside the per-index maintenance authority, while seal, compaction, fold, reclamation, and semantic completion can publish a new root concurrently. Repeated candidate and pre-4f baseline runs show the defect is timing-sensitive rather than a stable accounting-arithmetic change. | Convergent `VACUUM` now acquires transaction-scoped per-index maintenance authority before root/COW/L0 discovery while retaining its short writer-barrier publication upgrade. A deterministic paused-seal probe proves the lock boundary, repeated 8x8x24 stress is exact, and native 80/80, mutable 71/71, SAE 15/15, transaction 21/21, 140k frontier 10/10, replication, runtime-service, storage-plateau, and 40k performance gates pass. | Resolved |
+| CSG-I122 | P1 | The segmented storage-plateau smoke enables `auto_preload`, calls explicit preload, and immediately requires residency. A background worker can already own the exact-root marker slot, making the explicit no-duplicate call return while that slot is briefly loading. | Preserve the non-blocking single-publisher runtime contract and make the smoke wait within a fixed deadline for that exact root to become resident and stop loading before checking storage, reuse, truncation, and plateau invariants. | Open |
 
 ### CSG-I119 closure slices
 
