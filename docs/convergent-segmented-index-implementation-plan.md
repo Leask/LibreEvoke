@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified; slice 4d contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified; slice 4d inline contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4011,10 +4011,13 @@ predicate. The same fixed-width all-zero test is currently implemented three
 times in the AM, segment codec, and document-COW codec. Consolidate only this
 pure value predicate before changing publication authority.
 
-Promote the segment codec's predicate to the hidden internal function
-`ii42_document_fingerprint_is_zero()` in `ii42_segments.c/.h`. Replace the
-AM, linked-L0, and document-COW copies with typed calls and delete all three old
-private names.
+Promote the segment codec's predicate to the sole internal `static inline`
+definition `ii42_document_fingerprint_is_zero()` in `ii42_segments.h`.
+Replace the AM, linked-L0, and document-COW copies with typed calls and delete
+all three old private names. A header definition is required because
+document-COW validation executes this fixed-width predicate once per decoded
+lexical record; an out-of-line cross-object call is not an acceptable hot-path
+boundary.
 
 Boundary rules:
 
@@ -4028,19 +4031,20 @@ Boundary rules:
 - document-COW callers already pass embedded fixed arrays. Adopting the
   null-safe common predicate must not add a nullable runtime path or alter any
   serialized byte, checksum, equality rule, or tree validation result;
-- the segment header gains only this value-level declaration. It acquires no
-  PostgreSQL relation, AM/build, runtime/model, metapage, lock, WAL, scheduler,
-  GUC, memory-context, or publication dependency;
+- the segment header gains only this value-level inline definition. It
+  acquires no PostgreSQL relation, AM/build, runtime/model, metapage, lock,
+  WAL, scheduler, GUC, memory-context, or publication dependency;
 - this slice does not move the sealed-bundle publisher, derive a runtime
   contract hash, change rebuild output, or modify lexical/semantic scoring.
 
 Mechanical acceptance gate:
 
-1. One implementation and declaration exist in `ii42_segments.*`; the old AM,
-   linked-L0, and document-COW helper names and bodies are absent.
+1. One source definition exists in `ii42_segments.h`, with no out-of-line
+   implementation or public symbol; the old AM, linked-L0, and document-COW
+   helper names and bodies are absent.
 2. Inventory proves the exact fixed-width loop, null behavior, no allocation or
    policy/error authority, and typed use by all former callers. Object
-   inspection finds one implementation and no exported product symbol.
+   inspection finds no unresolved helper call and no exported product symbol.
 3. Segment/document-COW codec tests, independent golden parity, empty/UNLOGGED,
    native mutable lifecycle, real-model SAE completion, failed rebuild,
    restart, VACUUM, and physical replay preserve exact bytes, rows, order,
@@ -4055,6 +4059,23 @@ This is a planning-only prerequisite contract. Its mechanical commit may only
 consolidate the predicate. The later sealed-bundle publisher extraction must
 separately receive an immutable contract hash and retain the existing page and
 metapage publication order.
+
+The first uncommitted mechanical attempt used one out-of-line implementation
+in `ii42_segments.c`. Correctness, lifecycle, recovery, replication, package,
+and all 22 internal 40K gates passed, but the frozen cross-slice gate stopped
+on static-reference and impact-specialized latency. The old artifact
+`e1a95c9200c3468f6d38607528f66fa76b437384d42e240971a491d73e3ded8a`
+and candidate artifact
+`941c95d29347df1deb0356dddd23db339cf8313ae5b34e32f75ffba12b792ddb`
+were then rebuilt and measured in the same high-load window. A same-index
+9-by-4,096 impact diagnostic showed candidate/baseline mean, p50, p95, p99,
+and QPS ratios of approximately `0.992x`, `0.982x`, `0.987x`, `0.986x`, and
+`1.008x`; the prior impact red was load and sample noise. A 7-by-32
+static-reference control still placed the candidate centre approximately
+`1.052x` above the baseline while same-binary control labels drifted by about
+`1.043x`. Source inspection identified the per-record document-COW validation
+call. The contract therefore preserves one logical definition but requires it
+to remain inline; it does not weaken any performance threshold.
 
 For every extraction:
 
