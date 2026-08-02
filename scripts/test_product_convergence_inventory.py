@@ -38,6 +38,8 @@ AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
+PG_COMMON_SOURCE_PATH = REPO_ROOT / 'src/ii42_pg_common.c'
+PG_COMMON_HEADER_PATH = REPO_ROOT / 'src/ii42_pg_common.h'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
@@ -857,6 +859,8 @@ def check_c_contract(errors: list[str]) -> None:
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
+    pg_common_source = PG_COMMON_SOURCE_PATH.read_text(encoding='utf-8')
+    pg_common_header = PG_COMMON_HEADER_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
     p2_runtime_source = P2_RUNTIME_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1757,6 +1761,48 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SQL_SOURCE_PATH.name}: immutable SQL operator acquired '
                 f'forbidden authority: {forbidden_sql_dependency!r}'
             )
+    array_constructors = (
+        'ii42_array_from_float4_values',
+        'ii42_array_from_int4_values',
+        'ii42_array_from_cstrings',
+    )
+    all_c_sources = {
+        path: path.read_text(encoding='utf-8')
+        for path in sorted((REPO_ROOT / 'src').glob('*.c'))
+    }
+    for constructor in array_constructors:
+        definition = re.compile(
+            rf'\nArrayType \*\n{re.escape(constructor)}\('
+        )
+        if len(definition.findall(pg_common_source)) != 1:
+            errors.append(
+                f'{PG_COMMON_SOURCE_PATH.name}: PostgreSQL array constructor '
+                f'does not have one owner: {constructor}'
+            )
+        if pg_common_header.count(f'ArrayType *{constructor}(') != 1:
+            errors.append(
+                f'{PG_COMMON_HEADER_PATH.name}: PostgreSQL array constructor '
+                f'does not have one declaration: {constructor}'
+            )
+        for path, implementation_source in all_c_sources.items():
+            if path != PG_COMMON_SOURCE_PATH and definition.search(
+                implementation_source
+            ):
+                errors.append(
+                    f'{path.name}: PostgreSQL array constructor escaped '
+                    f'common value authority: {constructor}'
+                )
+    for retired_constructor in (
+        'ii42_am_float4_array_from_values',
+        'ii42_am_int4_array_from_values',
+        'ii42_am_text_array_from_cstrings',
+    ):
+        for path in sorted((REPO_ROOT / 'src').glob('*.[ch]')):
+            if retired_constructor in path.read_text(encoding='utf-8'):
+                errors.append(
+                    f'{path.name}: retired AM-private array constructor '
+                    f'remains: {retired_constructor}'
+                )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:

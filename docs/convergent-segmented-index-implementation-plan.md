@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2b contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2b closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3274,6 +3274,43 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. The three constructors and their direct call
 sites move in a separate mechanical commit.
+
+ARCH-4 slice 2b closure evidence:
+
+- `ii42_pg_common.c` now solely owns the three typed PostgreSQL array-value
+  constructors, with the smallest typed declarations in `ii42_pg_common.h`.
+  All AM callers use the shared names; neither the old names nor duplicate
+  implementations remain. Object inspection places all three definitions in
+  `ii42_pg_common.o`, none in `ii42_am.o`, and hidden visibility keeps them out
+  of the final dylib's public symbols.
+- The move retains current-memory-context ownership of returned arrays, frees
+  temporary Datum vectors, and introduces no retained state or relation, root,
+  lock, WAL, cache, runtime, or model authority. `ii42_am.c` is reduced by 91
+  further lines, to 47,124, without moving the hybrid SRF or query/text logic.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-array-values-stage.d82aKs` passes golden parity at
+  `/tmp/ii42-arch4-array-values-evidence.Y3dvZd/golden.json`, with manifest
+  SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Real-model
+  default-SAE lifecycle passes its current expanded `71/71`; isolated SQL
+  regression passes `1/1`.
+- A first native smoke run executed concurrently with three other isolated
+  clusters exhausted its fixed-live-set maintenance retry window at
+  `xid_horizon`. The same staged artifact then passed native v3 `80/80` twice
+  consecutively when run alone, at `native80-rerun.json` and
+  `native80-confirm.json` in the evidence directory. No product or test logic
+  was changed to mask the scheduling-sensitive first result.
+- Extension schema and runtime privilege smokes pass against the staged PG18
+  package. Fresh warning-clean PG18 compilation, CMake build and CTest `1/1`
+  at `/tmp/ii42-arch4-array-values-cmake.7093Lj`, inventory, modified-script
+  `py_compile`, and diff checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `1307e37e67968ab9e627895b3166a9e95b17c94c9ef8799368388f194fbf6fc4`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 

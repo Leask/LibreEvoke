@@ -1335,10 +1335,6 @@ static void ii42_am_read_index_text_options(
     char ***stopwords_out,
     size_t *num_stopwords_out
 );
-static ArrayType *ii42_am_text_array_from_cstrings(
-    char **tokens,
-    size_t len
-);
 static void ii42_am_prepare_phrase_query_search_state(
     ii42_am_cache_entry *entry,
     Relation indexRelation,
@@ -29340,93 +29336,6 @@ ii42_am_scan_next_hit(
     }
 }
 
-static ArrayType *
-ii42_am_float4_array_from_values(const float4 *items, size_t len)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (len == 0)
-    {
-        return construct_empty_array(FLOAT4OID);
-    }
-
-    values = palloc(sizeof(*values) * len);
-    for (i = 0; i < len; i++)
-    {
-        values[i] = Float4GetDatum(items[i]);
-    }
-    array = construct_array(
-        values,
-        (int) len,
-        FLOAT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
-ii42_am_int4_array_from_values(const int32 *items, size_t len)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (len == 0)
-    {
-        return construct_empty_array(INT4OID);
-    }
-
-    values = palloc(sizeof(*values) * len);
-    for (i = 0; i < len; i++)
-    {
-        values[i] = Int32GetDatum(items[i]);
-    }
-    array = construct_array(
-        values,
-        (int) len,
-        INT4OID,
-        4,
-        true,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
-static ArrayType *
-ii42_am_text_array_from_cstrings(char **tokens, size_t len)
-{
-    Datum *values;
-    size_t i;
-    ArrayType *array;
-
-    if (len == 0)
-    {
-        return construct_empty_array(TEXTOID);
-    }
-
-    values = palloc(sizeof(*values) * len);
-    for (i = 0; i < len; i++)
-    {
-        values[i] = CStringGetTextDatum(tokens[i]);
-    }
-    array = construct_array(
-        values,
-        (int) len,
-        TEXTOID,
-        -1,
-        false,
-        TYPALIGN_INT
-    );
-    pfree(values);
-    return array;
-}
-
 static void
 ii42_am_finalize_text_options(
     bool lowercase,
@@ -35448,7 +35357,7 @@ ii42_prepare_query_resolved(PG_FUNCTION_ARGS)
 
             if (stopwords_isnull && stopword_len > 0)
             {
-                resolved_stopwords_array = ii42_am_text_array_from_cstrings(
+                resolved_stopwords_array = ii42_array_from_cstrings(
                     stopwords,
                     stopword_len
                 );
@@ -38300,7 +38209,7 @@ ii42_normalize_tokens_sql(PG_FUNCTION_ARGS)
         }
     }
 
-    result = ii42_am_text_array_from_cstrings(
+    result = ii42_array_from_cstrings(
         normalized_tokens,
         normalized_len
     );
@@ -38370,7 +38279,7 @@ ii42_tokenize_text_sql(PG_FUNCTION_ARGS)
                                ii42_strerror(status))));
     }
 
-    result = ii42_am_text_array_from_cstrings(tokens, token_len);
+    result = ii42_array_from_cstrings(tokens, token_len);
     ii42_text_tokens_free(tokens, token_len);
     ii42_am_free_query_tokens(stopwords, stopword_len);
 
@@ -47175,31 +47084,31 @@ ii42_hybrid_fuse_candidates(PG_FUNCTION_ARGS)
         values[1] = Float4GetDatum(hit->score);
         values[2] = Int32GetDatum(hit->source_count);
         values[3] = PointerGetDatum(
-            ii42_am_text_array_from_cstrings(
+            ii42_array_from_cstrings(
                 hit->source_names,
                 hit->source_count
             )
         );
         values[4] = PointerGetDatum(
-            ii42_am_float4_array_from_values(
+            ii42_array_from_float4_values(
                 hit->raw_values,
                 hit->source_count
             )
         );
         values[5] = PointerGetDatum(
-            ii42_am_float4_array_from_values(
+            ii42_array_from_float4_values(
                 hit->normalized_scores,
                 hit->source_count
             )
         );
         values[6] = PointerGetDatum(
-            ii42_am_float4_array_from_values(
+            ii42_array_from_float4_values(
                 hit->weighted_scores,
                 hit->source_count
             )
         );
         values[7] = PointerGetDatum(
-            ii42_am_int4_array_from_values(
+            ii42_array_from_int4_values(
                 hit->ranks,
                 hit->source_count
             )

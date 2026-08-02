@@ -253,3 +253,90 @@ ii42_array_read_doc_tokens(ArrayType *array, size_t *doc_len_out)
     *doc_len_out = (size_t) nelems;
     return tokens;
 }
+
+ArrayType *
+ii42_array_from_float4_values(const float4 *items, size_t len)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (len == 0)
+    {
+        return construct_empty_array(FLOAT4OID);
+    }
+
+    values = palloc(sizeof(*values) * len);
+    for (i = 0; i < len; i++)
+    {
+        values[i] = Float4GetDatum(items[i]);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+ArrayType *
+ii42_array_from_int4_values(const int32 *items, size_t len)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (len == 0)
+    {
+        return construct_empty_array(INT4OID);
+    }
+
+    values = palloc(sizeof(*values) * len);
+    for (i = 0; i < len; i++)
+    {
+        values[i] = Int32GetDatum(items[i]);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+ArrayType *
+ii42_array_from_cstrings(char **tokens, size_t len)
+{
+    Datum *values;
+    size_t i;
+    ArrayType *array;
+
+    if (len == 0)
+    {
+        return construct_empty_array(TEXTOID);
+    }
+
+    values = palloc(sizeof(*values) * len);
+    for (i = 0; i < len; i++)
+    {
+        values[i] = CStringGetTextDatum(tokens[i]);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        TEXTOID,
+        -1,
+        false,
+        TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}

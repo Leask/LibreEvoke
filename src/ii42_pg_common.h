@@ -25,5 +25,8 @@ float *ii42_array_read_weight_mask(ArrayType *array, uint32_t expected_len);
 uint32_t *ii42_array_read_query_ids(ArrayType *array, size_t *query_len_out);
 char **ii42_array_read_query_tokens(ArrayType *array, size_t *query_len_out);
 char **ii42_array_read_doc_tokens(ArrayType *array, size_t *doc_len_out);
+ArrayType *ii42_array_from_float4_values(const float4 *items, size_t len);
+ArrayType *ii42_array_from_int4_values(const int32 *items, size_t len);
+ArrayType *ii42_array_from_cstrings(char **tokens, size_t len);
 
 #endif
