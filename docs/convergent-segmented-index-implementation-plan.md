@@ -2116,6 +2116,55 @@ ARCH-3 slice 4j closure evidence:
   No public SQL, root bytes, runtime signature, score/order, lock/WAL,
   completion/preload ownership, or BM25 contract changed.
 
+ARCH-3 slice 4k serialized-writer boundary:
+
+- After 4j, `ii42_semantic_build_empty_unified_payload()` and
+  `ii42_semantic_write_unified_payload()` form a closed self-referential source
+  cluster. Their callback types, input structure, byte writer, `EATMH004`
+  magic/version constants, and empty-payload adapter have no AM, SQL, test,
+  model-runtime, page-native segment, or golden-fixture caller.
+- Delete that complete source/header cluster and invert product inventory from
+  requiring `EATMH004` to rejecting the retired writer/API names and magic.
+  Retain checkout/runtime contract loading, text compiler, shared runtime,
+  fingerprints, typed linked-L0 records, metapage storage-v2 rejection identity,
+  and all current semantic completion behavior.
+- This slice removes no current intermediate produced by the compiler and
+  changes no build algorithm. Qualify the complete 4j matrix and stop on any
+  symbol consumer, artifact/root/signature drift, score/order difference,
+  lifecycle failure, RSS change, or BM25 regression.
+
+ARCH-3 slice 4k closure evidence:
+
+- The zero-caller `EATMH004` serialized semantic writer is absent from the C
+  implementation and public semantic header. Product inventory now rejects
+  its magic, writer entrypoints, callback types, and payload-input structure
+  instead of treating that retired format as current. Checkout/runtime
+  loading, text compilation, fingerprints, typed linked-L0 records, current
+  segment publication, semantic completion, and storage-v2 rejection remain
+  unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4k-stage.I0yUnR`. Source, staged,
+  and installed dylibs share SHA-256
+  `2e4f7cab6ab939dc534eded73d655c6d27014df009f940e2766b16c1a53b1f60`.
+  Control and version SQL remain byte-identical across all three boundaries at
+  SHA-256
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. An initial
+  concurrent native run encountered only maintenance `lock_busy` setup
+  contention; the required isolated rerun passes `80/80`. Real-model mutable
+  lifecycle passes `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+  Full JSON evidence is under `/tmp/ii42-arch3-4k-evidence.21ofDa`.
+- PG18 and CMake builds are warning-clean; CTest passes `1/1`; inventory,
+  modified-script `py_compile`, retired-name scan, and `git diff --check` pass.
+  No public SQL, current root bytes, runtime signature, score/order, lock/WAL,
+  completion/preload ownership, RSS authority, or BM25 contract changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

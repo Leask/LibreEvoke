@@ -1372,7 +1372,7 @@ def check_c_contract(errors: list[str]) -> None:
             f'{SEMANTIC_SOURCE_PATH.name}: mock runtime branch remains'
         )
     for retired_semantic_pattern in (
-        r'\bEATMH(?!004)\d{3}\b',
+        r'\bEATMH\d{3}\b',
         r'\bEATM_[A-Z0-9_]*(?:COMPACT|LEGACY|COMPAT)[A-Z0-9_]*\b',
         r'\bii42_semantic_[a-z0-9_]*'
         r'(?:compact|legacy|compat)[a-z0-9_]*\b',
@@ -1387,11 +1387,6 @@ def check_c_contract(errors: list[str]) -> None:
                 'current C contract retains an intermediate semantic format '
                 f'matching {retired_semantic_pattern!r}'
             )
-    if 'EATM_EVIDENCE_UNIFIED_MAGIC "EATMH004"' not in semantic_source:
-        errors.append(
-            f'{SEMANTIC_SOURCE_PATH.name}: current EATMH004 semantic format '
-            'is missing'
-        )
     eventual_completion_contracts = (
         'ii42_am_complete_convergent_semantic(',
         'ii42_am_rotate_convergent_semantic_transitions(',
@@ -1888,6 +1883,16 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_am_semantic_lexical_pair_read(',
         'replacement->semantic_file',
         'replacement->semantic_bytes',
+        'EATM_EVIDENCE_UNIFIED_MAGIC',
+        'EATMH004',
+        'ii42_semantic_build_empty_unified_payload',
+        'ii42_semantic_write_unified_payload',
+        'Ii42SemanticPairReadFn',
+        'Ii42SemanticU32ReadFn',
+        'Ii42SemanticLexicalPairReadFn',
+        'Ii42SemanticOrdinalPairReadFn',
+        'Ii42SemanticPayloadWriteFn',
+        'Ii42SemanticUnifiedPayloadInput',
     )
     paths = (
         AM_SOURCE_PATH,
