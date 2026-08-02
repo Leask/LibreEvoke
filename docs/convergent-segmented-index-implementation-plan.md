@@ -2529,6 +2529,53 @@ ARCH-3 slice 4s closure evidence:
   `py_compile`, and `git diff --check` pass. No score, root, lock/WAL, memory,
   lifecycle, SQL, or BM25 behavior changed.
 
+ARCH-3 slice 4t post-guard-dispatch boundary:
+
+- A caller audit of every `ii42_am_require_convergent_segment_storage()` site
+  identifies five projections that guard v3 and then retain an unreachable v2
+  branch: exact-BM25 capability, relation description, policy debt,
+  generation signature, and index details. Remove only those dead branches and
+  read v3 object bytes, manifest contract hash, and linked-L0 debt directly.
+- Three owner-only query diagnostics likewise test storage-v3 again after the
+  guard. Remove that constant conjunct only. Their alternative path remains a
+  current checked-segment path for field-aware or explicit weight-mask scoring;
+  it is not a storage fallback and must not be deleted.
+- Keep empty-index runtime-signature handling, all capability errors, manual
+  BM25 stale-root behavior, result columns, scorer selection, locks, snapshots,
+  and cleanup unchanged. Freeze direct reads of retired physical metapage fields
+  in product inventory without removing their serialized compatibility slots.
+- Qualify this mechanical control-flow deletion through the same fresh staged
+  golden, lifecycle, recovery, replication, preload, ACL, storage-boundary, and
+  SQL-regression matrix. Stop on any externally visible or authority change.
+
+ARCH-3 slice 4t closure evidence:
+
+- The five guarded projections now consume only checked v3 object bytes,
+  manifest contract identity, and linked-L0 mutation debt. Owner-only query
+  diagnostics retain their current field-aware and explicit-weight paths but
+  no longer retest the already-established storage version. Product inventory
+  rejects direct runtime projections from retired physical metapage fields;
+  their serialized compatibility slots remain byte-for-byte unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4t-stage.hqvGBu`; evidence is under
+  `/tmp/ii42-arch3-4t-evidence.lCAlX9`. Source, staged, and installed dylibs
+  share SHA-256
+  `bb83ac1dc429999ff083fd3fcd52546859fcc1fc05f9b19111e159c4cf13bbf8`.
+  Version SQL and control remain byte-identical at
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`
+  and
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 rejection boundaries
+  plus explicit `REINDEX` recovery, schema and privilege smokes, and staged SQL
+  regression `1/1` pass. Warning-clean PG18/CMake builds, CTest `1/1`,
+  inventory, modified-script `py_compile`, and `git diff --check` pass. No
+  score, root, lock/WAL, memory, lifecycle, SQL, or BM25 behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

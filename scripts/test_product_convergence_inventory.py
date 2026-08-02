@@ -1943,6 +1943,13 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'legacy_end',
         'II42_AM_STORAGE_GENERATION_DELTA',
         'ii42_am_block_ranges_overlap(',
+        'meta.index_bytes_len > 0',
+        'meta.index_bytes_len,\n            meta.semantic_bytes_len',
+        'meta.semantic_data_pages',
+        'meta.semantic_bytes_len',
+        'meta.semantic_signature',
+        'meta.delta_record_count',
+        'meta.delta_bytes_len',
     )
     paths = (
         AM_SOURCE_PATH,

@@ -23116,12 +23116,10 @@ static void
 ii42_am_require_exact_bm25_index(Relation indexRelation)
 {
     ii42_am_meta_page meta;
-    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
 
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
     if (!ii42_am_sae_enabled(indexRelation) &&
-        ii42_am_meta_uses_convergent_segment_storage(&meta) &&
         (meta.flags &
          (II42_AM_FLAG_CORRUPT | II42_AM_FLAG_REBUILD_REQUIRED)) == 0)
     {
@@ -23132,39 +23130,6 @@ ii42_am_require_exact_bm25_index(Relation indexRelation)
          * unified payload. The normal cache loader validates the checked root
          * before any query consumes it.
          */
-        return;
-    }
-    if (!ii42_am_sae_enabled(indexRelation) &&
-        meta.index_bytes_len > 0 &&
-        meta.semantic_data_pages == 0 &&
-        meta.semantic_bytes_len == 0)
-    {
-        ii42_am_runtime_signature(indexRelation, runtime_signature);
-        if (!ii42_am_semantic_signature_valid(meta.semantic_signature) ||
-            strcmp(runtime_signature, meta.semantic_signature) != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-                    errmsg(
-                        "ii42 index generation does not match the "
-                        "configured index options"
-                    ),
-                    errdetail(
-                        "Generation signature %s, runtime signature %s.",
-                        ii42_am_semantic_signature_valid(
-                            meta.semantic_signature
-                        ) ? meta.semantic_signature : "<missing>",
-                        runtime_signature
-                    ),
-                    errhint(
-                        "REINDEX the ii42 index after changing scoring, "
-                        "tokenization, field, or index-type options."
-                    )
-                )
-            );
-        }
         return;
     }
 
@@ -23197,20 +23162,10 @@ ii42_am_describe_relation(Relation indexRelation)
     ii42_am_require_convergent_segment_storage(&meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     pages = RelationGetNumberOfBlocks(indexRelation);
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-    {
-        index_bytes = ii42_am_convergent_object_bytes(
-            indexRelation,
-            &meta
-        );
-    }
-    else
-    {
-        index_bytes = ii42_am_rebuild_estimate_add(
-            meta.index_bytes_len,
-            meta.semantic_bytes_len
-        );
-    }
+    index_bytes = ii42_am_convergent_object_bytes(
+        indexRelation,
+        &meta
+    );
     result = psprintf(
         "ii42_access_index(type=%s, docs=%u, bytes=%llu, pages=%u, "
         "stale=%s, payload_health=%s, rebuild_required=%s)",
@@ -23257,22 +23212,13 @@ ii42_am_get_policy_recommendation(
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
     recommendation->docs = meta.num_docs;
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-    {
-        ii42_am_convergent_mutation_debt_read(
-            indexRelation,
-            &meta,
-            &debt
-        );
-        recommendation->pending_total =
-            (uint64) debt.upserts + (uint64) debt.retirements;
-    }
-    else
-    {
-        recommendation->pending_total =
-            (uint64) meta.pending_write_tuples +
-            (uint64) meta.pending_delete_tuples;
-    }
+    ii42_am_convergent_mutation_debt_read(
+        indexRelation,
+        &meta,
+        &debt
+    );
+    recommendation->pending_total =
+        (uint64) debt.upserts + (uint64) debt.retirements;
     recommendation->refresh_now =
         (meta.flags & II42_AM_FLAG_STALE) != 0;
     sae_enabled = ii42_am_sae_enabled(indexRelation);
@@ -43189,34 +43135,27 @@ ii42_index_generation_signature_internal_c(PG_FUNCTION_ARGS)
         {
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
-            if (ii42_am_meta_uses_convergent_segment_storage(&meta))
+            if (ii42_am_segment_read_root_from_meta(
+                    &meta,
+                    &root) != II42_OK)
             {
-                if (ii42_am_segment_read_root_from_meta(
-                        &meta,
-                        &root) != II42_OK)
-                {
-                    ereport(
-                        ERROR,
-                        (errmsg("invalid ii42 convergent segment root"))
-                    );
-                }
-                ii42_segment_manifest_init(&manifest);
-                manifest_initialized = true;
-                ii42_segment_pages_load_sealed_manifest(
-                    indexRelation,
-                    &root,
-                    &manifest
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 convergent segment root"))
                 );
-                ii42_am_contract_hash_signature(
-                    manifest.contract_hash,
-                    signature
-                );
-                result = cstring_to_text(signature);
             }
-            else
-            {
-                result = cstring_to_text(meta.semantic_signature);
-            }
+            ii42_segment_manifest_init(&manifest);
+            manifest_initialized = true;
+            ii42_segment_pages_load_sealed_manifest(
+                indexRelation,
+                &root,
+                &manifest
+            );
+            ii42_am_contract_hash_signature(
+                manifest.contract_hash,
+                signature
+            );
+            result = cstring_to_text(signature);
             has_generation = true;
         }
     }
@@ -43267,29 +43206,15 @@ ii42_index_details(PG_FUNCTION_ARGS)
     ii42_am_require_convergent_segment_storage(&meta);
     pages = RelationGetNumberOfBlocks(indexRelation);
     consistency = ii42_am_get_consistency(indexRelation);
-    debt.upserts = meta.pending_write_tuples;
-    debt.retirements = meta.pending_delete_tuples;
-    debt.records = meta.delta_record_count;
-    debt.bytes = meta.delta_bytes_len;
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-    {
-        index_bytes = ii42_am_convergent_object_bytes(
-            indexRelation,
-            &meta
-        );
-        ii42_am_convergent_mutation_debt_read(
-            indexRelation,
-            &meta,
-            &debt
-        );
-    }
-    else
-    {
-        index_bytes = ii42_am_rebuild_estimate_add(
-            meta.index_bytes_len,
-            meta.semantic_bytes_len
-        );
-    }
+    index_bytes = ii42_am_convergent_object_bytes(
+        indexRelation,
+        &meta
+    );
+    ii42_am_convergent_mutation_debt_read(
+        indexRelation,
+        &meta,
+        &debt
+    );
     if (index_bytes > PG_INT64_MAX)
     {
         ereport(
@@ -47631,8 +47556,7 @@ ii42_search_ids(PG_FUNCTION_ARGS)
             cleanup->query_ids = query_ids;
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
-            if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
-                weight_mask == NULL)
+            if (weight_mask == NULL)
             {
                 ii42_am_require_exact_bm25_index(indexRelation);
                 ii42_am_prepare_page_native_search_state(
@@ -47780,8 +47704,7 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
             cleanup->query_token_len = query_len;
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
-            if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
-                weight_mask == NULL &&
+            if (weight_mask == NULL &&
                 !ii42_am_field_aware_enabled(indexRelation))
             {
                 ii42_am_prepare_page_native_search_state(
@@ -48009,8 +47932,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
             cleanup->heap_relation = heapRelation;
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
-            if (ii42_am_meta_uses_convergent_segment_storage(&meta) &&
-                weight_mask == NULL &&
+            if (weight_mask == NULL &&
                 !ii42_am_field_aware_enabled(indexRelation))
             {
                 size_t query_len;
