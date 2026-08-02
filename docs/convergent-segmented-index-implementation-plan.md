@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4f qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4g qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4525,6 +4525,49 @@ CSG-I122 closure evidence:
 - The same staged artifact then passes the full 40K performance matrix. No
   runtime preload wait, duplicate publisher, legacy diagnostic alias, or second
   plateau harness was introduced. CSG-I122 is closed.
+
+#### ARCH-4 Slice 4g Closure Evidence
+
+- Commit `2da2cd18` moves only the linked-L0 mutation-debt value type and
+  read-only projection into `ii42_am_meta.c/.h`. The five AM callers remain in
+  place. `ii42_am.o` retains an unresolved caller, `ii42_am_meta.o` has the sole
+  definition, and the final dylib exports no private debt symbol. Product
+  inventory proves manual/automatic consistency behavior, all four valid L0
+  record kinds, saturating counters, full snapshot record/byte identity,
+  fail-closed cleanup, and the forbidden-authority boundary.
+- The fresh staged root is
+  `/private/tmp/ii42-arch4-4g-stage.dNJLP5`; evidence is under
+  `/private/tmp/ii42-arch4-4g-evidence.jmbQhy`. Source, staged, and installed
+  dylibs are byte-identical at SHA-256
+  `918edf339c67cd9ff3c7fb538b1f8f68b860871b4b68ea62cc4cc800461a7ce3`.
+  Control and version SQL remain byte-identical at
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`.
+- Independent golden parity passes; empty/UNLOGGED lifecycle passes `7/7`;
+  native page/scorer lifecycle passes `80/80`; mutable real-model lifecycle
+  passes `71/71`; convergent SAE passes `15/15`; and transaction/2PC passes
+  `21/21`. Runtime service, runtime privilege, non-public schema, isolated SQL
+  regression, compact/spill builders, storage-version fail-closed recovery,
+  physical replication, and the 140,000-row VACUUM frontier `10/10` also pass
+  against the same artifact.
+- The canonical same-index gate completes 8 writers, 8 readers, all `288/288`
+  model mutations, concurrent maintenance/VACUUM, exact normal/oracle results,
+  logical-prefix and VACUUM-authority checks, and all 24 fixed-live cycles.
+  Every steady snapshot remains at `1778` pages under the `1780`-page gate and
+  final L0 debt is zero.
+- The 40,000-base-document, 10,000-delta-document, five-trial matrix passes all
+  `22` gates at
+  `/private/tmp/ii42-arch4-4g-evidence.jmbQhy/perf-40k.json`. Static,
+  fragmented, folded, and impact-specialized top-100 IDs and scores are exact,
+  with maximum score drift `0.0`. Folded/static mean, p50, p95, p99, and QPS
+  ratios are `0.9957x`, `0.9999x`, `0.9957x`, `0.9953x`, and `1.0043x`;
+  fragmented/static ratios are `0.9849x`, `0.9766x`, `1.0038x`, `1.0045x`,
+  and `1.0154x`.
+- Warning-clean PG18, fresh CMake/CTest `1/1` at
+  `/private/tmp/ii42-arch4-4g-cmake.2aLpMX`, modified-script `py_compile`,
+  product inventory, object ownership inspection, and `git diff --check` pass.
+  No debt, status, root, builder, action, lock/WAL, score, lifecycle, RSS, or
+  BM25 performance change was observed. Slice 4g is closed.
 
 For every extraction:
 
