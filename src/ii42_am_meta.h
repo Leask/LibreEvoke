@@ -3,6 +3,7 @@
 
 #include "postgres.h"
 
+#include "storage/buf.h"
 #include "utils/rel.h"
 
 #include "ii42_core.h"
@@ -82,6 +83,27 @@ ii42_status ii42_am_segment_read_root_from_meta(
 void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
+);
+void ii42_am_mark_buffer_dirty_with_wal(
+    Relation indexRelation,
+    Buffer buffer
+);
+void ii42_am_write_page_at(
+    Relation indexRelation,
+    BlockNumber blkno,
+    const void *contents,
+    Size len
+);
+void ii42_am_write_init_page_at(
+    Relation indexRelation,
+    BlockNumber blkno,
+    const void *contents,
+    Size len
+);
+void ii42_am_write_new_page(
+    Relation indexRelation,
+    const void *contents,
+    Size len
 );
 uint64 ii42_am_next_rebuild_count(Relation indexRelation);
 uint16 ii42_am_next_cache_epoch(Relation indexRelation);

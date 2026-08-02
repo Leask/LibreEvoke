@@ -2829,6 +2829,109 @@ def check_c_contract(errors: list[str]) -> None:
                     f'acquired forbidden authority: {forbidden!r}'
                 )
         meta_read_source = meta_read_source.replace(ordinal_block, '')
+    page_write_functions = (
+        'ii42_am_mark_buffer_dirty_with_wal',
+        'ii42_am_write_page_at',
+        'ii42_am_write_init_page_at',
+        'ii42_am_write_new_page',
+    )
+    for function in page_write_functions:
+        definition = re.compile(rf'\nvoid\n{re.escape(function)}\(')
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: page initialization primitive does not have '
+                f'one owner: {owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: page initialization primitive '
+                f'does not have one declaration: {function}'
+            )
+    page_write_start = meta_source.find(
+        '\nvoid\nii42_am_mark_buffer_dirty_with_wal('
+    )
+    page_write_end = meta_source.find(
+        '\n\nvoid\nii42_am_payload_health(',
+        page_write_start,
+    )
+    if page_write_start < 0 or page_write_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: page initialization closure not '
+            'found'
+        )
+    else:
+        page_write_block = meta_source[page_write_start:page_write_end]
+        for required in (
+            'Assert(CritSectionCount > 0);',
+            'if (RelationNeedsWAL(indexRelation))',
+            'nblocks = RelationGetNumberOfBlocks(indexRelation);',
+            'if (blkno < nblocks)',
+            'else if (blkno == nblocks)',
+            'P_NEW',
+            'ii42 segment write skipped a block',
+            'LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);',
+            'nblocks = RelationGetNumberOfBlocksInFork(',
+            'INIT_FORKNUM',
+            'ii42 initialization fork write is not contiguous',
+            'ExtendBufferedRel(',
+            'EB_LOCK_FIRST | EB_SKIP_EXTENSION_LOCK',
+            'unexpected ii42 initialization fork size',
+            'START_CRIT_SECTION();',
+            'PageInit(page, BLCKSZ, 0);',
+            'memcpy(PageGetContents(page), contents, len);',
+            'ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);',
+            'MarkBufferDirty(buffer);',
+            'log_newpage_buffer(buffer, false);',
+            'END_CRIT_SECTION();',
+            'UnlockReleaseBuffer(buffer);',
+            'ii42_am_write_page_at(',
+        ):
+            if required not in page_write_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: page initialization '
+                    f'closure is missing {required!r}'
+                )
+        for forbidden in (
+            'RelationTruncate(',
+            'RelationOpenSmgr(',
+            'LockRelation',
+            'LockAcquire',
+            'LockRelease',
+            'table_open(',
+            'table_close(',
+            'ii42_am_publish',
+            'ii42_am_schedule',
+            'ii42_am_preload',
+            'ii42_runtime',
+            'ii42_model',
+            'ambulkdelete',
+            'ii42_page_query',
+            'ii42_segment_pages_',
+        ):
+            if forbidden in page_write_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: page initialization '
+                    f'closure acquired forbidden authority: {forbidden!r}'
+                )
+        expected_am_calls = {
+            'ii42_am_mark_buffer_dirty_with_wal': 2,
+            'ii42_am_write_page_at': 0,
+            'ii42_am_write_init_page_at': 1,
+            'ii42_am_write_new_page': 1,
+        }
+        for function, expected_count in expected_am_calls.items():
+            if source.count(f'{function}(') != expected_count:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: page initialization primitive '
+                    f'caller count changed: {function}'
+                )
+        meta_read_source = meta_read_source.replace(page_write_block, '')
     normalize_definition = re.compile(
         r'\nstatic void\nii42_am_normalize_meta_storage\('
     )
