@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4b qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4b qualified; slice 4c contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3898,6 +3898,68 @@ ARCH-4 slice 4b closure evidence:
   `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 4c: Rebuild Output Ownership Contract
+
+Do not move the complete sealed-bundle publisher next. Its current closure
+still depends on AM-owned runtime-contract derivation, semantic fingerprint
+validation, segment-page publication, and rebuild-output ownership. Moving it
+now would require a reverse callback, a broad private-state header, or a second
+contract authority.
+
+Instead, establish the smallest prerequisite boundary by moving only the
+rebuild-output value and its resource release into `ii42_am_build.c/.h`.
+Rename `ii42_am_replacement` to `ii42_am_rebuild_output` and its cleanup to
+`ii42_am_rebuild_output_release` so the type describes its current role rather
+than an alternate index lifecycle.
+
+Boundary rules:
+
+- preserve every field and its exact type: source OID, TID map, document count,
+  serialized-byte placeholder, semantic signature, lexical index, validity and
+  SAE flags, semantic postings/fingerprints, and PostgreSQL build statistics.
+  This slice neither deletes currently unused fields nor changes build output;
+- preserve allocator provenance exactly. TIDs, semantic postings, and semantic
+  fingerprints remain `palloc`-owned; serialized bytes remain `malloc`-owned;
+  the embedded index remains `ii42_index_free`-owned when valid. Release stays
+  null-safe, conditionally frees each owner, and zeroes the complete value;
+- `ii42_am_build_replacement` continues to populate the value in `ii42_am.c`.
+  Full and INIT-fork publishers continue to validate and consume it. The empty
+  build continues to borrow its index from the existing `PG_FINALLY` cleanup
+  owner and must not acquire a second release;
+- the build header may include only the concrete value-type dependencies needed
+  for its fields. It must not expose AM build state, relation callbacks,
+  semantic runtime sessions, metapages, manifests, locks, WAL, scheduler state,
+  GUCs, or generic cleanup callbacks;
+- the build implementation gains only deterministic resource release. It
+  opens no relation, allocates no output, retains no state, and performs no
+  model, policy, publication, or error decision. The existing memory-admission
+  authority remains unchanged.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_rebuild_output` and `ii42_am_rebuild_output_release` have one owner
+   in `ii42_am_build.*`; the old type/function names and duplicate cleanup body
+   are absent from `ii42_am.c` and all product source.
+2. Product inventory proves the exact fields, allocator-specific cleanup,
+   null-safety, full zeroing, one normal release call, and the intentional
+   INIT-fork borrowed-owner path. Object inspection finds one implementation
+   and no exported product symbol.
+3. No relation, metapage, manifest, segment-page, runtime/model, lock, WAL,
+   scheduler, GUC, or publication dependency enters `ii42_am_build.c` through
+   this move. Header inclusion remains acyclic and private to current AM/build
+   consumers.
+4. Standard, compact, spill, semantic-stream, empty INIT-fork, CREATE INDEX,
+   REINDEX, failure cleanup, restart, and physical replay preserve exact output,
+   ownership, errors, roots, and durability.
+5. Golden parity, native and real-model SAE lifecycle, schema/ACL, isolated
+   regression, warning-clean PG18, CMake/CTest, artifact identity, inventory,
+   modified-script `py_compile`, `git diff --check`, and the frozen BM25
+   performance matrix pass from fresh directories.
+
+This is a planning-only contract. The type move and rename occur in a separate
+mechanical commit. No builder, publisher, runtime-contract, semantic validation,
+field deletion, or allocator conversion may ride with it.
 
 For every extraction:
 
