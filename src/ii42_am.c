@@ -8231,7 +8231,6 @@ ii42_am_runtime_signature_for_contract(
     char signature_out[II42_AM_SEMANTIC_SIGNATURE_LEN + 1]
 )
 {
-    ii42_am_options *options;
     ii42_params params;
     ii42_text_options text_options;
     char **stopwords = NULL;
@@ -8262,7 +8261,6 @@ ii42_am_runtime_signature_for_contract(
             (errmsg("unsupported ii42 generation contract version"))
         );
     }
-    options = (ii42_am_options *) indexRelation->rd_options;
     source_type = ii42_am_source_type(indexRelation);
     natts = ii42_am_index_natts(indexRelation);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
@@ -8276,9 +8274,9 @@ ii42_am_runtime_signature_for_contract(
         natts
     );
 
-    if (sae_enabled && options != NULL && options->model_path != 0)
+    if (sae_enabled)
     {
-        model_path = GET_STRING_RELOPTION(options, model_path);
+        model_path = ii42_am_relation_model_path(indexRelation);
     }
     if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
     {
@@ -23174,13 +23172,7 @@ ii42_ambuildempty(Relation indexRelation)
     {
         if (sae_enabled)
         {
-            ii42_am_options *options =
-                (ii42_am_options *) indexRelation->rd_options;
-
-            if (options != NULL && options->model_path != 0)
-            {
-                model_path = GET_STRING_RELOPTION(options, model_path);
-            }
+            model_path = ii42_am_relation_model_path(indexRelation);
             if (model_path == NULL || model_path[0] == '\0')
             {
                 model_path = ii42_semantic_model_path;
@@ -29811,42 +29803,26 @@ ii42_am_read_index_text_options(
     size_t *num_stopwords_out
 )
 {
-    ii42_am_options *options;
-    char *raw_stopwords = NULL;
+    ii42_am_text_policy policy;
+    const char *raw_stopwords;
     char **stopwords = NULL;
     size_t stopword_len = 0;
 
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options != NULL &&
-        ii42_am_relation_has_explicit_reloptions(indexRelation))
+    ii42_am_read_text_policy(indexRelation, &policy);
+    raw_stopwords = policy.raw_stopwords;
+    if (raw_stopwords != NULL)
     {
-        raw_stopwords = GET_STRING_RELOPTION(options, text_stopwords);
-        if (raw_stopwords != NULL)
-        {
-            stopwords = ii42_am_parse_stopwords_string(
-                raw_stopwords,
-                &stopword_len
-            );
-        }
-        ii42_am_finalize_text_options(
-            options->text_lowercase,
-            options->text_stem_english,
-            options->text_fold_diacritics,
-            stopwords,
-            stopword_len,
-            options_out,
-            stopwords_out,
-            num_stopwords_out
+        stopwords = ii42_am_parse_stopwords_string(
+            raw_stopwords,
+            &stopword_len
         );
-        return;
     }
-
     ii42_am_finalize_text_options(
-        true,
-        false,
-        false,
-        NULL,
-        0,
+        policy.lowercase,
+        policy.stem_english,
+        policy.fold_diacritics,
+        stopwords,
+        stopword_len,
         options_out,
         stopwords_out,
         num_stopwords_out

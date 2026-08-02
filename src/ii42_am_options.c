@@ -13,6 +13,29 @@
 #include "ii42_am_options.h"
 #include "ii42_core.h"
 
+typedef struct ii42_am_options
+{
+    int32 varlena_header_;
+    int method;
+    int idf_method;
+    int consistency;
+    int auto_preload;
+    double k1;
+    double b;
+    double delta;
+    bool create_empty_token;
+    bool sae;
+    bool text_lowercase;
+    bool text_stem_english;
+    bool text_fold_diacritics;
+    bool field_aware;
+    int text_stopwords;
+    int model;
+    int model_path;
+    int atom_space;
+    int scoring_profile;
+} ii42_am_options;
+
 static relopt_kind ii42_relopt_kind = RELOPT_KIND_LOCAL;
 static bool ii42_relopts_initialized = false;
 
@@ -449,7 +472,7 @@ ii42_amoptions(Datum reloptions, bool validate)
     return (bytea *) options;
 }
 
-bool
+static bool
 ii42_am_relation_has_explicit_reloptions(Relation relation)
 {
     HeapTuple tuple;
@@ -646,4 +669,47 @@ ii42_am_auto_preload_priority(Relation index_relation)
     }
 
     return options->auto_preload;
+}
+
+const char *
+ii42_am_relation_model_path(Relation index_relation)
+{
+    ii42_am_options *options;
+
+    options = (ii42_am_options *) index_relation->rd_options;
+    if (options == NULL || options->model_path == 0)
+    {
+        return NULL;
+    }
+
+    return GET_STRING_RELOPTION(options, model_path);
+}
+
+void
+ii42_am_read_text_policy(
+    Relation index_relation,
+    ii42_am_text_policy *policy_out
+)
+{
+    ii42_am_options *options;
+
+    Assert(policy_out != NULL);
+    policy_out->lowercase = true;
+    policy_out->stem_english = false;
+    policy_out->fold_diacritics = false;
+    policy_out->raw_stopwords = NULL;
+
+    options = (ii42_am_options *) index_relation->rd_options;
+    if (options == NULL ||
+        !ii42_am_relation_has_explicit_reloptions(index_relation))
+    {
+        return;
+    }
+
+    policy_out->lowercase = options->text_lowercase;
+    policy_out->stem_english = options->text_stem_english;
+    policy_out->fold_diacritics = options->text_fold_diacritics;
+    policy_out->raw_stopwords = options->text_stopwords == 0
+        ? NULL
+        : GET_STRING_RELOPTION(options, text_stopwords);
 }

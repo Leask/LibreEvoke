@@ -36,6 +36,7 @@ ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
+AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
@@ -853,6 +854,7 @@ def check_active_scripts(errors: list[str]) -> None:
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
+    options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
     p2_runtime_source = P2_RUNTIME_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1640,6 +1642,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_field_aware_enabled',
         'ii42_am_sae_enabled',
         'ii42_am_read_params',
+        'ii42_am_read_text_policy',
     ):
         definition = re.compile(
             rf'\n(?:static )?(?:bool|int|void)\n'
@@ -1655,6 +1658,19 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: option projection returned to '
                 f'the AM entry module: {option_projection}'
             )
+    model_path_projection = re.compile(
+        r'\nconst char \*\nii42_am_relation_model_path\('
+    )
+    if len(model_path_projection.findall(options_source)) != 1:
+        errors.append(
+            f'{AM_OPTIONS_SOURCE_PATH.name}: model-path projection does not '
+            'have one owner'
+        )
+    if model_path_projection.search(source):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: model-path projection returned to the '
+            'AM entry module'
+        )
     for direct_option_field in (
         'options->sae',
         'options->consistency',
@@ -1672,6 +1688,27 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: direct option projection remains: '
                 f'{direct_option_field}'
             )
+    if 'typedef struct ii42_am_options' in options_header:
+        errors.append(
+            f'{AM_OPTIONS_HEADER_PATH.name}: parsed reloption layout is public'
+        )
+    private_layout_patterns = (
+        r'\bii42_am_options\s*\*',
+        r'\bsizeof\s*\(\s*ii42_am_options\s*\)',
+        r'\boffsetof\s*\(\s*ii42_am_options\s*,',
+        r'\bGET_STRING_RELOPTION\s*\(',
+        r'->rd_options\b',
+    )
+    for path in sorted((REPO_ROOT / 'src').glob('*.c')):
+        if path == AM_OPTIONS_SOURCE_PATH:
+            continue
+        implementation_source = path.read_text(encoding='utf-8')
+        for private_layout_pattern in private_layout_patterns:
+            if re.search(private_layout_pattern, implementation_source):
+                errors.append(
+                    f'{path.name}: private reloption layout escaped options '
+                    f'authority, matching {private_layout_pattern!r}'
+                )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:

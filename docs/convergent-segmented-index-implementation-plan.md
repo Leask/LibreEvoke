@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1b closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1c closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3111,6 +3111,37 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. The mechanical privacy move is a separate
 commit and may not absorb text parsing, runtime contract, build, or SQL logic.
+
+ARCH-4 slice 1c closure evidence:
+
+- `ii42_am_options` and every varlena string-offset access are now private to
+  `ii42_am_options.c`. The AM consumes only a borrowed model-path pointer and a
+  typed text-policy value. The borrowed-pointer lifetime is relation/relcache
+  bounded; no new allocation, retained state, lock, catalog lookup, root, WAL,
+  runtime lease, or model ownership was introduced. GUC fallback, stopword
+  parsing/normalization, runtime digest, and cleanup remain in their original
+  owners. The AM entry module is reduced by another 24 lines.
+- Product inventory scans every C source and rejects parsed-layout pointers,
+  `rd_options` dereferences, or `GET_STRING_RELOPTION` outside the options
+  authority. The options header no longer exposes the varlena layout, and
+  `nm -gU` confirms neither new projection nor the private catalog helper is a
+  product export.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-private-options-stage.WeaHkk` passes independent golden
+  parity at `/tmp/ii42-arch4-private-options-evidence.gqq4mk/golden.json`,
+  with manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`; real-model default-SAE lifecycle passes `15/15`.
+  Extension schema, runtime privilege, isolated SQL regression `1/1`, fresh
+  CMake/CTest `1/1`, warning-clean PG18, inventory, `py_compile`, and diff
+  checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `c944ca726a7597da110d4ff96d337f2d7f0c4e288f8d9d16c4501ab38fc7c6be`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
