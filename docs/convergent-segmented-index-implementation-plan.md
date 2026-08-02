@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2b closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2c contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3311,6 +3311,56 @@ ARCH-4 slice 2b closure evidence:
   `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 2c: Value-Only Hybrid Fusion Contract
+
+Move the dependency-closed `ii42_hybrid_fuse_candidates()` SQL SRF, its four
+private enums/structs, and only its `ii42_hybrid_*` value-processing helpers
+from `ii42_am.c` into the existing `ii42_am_sql.c` SQL-value authority. The
+routine consumes an array of `ii42_result_hybrid_candidate` composite values,
+normalizes and deduplicates them, and projects
+`ii42_result_hybrid_hit` rows. It does not generate candidates or acquire an
+index, relation, root, snapshot, lock, WAL, cache, runtime, model, worker, or
+maintenance authority.
+
+Boundary rules:
+
+- preserve the exact exported C symbol, PostgreSQL finfo record, SQL signature,
+  `STABLE PARALLEL SAFE` contract, default arguments, error strings, ordering,
+  tie breaks, normalization math, duplicate handling, score projection, NULL
+  handling, and empty-result behavior;
+- keep every fusion enum, state type, comparator, parser, deform/build helper,
+  and source/hit buffer file-local in `ii42_am_sql.c`. Add no public header or
+  inter-module callback;
+- retain SRF-owned memory in `multi_call_memory_ctx`. Per-hit arrays continue
+  to be constructed through the typed `ii42_pg_common` value API. The SRF may
+  retain no state after its multi-call context is released;
+- do not move `ii42_hybrid_candidate()`, BM25/vector candidate SQL wrappers,
+  prepared-query resolution, tokenization, normalization, direct index search,
+  or any scorer/index implementation. Those are distinct authorities even
+  though their public SQL names include `hybrid`;
+- add only the PostgreSQL and C-library includes required by this exact closure.
+  `ii42_am_sql.c` must remain unable to include AM-private headers or access AM
+  globals.
+
+Mechanical acceptance gate:
+
+1. `ii42_hybrid_fuse_candidates` has one implementation and one finfo owner in
+   `ii42_am_sql.c`; no fusion state type or helper remains in `ii42_am.c`.
+2. Product inventory enforces exact symbol ownership and rejects relation,
+   root, lock/WAL, cache, runtime/model, semantic-maintenance, worker, or AM
+   private-option dependencies in the SQL-value module.
+3. The isolated full SQL regression preserves every fusion method,
+   normalizer/direction, deduplication, rank, tie, NULL, empty, error, and
+   output-array case. Golden parity, native v3 `80/80`, current real-model SAE
+   lifecycle, schema/ACL, warning-clean PG18, CMake/CTest, artifact identity,
+   inventory, `py_compile`, and diff gates pass from fresh directories.
+4. Any SQL/control, score/order, root, lock/WAL, allocation-lifetime, RSS, or
+   BM25 baseline change stops the slice. The implementation commit may contain
+   no other SQL routine or AM authority move.
+
+This is a planning-only contract. The exact dependency closure moves in a
+separate mechanical commit.
 
 For every extraction:
 
