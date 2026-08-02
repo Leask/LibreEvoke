@@ -2622,6 +2622,53 @@ ARCH-3 slice 4u closure evidence:
   modified-script `py_compile`, and `git diff --check` pass. No score, root,
   lock/WAL, memory, lifecycle, SQL, or BM25 behavior changed.
 
+ARCH-3 slice 4v live-authority naming boundary:
+
+- The remaining `unified_delta` names no longer describe retired storage.
+  They name current linked-L0 append serialization, semantic completion atom
+  normalization, lexical atom-frequency extraction, and document
+  fingerprints. Rename them to those exact authorities so later ARCH-4 module
+  boundaries cannot mistake current code for a compatibility lifecycle.
+- Keep the append lock implementation and lock tag byte-for-byte equivalent,
+  but make it private to the AM instead of exporting two wrappers used by no
+  other translation unit. Keep current linked-L0 XID visibility, semantic
+  batch SQL, atom ordering/deduplication, fingerprint width, and all error
+  behavior unchanged.
+- Remove the duplicate fingerprint-width macro and use the canonical document
+  COW width from `ii42_segments.h`. Freeze absence of stale authority names in
+  product inventory without rejecting the independent negative fixture or the
+  current model ABI `ii42_p2_unified_text_atoms_v2`.
+- Qualify this mechanical rename with a fresh staged build and the complete
+  golden, lifecycle, recovery, replication, preload, ACL, storage-boundary,
+  and SQL-regression matrix before an independent commit.
+
+ARCH-3 slice 4v closure evidence:
+
+- Current source and internal headers contain no `unified_delta` authority
+  names. Semantic/lexical atom normalization and document fingerprints now use
+  their COW/linked-L0 vocabulary; append serialization is AM-private while
+  retaining the same advisory tag and acquire/release sequence. The current
+  model ABI and independent negative storage fixture remain unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4v-stage.a8jKMC`; evidence is under
+  `/tmp/ii42-arch3-4v-evidence.OQ4qdG`. Source, staged, and installed dylibs
+  share SHA-256
+  `659b55f0e8186dfdd4ceeafa4f2ccf23f00b1d579e94a14d80365a77017927f0`.
+  Version SQL and control remain byte-identical at
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`
+  and
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 rejection boundaries
+  plus explicit `REINDEX` recovery, schema and privilege smokes, and staged SQL
+  regression `1/1` pass. PG18 and CMake builds, CTest `1/1`, inventory,
+  modified-script `py_compile`, and `git diff --check` pass. No score, root,
+  lock/WAL, memory, lifecycle, SQL, or BM25 behavior changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

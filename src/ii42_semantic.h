@@ -5,7 +5,6 @@
 
 #define II42_CHECKOUT_SIGNATURE_HEX_LEN 64
 #define II42_AM_SEMANTIC_SIGNATURE_LEN 32
-#define II42_UNIFIED_DELTA_FINGERPRINT_BYTES 16
 /*
  * The persisted checkout manifest still uses the ii42_model_v1 format label.
  * That label is data-format identity, not an internal or public SQL API.
@@ -24,8 +23,6 @@ void ii42_checkout_unified_contract(
 );
 
 void ii42_unified_require_shared_runtime(void);
-void ii42_unified_delta_append_lock(Oid index_oid);
-void ii42_unified_delta_append_unlock(Oid index_oid);
 bool ii42_shared_preload_available(void);
 
 #endif

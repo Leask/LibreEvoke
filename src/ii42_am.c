@@ -542,17 +542,17 @@ typedef struct ii42_am_payload_health_state
     uint64 capacity_bytes;
 } ii42_am_payload_health_state;
 
-typedef struct ii42_am_unified_delta_pair
+typedef struct ii42_am_semantic_atom_pair
 {
     uint32 atom_id;
     float4 impact;
-} ii42_am_unified_delta_pair;
+} ii42_am_semantic_atom_pair;
 
-typedef struct ii42_am_unified_delta_lexical_pair
+typedef struct ii42_am_lexical_atom_frequency
 {
     uint32 atom_id;
     uint32 term_frequency;
-} ii42_am_unified_delta_lexical_pair;
+} ii42_am_lexical_atom_frequency;
 
 typedef struct ii42_am_payload
 {
@@ -1048,12 +1048,12 @@ typedef struct ii42_am_semantic_quarantine_v3_state
     bool exact;
 } ii42_am_semantic_quarantine_v3_state;
 
-typedef struct ii42_am_unified_delta_lexical_parts
+typedef struct ii42_am_lexical_atom_parts
 {
-    ii42_am_unified_delta_lexical_pair *pairs;
+    ii42_am_lexical_atom_frequency *pairs;
     uint32 pair_count;
     uint32 doc_length;
-} ii42_am_unified_delta_lexical_parts;
+} ii42_am_lexical_atom_parts;
 
 typedef struct ii42_am_scoped_index
 {
@@ -1466,7 +1466,7 @@ static char *ii42_am_semantic_input_text_from_values(
 );
 static void ii42_am_semantic_input_fingerprint(
     const char *input_text,
-    uint8 fingerprint_out[II42_UNIFIED_DELTA_FINGERPRINT_BYTES]
+    uint8 fingerprint_out[II42_DOCUMENT_FINGERPRINT_BYTES]
 );
 static bool ii42_am_document_fingerprint_is_zero(
     const uint8 *fingerprint
@@ -5184,9 +5184,9 @@ ii42_am_pin_maintenance_xact(Relation indexRelation)
 
     /*
      * BM25-only realtime queries rebuild exact corpus statistics from a stable
-     * committed base-plus-delta snapshot, so one writer transaction owns the
-     * barrier until commit, abort, or prepared-transaction resolution. SAE
-     * writes are exact through heap-MVCC-filtered unified delta and therefore
+     * committed sealed-root-plus-linked-L0 snapshot, so one writer transaction
+     * owns the barrier until commit, abort, or prepared-transaction resolution.
+     * SAE writes are exact through heap-MVCC-filtered linked L0 and therefore
      * share the transaction barrier, serializing only their physical append.
      */
     lock_mode =
@@ -12408,22 +12408,10 @@ ii42_am_write_new_page(Relation indexRelation, const void *contents, Size len)
 static void
 ii42_am_lock_append(Relation indexRelation)
 {
-    ii42_unified_delta_append_lock(RelationGetRelid(indexRelation));
-}
-
-static void
-ii42_am_unlock_append(Relation indexRelation)
-{
-    ii42_unified_delta_append_unlock(RelationGetRelid(indexRelation));
-}
-
-void
-ii42_unified_delta_append_lock(Oid index_oid)
-{
     LOCKTAG tag;
 
     /*
-     * Delta pages are append-only until a generation publication retires
+     * Linked-L0 pages are append-only until a generation publication retires
      * them. Serialize physical appends and short metapage counter updates
      * without blocking readers of an immutable, already-snapshotted prefix.
      */
@@ -12431,14 +12419,14 @@ ii42_unified_delta_append_lock(Oid index_oid)
         tag,
         MyDatabaseId,
         II42_AM_APPEND_LOCK_TAG,
-        index_oid,
+        RelationGetRelid(indexRelation),
         0
     );
     (void) LockAcquire(&tag, ExclusiveLock, false, false);
 }
 
-void
-ii42_unified_delta_append_unlock(Oid index_oid)
+static void
+ii42_am_unlock_append(Relation indexRelation)
 {
     LOCKTAG tag;
 
@@ -12446,7 +12434,7 @@ ii42_unified_delta_append_unlock(Oid index_oid)
         tag,
         MyDatabaseId,
         II42_AM_APPEND_LOCK_TAG,
-        index_oid,
+        RelationGetRelid(indexRelation),
         0
     );
     if (!LockRelease(&tag, ExclusiveLock, false))
@@ -23915,7 +23903,7 @@ ii42_ambuildempty(Relation indexRelation)
 }
 
 static char *
-ii42_am_compile_unified_delta_documents_query(const char *schema_name)
+ii42_am_compile_semantic_documents_query(const char *schema_name)
 {
     return psprintf(
         "SELECT row_ordinal, atom_ids, atom_weights "
@@ -23927,10 +23915,10 @@ ii42_am_compile_unified_delta_documents_query(const char *schema_name)
 }
 
 static int
-ii42_am_unified_delta_pair_cmp(const void *left, const void *right)
+ii42_am_semantic_atom_pair_cmp(const void *left, const void *right)
 {
-    const ii42_am_unified_delta_pair *left_pair = left;
-    const ii42_am_unified_delta_pair *right_pair = right;
+    const ii42_am_semantic_atom_pair *left_pair = left;
+    const ii42_am_semantic_atom_pair *right_pair = right;
 
     if (left_pair->atom_id < right_pair->atom_id)
     {
@@ -23944,13 +23932,13 @@ ii42_am_unified_delta_pair_cmp(const void *left, const void *right)
 }
 
 static int
-ii42_am_unified_delta_lexical_pair_cmp(
+ii42_am_lexical_atom_frequency_cmp(
     const void *left,
     const void *right
 )
 {
-    const ii42_am_unified_delta_lexical_pair *left_pair = left;
-    const ii42_am_unified_delta_lexical_pair *right_pair = right;
+    const ii42_am_lexical_atom_frequency *left_pair = left;
+    const ii42_am_lexical_atom_frequency *right_pair = right;
 
     if (left_pair->atom_id < right_pair->atom_id)
     {
@@ -23964,12 +23952,12 @@ ii42_am_unified_delta_lexical_pair_cmp(
 }
 
 static void
-ii42_am_collect_unified_delta_lexical_parts(
+ii42_am_collect_lexical_atom_parts(
     Relation indexRelation,
     Datum *values,
     bool *isnull,
     const ii42_am_semantic_builder *contract,
-    ii42_am_unified_delta_lexical_parts *parts_out
+    ii42_am_lexical_atom_parts *parts_out
 )
 {
     ii42_doc_tokens lexical_doc = {0};
@@ -24054,7 +24042,7 @@ ii42_am_collect_unified_delta_lexical_parts(
             parts_out->pairs,
             lexical_kept,
             sizeof(*parts_out->pairs),
-            ii42_am_unified_delta_lexical_pair_cmp
+            ii42_am_lexical_atom_frequency_cmp
         );
     }
     for (uint32 i = 0; i < lexical_kept; i++)
@@ -24383,7 +24371,7 @@ ii42_am_semantic_input_text_from_values(
 static void
 ii42_am_semantic_input_fingerprint(
     const char *input_text,
-    uint8 fingerprint_out[II42_UNIFIED_DELTA_FINGERPRINT_BYTES]
+    uint8 fingerprint_out[II42_DOCUMENT_FINGERPRINT_BYTES]
 )
 {
     pg_cryptohash_ctx *ctx;
@@ -24419,7 +24407,7 @@ ii42_am_semantic_input_fingerprint(
     memcpy(
         fingerprint_out,
         digest,
-        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
+        II42_DOCUMENT_FINGERPRINT_BYTES
     );
 }
 
@@ -24437,7 +24425,7 @@ ii42_am_convergent_semantic_atoms_from_arrays(
     Datum *weight_datums = NULL;
     bool *atom_nulls = NULL;
     bool *weight_nulls = NULL;
-    ii42_am_unified_delta_pair *pairs = NULL;
+    ii42_am_semantic_atom_pair *pairs = NULL;
     ii42_l0_semantic_atom *atoms = NULL;
     int atom_count = 0;
     int weight_count = 0;
@@ -24514,7 +24502,7 @@ ii42_am_convergent_semantic_atoms_from_arrays(
             pairs,
             kept,
             sizeof(*pairs),
-            ii42_am_unified_delta_pair_cmp
+            ii42_am_semantic_atom_pair_cmp
         );
     }
     for (uint32 index = 0; index < kept; index++)
@@ -24857,7 +24845,7 @@ ii42_am_compile_convergent_semantic_subset(
                 TYPALIGN_INT
             );
             cleanup->query =
-                ii42_am_compile_unified_delta_documents_query(
+                ii42_am_compile_semantic_documents_query(
                     cleanup->schema_name
                 );
             args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
@@ -25700,7 +25688,7 @@ ii42_am_convergent_semantic_live_input(
     uint32 *lexical_atom_count_out
 )
 {
-    ii42_am_unified_delta_lexical_parts lexical_parts = {0};
+    ii42_am_lexical_atom_parts lexical_parts = {0};
     const ii42_am_sae_lexical_mapper *mapper;
     Datum values[INDEX_MAX_KEYS];
     bool isnull[INDEX_MAX_KEYS];
@@ -25764,7 +25752,7 @@ ii42_am_convergent_semantic_live_input(
         return false;
     }
     mapper = ii42_am_get_sae_lexical_mapper(indexRelation);
-    ii42_am_collect_unified_delta_lexical_parts(
+    ii42_am_collect_lexical_atom_parts(
         indexRelation,
         values,
         isnull,
