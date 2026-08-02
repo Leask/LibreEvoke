@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2c closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a contract frozen
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3396,6 +3396,61 @@ ARCH-4 slice 2c closure evidence:
   `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+
+#### ARCH-4 Slice 3a: Checked Metapage Read Projection Contract
+
+Create `ii42_am_meta.c/.h` as the single checked metapage read-projection
+authority. Move only the immutable v3 metapage wire struct and constants plus:
+
+- `ii42_am_meta_uses_convergent_segment_storage()`;
+- `ii42_am_require_convergent_segment_storage()`;
+- `ii42_am_segment_read_root_from_meta()`;
+- `ii42_am_normalize_meta_storage()`;
+- `ii42_am_read_meta()`;
+- `ii42_am_relation_nblocks()`;
+- `ii42_am_meta_has_pending_maintenance()`.
+
+The private product header may expose the fixed value struct because existing
+build, mutation, maintenance, VACUUM, scan, preload, and SQL-control owners
+consume a copied metapage snapshot. It must expose no `Buffer`, `Page`, lock,
+WAL record, mutable global, cache entry, callback, or publication primitive.
+
+Boundary rules:
+
+- preserve the exact on-page field order, widths, fixed root bytes, magic,
+  version, page kind, flags, storage version, static size assertion, error
+  text, and zero-block smgr-cache refresh behavior;
+- `ii42_am_read_meta()` takes the metapage buffer share lock, validates the
+  fixed header, copies the payload by value, normalizes only the copy, and
+  releases the buffer before returning. Callers receive no page pointer or
+  lock ownership;
+- v3 normalization continues to reject every retired fixed-layout authority
+  and an invalid or out-of-bounds serialized root by setting corrupt/rebuild
+  flags on the copied snapshot only. Unsupported storage remains fail-closed;
+- root deserialization remains the only projection from fixed metapage bytes
+  to `ii42_segment_read_root`;
+- do not move metapage initialization, root publication, flag/counter updates,
+  append/writer locks, WAL, payload health/status JSON, rebuild admission,
+  maintenance selection, preload, or any AM callback in this slice.
+
+Mechanical acceptance gate:
+
+1. The wire struct/constants and seven functions have one owner in
+   `ii42_am_meta`; `ii42_am.c` retains no definition or private prototype.
+2. The header contains only value ABI and typed read/projection declarations.
+   Inventory rejects mutable authority, cache/runtime/model, semantic worker,
+   maintenance, query/scorer, or publication dependencies in the meta module.
+3. A focused staged edge smoke preserves empty-relation, malformed-header,
+   unsupported-layout, retired-field, invalid-root, out-of-bounds root, and
+   zero-block refresh behavior. Golden parity, native v3 `80/80`, real-model
+   SAE lifecycle, full SQL regression, schema/ACL, warning-clean PG18,
+   CMake/CTest, artifact identity, inventory, `py_compile`, and diff gates pass.
+4. Any wire-byte, root projection, score, lock/WAL, lifecycle, RSS, SQL/control,
+   or BM25 baseline change stops the slice. The implementation commit may not
+   move a metapage writer or any other authority.
+
+This is a planning-only contract. Module creation and the exact read closure
+move in a separate mechanical commit.
 
 For every extraction:
 
