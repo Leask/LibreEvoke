@@ -1443,6 +1443,101 @@ ARCH-3 slice 4c-mechanical-3 closure evidence:
   generation-v2 preload/status health island and its obsolete telemetry; it
   must preserve exact-root shared preload and all v3 scheduler authority.
 
+ARCH-3 slice 4c-contract-2 page-native preload/status boundary:
+
+- Every installed preload, status, and background-candidate entry already
+  rejects or skips non-convergent storage. Freeze the remaining product
+  contract as one v3 control plane before deleting its unreachable branches:
+  preload warms manifest-reachable relation pages through PostgreSQL buffers,
+  records one disposable exact-root `UNIFIED_WARM` marker, and may retain one
+  exact-root `HOT_FOLD`. Neither object is durable index authority.
+- Keep the existing `ii42_generation_cache_*` SQL names in this slice. Renaming
+  a privileged diagnostic would add migration work without reducing runtime
+  authority. Its text and JSON content must, however, stop exposing retired
+  DSM descriptor/share eligibility, decoded base-generation residency,
+  lexical-delta/tombstone holders, foreground decoded-delta offload/build
+  counters, generation-wait counters with no waiting consumer, generation-v2
+  block coordinates, and generation-v2 payload byte partitions.
+- Preserve current v3 health, checked cache/root epoch, SAE flag, document
+  count, physical relation/root bounds, exact linked-L0 debt, rebuild-memory
+  admission, worker/reconcile/work-hint state, exact-root/HOT_FOLD residency,
+  shared-arena capacity/admission/eviction state, auto-preload priority, and
+  relation locator. Do not rename the widely consumed debt fields in this
+  authority-removal slice.
+- Structured status must remove the legacy `shared_holder_effective` object.
+  Current query visibility is represented by the checked root and linked-L0,
+  not by independent lexical/tombstone cache coverage. Current docs and tests
+  must assert that removed fields are absent rather than permanently zero.
+- `ii42_index_shared_preload_resident` must mean exact-root warm-marker
+  residency only. Manual and automatic preload must call the same v3 prewarm
+  operation. Background candidate classification must remain the existing
+  linked-L0, semantic, physical-tail, and workload-fold decision with no
+  generation-v2 health or threshold fallback.
+- Commit the public text/JSON/docs/test contract independently. Then simplify
+  preload, health, and scheduler dispatch and remove only helpers, shared-entry
+  kinds, counters, condition variables, descriptor files, and cache fields that
+  lose their final caller. Rebuild warning-clean after each deletion wave.
+- Validate status shape and absence, exact-root/HOT_FOLD clear and rewarm,
+  standby auto-preload, native and real-model lifecycle, memory ownership,
+  independent golden parity, storage-v2 rejection, and BM25 exactness before
+  each commit. Stop on any result, root, lock/WAL, RSS, preload-residency,
+  scheduler-order, or BM25 baseline change.
+
+ARCH-3 slice 4c-contract-2 implementation checkpoint:
+
+- Raw and structured status now describe only convergent-segment storage,
+  checked relation/root health, exact linked-L0 debt, workers and scheduler
+  state, relation-page residency, `UNIFIED_WARM`, and optional `HOT_FOLD`.
+  Descriptor/share eligibility, decoded base/delta/tombstone holders, dead
+  generation-wait counters, foreground decoded-delta counters, v2 block
+  coordinates, and v2 byte partitions are absent rather than reported as
+  permanently zero.
+- Manual preload now has one meaning: warm the manifest-reachable v3 relation
+  pages through PostgreSQL buffers and publish the checked-root warm marker.
+  `ii42_index_shared_preload_resident` reports only that marker. Automatic
+  preload and standby recovery retain the same root identity and page-native
+  operation.
+- Current product docs and SQL expose this contract consistently. Mutable SAE
+  lifecycle coverage now validates relation-page warming and shared-arena
+  accounting as `UNIFIED_WARM + HOT_FOLD`; it does not consume retired holder
+  fields. The product inventory rejects those fields from current SQL and
+  product documentation.
+- The contract cutover intentionally leaves two newly unreachable static
+  helpers, generation share requirement and descriptor read, as compiler
+  warnings. They are the mechanical deletion boundary for the next independent
+  commit; no compatibility shim or false caller was added to hide them.
+
+ARCH-3 slice 4c-contract-2 closure evidence:
+
+- The staged root is
+  `/tmp/ii42-arch3-4c-contract2-status-stage.4QYHjj`. Source and staged dylibs
+  share SHA-256
+  `b58161ebbc6e4eaf3de967aa80e1be4729f0bbc2d78a5c8efa238ebafee30954`;
+  current and staged control and SQL artifacts are also byte-identical.
+- Independent page-native golden parity passes at
+  `/tmp/ii42-arch3-4c-contract2-golden.json`. Native lifecycle passes `80/80`
+  at `/tmp/ii42-arch3-4c-contract2-native.json`; real-model mutable lifecycle
+  passes `71/71` at
+  `/tmp/ii42-arch3-4c-contract2-sae-lifecycle.json`; transaction, savepoint,
+  2PC, MVCC, VACUUM, and crash-restart pass `21/21` at
+  `/tmp/ii42-arch3-4c-contract2-transactional.json`.
+- Physical replication passes initial and linked-L0 replay, prepared
+  transactions, maintained CRUD, REINDEX, BM25/SAE conversion, and DROP at
+  `/tmp/ii42-arch3-4c-contract2-replication.json`. All 12 storage-v2 product
+  boundaries reject the retired layout and explicit REINDEX recovers v3 at
+  `/tmp/ii42-arch3-4c-contract2-storage-boundary.json`.
+- Exact-root preload lifecycle and standby auto-preload pass against the staged
+  artifacts; isolated SQL regression passes `1/1` under
+  `/tmp/ii42-arch3-4c-contract2-regression-final-20260801`; cache
+  failure-safety and the core CMake test pass `1/1`.
+- Backend memory ownership passes at
+  `/tmp/ii42-arch3-4c-contract2-backend-rss.json`: the 80k-row relation reports
+  about 2.69 MB of index-scaled backend-private live writable memory, below the
+  16 MB gate, while relation pages remain shared-buffer owned. Modified Python
+  fixtures compile, product convergence inventory and `git diff --check` pass.
+  This closes the public preload/status contract independently; the next slice
+  may only delete its unreachable generation-v2 control-plane closure.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

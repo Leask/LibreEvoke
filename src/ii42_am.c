@@ -10410,12 +10410,12 @@ ii42_am_init_gucs(void)
     );
     DefineCustomIntVariable(
         "ii42.shared_generation_cache_size",
-        "Sets the shared generation and SAE delta-cache arena size.",
+        "Sets the shared runtime and derived-residency arena size.",
         "When ii42 is loaded through shared_preload_libraries, this "
-        "reserves a main shared-memory arena for immutable BM25 generations "
-        "and mutable unified SAE delta caches. A positive value is required "
-        "for SAE indexes; BM25-only indexes can still use the DSM and "
-        "small-index backend-local paths when it is 0.",
+        "reserves shared memory for runtime queues, exact-root markers, and "
+        "optional HOT_FOLD projections. Relation-owned posting pages remain "
+        "in PostgreSQL shared buffers. A positive value is required for SAE "
+        "indexes; BM25-only indexes remain page-native when it is 0.",
         &ii42_shared_generation_cache_size_mb,
         0,
         0,
@@ -48304,13 +48304,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     Relation indexRelation;
     ii42_am_meta_page meta;
     ii42_am_payload_health_state health;
-    ii42_am_generation_descriptor descriptor;
-    char path[MAXPGPATH];
-    struct stat st;
-    bool dsm_share_eligible;
-    bool share_required;
-    bool descriptor_present = false;
-    bool descriptor_valid = false;
     bool shared_preload_available;
     Size shared_preload_arena_size = 0;
     Size shared_preload_used = 0;
@@ -48323,24 +48316,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     int shared_preload_obsolete_entries = 0;
     int shared_preload_reusable_entries = 0;
     int shared_preload_refcounted_entries = 0;
-    int shared_preload_base_entries = 0;
     int shared_preload_unified_warm_entries = 0;
     int shared_preload_hot_fold_entries = 0;
-    int shared_preload_lexical_delta_cache_entries = 0;
-    int shared_preload_tombstone_entries = 0;
-    bool shared_lexical_delta_cache_current = false;
-    bool shared_lexical_delta_cache_loading = false;
     bool shared_hot_fold_current = false;
     bool shared_hot_fold_loading = false;
-    bool shared_tombstone_current = false;
-    bool shared_tombstone_loading = false;
     Size shared_preload_reusable_bytes = 0;
     uint32 active_background_workers = 0;
     uint32 active_preload_workers = 0;
     uint32 active_index_maintenance_workers = 0;
     uint32 pending_maintenance_worker_launches = 0;
-    uint64 foreground_delta_offload_wakeups = 0;
-    uint64 foreground_delta_local_builds = 0;
     uint64 relation_entry_evictions = 0;
     uint64 relation_entry_eviction_bytes = 0;
     uint64 preload_admission_misses = 0;
@@ -48354,11 +48338,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint64 work_hint_sequence = 0;
     uint64 work_hint_overflows = 0;
     uint64 work_hints_consumed = 0;
-    uint64 generation_wait_prepares = 0;
-    uint64 generation_wait_sleeps = 0;
-    uint64 generation_wait_timeouts = 0;
-    uint64 generation_wait_interrupts = 0;
-    uint64 generation_wait_broadcasts = 0;
     uint32 pending_maintenance_hint_entries = 0;
     uint32 pending_preload_hint_entries = 0;
     int64 maintenance_reconcile_age_ms = -1;
@@ -48386,12 +48365,10 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     bool sae_enabled;
     int auto_preload_priority = 0;
     const char *shared_preload_admission_state;
-    Size mapped_size = 0;
     uint64 standard_estimated_bytes = 0;
     uint64 compact_estimated_bytes = 0;
     uint64 spill_estimated_bytes = 0;
     uint64 rebuild_budget_bytes = 0;
-    uint64 generation_bytes = 0;
     ii42_am_rebuild_builder admitted_builder =
         II42_AM_REBUILD_BUILDER_STANDARD;
     bool rebuild_admitted;
@@ -48407,46 +48384,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     ii42_am_require_index_read(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
-    debt.upserts = meta.pending_write_tuples;
-    debt.retirements = meta.pending_delete_tuples;
-    debt.records = meta.delta_record_count;
-    debt.bytes = meta.delta_bytes_len;
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-    {
-        ii42_am_convergent_mutation_debt_read(
-            indexRelation,
-            &meta,
-            &debt
-        );
-    }
+    ii42_am_convergent_mutation_debt_read(
+        indexRelation,
+        &meta,
+        &debt
+    );
     ii42_am_payload_health(indexRelation, &meta, &health);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
-    shared_preload_candidate_bytes =
-        ii42_am_meta_uses_convergent_segment_storage(&meta)
-            ? 1
-            : (Size) meta.index_bytes_len;
-
-    dsm_share_eligible = ii42_am_generation_dsm_share_eligible(&meta);
-    share_required = sae_enabled ||
-        ii42_am_generation_share_required(&meta);
-    if (ii42_am_generation_descriptor_path(
-            indexRelation,
-            &meta,
-            path,
-            sizeof(path)))
-    {
-        descriptor_present = stat(path, &st) == 0;
-        descriptor_valid = ii42_am_generation_descriptor_read(
-            indexRelation,
-            &meta,
-            &descriptor
-        );
-        if (descriptor_valid)
-        {
-            mapped_size = descriptor.mapped_size;
-        }
-    }
+    shared_preload_candidate_bytes = 1;
     shared_preload_available = ii42_am_shared_preload_available();
     rebuild_admitted = ii42_am_rebuild_memory_budget_choose(
         ii42_am_sae_enabled(indexRelation),
@@ -48457,69 +48403,16 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         &spill_estimated_bytes,
         &rebuild_budget_bytes
     );
-    generation_bytes = meta.tid_bytes_len;
-    if (meta.index_bytes_len > UINT64_MAX - generation_bytes)
-    {
-        generation_bytes = UINT64_MAX;
-    }
-    else
-    {
-        generation_bytes += meta.index_bytes_len;
-    }
-    if (generation_bytes != UINT64_MAX)
-    {
-        if (meta.semantic_bytes_len > UINT64_MAX - generation_bytes)
-        {
-            generation_bytes = UINT64_MAX;
-        }
-        else
-        {
-            generation_bytes += meta.semantic_bytes_len;
-        }
-    }
     if (shared_preload_available)
     {
         int i;
 
-        if (ii42_am_meta_uses_convergent_segment_storage(&meta))
-        {
-            ii42_am_shared_unified_warm_state(
-                indexRelation,
-                &meta,
-                &shared_preload_resident,
-                &shared_preload_loading
-            );
-        }
-        else if (sae_enabled)
-        {
-            ii42_am_shared_unified_warm_state(
-                indexRelation,
-                &meta,
-                &shared_preload_resident,
-                &shared_preload_loading
-            );
-        }
-        else
-        {
-            ii42_am_shared_preload_index_state(
-                indexRelation,
-                &meta,
-                &shared_preload_resident,
-                &shared_preload_loading
-            );
-            ii42_am_shared_lexical_delta_cache_state(
-                indexRelation,
-                &meta,
-                &shared_lexical_delta_cache_current,
-                &shared_lexical_delta_cache_loading
-            );
-            ii42_am_shared_tombstone_state(
-                indexRelation,
-                &meta,
-                &shared_tombstone_current,
-                &shared_tombstone_loading
-            );
-        }
+        ii42_am_shared_unified_warm_state(
+            indexRelation,
+            &meta,
+            &shared_preload_resident,
+            &shared_preload_loading
+        );
         ii42_am_shared_hot_fold_state(
             indexRelation,
             &meta,
@@ -48548,10 +48441,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
             ii42_shared_preload->active_index_maintenance_workers;
         pending_maintenance_worker_launches =
             ii42_shared_preload->pending_maintenance_worker_launches;
-        foreground_delta_offload_wakeups =
-            ii42_shared_preload->foreground_delta_offload_wakeups;
-        foreground_delta_local_builds =
-            ii42_shared_preload->foreground_delta_local_builds;
         relation_entry_evictions =
             ii42_shared_preload->relation_entry_evictions;
         relation_entry_eviction_bytes =
@@ -48572,16 +48461,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         work_hint_sequence = ii42_shared_preload->work_hint_sequence;
         work_hint_overflows = ii42_shared_preload->work_hint_overflows;
         work_hints_consumed = ii42_shared_preload->work_hints_consumed;
-        generation_wait_prepares =
-            ii42_shared_preload->generation_wait_prepares;
-        generation_wait_sleeps =
-            ii42_shared_preload->generation_wait_sleeps;
-        generation_wait_timeouts =
-            ii42_shared_preload->generation_wait_timeouts;
-        generation_wait_interrupts =
-            ii42_shared_preload->generation_wait_interrupts;
-        generation_wait_broadcasts =
-            ii42_shared_preload->generation_wait_broadcasts;
         if (ii42_shared_preload->last_maintenance_cycle != 0)
         {
             long secs;
@@ -48703,20 +48582,11 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 shared_preload_entries++;
                 switch (ii42_shared_preload->entries[i].generation_kind)
                 {
-                    case II42_AM_SHARED_GENERATION_BASE:
-                        shared_preload_base_entries++;
-                        break;
                     case II42_AM_SHARED_GENERATION_UNIFIED_WARM:
                         shared_preload_unified_warm_entries++;
                         break;
                     case II42_AM_SHARED_GENERATION_HOT_FOLD:
                         shared_preload_hot_fold_entries++;
-                        break;
-                    case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
-                        shared_preload_lexical_delta_cache_entries++;
-                        break;
-                    case II42_AM_SHARED_GENERATION_TOMBSTONE:
-                        shared_preload_tombstone_entries++;
                         break;
                     default:
                         break;
@@ -48764,7 +48634,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 &meta,
                 shared_preload_candidate_bytes,
                 true,
-                II42_AM_SHARED_GENERATION_BASE
+                II42_AM_SHARED_GENERATION_UNIFIED_WARM
             );
         LWLockRelease(ii42_shared_preload_lock);
     }
@@ -48810,11 +48680,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "ii42_generation_cache_state("
         "cache_epoch=%llu, "
         "sae_enabled=%s, "
-        "share_eligible=%s, "
-        "share_required=%s, "
-        "descriptor_present=%s, "
-        "descriptor_valid=%s, "
-        "mapped_size=%zu, "
+        "storage=convergent_segments, "
         "shared_preload_configured_mb=%d, "
         "shared_preload_available=%s, "
         "shared_preload_arena_size=%zu, "
@@ -48835,23 +48701,14 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_reusable_entries=%d, "
         "shared_preload_reusable_bytes=%zu, "
         "shared_preload_refcounted_entries=%d, "
-        "shared_preload_base_entries=%d, "
         "shared_preload_unified_warm_entries=%d, "
         "shared_preload_hot_fold_entries=%d, "
-        "shared_preload_lexical_delta_cache_entries=%d, "
-        "shared_preload_tombstone_entries=%d, "
-        "shared_lexical_delta_cache_current=%s, "
-        "shared_lexical_delta_cache_loading=%s, "
         "shared_hot_fold_current=%s, "
         "shared_hot_fold_loading=%s, "
-        "shared_tombstone_current=%s, "
-        "shared_tombstone_loading=%s, "
         "active_background_workers=%u, "
         "active_preload_workers=%u, "
         "active_index_maintenance_workers=%u, "
         "pending_maintenance_worker_launches=%u, "
-        "foreground_delta_offload_wakeups=%llu, "
-        "foreground_delta_local_builds=%llu, "
         "shared_preload_relation_entry_evictions=%llu, "
         "shared_preload_relation_entry_eviction_bytes=%llu, "
         "shared_preload_admission_misses=%llu, "
@@ -48865,11 +48722,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "work_hint_sequence=%llu, "
         "work_hint_overflows=%llu, "
         "work_hints_consumed=%llu, "
-        "generation_wait_prepares=%llu, "
-        "generation_wait_sleeps=%llu, "
-        "generation_wait_timeouts=%llu, "
-        "generation_wait_interrupts=%llu, "
-        "generation_wait_broadcasts=%llu, "
         "pending_maintenance_hint_entries=%u, "
         "pending_preload_hint_entries=%u, "
         "maintenance_reconcile_age_ms=%lld, "
@@ -48895,10 +48747,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "delta_records=%u, "
         "delta_bytes=%llu, "
         "flags=0x%x, "
-        "active_start_blkno=%u, "
-        "active_data_pages=%u, "
-        "delta_start_blkno=%u, "
-        "delta_data_pages=%u, "
         "relation_blocks=%u, "
         "payload_health=%s, "
         "payload_health_reason=%s, "
@@ -48911,20 +48759,11 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "compact_estimated_bytes=%llu, "
         "spill_estimated_bytes=%llu, "
         "rebuild_budget_bytes=%llu, "
-        "identity_bytes=%llu, "
-        "index_bytes=%llu, "
-        "posting_bytes=%llu, "
-        "generation_bytes=%llu, "
         "docs=%u, "
         "auto_preload_priority=%d, "
         "locator=%u/%u/%u)",
         (unsigned long long) meta.cache_epoch,
         sae_enabled ? "true" : "false",
-        dsm_share_eligible ? "true" : "false",
-        share_required ? "true" : "false",
-        descriptor_present ? "true" : "false",
-        descriptor_valid ? "true" : "false",
-        (size_t) mapped_size,
         ii42_shared_generation_cache_size_mb,
         shared_preload_available ? "true" : "false",
         (size_t) shared_preload_arena_size,
@@ -48945,23 +48784,14 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_reusable_entries,
         (size_t) shared_preload_reusable_bytes,
         shared_preload_refcounted_entries,
-        shared_preload_base_entries,
         shared_preload_unified_warm_entries,
         shared_preload_hot_fold_entries,
-        shared_preload_lexical_delta_cache_entries,
-        shared_preload_tombstone_entries,
-        shared_lexical_delta_cache_current ? "true" : "false",
-        shared_lexical_delta_cache_loading ? "true" : "false",
         shared_hot_fold_current ? "true" : "false",
         shared_hot_fold_loading ? "true" : "false",
-        shared_tombstone_current ? "true" : "false",
-        shared_tombstone_loading ? "true" : "false",
         active_background_workers,
         active_preload_workers,
         active_index_maintenance_workers,
         pending_maintenance_worker_launches,
-        (unsigned long long) foreground_delta_offload_wakeups,
-        (unsigned long long) foreground_delta_local_builds,
         (unsigned long long) relation_entry_evictions,
         (unsigned long long) relation_entry_eviction_bytes,
         (unsigned long long) preload_admission_misses,
@@ -48975,11 +48805,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (unsigned long long) work_hint_sequence,
         (unsigned long long) work_hint_overflows,
         (unsigned long long) work_hints_consumed,
-        (unsigned long long) generation_wait_prepares,
-        (unsigned long long) generation_wait_sleeps,
-        (unsigned long long) generation_wait_timeouts,
-        (unsigned long long) generation_wait_interrupts,
-        (unsigned long long) generation_wait_broadcasts,
         pending_maintenance_hint_entries,
         pending_preload_hint_entries,
         (long long) maintenance_reconcile_age_ms,
@@ -49005,10 +48830,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         debt.records,
         (unsigned long long) debt.bytes,
         meta.flags,
-        meta.active_start_blkno,
-        meta.active_data_pages,
-        meta.delta_start_blkno,
-        meta.delta_data_pages,
         ii42_am_relation_nblocks(indexRelation),
         health.status,
         health.reason,
@@ -49021,10 +48842,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (unsigned long long) compact_estimated_bytes,
         (unsigned long long) spill_estimated_bytes,
         (unsigned long long) rebuild_budget_bytes,
-        (unsigned long long) meta.tid_bytes_len,
-        (unsigned long long) meta.index_bytes_len,
-        (unsigned long long) meta.semantic_bytes_len,
-        (unsigned long long) generation_bytes,
         meta.num_docs,
         auto_preload_priority,
         indexRelation->rd_locator.spcOid,
@@ -49059,25 +48876,12 @@ ii42_index_shared_preload_resident(PG_FUNCTION_ARGS)
         index_close(indexRelation, AccessShareLock);
         PG_RETURN_BOOL(false);
     }
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta) ||
-        ii42_am_sae_enabled(indexRelation))
-    {
-        ii42_am_shared_unified_warm_state(
-            indexRelation,
-            &meta,
-            &shared_preload_resident,
-            &shared_preload_loading
-        );
-    }
-    else
-    {
-        ii42_am_shared_preload_index_state(
-            indexRelation,
-            &meta,
-            &shared_preload_resident,
-            &shared_preload_loading
-        );
-    }
+    ii42_am_shared_unified_warm_state(
+        indexRelation,
+        &meta,
+        &shared_preload_resident,
+        &shared_preload_loading
+    );
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_BOOL(shared_preload_resident);
@@ -49100,7 +48904,6 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     ii42_am_require_index_owner(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
-    if (ii42_am_meta_uses_convergent_segment_storage(&meta))
     {
         uint64 pages_warmed = 0;
 
@@ -49149,16 +48952,6 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         index_close(indexRelation, AccessShareLock);
         PG_RETURN_TEXT_P(result);
     }
-    index_close(indexRelation, AccessShareLock);
-    ereport(
-        ERROR,
-        (
-            errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-            errmsg("unsupported ii42 index storage layout"),
-            errhint("REINDEX the ii42 index to publish page-native v3 storage.")
-        )
-    );
-    PG_RETURN_NULL();
 }
 
 typedef struct ii42_am_term_cow_test_cleanup

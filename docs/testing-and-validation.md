@@ -12,11 +12,10 @@ make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config install
 
 The build must complete without compiler warnings introduced by the change.
 
-The SQL regression also runs correctly against both optional BM25 cache modes.
-Eventual assertions accept either a bounded backend-local overlay or a resident
-shared holder that has deferred publication; exact visibility is required after
-explicit convergence. This prevents the installed-server test result from
-depending on whether the postmaster configured the optional BM25 shared arena.
+The SQL regression runs the same page-native BM25 path with and without shared
+preload. Eventual assertions require exact snapshot-visible linked-L0 results
+before explicit convergence and exact folded results afterward. Shared-runtime
+configuration may affect warm latency, but never rows, scores, or freshness.
 
 ## Static Product Contract
 
@@ -205,10 +204,10 @@ decoded-cache publication or capacity expectations are not v3 product gates.
 ## Core And Resident Regressions
 
 Run the repository's PostgreSQL regressions against isolated temporary
-instances. BM25 core coverage includes its zero-configuration cache tiers;
-model-backed coverage uses the required shared runtime tests and exact resident
-query parity. This also avoids testing a library already resident in a
-long-lived PostgreSQL server:
+instances. BM25 core coverage exercises page-native cold and warm reads;
+model-backed coverage uses the required shared runtime tests and exact query
+parity. This also avoids testing a library already resident in a long-lived
+PostgreSQL server:
 
 ```bash
 python3 scripts/test_extension_regression_temp_pg.py \
@@ -219,8 +218,8 @@ python3 scripts/test_extension_regression_temp_pg.py \
 machine it may connect to a long-lived server whose preloaded `ii42` library
 cannot be replaced without a restart, so it is not the preferred local gate.
 
-Preload lifecycle coverage separates the current convergent root from the
-legacy decoded-payload compatibility tier:
+Preload lifecycle coverage verifies the current convergent root independently
+of the test-only decoded oracle:
 
 ```bash
 python3 scripts/test_shared_preload_lifecycle_closure.py \
@@ -232,9 +231,9 @@ python3 scripts/test_shared_preload_auto_preload.py \
 Both gates require fresh v3 roots to prewarm relation pages through
 PostgreSQL shared buffers and retain only exact-root markers in the II-42
 registry. Historical v2 arena payload admission, pressure eviction, and
-obsolete-generation reports are not current product qualification. A v3 base
-root must never produce a DSM admission miss merely because its physical
-relation is larger than the II-42 arena.
+obsolete-generation reports are not current product qualification. A v3 root
+may be larger than the II-42 arena because its relation pages remain in
+PostgreSQL shared buffers.
 
 ## Python And Shell Checks
 

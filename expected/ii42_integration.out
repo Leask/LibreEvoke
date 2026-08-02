@@ -364,7 +364,8 @@ COPY (
         ) AS value
     )
     SELECT value ~ 'cache_epoch=1'
-       AND value ~ 'share_eligible=false'
+       AND value ~ 'storage=convergent_segments'
+       AND value !~ 'descriptor_present='
     FROM state
 ) TO STDOUT;
 t
@@ -372,7 +373,7 @@ COPY (
     SELECT
         public.ii42_generation_cache_preload(
             'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) ~ 'tier=(backend_local|postgres_buffer_cache|shared_preload)'
+        ) ~ 'tier=postgres_buffer_cache'
 ) TO STDOUT;
 t
 COPY (

@@ -220,28 +220,8 @@ AS $$
             (regexp_match(raw_state, 'sae_enabled=(true|false)'))[1]
                 ::boolean,
         'generation', jsonb_build_object(
-            'share_eligible',
-                (regexp_match(raw_state, 'share_eligible=(true|false)'))[1]
-                    ::boolean,
-            'share_required',
-                (regexp_match(raw_state, 'share_required=(true|false)'))[1]
-                    ::boolean,
-            'descriptor_present',
-                (
-                    regexp_match(
-                        raw_state,
-                        'descriptor_present=(true|false)'
-                    )
-                )[1]::boolean,
-            'descriptor_valid',
-                (
-                    regexp_match(
-                        raw_state,
-                        'descriptor_valid=(true|false)'
-                    )
-                )[1]::boolean,
-            'mapped_size',
-                (regexp_match(raw_state, 'mapped_size=([0-9]+)'))[1]::int8,
+            'storage',
+                (regexp_match(raw_state, 'storage=([^,]+)'))[1],
             'payload_health',
                 (regexp_match(raw_state, 'payload_health=([^,]+)'))[1],
             'payload_health_reason',
@@ -275,19 +255,9 @@ AS $$
                 )[1]::boolean,
             'rebuild_builder',
                 (regexp_match(raw_state, 'rebuild_builder=([^,]+)'))[1],
-            'identity_bytes',
+            'relation_blocks',
                 (
-                    regexp_match(raw_state, 'identity_bytes=([0-9]+)')
-                )[1]::int8,
-            'index_bytes',
-                (regexp_match(raw_state, 'index_bytes=([0-9]+)'))[1]::int8,
-            'posting_bytes',
-                (
-                    regexp_match(raw_state, 'posting_bytes=([0-9]+)')
-                )[1]::int8,
-            'generation_bytes',
-                (
-                    regexp_match(raw_state, 'generation_bytes=([0-9]+)')
+                    regexp_match(raw_state, 'relation_blocks=([0-9]+)')
                 )[1]::int8,
             'docs',
                 (regexp_match(raw_state, 'docs=([0-9]+)'))[1]::int8,
@@ -442,13 +412,6 @@ AS $$
                         'shared_preload_refcounted_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'base_entries',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_base_entries=([0-9]+)'
-                    )
-                )[1]::int4,
             'unified_warm_entries',
                 (
                     regexp_match(
@@ -456,46 +419,25 @@ AS $$
                         'shared_preload_unified_warm_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'lexical_delta_cache_entries',
+            'hot_fold_entries',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_preload_lexical_delta_cache_entries=([0-9]+)'
+                        'shared_preload_hot_fold_entries=([0-9]+)'
                     )
                 )[1]::int4,
-            'tombstone_entries',
+            'hot_fold_current',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_preload_tombstone_entries=([0-9]+)'
-                    )
-                )[1]::int4,
-            'lexical_delta_cache_current',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_lexical_delta_cache_current=(true|false)'
+                        'shared_hot_fold_current=(true|false)'
                     )
                 )[1]::boolean,
-            'lexical_delta_cache_loading',
+            'hot_fold_loading',
                 (
                     regexp_match(
                         raw_state,
-                        'shared_lexical_delta_cache_loading=(true|false)'
-                    )
-                )[1]::boolean,
-            'tombstone_current',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_tombstone_current=(true|false)'
-                    )
-                )[1]::boolean,
-            'tombstone_loading',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_tombstone_loading=(true|false)'
+                        'shared_hot_fold_loading=(true|false)'
                     )
                 )[1]::boolean,
             'resident',
@@ -608,20 +550,6 @@ AS $$
                         'pending_maintenance_worker_launches=([0-9]+)'
                     )
                 )[1]::int4,
-            'foreground_delta_offload_wakeups',
-                (
-                    regexp_match(
-                        raw_state,
-                        'foreground_delta_offload_wakeups=([0-9]+)'
-                    )
-                )[1]::int8,
-            'foreground_delta_local_builds',
-                (
-                    regexp_match(
-                        raw_state,
-                        'foreground_delta_local_builds=([0-9]+)'
-                    )
-                )[1]::int8,
             'maintenance_cycle_age_ms',
                 (
                     regexp_match(
@@ -648,41 +576,6 @@ AS $$
                     regexp_match(
                         raw_state,
                         'work_hints_consumed=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generation_wait_prepares',
-                (
-                    regexp_match(
-                        raw_state,
-                        'generation_wait_prepares=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generation_wait_sleeps',
-                (
-                    regexp_match(
-                        raw_state,
-                        'generation_wait_sleeps=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generation_wait_timeouts',
-                (
-                    regexp_match(
-                        raw_state,
-                        'generation_wait_timeouts=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generation_wait_interrupts',
-                (
-                    regexp_match(
-                        raw_state,
-                        'generation_wait_interrupts=([0-9]+)'
-                    )
-                )[1]::int8,
-            'generation_wait_broadcasts',
-                (
-                    regexp_match(
-                        raw_state,
-                        'generation_wait_broadcasts=([0-9]+)'
                     )
                 )[1]::int8,
             'pending_maintenance_hint_entries',
@@ -853,125 +746,6 @@ AS $$
                         regexp_match(raw_state, 'delta_records=([0-9]+)')
                     )[1]::int8 = 0
                 )
-        ),
-        'shared_holder_effective', jsonb_build_object(
-            'base_resident',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_resident=(true|false)'
-                    )
-                )[1]::boolean,
-            'lexical_delta_covered',
-                (
-                    (regexp_match(raw_state, 'pending_writes=([0-9]+)'))[1]
-                        ::int8 = 0
-                    OR (
-                        regexp_match(
-                            raw_state,
-                            'shared_lexical_delta_cache_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
-            'tombstone_delta_covered',
-                (
-                    (
-                        regexp_match(raw_state, 'pending_deletes=([0-9]+)')
-                    )[1]::int8 = 0
-                    OR (
-                        regexp_match(
-                            raw_state,
-                            'shared_tombstone_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
-            'lexical_delta_publish_due',
-                (
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_resident=(true|false)'
-                        )
-                    )[1]::boolean
-                    AND (
-                        regexp_match(
-                            raw_state,
-                            'pending_writes=([0-9]+)'
-                        )
-                    )[1]::int8 > 0
-                    AND NOT (
-                        regexp_match(
-                            raw_state,
-                            'shared_lexical_delta_cache_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
-            'tombstone_delta_publish_due',
-                (
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_resident=(true|false)'
-                        )
-                    )[1]::boolean
-                    AND
-                    (
-                        regexp_match(raw_state, 'pending_deletes=([0-9]+)')
-                    )[1]::int8 > 0
-                    AND NOT (
-                        regexp_match(
-                            raw_state,
-                            'shared_tombstone_current=(true|false)'
-                        )
-                    )[1]::boolean
-                ),
-            'has_shared_delta',
-                COALESCE(
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_lexical_delta_cache_entries=([0-9]+)'
-                        )
-                    )[1]::int4,
-                    0
-                ) > 0
-                OR COALESCE(
-                    (
-                        regexp_match(
-                            raw_state,
-                            'shared_preload_tombstone_entries=([0-9]+)'
-                        )
-                    )[1]::int4,
-                    0
-                ) > 0,
-            'foreground_offload_observed',
-                COALESCE(
-                    (
-                        regexp_match(
-                            raw_state,
-                            'foreground_delta_offload_wakeups=([0-9]+)'
-                        )
-                    )[1]::int8,
-                    0
-                ) > 0,
-            'counter_only_debt',
-                (
-                    (
-                        (regexp_match(
-                            raw_state,
-                            'pending_writes=([0-9]+)'
-                        ))[1]::int8
-                        + (
-                            regexp_match(
-                                raw_state,
-                                'pending_deletes=([0-9]+)'
-                            )
-                        )[1]::int8
-                    ) > 0
-                    AND (
-                        regexp_match(raw_state, 'delta_records=([0-9]+)')
-                    )[1]::int8 = 0
-                )
         )
     )
     FROM state, details;
@@ -986,7 +760,7 @@ AS 'MODULE_PATHNAME', 'ii42_index_shared_preload_resident'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_index_shared_preload_resident(regclass) IS
-'Return true when the ii42 index currently has a shared-preload resident holder.';
+'Return true when the exact current ii42 root has a shared warm marker.';
 
 CREATE FUNCTION ii42_generation_cache_preload(index_name regclass)
 RETURNS text

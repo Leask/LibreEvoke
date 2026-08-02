@@ -494,7 +494,7 @@ def observe_index(
             'index': index_name,
             'query_path': query_path,
             'rows': state['generation']['docs'],
-            'relation_bytes': state['generation']['generation_bytes'],
+            'relation_bytes': state['generation']['payload_capacity_bytes'],
             'shared_expected_bytes': (
                 state['generation']['payload_expected_bytes']
             ),

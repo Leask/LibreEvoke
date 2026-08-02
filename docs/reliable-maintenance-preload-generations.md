@@ -1,230 +1,164 @@
-# Reliable Maintenance, Preload, and Generation Publish Lifecycle
+# Reliable Maintenance, Preload, and Root Publication
 
-> Implementation status: complete in the current product lifecycle. This
-> document records the accepted design and its qualification contract.
-> [Architecture And Design](architecture-and-design.md) and
-> [Index Policy](index-policy.md) are the normative behavior references.
+This document records the current convergent-v3 maintenance and warmup
+contract. [Architecture And Design](architecture-and-design.md) and
+[Index Policy](index-policy.md) remain the normative behavior references.
 
-## Problem Statement
+## Product Invariants
 
-Large eventual-consistency indexes can be updated by background maintenance
-while production queries are active. The previous online maintenance path
-rebuilt a complete replacement payload, truncated the index relation, wrote a
-new metapage, and then wrote data pages. That shape has two unacceptable
-failure modes for large `auto_preload` indexes:
+Every current BM25 or SAE index has one relation-owned search authority:
 
-- if the process crashes, is cancelled, or is killed after the new metapage is
-  visible but before every payload page is durable, the catalog still points to
-  an index whose metapage claims more bytes than the relation physically holds;
-- first query or preload after such a failure may attempt a large cold load,
-  pin memory, block on maintenance locks, or fail late with a truncated payload
-  error.
+- one checked metapage selects one COW manifest root;
+- immutable segments, folds, document versions, and linked L0 are PostgreSQL
+  relation pages covered by WAL;
+- lexical and semantic postings share the same root, mutation log,
+  publication point, rollback boundary, and maintenance selector;
+- ordinary queries read that root and snapshot-visible linked L0 through
+  PostgreSQL shared buffers;
+- preload and HOT_FOLD state are disposable acceleration, never correctness
+  authority;
+- routine maintenance performs bounded actions and does not rescan the whole
+  corpus;
+- only `CREATE INDEX`, explicit `REINDEX`, or an explicit repair rebuild derives
+  the complete live corpus.
 
-The implemented design is an immutable-generation model:
+An operation that cannot prove these invariants retries or fails closed. It
+does not publish a partial root, scan the corpus in a query backend, or fall
+back to an older storage layout.
 
-- queries use a resident generation whenever possible;
-- maintenance builds a replacement generation out of line;
-- publishing is a small metapage switch to a fully written generation;
-- old generations remain usable until no backend/shared-cache reader can
-  observe them;
-- automatic warmup and automatic maintenance are independent schedulers.
+## Mutation And Convergence
 
-## Phase 1: Immediate Guard Rails (Implemented)
+Committed changes append ordered version records to linked L0. Lexical state is
+immediately query-visible. For SAE, source text may remain lexical-pending until
+the shared runtime completes semantic encoding; this keeps foreground writes
+free of model inference.
 
-Phase 1 retained the builder logic while adding hard safety checks.
+The maintenance selector performs at most one bounded action per attempt:
 
-1. Split preload and maintenance timers.
-   - `ii42.preload_timer_interval_ms` controls warmup cadence.
-   - `ii42.maintenance_timer_interval_ms` controls rebuild/catch-up.
-   - The supervisor wakes at the lower of both intervals, but maintenance only
-     runs when its own interval is due.
+1. complete an eligible semantic batch;
+2. seal a pending L0 interval;
+3. compact a selected segment or term range;
+4. build or refresh a durable impact fold;
+5. reclaim retired objects after the COW reader fence permits reuse.
 
-2. Drain all due `auto_preload` indexes per preload cycle.
-   - Startup warmup should not be limited to one index per minute.
-   - There is no separate preload batch-size setting; the worker walks all
-     currently due marked indexes in priority order and skips busy candidates.
-   - Equal-priority candidates are ordered by descending relation size, then OID,
-     so large hot indexes do not wait behind small indexes after restart.
-   - The resident registry is automatically sized from the shared-preload
-     arena, so the old fixed 128-entry ceiling no longer limits startup
-     warmup.
-   - Preload remains best-effort and uses the same worker limit as maintenance.
+A worker captures a root and eligible L0 frontier before doing work. Later
+commits remain linked to the authoritative root and are not consumed by that
+attempt. Before publication the worker revalidates the root, frontier, and
+semantic contract. A mismatch turns the result into retryable work rather than
+losing or duplicating a mutation.
 
-3. Add cheap payload health checks before payload allocation.
-   - Validate `tid_bytes_len == num_docs * sizeof(ItemPointerData)`.
-   - Validate claimed payload bytes fit within the active payload page capacity.
-   - Mark impossible states as `corrupt/rebuild_required` in diagnostics.
-   - Fail fast before allocating multi-GB buffers for an impossible payload.
+## Reliable COW Publication
 
-4. Shorten shared-preload leases.
-   - A backend may hold a shared-preload generation while a scan, SRF call, or
-     transaction is using it.
-   - Scan/SRF completion releases shared-preload refs promptly; the
-     transaction callback is the final cleanup guard at commit/abort.
-   - Idle connection-pool backends must not pin obsolete generations forever.
+Maintenance builds immutable descendants outside the current root. It validates
+their recursive page closure and then publishes one small WAL-logged metapage
+switch.
 
-5. Add a rebuild memory admission guard.
-   - Estimate peak rebuild memory from the current payload size.
-   - If the estimate exceeds
-     `ii42.maintenance_rebuild_memory_budget`, skip maintenance with a
-     clear `memory_budget` reason.
-   - This prevents PubMed/arXiv-sized automatic rebuilds from pushing a 128 GB
-     host into swap.
-   - Automatic maintenance then chooses the standard, compact, or spill
-     builder by estimate. Standard requires `60%` budget headroom, compact
-     requires `75%` budget headroom, and only spill may use the full configured
-     envelope. If even the spill estimate exceeds the budget, it keeps the
-     readable resident generation stable and reports the skip reason clearly
-     instead of entering swap pressure.
+- A crash or cancellation before the switch leaves the previous root and its
+  linked L0 authoritative.
+- A crash after the switch exposes the complete descendant root.
+- Existing readers retain their relation/snapshot-owned root; new readers see
+  the latest checked root.
+- Reusing retired pages requires a non-blocking `AccessExclusiveLock` fence,
+  old-reader drainage, and exact root revalidation.
+- When the fence is busy, maintenance defers reuse or allocates append-only
+  pages. It never waits behind foreground readers while holding publication
+  authority.
 
-## Phase 2: Reliable Generation Publish (Implemented)
+VACUUM records exact dead-TID retirements in the same ordered lifecycle. Page
+reclamation is separate from logical retirement: a record may cease to be
+search-visible before its old physical pages become reusable.
 
-Phase 2 changed online maintenance publication while retaining the builder
-algorithm.
+## Preload And HOT_FOLD
 
-1. Write the new generation into segmented relation storage.
-   - The active metapage still points at the old generation during the write.
-   - Crash before publish leaves the old generation active.
-   - When no old disk reader is active, maintenance may reuse a retired front
-     segment. Otherwise it appends the staged generation at the relation tail
-     and leaves reuse for a later cycle.
+Preload is independent from durable maintenance. The preload scheduler uses
+`ii42.preload_timer_interval_ms`; convergence uses
+`ii42.maintenance_timer_interval_ms`. The supervisor may wake at the shorter
+interval, but each class runs only when its own schedule is due.
 
-2. Publish by atomically updating the metapage.
-   - The metapage switch records active generation id, start block, page count,
-     payload lengths, delta start block, and delta page count.
-   - Crash after publish leaves the new generation fully readable.
+`ii42_generation_cache_preload(index regclass)`:
 
-3. Scope delta pages to the active generation.
-   - Delta records appended before the switch belong to the old generation.
-   - New writes after publish append inside the explicit delta segment recorded
-     by `delta_start_blkno` and `delta_data_pages`; readers never infer delta
-     extent from relation EOF.
-   - Query-time delta overlay is only enabled for segmented generations.
-     Older storage layouts are not query-compatible with the current product
-     contract; they are reported as `unsupported_storage_layout` and must be
-     rebuilt from the heap.
-   - If concurrent writes occurred during build and the previous active
-     generation is segmented-compatible, carry concrete delta records forward
-     to the new generation and keep the new base non-stale with a normal query
-     overlay.
-   - If the concurrent tail also contains unmaterialized `indexUnchanged`
-     updates or oversized eventual-mode text payloads, carry them as non-stale
-     freshness debt. They do not require an immediate full-table rebuild; the
-     normal rebuild threshold folds them into a later base generation.
-   - For semantic-enabled eventual indexes, the worker first completes a
-     bounded lexical-pending batch in the same relation-owned delta. Compaction
-     starts only after the eligible prefix has semantic completions. Concurrent
-     unresolved pending records are carried forward and never trigger
-     foreground inference or a semantic side generation.
-   - If the tail cannot be mapped safely because the previous generation is
-     corrupt or incompatible, publish the rebuilt base as stale and let a later
-     full maintenance pass repair it.
+1. opens the index and validates its current v3 root;
+2. walks only manifest-reachable relation pages through PostgreSQL buffers;
+3. records a small exact-root `UNIFIED_WARM` marker when shared preload is
+   configured;
+4. returns the exact number of pages warmed.
 
-4. Query behavior after a bad publish attempt.
-   - If the current metapage points to a corrupt generation and no resident
-     generation can be attached, query fails fast with a deterministic
-     corruption error.
-   - If the metapage does not identify a segmented active generation, query
-     fails fast and background/manual maintenance rebuilds the index into the
-     current layout.
-   - It must not segfault, block indefinitely, or cold-load an impossible
-     payload.
+The operation does not decode a complete posting image, perform document
+inference, scan source rows, publish durable state, or create an independent
+mutation cache. `auto_preload > 0` is a best-effort priority for the same
+operation. Equal priorities are scheduled by relation size and then OID.
 
-5. Garbage collection.
-   - Shared-preload obsolete entries are released after lease refs drop.
-   - Shared-preload entries store copied immutable payloads, so reusing retired
-     on-disk pages does not invalidate an already attached resident generation.
-   - Retired on-disk pages are reused only after a non-blocking
-     `AccessExclusiveLock` fence proves no relation reader is still using the
-     retired range. If the fence is busy, maintenance appends instead of
-     waiting behind foreground queries.
-   - When the active generation starts at the front and no live delta segment
-     sits past retired pages, maintenance opportunistically truncates the
-     retired tail under the same non-blocking fence. Query paths never perform
-     disk compaction.
-   - If the active generation fills the retired front exactly, publish may
-     temporarily leave an empty delta marker at the old relation tail to avoid
-     overwriting pages that pre-publish readers could still access. Once the
-     fence is acquired, maintenance WAL-logs the empty delta marker back to the
-     active end before truncating.
+Maintenance may publish one optional exact-root HOT_FOLD projection from a
+durable impact fold. Clearing the marker, evicting HOT_FOLD, restarting, or
+starting a standby can only change latency. Page-native fallback must return
+identical rows, scores, and order.
 
-## Phase 3: Lower-Memory Builders (Implemented)
+## Payload Health And Admission
 
-Phase 3 reduced rebuild peak memory and added a spill path.
+Before warming or maintaining an index, the product validates the current root
+and its physical/reachable page bounds. Impossible bounds are reported as
+corrupt with `rebuild_required=true` before a large allocation or traversal.
 
-1. Compact in-memory builder.
-   - Implemented as the first automatic fallback after the standard in-memory
-     builder is rejected by the memory budget.
-   - During online maintenance heap scan, it maps text tokens to token ids and
-     stores compact `(term_id, doc_id, tf)` entries plus document lengths
-     directly, avoiding long-lived raw token documents and the full docs-to-ids
-     conversion copy.
-   - It builds CSC arrays directly from compact entries and is validated against
-     the standard builder for exact layout and score parity.
-   - It is lower-memory, not fully memory-bounded: compact entries, final CSC
-     arrays, and serialized payload bytes still overlap near publish time.
-     Therefore automatic maintenance admits compact only when the compact
-     estimate fits within `75%` of the configured rebuild budget and the active
-     payload is below the compact-builder safety cap.
+Automatic rebuild-like work is guarded by
+`ii42.maintenance_rebuild_memory_budget`. Diagnostics expose the standard,
+compact, spill, or semantic-stream estimate and selected builder. If no bounded
+builder fits, automatic maintenance preserves the readable root and reports
+`reason=memory_budget`.
 
-2. Streaming serializer and staged writer.
-   - Implemented for online maintenance publish and explicit
-     `CREATE INDEX` / `REINDEX` when the compact or spill builder is selected.
-   - Serializes the finished BM25 index through a write callback directly into
-     staged segmented generation pages.
-   - Avoids allocating a complete `index_bytes` copy before publish.
+Explicit `CREATE INDEX` and `REINDEX` are controlled whole-corpus operations.
+They may use:
 
-3. Spill builder.
-   - Implemented as the automatic fallback after standard and compact estimates
-     exceed the rebuild memory budget, or when the active payload is too large
-     for those in-memory builders to stay below PostgreSQL's single-allocation
-     cap.
-   - Writes compact `(term_id, doc_id, tf)` entries to PostgreSQL temporary
-     files during heap scan.
-   - Reads the temp entries through a rewindable term-entry reader to compute
-     document frequencies and fill final CSC arrays.
-   - Uses streaming publish, including explicit rebuilds, so the full
-     serialized payload is not copied in memory before the metapage switch.
-   - This is the path intended for PubMed/arXiv-scale automatic maintenance
-     under a 32 GB class rebuild budget. Standard and compact are intentionally
-     conservative; PubMed/arXiv-sized indexes should normally show
-     `rebuild_builder=spill` in `ii42_generation_cache_state(...)`,
-     assuming the final CSC arrays and resident shared-cache target fit the
-     host.
+- a standard in-memory BM25 builder for small payloads;
+- a compact builder with reduced intermediate state;
+- a spill builder backed by PostgreSQL temporary files;
+- a semantic-stream builder that keeps document batches and posting streams
+  bounded while shared runtime workers perform inference.
+
+Explicit operations may continue with a bounded spill/stream path after a
+notice because the operator requested the rebuild. Routine convergence never
+silently expands into a full-corpus operation.
+
+## Restart And Replication
+
+Only relation pages and root publication require WAL durability. Exact-root
+markers, worker state, and HOT_FOLD residency are rebuilt after restart.
+
+Physical standbys validate and query replayed roots through the same page-native
+path. They may prewarm replayed relation pages and derived residency, but do not
+perform primary-side durable maintenance while in recovery. Promotion resumes
+normal worker ownership from the replayed root and linked L0.
+
+## Diagnostics
+
+Use the privileged diagnostics to inspect the current control plane:
+
+- `ii42_index_details(regclass)` for physical root and durable debt;
+- `ii42_generation_cache_state(regclass)` for text diagnostics;
+- `ii42_generation_cache_state_json(regclass)` for structured v3 root,
+  linked-L0, worker, arena, and derived-residency state;
+- `ii42_index_try_maintain(regclass)` for one non-blocking bounded attempt;
+- `ii42_index_maintain_due(integer)` for role-scoped due work.
+
+Decoded generation descriptors, independent lexical/tombstone holders, and
+generation-v2 page coordinates are not installed status or readiness fields.
 
 ## Validation Contract
 
-Required local regression coverage:
+Release qualification requires:
 
-- build with PostgreSQL 18 headers;
-- run extension schema smoke;
-- run shared-preload auto-preload smoke;
-- run shared-preload generation cache smoke;
-- run shared-preload maintenance smoke;
-- run compact maintenance builder smoke;
-- run spill maintenance builder smoke;
-- run query-first eventual delta-tail smoke;
-- run segmented generation bloat smoke;
-- run query-first eventual background/cancel smoke;
-- run physical-replication lifecycle smoke.
+- warning-clean PostgreSQL 18 build and isolated SQL regression;
+- exact rows, scores, and order against the independent page-native oracle;
+- committed, aborted, savepoint, same-transaction, and old-snapshot CRUD;
+- semantic completion, quarantine, bounded retry, and later-fold parity;
+- crash/cancel before and after root publication;
+- exact-root/HOT_FOLD clear, eviction, rewarm, and cold fallback;
+- VACUUM dead-TID retirement, COW reader fencing, reuse, and storage plateau;
+- concurrent readers, writers, maintenance, and DDL without lock inversion;
+- physical replication, standby prewarm, restart, and promotion behavior;
+- bounded backend-private memory and runtime-worker session ownership;
+- BM25-only exactness and performance with SAE disabled;
+- staged extension behavior from the exact package under qualification.
 
-Deployment qualification:
-
-- deploy the same qualified extension package to the target primary and
-  standby;
-- restart with `shared_preload_libraries = 'ii42'`;
-- configure shared runtime arena size, preload timer, maintenance timer, and
-  rebuild memory budget explicitly;
-- set `auto_preload = 1` on selected hot BM25 indexes;
-- verify startup drains all due warmup indexes without waiting one minute per
-  index;
-- verify stale/corrupt diagnostics through `ii42_index_details` and
-  `ii42_generation_cache_state`;
-- verify primary maintenance publish is WAL-replayed on standby;
-- verify standby auto-preloads replayed generations and does not build new
-  generations itself.
-
-The package-bound release gate and its current counts are maintained in
+The current command matrix and evidence counts live in
 [Testing And Validation](testing-and-validation.md) and
-[Release Readiness Plan](release-readiness-plan.md); this design document does
-not duplicate a point-in-time pass count.
+[Release Readiness Plan](release-readiness-plan.md).

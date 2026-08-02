@@ -6,11 +6,11 @@ BM25-only and model-backed indexes.
 
 The important split is:
 
-- Immutable generation payloads are either decoded BM25 contents or
-  relation-owned unified posting pages. Large BM25 payloads are shared through
-  DSM by default; unified posting pages use PostgreSQL's shared buffer cache.
-  BM25 can optionally use shared-preload for predictable warmup. SAE requires
-  shared-preload for its model runtime, queues, and exact-root residency.
+- BM25 and SAE postings are relation-owned v3 pages read through PostgreSQL's
+  shared buffer cache. Shared preload adds predictable page warming,
+  exact-root markers, and optional HOT_FOLD residency; it never owns a second
+  decoded index image. SAE additionally requires it for model runtime and
+  request queues.
 - Mutable query workspace is backend-local scratch memory used while scoring
   and ranking. It is not shared, because it is tied to one query execution and
   one backend snapshot.
@@ -29,7 +29,7 @@ connection pool does not keep all query scratch buffers resident forever.
 
 Resident memory tools can be misleading:
 
-- RSS can count a shared DSM or shared-preload mapping in every backend.
+- RSS can count shared buffers or a shared-preload mapping in every backend.
 - PSS is usually better for understanding proportional shared-memory cost.
 - Private dirty/anonymous memory is the best signal for backend-local
   workspace growth.
@@ -134,43 +134,36 @@ separately bounds source text retained before lexical L0 serialization.
 Same-transaction reads project only matching linked-L0 records under the
 current snapshot and do not retain a complete private index image.
 
-Legacy decoded-delta caches use fixed private safety limits only while the
-ARCH-3 differential oracle remains in tree. They have no product GUCs and do
-not size page-native v3 correctness or query memory.
+The independent decoded oracle remains test-only. It has no product GUCs and
+does not size page-native v3 correctness or query memory.
 
 ## Shared Runtime And Residency
 
-Legacy BM25 decoded-generation compatibility has three tiers:
-
-1. Optional shared-preload arena, configured at PostgreSQL start.
-2. Zero-configuration DSM cache.
-3. Backend-local selected path for small indexes and query-sensitive overlay
-   materializations.
-
-For very large BM25 connection pools, the optional shared-preload arena can
-remove most fresh-backend mapping overhead. For every SAE deployment, the same
-configuration is mandatory because model sessions, tokenizers, request queues,
-and runtime health are postmaster-owned rather than duplicated in application
-backends:
+Current BM25 and SAE indexes use one page-native relation path. The optional
+shared-preload arena holds runtime queues, exact-root markers, and optional
+HOT_FOLD projections; it does not contain a complete posting image. For every
+SAE deployment, this configuration is mandatory because model sessions,
+tokenizers, request queues, and runtime health are postmaster-owned rather than
+duplicated in application backends:
 
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '32GB'
 ```
 
-For BM25, size the arena for resident hot indexes; without it, DSM sharing still
-prevents every backend from privately decoding a large immutable generation.
-For SAE, size it from measured runtime-worker/session footprint and optional
-exact-root/HOT_FOLD residency. Relation-owned postings and linked L0 remain in
-PostgreSQL shared buffers and are not copied into a complete arena image.
+For BM25, size the arena only when proactive root markers or HOT_FOLD residency
+are useful. For SAE, size it from measured runtime-worker/session footprint and
+optional exact-root/HOT_FOLD residency. Relation-owned postings and linked L0
+remain in PostgreSQL shared buffers and are not copied into a complete arena
+image.
 
 See [Shared Runtime and Residency](shared-generation-cache.md) for process
 ownership, exact-root markers, and derived-residency eviction.
 
 ## Active Prewarming
 
-Use `ii42_generation_cache_preload(index regclass)` to warm the best
-available cache tier for one index:
+Use `ii42_generation_cache_preload(index regclass)` to warm the current checked
+root for one index:
 
 ```sql
 SELECT public.ii42_generation_cache_preload(
@@ -178,18 +171,13 @@ SELECT public.ii42_generation_cache_preload(
 );
 ```
 
-The function returns a diagnostic string describing the warmed generation. In
-a shared-preload deployment it can populate the main shared-memory arena before
-application traffic reaches the index. This is an optional warmup hook: if a
-share-capable index is first queried before manual warmup, ii42 still uses
-shared publication instead of privately loading one copy per backend.
-Without shared-preload, BM25 generations can use DSM or backend-local cache.
-SAE cannot be created or queried without shared-preload. Its manifest-owned
-segments, folds, and COW metadata stay in PostgreSQL's shared buffer cache;
-preload scans the required relation pages, records an exact-root marker, and
-may warm an exact derived HOT_FOLD. Freshness is tracked by the same index
-pending counters and maintenance scheduler as BM25, not by a separate SQL
-ledger or corpus-generation object.
+The function returns a diagnostic string describing the warmed v3 root. It
+scans manifest-reachable relation pages through PostgreSQL shared buffers and,
+when shared preload is configured, records a small exact-root marker. It does
+not copy the posting payload into the II-42 arena. A worker may additionally
+warm an exact derived HOT_FOLD. SAE cannot be created or queried without
+shared preload. Freshness for both index types is tracked by the same linked-L0
+debt and maintenance scheduler, not by a separate ledger or generation object.
 
 A simple warmup script can preload selected indexes after deploy or restart:
 
@@ -263,5 +251,5 @@ Clear volatile generation-cache state when testing cold-load behavior:
 SELECT public.ii42_generation_cache_clear();
 ```
 
-This does not change durable index contents. It only clears backend-local
-state and best-effort volatile generation descriptors.
+This does not change durable index contents. It only clears bounded backend
+workspace and best-effort volatile root markers or derived residency.

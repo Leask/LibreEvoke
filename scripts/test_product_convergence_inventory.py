@@ -1723,16 +1723,11 @@ def check_cache_failure_smoke(errors: list[str]) -> None:
     required = (
         'ii42.test_query_operator_error_after_parse',
         'ii42.test_search_error_after_rank',
-        'ii42.test_payload_error_after_alloc',
-        'ii42.test_generation_fill_error',
-        'ii42.test_generation_dsm_error_after_pin',
-        'ii42.test_generation_dsm_attach_error_after_pin',
-        'ii42.test_generation_dsm_attach_invalid_after_pin',
-        'ii42.test_overlay_error_after_load',
-        'ii42.test_overlay_error_after_visibility_begin',
         'RSS_GROWTH_LIMIT_KIB',
-        'descriptor_files',
-        'dsm_files',
+        'expect_scan_fault',
+        'L0 query retry did not return 20 hits',
+        'L0 scan retry returned wrong count',
+        'same-backend failure loop retained too much memory',
     )
     for needle in required:
         if needle not in smoke:
@@ -1944,6 +1939,58 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'{path.relative_to(REPO_ROOT)}: retired decoded-cache '
                     f'contract remains: {needle!r}'
                 )
+
+    retired_page_native_status = (
+        'share_eligible',
+        'share_required',
+        'descriptor_present',
+        'descriptor_valid',
+        'shared_preload_base_entries',
+        'shared_preload_lexical_delta_cache_entries',
+        'shared_preload_tombstone_entries',
+        'shared_lexical_delta_cache_current',
+        'shared_tombstone_current',
+        'foreground_delta_offload_wakeups',
+        'foreground_delta_local_builds',
+        'generation_wait_prepares',
+        'generation_wait_sleeps',
+        'generation_wait_timeouts',
+        'generation_wait_interrupts',
+        'generation_wait_broadcasts',
+        'shared_holder_effective',
+    )
+    page_native_status_paths = (
+        CURRENT_SQL_PATH,
+        REPO_ROOT / 'docs' / 'api-reference.md',
+        REPO_ROOT / 'docs' / 'connection-memory.md',
+        REPO_ROOT / 'docs' / 'functions.md',
+        REPO_ROOT / 'docs' / 'index-policy.md',
+        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+        REPO_ROOT / 'docs' / 'testing-and-validation.md',
+    )
+    for path in page_native_status_paths:
+        content = path.read_text(encoding='utf-8')
+        for needle in retired_page_native_status:
+            if needle in content:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: retired page-native '
+                    f'status remains: {needle!r}'
+                )
+
+    current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+    for needle in (
+        "'storage'",
+        "'relation_blocks'",
+        "'unified_warm_entries'",
+        "'hot_fold_entries'",
+        "'hot_fold_current'",
+        "'hot_fold_loading'",
+    ):
+        if needle not in current_sql:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: page-native status field '
+                f'is missing: {needle!r}'
+            )
 
     lifecycle_smoke = (
         REPO_ROOT / 'scripts/test_convergent_segment_read_smoke.py'

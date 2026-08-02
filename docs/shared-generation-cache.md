@@ -28,11 +28,10 @@ loads ONNX Runtime state or a model checkout.
 
 ### BM25 Only
 
-Current v3 BM25 relation pages use PostgreSQL shared buffers. Small BM25-only
-indexes may also use a bounded backend compatibility cache when no shared tier
-is configured. Legacy decoded BM25 payloads may use DSM while ARCH-3 keeps the
-independent v2 differential oracle available. Neither path is a second durable
-index or a v3 root authority.
+Current v3 BM25 relation pages use PostgreSQL shared buffers and bounded
+backend query scratch. Shared preload is optional for BM25 and may add an
+exact-root marker or HOT_FOLD, but it never creates a second posting image or
+root authority. The independent decoded oracle is test-only.
 
 ### Semantic Enabled
 
@@ -137,9 +136,9 @@ runtime health, and optional exact-root/HOT_FOLD state. Decoded generation-cache
 telemetry is not a product readiness authority and is not exposed by structured
 status.
 
-`ii42_generation_cache_clear()` clears volatile compatibility caches,
-descriptors, exact-root markers, and HOT_FOLD projections. It does not modify
-the relation, root, linked L0, semantic debt, or query results.
+`ii42_generation_cache_clear()` clears bounded backend workspace, exact-root
+markers, HOT_FOLD projections, and volatile runtime registry state. It does not
+modify the relation, root, linked L0, semantic debt, or query results.
 
 ## Capacity And RSS
 

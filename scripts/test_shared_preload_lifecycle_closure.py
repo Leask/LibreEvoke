@@ -18,6 +18,13 @@ from ii42_test_support import extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+RETIRED_GENERATION_FIELDS = frozenset({
+    'share_eligible',
+    'share_required',
+    'descriptor_present',
+    'descriptor_valid',
+    'mapped_size',
+})
 
 
 def parse_args() -> argparse.Namespace:
@@ -369,9 +376,12 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
         )
         generation = state['generation']
         shared = state['shared_preload']
-        if generation['share_eligible']:
+        if (
+            generation['storage'] != 'convergent_segments'
+            or RETIRED_GENERATION_FIELDS.intersection(generation)
+        ):
             raise AssertionError(
-                'convergent exact root unexpectedly selected DSM sharing: '
+                'convergent status retained legacy generation authority: '
                 f'{state}'
             )
         if generation['payload_expected_bytes'] <= shared['arena_size']:
@@ -537,9 +547,15 @@ def run_registry_isolation_case(args: argparse.Namespace) -> None:
                     'residency: '
                     f'{pressure_state}'
                 )
-            if pressure_state['generation']['share_eligible']:
+            if (
+                pressure_state['generation']['storage'] !=
+                'convergent_segments'
+                or RETIRED_GENERATION_FIELDS.intersection(
+                    pressure_state['generation']
+                )
+            ):
                 raise AssertionError(
-                    'unmarked convergent query selected legacy DSM sharing: '
+                    'unmarked convergent query exposed legacy status: '
                     f'{pressure_state}'
                 )
 

@@ -159,7 +159,7 @@ the extension owner or an explicit per-function grant.
 | `ii42_index_policy_recommend(index_name, profile)` | Suggested legal consistency policy for the stored index type. SAE always recommends eventual; BM25 supports the global `balanced`, `query_first`, and `write_tolerant_query_first` profiles. |
 | `ii42_generation_cache_preload(index_name)` | Warm the active relation generation; index owner only. |
 | `ii42_generation_cache_state(index_name)` | Text cache status. |
-| `ii42_generation_cache_state_json(index_name)` | Structured cache and holder status. |
+| `ii42_generation_cache_state_json(index_name)` | Structured v3 root, linked-L0, worker, and derived-residency status. |
 | `ii42_generation_cache_clear()` | Clear process/shared cache state; superuser only. |
 | `ii42_index_shared_preload_resident(index_name)` | Check active shared residency. |
 

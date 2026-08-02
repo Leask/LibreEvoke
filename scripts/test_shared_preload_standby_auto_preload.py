@@ -175,28 +175,22 @@ def cache_state(conn: psycopg.Connection[Any]) -> str:
     return str(row[0])
 
 
-def state_value(state: str, key: str) -> str:
-    match = re.search(rf'{re.escape(key)}=([^,)]*)', state)
-    if match is None:
-        raise RuntimeError(f'missing {key} in cache state: {state}')
-    return match.group(1)
-
-
-def assert_no_mutation_delta_cache(state: str) -> None:
-    false_keys = (
+def assert_page_native_cache_state(state: str) -> None:
+    required = (
+        'storage=convergent_segments',
+        'shared_preload_unified_warm_entries=',
+        'shared_preload_hot_fold_entries=',
+    )
+    retired = (
         'shared_lexical_delta_cache_current',
         'shared_tombstone_current',
-    )
-    zero_keys = (
         'shared_preload_lexical_delta_cache_entries',
         'shared_preload_tombstone_entries',
     )
-    for key in false_keys:
-        if state_value(state, key) != 'false':
-            raise RuntimeError(f'mutation cache became current: {state}')
-    for key in zero_keys:
-        if state_value(state, key) != '0':
-            raise RuntimeError(f'mutation cache entry was published: {state}')
+    if any(value not in state for value in required):
+        raise RuntimeError(f'page-native cache state is incomplete: {state}')
+    if any(value in state for value in retired):
+        raise RuntimeError(f'legacy mutation cache remains visible: {state}')
 
 
 def cached_relation_blocks(conn: psycopg.Connection[Any]) -> int:
@@ -268,7 +262,7 @@ def wait_for_auto_preload(
             if row is None or row[0] is not True:
                 return None
             state = cache_state(conn)
-            assert_no_mutation_delta_cache(state)
+            assert_page_native_cache_state(state)
             cached = cached_relation_blocks(conn)
             wanted = reachable_blocks(status)
             if cached < wanted:
@@ -372,7 +366,7 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
                 "'docs_bm25_idx')",
             ).fetchone()
             state = cache_state(conn)
-            assert_no_mutation_delta_cache(state)
+            assert_page_native_cache_state(state)
             if pages_warmed != wanted or cached != wanted:
                 raise RuntimeError(
                     'explicit preload did not warm the exact reachable set: '

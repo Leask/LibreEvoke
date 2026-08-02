@@ -487,11 +487,11 @@ than converted into illegal SAE reloptions. Recommendations never change the
 index.
 
 `ii42_generation_cache_state(...)` reports the observable immutable
-generation key and shared-cache state for one index, including DSM descriptor
-state, shared-preload arena counters, and whether that specific index
-is resident or currently loading in the shared-preload arena. Use it for
-debugging shared generation reuse and invalidation, not in latency-sensitive
-query paths.
+root key and page-native runtime state for one index, including physical root
+health, linked-L0 debt, shared-runtime capacity, and whether that exact root or
+an optional HOT_FOLD is resident or currently loading. It does not expose
+decoded generation descriptors or independent mutation-cache coverage. Use it
+for privileged lifecycle diagnostics, not in latency-sensitive query paths.
 The shared-preload counters intentionally separate background worker slots from
 current phase: `active_background_workers` is the total worker-slot usage,
 while `active_preload_workers` and `active_index_maintenance_workers` show
@@ -505,10 +505,10 @@ by the exact read root and is reconstructed only by maintenance from the
 durable lexical-impact fold. A missing projection means exact page-native
 fallback, not stale or incomplete index contents.
 
-`ii42_generation_cache_clear()` clears BM25 backend-local cache state and
-best-effort volatile shared-generation descriptors, hot-fold projections,
-failure markers, interrupted temp descriptors, old lock files, and
-shared-preload registry entries. It does not modify durable index contents.
+`ii42_generation_cache_clear()` clears bounded backend workspace and
+best-effort volatile exact-root markers, HOT_FOLD projections, failure markers,
+interrupted temporary state, old lock files, and shared-runtime registry
+entries. It does not modify durable index contents.
 Convergent queries expose maintenance debt for worker-owned page warming or
 HOT_FOLD republication. Neither route rebuilds index-sized shared state in an
 application backend.
@@ -577,13 +577,13 @@ actually used:
 - `@@` / `@@@`-style match predicates
 - `<=>` ordering inside the plan
 
-`ii42_generation_cache_preload(...)` opens the index and warms the appropriate
-physical generation. BM25-only indexes can publish their immutable decoded
-payload in the shared-memory arena, DSM, or backend-local cache. SAE indexes
-warm their document/unified-posting pages in PostgreSQL shared buffers and
-record an exact-root marker in the preload arena; they never materialize an
-unused exact-BM25 or complete unified-delta cache. Posting freshness comes only
-from relation-owned pages and linked L0. SAE creation and query fail closed unless
+`ii42_generation_cache_preload(...)` opens the index, validates its current v3
+root, warms the manifest-reachable relation pages through PostgreSQL shared
+buffers, and records a disposable exact-root marker. A maintenance worker may
+also retain an exact-root HOT_FOLD derived from the durable impact fold. BM25
+and SAE use the same page-native operation; neither publishes a decoded
+generation or independent mutation cache. Posting freshness comes only from
+relation-owned pages and linked L0. SAE creation and query fail closed unless
 `ii42` was loaded through `shared_preload_libraries` with a positive
 `ii42.shared_generation_cache_size`.
 Manual preload requires ownership of the target index.

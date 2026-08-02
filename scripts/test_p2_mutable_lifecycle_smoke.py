@@ -4966,9 +4966,6 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_cache_after_preload['shared_preload'][
                     'unified_warm_entries'
                 ] >= 1
-                and deferred_cache_after_preload['shared_preload'][
-                    'base_entries'
-                ] == 0
                 and 'tier=postgres_buffer_cache' in deferred_preload_result
                 and 'pages_warmed=' in deferred_preload_result
                 and 'pages_warmed=0' not in deferred_preload_result
@@ -4978,15 +4975,14 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             ]
             gates['shared_arena_accounts_exact_root_marker_only'] = (
                 deferred_shared_preload['entries']
-                    == deferred_shared_preload['unified_warm_entries']
+                    == (
+                        deferred_shared_preload['unified_warm_entries']
+                        + deferred_shared_preload['hot_fold_entries']
+                    )
                 and deferred_shared_preload['ready_entries']
                     == deferred_shared_preload['entries']
-                and deferred_shared_preload['base_entries'] == 0
-                and deferred_shared_preload[
-                    'lexical_delta_cache_entries'
-                ] == 0
                 and deferred_shared_preload['unified_warm_entries'] == 1
-                and deferred_shared_preload['tombstone_entries'] == 0
+                and deferred_shared_preload['loading'] is False
                 and deferred_shared_preload['used'] > 0
             )
             semantic_root_snapshot_race = timed(

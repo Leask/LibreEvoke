@@ -440,13 +440,14 @@ maintenance supplies semantic completion later.
   workload fold, with urgent/stale state and database-local fairness applied
   consistently.
 - `ii42_index_refresh(regclass)` forces a refresh of the named index.
-- `ii42_generation_cache_clear()` clears backend-local cache state and
-  best-effort volatile shared-generation descriptors.
-- `ii42_generation_cache_state(regclass)` reports the observable
-  generation key, shared-cache eligibility, descriptor validity, and mapped
-  shared memory size for one index.
-- `ii42_generation_cache_preload(regclass)` warms the best available
-  generation-cache tier for one index before application traffic arrives.
+- `ii42_generation_cache_clear()` clears bounded backend workspace and
+  best-effort volatile root markers, HOT_FOLD projections, and runtime
+  registry state.
+- `ii42_generation_cache_state(regclass)` reports checked-root health,
+  linked-L0 debt, worker state, shared-runtime capacity, and exact-root or
+  HOT_FOLD residency for one index.
+- `ii42_generation_cache_preload(regclass)` warms manifest-reachable relation
+  pages and records an exact-root marker before application traffic arrives.
 
 For convergent indexes, `ii42_index_try_maintain(...)` performs one bounded
 action selected from semantic completion, pending seal, selective compaction,
@@ -493,9 +494,10 @@ marker. Eviction, restart, and standby replay may make the first read colder but
 cannot change rows or scores. Standbys perform no durable maintenance while in
 recovery; they may only warm replayed relation pages and derived residency.
 
-Legacy `ii42_generation_cache_*` diagnostics remain during ARCH-2/3 isolation.
-They are not application query APIs and fields describing decoded v2 snapshots
-or unified-tail caches are not v3 readiness authorities.
+The retained `ii42_generation_cache_*` names are privileged diagnostics, not
+application query APIs. Their installed fields describe only v3 root health,
+linked-L0 debt, shared-runtime scheduling, and disposable exact-root/HOT_FOLD
+residency.
 
 ## Scheduling With pg_cron
 
