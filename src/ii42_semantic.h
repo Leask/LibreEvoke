@@ -6,11 +6,6 @@
 #define II42_CHECKOUT_SIGNATURE_HEX_LEN 64
 #define II42_AM_SEMANTIC_SIGNATURE_LEN 32
 #define II42_UNIFIED_DELTA_FINGERPRINT_BYTES 16
-#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING UINT16_C(0x0001)
-#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED UINT16_C(0x0002)
-#define II42_UNIFIED_DELTA_FLAG_KNOWN_MASK                         \
-    (II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING |                    \
-     II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED)
 /*
  * The persisted checkout manifest still uses the ii42_model_v1 format label.
  * That label is data-format identity, not an internal or public SQL API.
@@ -136,30 +131,6 @@ typedef struct Ii42SemanticGenerationInfo
     float4 delta;
     float4 semantic_budget_ratio;
 } Ii42SemanticGenerationInfo;
-
-typedef struct Ii42UnifiedDeltaDocument
-{
-    ItemPointerData heap_tid;
-    TransactionId record_xid;
-    uint16 flags;
-    uint32 serialized_bytes;
-    TimestampTz pending_since;
-    TimestampTz semantic_retry_after;
-    uint64 semantic_error_hash;
-    uint32 semantic_error_code;
-    uint16 semantic_failure_count;
-    uint8 semantic_input_fingerprint[
-        II42_UNIFIED_DELTA_FINGERPRINT_BYTES
-    ];
-    uint32 doc_ord;
-    uint32 doc_length;
-    uint32 lexical_atom_count;
-    uint32 *lexical_atom_ids;
-    uint32 *lexical_term_frequencies;
-    uint32 semantic_atom_count;
-    uint32 *semantic_atom_ids;
-    float4 *semantic_atom_weights;
-} Ii42UnifiedDeltaDocument;
 
 Ii42SemanticReader *ii42_semantic_reader_open_expected(
     Oid index_oid,

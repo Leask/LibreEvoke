@@ -1885,6 +1885,63 @@ ARCH-3 slice 4g mechanical quarantine cleanup:
   that lose their final installed caller. Extend the product inventory to reject
   those retired names. This commit must not change SQL, storage bytes, JSON,
   scores, roots, locks, WAL, memory ownership, or lifecycle behavior.
+- The post-4f caller audit establishes the exact deletion closure. The disabled
+  scanner is the sole caller of the generation-v2 data-page and record-header
+  structs, semantic-frontier tombstone/cursor structs, unified-delta payload
+  header/flags/validators, payload-size/document decoder, and the old
+  pending/quarantine containers. `Ii42UnifiedDeltaDocument` has no caller
+  outside that closure and therefore leaves `ii42_semantic.h` as well.
+- Retain `ii42_am_unified_delta_pair`,
+  `ii42_am_unified_delta_lexical_pair`, and the current lexical-parts builder:
+  they are used by the page-native semantic compiler. Retain
+  `ii42_am_delta_record_states()` and its exported batch wrappers: v3 query
+  visibility and quarantine projection still require one exact XID-status
+  classification window. Generation-data page helpers also remain current.
+- Add source-inventory rejection for the retired document type, v2 quarantine
+  scanner, old frontier/page/header types, and payload decoder. The edit is a
+  pure unreachable-code deletion: no reloption, GUC, SQL declaration, binary
+  format, manifest digest, or expected byte count may move.
+- Qualify with warning-clean PG18 and CMake builds, CTest, product inventory,
+  exact quarantine diagnostics, frozen golden parity, native and real-model
+  mutable lifecycle, transaction/2PC/restart, physical replication, exact-root
+  preload, storage-version rejection/recovery, isolated staged SQL, artifact
+  identity, modified-script `py_compile`, and `git diff --check`. Stop and split
+  the closure if any supposedly retired identifier has a live caller or if any
+  result, root, lock/WAL, RSS, preload, semantic-completion, or BM25 evidence
+  changes.
+
+ARCH-3 slice 4g closure evidence:
+
+- The generation-v2 quarantine scanner and its complete private page/header,
+  frontier, payload-decoder, pending-batch, and document-container closure are
+  deleted. `Ii42UnifiedDeltaDocument` and the retired semantic flags leave the
+  shared semantic header. Product inventory now rejects every removed entry
+  point and representation; the source scan reports zero retired matches.
+- The current v3 quarantine projector, linked-L0 XID classifier, semantic
+  compiler pair types, lexical-parts builder, and generation-data page helpers
+  remain compiled and independently called. Warning-clean PG18 and CMake builds
+  pass; CTest passes `1/1`; product inventory, modified-script `py_compile`, and
+  `git diff --check` pass.
+- Exact quarantine diagnostics pass at
+  `/tmp/ii42-arch3-4g-quarantine.json`; frozen golden parity passes at
+  `/tmp/ii42-arch3-4g-golden.json` with unchanged manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`.
+  Native lifecycle passes `80/80` at `/tmp/ii42-arch3-4g-native.json`,
+  real-model mutable lifecycle passes `71/71` at
+  `/tmp/ii42-arch3-4g-mutable.json`, and transaction/2PC/restart passes `21/21`
+  at `/tmp/ii42-arch3-4g-transaction.json`.
+- Physical replication passes at `/tmp/ii42-arch3-4g-replication.json`.
+  Exact-root shared preload and runtime-service restart pass; standby replay and
+  auto-preload pass at `/tmp/ii42-arch3-4g-standby-preload.json`. All 12 retired
+  storage-v2 product boundaries fail closed and explicit REINDEX restores v3 at
+  `/tmp/ii42-arch3-4g-storage-boundary.json`. Isolated staged SQL passes `1/1`
+  under `/tmp/ii42-arch3-4g-regression`.
+- The staged root is `/tmp/ii42-arch3-4g-stage.mjFrF0`. Source and staged
+  dylibs share SHA-256
+  `13998bcceef8364632953ff0745baeda9547f5eab063a446d6fbab532a92763c`;
+  control and installed SQL artifacts are also byte-identical. The slice changes
+  no installed SQL, storage bytes, JSON, score, root publication, lock/WAL,
+  preload, semantic-completion, RSS ownership, or BM25 contract.
 
 ### ARCH-4: Modularize The Access Method
 

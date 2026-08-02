@@ -1914,6 +1914,16 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_am_unified_delta_load_prefix(',
         'ii42_am_unified_delta_identity_init(',
         'ii42_am_meta_uses_generation_delta_storage(',
+        'Ii42UnifiedDeltaDocument',
+        'ii42_am_semantic_pending_batch',
+        'ii42_am_semantic_quarantine_state',
+        'ii42_am_semantic_quarantine_scan(',
+        'ii42_am_unified_delta_document_from_payload(',
+        'ii42_am_semantic_frontier_tombstone',
+        'typedef struct ii42_am_data_page',
+        'ii42_am_delta_record_header',
+        'ii42_am_unified_delta_header',
+        'II42_AM_PAGE_DELTA',
     )
     paths = (
         AM_SOURCE_PATH,
