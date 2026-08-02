@@ -37,6 +37,7 @@ POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
+AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
@@ -855,6 +856,7 @@ def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
+    sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
     semantic_header = SEMANTIC_HEADER_PATH.read_text(encoding='utf-8')
     p2_runtime_source = P2_RUNTIME_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1572,6 +1574,8 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: retired SAE implementation module remains')
     if 'src/ii42_am_options.o' not in makefile:
         errors.append('Makefile: reloption authority module is missing')
+    if makefile.count('src/ii42_am_sql.o') != 1:
+        errors.append('Makefile: SQL authority module does not have one owner')
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
         (AM_OPTIONS_SOURCE_PATH, options_source),
@@ -1709,6 +1713,50 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{path.name}: private reloption layout escaped options '
                     f'authority, matching {private_layout_pattern!r}'
                 )
+    for sql_symbol in ('ii42_score_ids_op', 'ii42_score_tokens_op'):
+        info = f'PG_FUNCTION_INFO_V1({sql_symbol});'
+        definition = re.compile(
+            rf'\nDatum\n{re.escape(sql_symbol)}\(PG_FUNCTION_ARGS\)'
+        )
+        if sql_source.count(info) != 1 or len(definition.findall(sql_source)) != 1:
+            errors.append(
+                f'{AM_SQL_SOURCE_PATH.name}: immutable SQL operator does not '
+                f'have one owner: {sql_symbol}'
+            )
+        if info in source or definition.search(source):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: immutable SQL operator returned to '
+                f'the AM entry module: {sql_symbol}'
+            )
+    for sql_helper in (
+        'ii42_am_text_array_element_type',
+        'ii42_am_score_overlap_int4',
+        'ii42_am_score_overlap_text',
+    ):
+        if sql_source.count(f'{sql_helper}(') < 1:
+            errors.append(
+                f'{AM_SQL_SOURCE_PATH.name}: immutable SQL helper is missing: '
+                f'{sql_helper}'
+            )
+        if f'{sql_helper}(' in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: immutable SQL helper returned to the '
+                f'AM entry module: {sql_helper}'
+            )
+    for forbidden_sql_dependency in (
+        'Relation ',
+        'index_open(',
+        'rd_options',
+        'LockRelation',
+        'XLog',
+        'ii42_am_cache',
+        'ii42_semantic',
+    ):
+        if forbidden_sql_dependency in sql_source:
+            errors.append(
+                f'{AM_SQL_SOURCE_PATH.name}: immutable SQL operator acquired '
+                f'forbidden authority: {forbidden_sql_dependency!r}'
+            )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:

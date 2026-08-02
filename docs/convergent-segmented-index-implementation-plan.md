@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2a contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2a closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3188,6 +3188,39 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. The source addition and exact mechanical
 move are a separate commit.
+
+ARCH-4 slice 2a closure evidence:
+
+- `ii42_am_sql.c` now solely owns the two immutable distance-operator
+  entrypoints and their three file-local array helpers. `ii42_am.c` contains no
+  wrapper or helper copy, while the new module owns no relation, reloption,
+  root, lock, WAL, cache, semantic-runtime, or retained-memory authority. The
+  AM entry module is reduced by 237 lines without adding an inter-module API.
+- Product inventory enforces one PGXS object owner, exact symbol ownership, and
+  the forbidden-dependency boundary. Object and final-binary symbol checks show
+  only `ii42_score_ids_op`, `ii42_score_tokens_op`, and their PostgreSQL finfo
+  records exported; all three helpers remain file-local.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-sql-operator-stage.2WXCmr` passes independent golden parity
+  at `/tmp/ii42-arch4-sql-operator-evidence.iAvzr9/golden.json`, with manifest
+  SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`; real-model default-SAE lifecycle passes `15/15`;
+  isolated SQL regression passes `1/1`.
+- Extension schema and runtime privilege smokes pass against the staged PG18
+  package. A separate isolated-cluster edge smoke preserves duplicate-query,
+  NULL-element, strict-NULL, mixed text/varchar, empty-array rejection, and
+  multidimensional rejection behavior. Fresh warning-clean PG18 compilation,
+  CMake build and CTest `1/1` at
+  `/tmp/ii42-arch4-sql-operator-cmake.stq40A`, inventory, modified-script
+  `py_compile`, and diff checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `f1e5bbe45915e260d6b73f15147b1e5fc9cb3d265c1aed8c92c57c37480bb03d`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
