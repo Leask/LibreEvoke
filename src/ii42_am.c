@@ -358,12 +358,6 @@ typedef struct ii42_am_ordinal_pair
     uint32 second;
 } ii42_am_ordinal_pair;
 
-typedef struct ii42_am_semantic_payload_writer
-{
-    BufFile *file;
-    size_t bytes_written;
-} ii42_am_semantic_payload_writer;
-
 typedef struct ii42_am_doc_pair_file
 {
     BufFile *file;
@@ -611,9 +605,6 @@ typedef struct ii42_am_replacement
     size_t num_docs;
     uint8_t *index_bytes;
     size_t index_bytes_len;
-    uint8_t *semantic_bytes;
-    BufFile *semantic_file;
-    size_t semantic_bytes_len;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     ii42_index index;
     bool index_valid;
@@ -5238,14 +5229,6 @@ ii42_am_replacement_free(ii42_am_replacement *replacement)
     if (replacement->index_bytes != NULL)
     {
         free(replacement->index_bytes);
-    }
-    if (replacement->semantic_bytes != NULL)
-    {
-        pfree(replacement->semantic_bytes);
-    }
-    if (replacement->semantic_file != NULL)
-    {
-        BufFileClose(replacement->semantic_file);
     }
     if (replacement->segment_semantic_postings != NULL)
     {
@@ -11360,36 +11343,6 @@ ii42_am_semantic_file_rewind(BufFile *file, const char *description)
     }
 }
 
-static bool
-ii42_am_semantic_doc_pair_read(
-    void *context,
-    uint32 *atom_id_out,
-    float4 *impact_out
-)
-{
-    ii42_am_semantic_pair pair;
-
-    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
-    *atom_id_out = pair.atom_id;
-    *impact_out = pair.impact;
-    return true;
-}
-
-static bool
-ii42_am_semantic_lexical_pair_read(
-    void *context,
-    uint32 *atom_id_out,
-    uint32 *term_frequency_out
-)
-{
-    ii42_am_lexical_pair pair;
-
-    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
-    *atom_id_out = pair.atom_id;
-    *term_frequency_out = pair.term_frequency;
-    return true;
-}
-
 typedef struct ii42_am_semantic_lexical_index_reader
 {
     BufFile *file;
@@ -11450,60 +11403,6 @@ ii42_am_semantic_lexical_index_rewind(void *context)
     reader->doc_ord = 0;
     reader->pair_cursor = 0;
     return II42_OK;
-}
-
-static bool
-ii42_am_semantic_head_pair_read(
-    void *context,
-    uint32 *doc_ord_out,
-    float4 *impact_out
-)
-{
-    ii42_am_semantic_head_pair pair;
-
-    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
-    *doc_ord_out = pair.doc_ord;
-    *impact_out = pair.impact;
-    return true;
-}
-
-static bool
-ii42_am_semantic_u32_read(void *context, uint32 *value_out)
-{
-    BufFileReadExact((BufFile *) context, value_out, sizeof(*value_out));
-    return true;
-}
-
-static bool
-ii42_am_semantic_ordinal_pair_read(
-    void *context,
-    uint32 *first_out,
-    uint32 *second_out
-)
-{
-    ii42_am_ordinal_pair pair;
-
-    BufFileReadExact((BufFile *) context, &pair, sizeof(pair));
-    *first_out = pair.first;
-    *second_out = pair.second;
-    return true;
-}
-
-static void
-ii42_am_semantic_payload_write(
-    void *context,
-    const uint8 *bytes,
-    size_t length
-)
-{
-    ii42_am_semantic_payload_writer *writer = context;
-
-    if (length > SIZE_MAX - writer->bytes_written)
-    {
-        ereport(ERROR, (errmsg("ii42 semantic payload is too large")));
-    }
-    BufFileWrite(writer->file, bytes, length);
-    writer->bytes_written += length;
 }
 
 static void
@@ -12714,9 +12613,7 @@ ii42_am_semantic_builder_finish(
     ii42_am_build_state *build_state,
     const ii42_index *lexical_index,
     MemoryContext output_context,
-    ii42_am_semantic_segment_source *segment_source_out,
-    BufFile **file_out,
-    size_t *bytes_len_out
+    ii42_am_semantic_segment_source *segment_source_out
 )
 {
     ii42_am_semantic_builder *builder = build_state->semantic_builder;
@@ -12726,16 +12623,9 @@ ii42_am_semantic_builder_finish(
     uint32 next_head_start_atom = 0;
     uint32 current_atom = UINT32_MAX;
     uint32 current_atom_count = 0;
-    uint64 total_doc_length = 0;
-    BufFile *payload_file;
     BufFile *head_starts_file;
-    ii42_am_semantic_payload_writer payload_writer;
     ii42_am_semantic_auxiliary_files auxiliary = {0};
-    Ii42SemanticUnifiedPayloadInput unified_input;
-    MemoryContext old_context;
 
-    *file_out = NULL;
-    *bytes_len_out = 0;
     if (builder == NULL)
     {
         return;
@@ -12795,17 +12685,6 @@ ii42_am_semantic_builder_finish(
             segment_source_out
         );
     }
-    for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
-    {
-        if (UINT64_MAX - total_doc_length <
-            lexical_index->doc_lengths[doc_ord])
-        {
-            ii42_am_semantic_auxiliary_files_close(&auxiliary);
-            ereport(ERROR, (errmsg("P2 total document length overflow")));
-        }
-        total_doc_length += lexical_index->doc_lengths[doc_ord];
-    }
-
     head_starts_file = BufFileCreateTemp(false);
     builder->head_pairs = BufFileCreateTemp(false);
     tuplesort_performsort(builder->head_sort);
@@ -12904,101 +12783,6 @@ ii42_am_semantic_builder_finish(
     builder->head_sort_output_slot = NULL;
     FreeTupleDesc(builder->head_sort_desc);
     builder->head_sort_desc = NULL;
-    ii42_am_semantic_file_rewind(builder->doc_pairs, "document pairs");
-    ii42_am_semantic_file_rewind(
-        builder->lexical_pairs,
-        "raw lexical document pairs"
-    );
-    ii42_am_semantic_file_rewind(
-        builder->semantic_frontier_pairs,
-        "semantic frontier document pairs"
-    );
-    ii42_am_semantic_file_rewind(
-        head_starts_file,
-        "impact-head starts"
-    );
-    ii42_am_semantic_file_rewind(builder->head_pairs, "impact-head pairs");
-
-    old_context = MemoryContextSwitchTo(output_context);
-    payload_file = BufFileCreateTemp(false);
-    MemoryContextSwitchTo(old_context);
-    payload_writer.file = payload_file;
-    payload_writer.bytes_written = 0;
-    memset(&unified_input, 0, sizeof(unified_input));
-    unified_input.impact_head_size = II42_AM_SEMANTIC_IMPACT_HEAD_SIZE;
-    unified_input.doc_count = doc_count;
-    unified_input.atom_count = atom_count;
-    unified_input.lexical_dims = (uint32) builder->lexical_dims;
-    unified_input.method = (uint32) lexical_index->params.method;
-    unified_input.idf_method = (uint32) lexical_index->params.idf_method;
-    unified_input.k1 = lexical_index->params.k1;
-    unified_input.b = lexical_index->params.b;
-    unified_input.delta = lexical_index->params.delta;
-    unified_input.semantic_budget_ratio =
-        (float4) builder->semantic_budget_ratio;
-    unified_input.doc_lengths = lexical_index->doc_lengths;
-    unified_input.doc_starts = builder->doc_starts;
-    unified_input.doc_pair_read = ii42_am_semantic_doc_pair_read;
-    unified_input.doc_pair_context = builder->doc_pairs;
-    unified_input.doc_pair_count = (uint32) builder->pair_len;
-    unified_input.lexical_starts = builder->lexical_starts;
-    unified_input.lexical_pair_read = ii42_am_semantic_lexical_pair_read;
-    unified_input.lexical_pair_context = builder->lexical_pairs;
-    unified_input.lexical_pair_count = builder->lexical_pair_count;
-    unified_input.semantic_frontier_starts =
-        builder->semantic_frontier_starts;
-    unified_input.semantic_frontier_pair_read =
-        ii42_am_semantic_doc_pair_read;
-    unified_input.semantic_frontier_pair_context =
-        builder->semantic_frontier_pairs;
-    unified_input.semantic_frontier_pair_count =
-        builder->semantic_frontier_pair_count;
-    unified_input.head_start_read = ii42_am_semantic_u32_read;
-    unified_input.head_start_context = head_starts_file;
-    unified_input.head_pair_read = ii42_am_semantic_head_pair_read;
-    unified_input.head_pair_context = builder->head_pairs;
-    unified_input.head_pair_count = head_pair_count;
-    unified_input.total_doc_length = total_doc_length;
-    unified_input.lexical_atom_starts =
-        auxiliary.lexical_atoms.starts;
-    unified_input.lexical_atom_posting_read =
-        ii42_am_semantic_ordinal_pair_read;
-    unified_input.lexical_atom_posting_context =
-        auxiliary.lexical_atoms.file;
-    unified_input.lexical_atom_posting_count =
-        auxiliary.lexical_atoms.pair_count;
-    unified_input.semantic_atom_starts =
-        auxiliary.semantic_atoms.starts;
-    unified_input.semantic_atom_posting_read =
-        ii42_am_semantic_ordinal_pair_read;
-    unified_input.semantic_atom_posting_context =
-        auxiliary.semantic_atoms.file;
-    unified_input.semantic_atom_posting_count =
-        auxiliary.semantic_atoms.pair_count;
-    unified_input.semantic_rank_starts =
-        auxiliary.semantic_ranks.starts;
-    unified_input.semantic_rank_candidate_read =
-        ii42_am_semantic_u32_read;
-    unified_input.semantic_rank_candidate_context =
-        auxiliary.semantic_ranks.file;
-    unified_input.semantic_rank_level_count =
-        auxiliary.semantic_rank_level_count;
-    unified_input.semantic_rank_candidate_count =
-        auxiliary.semantic_ranks.pair_count;
-    ii42_semantic_write_unified_payload(
-        &unified_input,
-        ii42_am_semantic_payload_write,
-        &payload_writer
-    );
-    if (payload_writer.bytes_written == 0)
-    {
-        BufFileClose(payload_file);
-        ereport(ERROR, (errmsg("ii42 semantic payload size is invalid")));
-    }
-    ii42_am_semantic_file_rewind(payload_file, "unified semantic payload");
-    *file_out = payload_file;
-    *bytes_len_out = payload_writer.bytes_written;
-
     BufFileClose(builder->doc_pairs);
     builder->doc_pairs = NULL;
     BufFileClose(builder->lexical_pairs);
@@ -15172,9 +14956,6 @@ ii42_am_publish_convergent_segment_meta(
          fork_number != INIT_FORKNUM) ||
         root == NULL || replacement == NULL ||
         !replacement->index_valid ||
-        replacement->semantic_bytes != NULL ||
-        replacement->semantic_file != NULL ||
-        replacement->semantic_bytes_len != 0 ||
         rebuild_count == 0)
     {
         ereport(
@@ -15303,9 +15084,6 @@ ii42_am_publish_replacement_segments(
           replacement->segment_semantic_posting_count != 0 ||
           replacement->segment_semantic_input_fingerprints != NULL ||
           replacement->segment_semantic_input_fingerprint_count != 0)) ||
-        replacement->semantic_bytes != NULL ||
-        replacement->semantic_file != NULL ||
-        replacement->semantic_bytes_len != 0 ||
         replacement->num_docs > UINT32_MAX ||
         rebuild_count == 0 ||
         rebuild_count > (UINT64_MAX >> 2))
@@ -24637,8 +24415,6 @@ ii42_am_build_replacement(
     bool sae_enabled;
     uint8_t *index_bytes = NULL;
     size_t index_bytes_len = 0;
-    BufFile *semantic_file = NULL;
-    size_t semantic_bytes_len = 0;
     ii42_am_semantic_segment_source segment_source;
     double heap_tuples;
     ItemPointerData *replacement_tids = NULL;
@@ -24892,20 +24668,8 @@ compact_built:
             keep_index_for_streaming &&
             convergent_segment_output
             ? &segment_source
-            : NULL,
-        &semantic_file,
-        &semantic_bytes_len
+            : NULL
     );
-    if (segment_source.lexical_index_valid &&
-        convergent_segment_output)
-    {
-        if (semantic_file != NULL)
-        {
-            BufFileClose(semantic_file);
-            semantic_file = NULL;
-        }
-        semantic_bytes_len = 0;
-    }
 
     if (!sae_enabled && keep_index_for_streaming)
     {
@@ -24913,10 +24677,6 @@ compact_built:
         if (status != II42_OK)
         {
             ii42_index_free(&index);
-            if (semantic_file != NULL)
-            {
-                BufFileClose(semantic_file);
-            }
             if (segment_source.lexical_index_valid)
             {
                 ii42_index_free(&segment_source.lexical_index);
@@ -24946,10 +24706,6 @@ compact_built:
         if (status != II42_OK)
         {
             ii42_index_free(&index);
-            if (semantic_file != NULL)
-            {
-                BufFileClose(semantic_file);
-            }
             MemoryContextSwitchTo(caller_context);
             MemoryContextDelete(build_context);
             ii42_am_release_unused_malloc();
@@ -24968,10 +24724,6 @@ compact_built:
         {
             ii42_index_free(&index);
             free(index_bytes);
-            if (semantic_file != NULL)
-            {
-                BufFileClose(semantic_file);
-            }
             if (segment_source.lexical_index_valid)
             {
                 ii42_index_free(&segment_source.lexical_index);
@@ -25000,8 +24752,6 @@ compact_built:
     replacement_out->num_docs = build_state.tids.len;
     replacement_out->index_bytes = index_bytes;
     replacement_out->index_bytes_len = index_bytes_len;
-    replacement_out->semantic_file = semantic_file;
-    replacement_out->semantic_bytes_len = semantic_bytes_len;
     if (build_state.semantic_builder != NULL)
     {
         ii42_am_semantic_builder_require_current_contract(
@@ -25059,7 +24809,6 @@ compact_built:
     build_state.tids.len = 0;
     build_state.tids.capacity = 0;
     index_bytes = NULL;
-    semantic_file = NULL;
 
     ii42_index_free(&index);
     ii42_tid_builder_free(&build_state.tids);

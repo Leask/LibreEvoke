@@ -1882,6 +1882,12 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42_am_semantic_metadata_valid',
         'ii42_am_persisted_generation_contract_version',
         'ii42_am_runtime_signature_for_generation',
+        'ii42_am_semantic_payload_writer',
+        'ii42_am_semantic_payload_write(',
+        'ii42_am_semantic_doc_pair_read(',
+        'ii42_am_semantic_lexical_pair_read(',
+        'replacement->semantic_file',
+        'replacement->semantic_bytes',
     )
     paths = (
         AM_SOURCE_PATH,

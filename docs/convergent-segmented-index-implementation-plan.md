@@ -2064,6 +2064,58 @@ ARCH-3 slice 4i closure evidence:
   runtime signature, golden score/order, lock/WAL, completion/preload ownership,
   or BM25 contract.
 
+ARCH-3 slice 4j discarded-payload boundary:
+
+- The post-4i build audit finds one actual caller of
+  `ii42_am_build_replacement()`, and it always requests streaming page-native
+  segment output. For SAE, `ii42_am_semantic_builder_finish()` currently builds
+  the current segment source and then serializes an additional `EATMH004`
+  `BufFile`; the caller immediately closes that file and resets its byte count.
+  Both convergent publishers explicitly reject a replacement that still owns
+  legacy semantic bytes or a semantic file. The serialized payload therefore
+  has no current consumer but adds build I/O and ownership branches.
+- Make the AM semantic finish boundary return only the current lexical index,
+  semantic postings, and input fingerprints. Remove discarded semantic-file
+  outputs and replacement ownership checks/cleanup. Retain document merge,
+  segment-source validation, runtime signature, legacy writer implementation,
+  impact-head/frontier construction, and all storage-v2 rejection fields in
+  this slice; their independent deletion audits follow separately.
+- This is a mechanical removal of unobservable work, not a representation or
+  score change. Product inventory must reject the discarded AM payload writer
+  and replacement fields. Qualify the complete 4i matrix and stop on any root,
+  score/order, semantic posting count, lock/WAL, lifecycle, RSS, or BM25 change.
+
+ARCH-3 slice 4j closure evidence:
+
+- The AM semantic finish boundary now returns only the current page-native
+  lexical index, semantic postings, and input fingerprints. It no longer
+  serializes, owns, closes, validates, or publishes a discarded semantic
+  `BufFile`; replacement and convergent publication contain no legacy payload
+  branch. Impact-head/frontier construction and the standalone legacy writer
+  remain deliberately untouched for their separate audits.
+- The fresh staged root is `/tmp/ii42-arch3-4j-stage.Yyd3V4`. Source, staged,
+  and installed dylibs share SHA-256
+  `000666c5d010fbc185017a20011a535f3b423b69c39f0d02509482a15126eb5a`.
+  Control and version SQL remain byte-identical across all three boundaries at
+  SHA-256
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and
+  `948bc86d0fa6d49a29078b24ed74c2faa40df31f95e14c42983ed3c13f2db634`.
+- Independent golden parity passes at `/tmp/ii42-arch3-4j-golden.json` with
+  unchanged manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native lifecycle
+  passes `80/80`, real-model mutable lifecycle passes `71/71`, and
+  transaction/2PC/restart passes `21/21` in the matching `/tmp/ii42-arch3-4j-*`
+  JSON artifacts.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+  PG18 and CMake builds are warning-clean; CTest passes `1/1`; inventory,
+  modified-script `py_compile`, retired-name scan, and `git diff --check` pass.
+  No public SQL, root bytes, runtime signature, score/order, lock/WAL,
+  completion/preload ownership, or BM25 contract changed.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
