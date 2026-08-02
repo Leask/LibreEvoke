@@ -885,7 +885,6 @@ def check_c_contract(errors: list[str]) -> None:
 
     longjmp_ownership_required = (
         'ii42_am_pending_sae_mutation **volatile mutations;',
-        'struct ii42_am_reindex_cleanup',
         'ii42_am_query_operator_cleanup_create(void)',
         'ii42_am_visibility_ctx *visibility;',
         'ii42_am_semantic_builder contract;',
@@ -896,6 +895,30 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: longjmp-safe cleanup ownership is '
                 f'missing {needle!r}'
             )
+    reindex_start = source.find(
+        '\nstatic void\nii42_am_reindex_relation('
+    )
+    reindex_end = source.find(
+        '\nstatic void\nii42_am_rebuild_index_oid(',
+        reindex_start,
+    )
+    if reindex_start < 0 or reindex_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: reindex cleanup block not found'
+        )
+    else:
+        reindex_block = source[reindex_start:reindex_end]
+        for needle in (
+            'Relation volatile heapRelation = NULL;',
+            'PG_FINALLY();',
+            'table_close(heapRelation, AccessShareLock);',
+            'ii42_am_unlock_generation_barrier(indexRelation);',
+        ):
+            if needle not in reindex_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: reindex longjmp cleanup is '
+                    f'missing {needle!r}'
+                )
     operator_start = source.find(
         'PG_FUNCTION_INFO_V1(ii42_match_query_tokens_op)'
     )

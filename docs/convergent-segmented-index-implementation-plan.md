@@ -1212,6 +1212,56 @@ ARCH-3 slice 4c qualification correction:
   corruption/refresh scenario passes end to end; this is a test-only correction
   and changes no runtime contract.
 
+ARCH-3 slice 4c-mechanical-1 build/publication boundary:
+
+- `ambuild` and `ambuildempty` already select convergent v3 unconditionally,
+  but both retain dead generation-delta publication branches. Remove those
+  branches and make `ii42_am_build_common()` express the one-way v3 contract
+  directly; do not change replacement construction, v3 root bytes, or the
+  current builder/memory-budget policy.
+- Explicit `REINDEX` and `ii42_index_refresh` are recovery operations, not
+  ordinary maintenance. They must always rescan the heap and publish v3,
+  including when the input metapage is unsupported or corrupt. Remove the
+  legacy incremental-compaction dispatch from this recovery boundary; never
+  replace it with a maintenance-triggered whole-index rebuild.
+- Delete only build-owned leaves made unused by those dispatch changes. Legacy
+  online-maintenance staging/publication still belongs to the next mechanical
+  slice, so shared generation writers remain until that caller is removed.
+- Stop on any root-byte, score/order, lock/WAL, BM25 baseline, or lifecycle
+  change. Validate the storage-layout recovery fixture, corruption/refresh,
+  independent golden, native lifecycle, and warning-clean PG18 build before
+  committing this slice independently.
+
+ARCH-3 slice 4c-mechanical-1 closure evidence:
+
+- `ii42_am_build_common()` and `ambuildempty()` now have one explicit v3
+  publication path. The dead empty-fork generation payload writer and the
+  unused truncate-and-publish v2 wrapper are deleted. Replacement building,
+  builder selection, memory budgeting, generation-barrier ownership, and the
+  page-native publisher are unchanged.
+- `ii42_am_reindex_relation()` no longer derives a storage route from the old
+  metapage or builds a generation-delta replacement. Explicit refresh and every
+  REINDEX caller rescan the heap and publish v3. Its inventory gate now checks
+  the remaining longjmp-owned heap relation and generation barrier rather than
+  requiring a removed v2 replacement/tail holder.
+- The staged package at
+  `/tmp/ii42-arch3-4c-mech1-stage.5aV71a` passes core CTest `1/1`, isolated SQL
+  regression `1/1`, independent golden parity at
+  `/tmp/ii42-arch3-4c-mech1-golden.json`, native lifecycle `80/80` at
+  `/tmp/ii42-arch3-4c-mech1-native80.json`, and real-model SAE lifecycle
+  `15/15` at `/tmp/ii42-arch3-4c-mech1-sae-lifecycle.json`.
+- The physical storage fixture passes all 12 rejection boundaries and recovers
+  version `2 -> 3`, ten hits, and one subsequent INSERT at
+  `/tmp/ii42-arch3-4c-mech1-storage-boundary.json`. Payload corruption also
+  recovers through explicit refresh. The independent golden retains manifest
+  digest `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- PG18 compiles without warning. Source, staged, and installed dylibs share
+  SHA-256 `9e92266e6b244ffeaa41818ed6a5b2b6ca6f86461108ebf994c892f28091ae37`;
+  product inventory, modified-script `py_compile`, and `git diff --check` pass.
+  The next slice may remove legacy online-maintenance staging/publication and
+  its newly unreachable overlay closure, but must not widen this commit.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

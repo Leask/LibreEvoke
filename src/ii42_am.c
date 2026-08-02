@@ -2049,8 +2049,7 @@ static void ii42_am_build_incremental_unified_replacement(
 static IndexBuildResult *ii42_am_build_common(
     Relation heapRelation,
     Relation indexRelation,
-    IndexInfo *indexInfo,
-    bool convergent_segment_build
+    IndexInfo *indexInfo
 );
 static void ii42_am_xact_callback(XactEvent event, void *arg);
 static void ii42_am_subxact_callback(
@@ -21626,79 +21625,6 @@ ii42_am_write_semantic_pages_at(
 }
 
 static void
-ii42_am_write_init_payload_pages(
-    Relation indexRelation,
-    const uint8_t *bytes,
-    size_t bytes_len,
-    uint16 page_kind,
-    uint32 generation,
-    BlockNumber expected_start_blkno,
-    uint32 expected_data_pages
-)
-{
-    const Size header_size = ii42_am_generation_page_header_size();
-    const Size max_payload = ii42_am_generation_page_max_payload();
-    size_t offset = 0;
-    uint32 ordinal = 0;
-
-    if (bytes == NULL || bytes_len == 0 || expected_data_pages == 0)
-    {
-        ereport(ERROR, (errmsg("ii42 initialization payload is empty")));
-    }
-    if (page_kind != II42_AM_PAGE_GENERATION_DATA &&
-        page_kind != II42_AM_PAGE_SEMANTIC_DATA)
-    {
-        ereport(
-            ERROR,
-            (errmsg("invalid ii42 initialization payload type"))
-        );
-    }
-    if (RelationGetNumberOfBlocksInFork(
-            indexRelation,
-            INIT_FORKNUM) != expected_start_blkno)
-    {
-        ereport(
-            ERROR,
-            (errmsg("unexpected ii42 initialization payload start"))
-        );
-    }
-
-    while (offset < bytes_len)
-    {
-        ii42_am_generation_data_page page_header;
-        char page_contents[BLCKSZ - SizeOfPageHeaderData];
-        size_t copy_len = Min((size_t) max_payload, bytes_len - offset);
-
-        memset(page_contents, 0, sizeof(page_contents));
-        memset(&page_header, 0, sizeof(page_header));
-        page_header.magic = II42_AM_MAGIC;
-        page_header.version = II42_AM_VERSION;
-        page_header.page_kind = page_kind;
-        page_header.used_bytes = (uint32) copy_len;
-        page_header.generation = generation;
-        page_header.ordinal = ordinal;
-        memcpy(page_contents, &page_header, sizeof(page_header));
-        memcpy(page_contents + header_size, bytes + offset, copy_len);
-        ii42_am_write_init_page_at(
-            indexRelation,
-            expected_start_blkno + (BlockNumber) ordinal,
-            page_contents,
-            header_size + copy_len
-        );
-        ordinal++;
-        offset += copy_len;
-    }
-
-    if (ordinal != expected_data_pages)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 initialization payload page count mismatch"))
-        );
-    }
-}
-
-static void
 ii42_am_set_semantic_meta(
     ii42_am_meta_page *meta,
     BlockNumber start_blkno,
@@ -22320,51 +22246,6 @@ ii42_am_publish_replacement_generation(
 }
 
 static void
-ii42_am_write_replacement_relation(
-    Relation indexRelation,
-    const ii42_am_replacement *replacement,
-    const ii42_am_delta_tail *tail,
-    uint16 cache_epoch,
-    uint16 flags
-)
-{
-    ii42_am_meta_page empty_meta;
-    uint64 rebuild_count;
-
-    memset(&empty_meta, 0, sizeof(empty_meta));
-    empty_meta.magic = II42_AM_MAGIC;
-    empty_meta.version = II42_AM_VERSION;
-    empty_meta.page_kind = II42_AM_PAGE_META;
-
-    ii42_am_lock_generation_barrier(indexRelation);
-    PG_TRY();
-    {
-        rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-        RelationTruncate(indexRelation, 0);
-        ii42_am_write_new_page(
-            indexRelation,
-            &empty_meta,
-            sizeof(empty_meta)
-        );
-        ii42_am_publish_replacement_generation(
-            indexRelation,
-            replacement,
-            tail,
-            cache_epoch,
-            flags,
-            tail == NULL ? 0 : tail->pending_writes,
-            tail == NULL ? 0 : tail->pending_deletes,
-            rebuild_count
-        );
-    }
-    PG_FINALLY();
-    {
-        ii42_am_unlock_generation_barrier(indexRelation);
-    }
-    PG_END_TRY();
-}
-
-static void
 ii42_am_publish_replacement_segments(
     Relation indexRelation,
     ForkNumber fork_number,
@@ -22758,25 +22639,13 @@ ii42_am_next_cache_epoch(Relation indexRelation)
 static void
 ii42_am_reindex_relation(
     Relation indexRelation,
-    IndexInfo *indexInfo,
-    bool force_full_rebuild
+    IndexInfo *indexInfo
 )
 {
-    struct ii42_am_reindex_cleanup
-    {
-        ii42_am_replacement replacement;
-        ii42_am_delta_tail pending_tail;
-        bool replacement_valid;
-    } *cleanup;
     Relation volatile heapRelation = NULL;
     IndexBuildResult *result;
-    ii42_am_meta_page meta;
-    ii42_am_meta_page current_meta;
-    ii42_am_payload_health_state health;
-    bool incremental_compaction = false;
     volatile bool maintenance_locked = false;
 
-    cleanup = palloc0(sizeof(*cleanup));
     ii42_am_lock_generation_barrier(indexRelation);
     maintenance_locked = true;
     PG_TRY();
@@ -22785,73 +22654,20 @@ ii42_am_reindex_relation(
             indexRelation->rd_index->indrelid,
             AccessShareLock
         );
-        ii42_am_read_meta(indexRelation, &meta);
-        if (!force_full_rebuild)
+        result = ii42_am_build_common(
+            heapRelation,
+            indexRelation,
+            indexInfo
+        );
+        if (result != NULL)
         {
-            ii42_am_payload_health(indexRelation, &meta, &health);
-            incremental_compaction =
-                ii42_am_incremental_unified_compaction_eligible(
-                    indexRelation,
-                    &meta,
-                    &health
-                );
-        }
-        if (incremental_compaction)
-        {
-            uint16 cache_epoch;
-
-            ii42_am_build_incremental_unified_replacement(
-                heapRelation,
-                indexRelation,
-                &meta,
-                &cleanup->replacement,
-                &cleanup->pending_tail
-            );
-            cleanup->replacement_valid = true;
-            cache_epoch = ii42_am_next_cache_epoch(indexRelation);
-            ii42_am_write_replacement_relation(
-                indexRelation,
-                &cleanup->replacement,
-                &cleanup->pending_tail,
-                cache_epoch,
-                0
-            );
-            ii42_am_read_meta(indexRelation, &current_meta);
-            ii42_am_shared_preload_retire_obsolete(
-                indexRelation,
-                &current_meta
-            );
-            ii42_am_schedule_auto_preload(indexRelation);
-        }
-        else
-        {
-            result = ii42_am_build_common(
-                heapRelation,
-                indexRelation,
-                indexInfo,
-                ii42_am_meta_uses_convergent_segment_storage(&meta)
-            );
-            if (result != NULL)
-            {
-                pfree(result);
-            }
+            pfree(result);
         }
         table_close(heapRelation, AccessShareLock);
         heapRelation = NULL;
-        if (cleanup->replacement_valid)
-        {
-            ii42_am_replacement_free(&cleanup->replacement);
-            ii42_am_delta_tail_free(&cleanup->pending_tail);
-            cleanup->replacement_valid = false;
-        }
     }
     PG_FINALLY();
     {
-        if (cleanup->replacement_valid)
-        {
-            ii42_am_replacement_free(&cleanup->replacement);
-            ii42_am_delta_tail_free(&cleanup->pending_tail);
-        }
         if (heapRelation != NULL)
         {
             table_close(heapRelation, AccessShareLock);
@@ -22860,7 +22676,6 @@ ii42_am_reindex_relation(
         {
             ii42_am_unlock_generation_barrier(indexRelation);
         }
-        pfree(cleanup);
     }
     PG_END_TRY();
 }
@@ -22898,7 +22713,7 @@ ii42_am_rebuild_index_oid(Oid index_oid)
     }
     PG_TRY();
     {
-        ii42_am_reindex_relation(indexRelation, indexInfo, false);
+        ii42_am_reindex_relation(indexRelation, indexInfo);
     }
     PG_CATCH();
     {
@@ -25262,7 +25077,7 @@ ii42_am_try_blocking_maintain_oid(Oid index_oid)
             CommandCounterIncrement();
             PushActiveSnapshot(GetLatestSnapshot());
             pushed_snapshot = true;
-            ii42_am_reindex_relation(indexRelation, indexInfo, false);
+            ii42_am_reindex_relation(indexRelation, indexInfo);
             PopActiveSnapshot();
             pushed_snapshot = false;
             ii42_am_read_meta(indexRelation, &meta);
@@ -40620,8 +40435,7 @@ static IndexBuildResult *
 ii42_am_build_common(
     Relation heapRelation,
     Relation indexRelation,
-    IndexInfo *indexInfo,
-    bool convergent_segment_build
+    IndexInfo *indexInfo
 )
 {
     ii42_am_replacement replacement;
@@ -40629,54 +40443,33 @@ ii42_am_build_common(
     ii42_am_rebuild_builder builder;
     IndexBuildResult *result;
     uint16 cache_epoch;
-    bool stream_build;
 
     ii42_am_validate_relation_policy(indexRelation);
     builder = ii42_am_choose_explicit_build_builder(
         heapRelation,
         indexRelation
     );
-    stream_build =
-        (
-            !ii42_am_sae_enabled(indexRelation) &&
-            builder != II42_AM_REBUILD_BUILDER_STANDARD
-        ) ||
-        convergent_segment_build;
     ii42_am_build_replacement(
         heapRelation,
         indexRelation,
         indexInfo,
         builder,
-        stream_build,
-        convergent_segment_build,
+        true,
+        true,
         &replacement
     );
     cache_epoch = ii42_am_next_cache_epoch(indexRelation);
     /*
-     * Explicit CREATE INDEX / REINDEX must use the same low-memory publish
-     * path as online maintenance once the builder has been forced to compact
-     * or spill. Otherwise a large controlled rebuild still allocates a full
-     * serialized index copy at the final write stage.
+     * Explicit CREATE INDEX / REINDEX always publishes the page-native v3
+     * representation. Large controlled rebuilds therefore keep the same
+     * low-memory final write path after a compact or spill builder is chosen.
      */
-    if (convergent_segment_build)
-    {
-        ii42_am_write_convergent_segment_relation(
-            indexRelation,
-            &replacement,
-            cache_epoch,
-            0
-        );
-    }
-    else
-    {
-        ii42_am_write_replacement_relation(
-            indexRelation,
-            &replacement,
-            NULL,
-            cache_epoch,
-            0
-        );
-    }
+    ii42_am_write_convergent_segment_relation(
+        indexRelation,
+        &replacement,
+        cache_epoch,
+        0
+    );
     ii42_am_read_meta(indexRelation, &current_meta);
     ii42_am_shared_preload_retire_obsolete(
         indexRelation,
@@ -40701,8 +40494,7 @@ ii42_ambuild(
     return ii42_am_build_common(
         heapRelation,
         indexRelation,
-        indexInfo,
-        true
+        indexInfo
     );
 }
 
@@ -40712,8 +40504,6 @@ ii42_ambuildempty(Relation indexRelation)
     struct
     {
         ii42_index index;
-        uint8_t *index_bytes;
-        bytea *semantic_payload;
     } *cleanup;
     ii42_am_replacement replacement;
     ii42_am_meta_page meta;
@@ -40722,19 +40512,11 @@ ii42_ambuildempty(Relation indexRelation)
     Oid source_type;
     bool create_empty_token;
     bool sae_enabled;
-    bool convergent_segment_build;
     const char *model_path = NULL;
     uint32 lexical_dims = 0;
     uint32 total_dims = 0;
     float4 semantic_budget_ratio = 0.0f;
-    size_t index_bytes_len = 0;
-    const uint8_t *semantic_bytes = NULL;
-    size_t semantic_bytes_len = 0;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1] = {0};
-    uint32 primary_data_pages;
-    uint32 semantic_data_pages;
-    BlockNumber semantic_start_blkno;
-    BlockNumber expected_blocks;
 
     ii42_init_reloptions();
     ii42_am_validate_relation_policy(indexRelation);
@@ -40751,7 +40533,6 @@ ii42_ambuildempty(Relation indexRelation)
     source_type = ii42_am_source_type(indexRelation);
     ii42_am_validate_source_type(source_type);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
-    convergent_segment_build = true;
     ii42_am_read_params(
         indexRelation,
         &params,
@@ -40783,7 +40564,7 @@ ii42_ambuildempty(Relation indexRelation)
             );
         }
 
-        if (sae_enabled && convergent_segment_build)
+        if (sae_enabled)
         {
             status = ii42_build_index_from_term_entries(
                 NULL,
@@ -40818,8 +40599,7 @@ ii42_ambuildempty(Relation indexRelation)
                 &cleanup->index
             );
         }
-        if ((convergent_segment_build || !sae_enabled) &&
-            status != II42_OK)
+        if (status != II42_OK)
         {
             ereport(
                 ERROR,
@@ -40846,174 +40626,39 @@ ii42_ambuildempty(Relation indexRelation)
             );
         }
 
-        if (convergent_segment_build)
-        {
-            memset(&replacement, 0, sizeof(replacement));
-            replacement.source_type = source_type;
-            replacement.index = cleanup->index;
-            replacement.index_valid = true;
-            replacement.segment_sae = sae_enabled;
-            memcpy(
-                replacement.semantic_signature,
-                semantic_signature,
-                sizeof(replacement.semantic_signature)
-            );
+        memset(&replacement, 0, sizeof(replacement));
+        replacement.source_type = source_type;
+        replacement.index = cleanup->index;
+        replacement.index_valid = true;
+        replacement.segment_sae = sae_enabled;
+        memcpy(
+            replacement.semantic_signature,
+            semantic_signature,
+            sizeof(replacement.semantic_signature)
+        );
 
-            memset(&meta, 0, sizeof(meta));
-            meta.magic = II42_AM_MAGIC;
-            meta.version = II42_AM_VERSION;
-            meta.page_kind = II42_AM_PAGE_META;
-            ii42_am_write_init_page_at(
-                indexRelation,
-                0,
-                &meta,
-                sizeof(meta)
-            );
-            ii42_am_publish_replacement_segments(
-                indexRelation,
-                INIT_FORKNUM,
-                &replacement,
-                1,
-                0,
-                1
-            );
-        }
-        else if (!sae_enabled)
-        {
-            status = ii42_serialize_index(
-                &cleanup->index,
-                &cleanup->index_bytes,
-                &index_bytes_len
-            );
-            if (status != II42_OK)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg(
-                        "failed to serialize empty ii42 index: %s",
-                        ii42_strerror(status)
-                    ))
-                );
-            }
-        }
-        else
-        {
-            cleanup->semantic_payload =
-                ii42_semantic_build_empty_unified_payload(
-                II42_AM_SEMANTIC_IMPACT_HEAD_SIZE,
-                total_dims,
-                lexical_dims,
-                (uint32) params.method,
-                (uint32) params.idf_method,
-                params.k1,
-                params.b,
-                params.delta,
-                semantic_budget_ratio
-            );
-            semantic_bytes = (const uint8_t *) VARDATA_ANY(
-                cleanup->semantic_payload
-            );
-            semantic_bytes_len =
-                VARSIZE_ANY_EXHDR(cleanup->semantic_payload);
-        }
-
-        if (!convergent_segment_build)
-        {
-            primary_data_pages = ii42_am_generation_data_pages_required(
-                0,
-                index_bytes_len
-            );
-            semantic_data_pages = ii42_am_generation_data_pages_required(
-                0,
-                semantic_bytes_len
-            );
-            if (!sae_enabled && primary_data_pages == 0)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg(
-                        "empty ii42 index serialization has no pages"
-                    ))
-                );
-            }
-
-            memset(&meta, 0, sizeof(meta));
-            meta.magic = II42_AM_MAGIC;
-            meta.version = II42_AM_VERSION;
-            meta.page_kind = II42_AM_PAGE_META;
-            meta.cache_epoch = 1;
-            meta.source_type = source_type;
-            meta.index_bytes_len = index_bytes_len;
-            meta.rebuild_count = 1;
-            meta.storage_version = II42_AM_STORAGE_GENERATION_DELTA;
-            meta.active_generation = 1;
-            meta.active_start_blkno = 1;
-            meta.active_data_pages = primary_data_pages;
-            semantic_start_blkno = 1 + (BlockNumber) primary_data_pages;
-            expected_blocks = semantic_start_blkno +
-                (BlockNumber) semantic_data_pages;
-            meta.delta_start_blkno = expected_blocks;
-            ii42_am_set_semantic_meta(
-                &meta,
-                semantic_start_blkno,
-                semantic_data_pages,
-                0,
-                semantic_bytes_len,
-                semantic_signature
-            );
-
-            ii42_am_write_init_page_at(
-                indexRelation,
-                0,
-                &meta,
-                sizeof(meta)
-            );
-            if (primary_data_pages > 0)
-            {
-                ii42_am_write_init_payload_pages(
-                    indexRelation,
-                    cleanup->index_bytes,
-                    index_bytes_len,
-                    II42_AM_PAGE_GENERATION_DATA,
-                    1,
-                    meta.active_start_blkno,
-                    primary_data_pages
-                );
-            }
-            if (semantic_data_pages > 0)
-            {
-                ii42_am_write_init_payload_pages(
-                    indexRelation,
-                    semantic_bytes,
-                    semantic_bytes_len,
-                    II42_AM_PAGE_SEMANTIC_DATA,
-                    1,
-                    semantic_start_blkno,
-                    semantic_data_pages
-                );
-            }
-            if (RelationGetNumberOfBlocksInFork(
-                    indexRelation,
-                    INIT_FORKNUM) != expected_blocks)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 initialization fork size mismatch"))
-                );
-            }
-        }
+        memset(&meta, 0, sizeof(meta));
+        meta.magic = II42_AM_MAGIC;
+        meta.version = II42_AM_VERSION;
+        meta.page_kind = II42_AM_PAGE_META;
+        ii42_am_write_init_page_at(
+            indexRelation,
+            0,
+            &meta,
+            sizeof(meta)
+        );
+        ii42_am_publish_replacement_segments(
+            indexRelation,
+            INIT_FORKNUM,
+            &replacement,
+            1,
+            0,
+            1
+        );
     }
     PG_FINALLY();
     {
         ii42_index_free(&cleanup->index);
-        if (cleanup->index_bytes != NULL)
-        {
-            free(cleanup->index_bytes);
-        }
-        if (cleanup->semantic_payload != NULL)
-        {
-            pfree(cleanup->semantic_payload);
-        }
         pfree(cleanup);
     }
     PG_END_TRY();
@@ -47640,7 +47285,7 @@ ii42_amvacuumcleanup(
         IndexInfo *indexInfo;
 
         indexInfo = BuildIndexInfo(info->index);
-        ii42_am_reindex_relation(info->index, indexInfo, false);
+        ii42_am_reindex_relation(info->index, indexInfo);
         if (indexInfo != NULL)
         {
             pfree(indexInfo);
@@ -66425,7 +66070,7 @@ ii42_refresh_index(PG_FUNCTION_ARGS)
         ii42_am_require_index_owner(indexRelation);
         indexInfo = BuildIndexInfo(indexRelation);
         CommandCounterIncrement();
-        ii42_am_reindex_relation(indexRelation, indexInfo, true);
+        ii42_am_reindex_relation(indexRelation, indexInfo);
         result = ii42_am_describe_relation(indexRelation);
         pfree(indexInfo);
         indexInfo = NULL;
@@ -66685,7 +66330,7 @@ ii42_maintain_index(PG_FUNCTION_ARGS)
             CommandCounterIncrement();
             PushActiveSnapshot(GetLatestSnapshot());
             pushed_snapshot = true;
-            ii42_am_reindex_relation(indexRelation, indexInfo, false);
+            ii42_am_reindex_relation(indexRelation, indexInfo);
             PopActiveSnapshot();
             pushed_snapshot = false;
             result = ii42_am_describe_relation(indexRelation);
