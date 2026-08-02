@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3a.1 qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3b qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3631,6 +3631,50 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. The health projection moves in a separate
 mechanical commit.
+
+ARCH-4 slice 3b closure evidence:
+
+- `ii42_am_meta.h` now solely owns the payload-health value result and typed
+  projection declaration; `ii42_am_meta.c` owns the byte-identical function
+  body. `ii42_am.c` has no duplicate type, definition, or private prototype and
+  retains all policy at its 14 call sites. Object inspection shows one undefined
+  reference in `ii42_am.o`, one implementation in `ii42_am_meta.o`, and no
+  exported dylib symbol.
+- Inventory enforces one owner and rejects manifest/segment-page, mutation-debt,
+  rebuild, document-COW, runtime/model, writer/WAL, scheduler, cache, or
+  publication authority in the meta module. The extraction reduces
+  `ii42_am.c` to 45,933 lines without moving a callback or mutable authority.
+- The final staged package at `/tmp/ii42-arch4-health-stage.IRLbkG` passes the
+  complete metapage edge gate at `/tmp/ii42-arch4-health-meta.json` and the
+  one-page bounded corruption/recovery gate at
+  `/tmp/ii42-arch4-health-corrupt.json`. Every prior reason, fail-closed query
+  and preload result, explicit refresh, and ten repaired hits remain exact.
+- Independent golden parity passes at `/tmp/ii42-arch4-health-golden.json`,
+  retaining manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80` at `/tmp/ii42-arch4-health-native.json`; real-model
+  lexical-first SAE lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-health-sae.json`.
+- Isolated SQL regression passes `1/1` under
+  `/tmp/ii42-arch4-health-regression.ggs2Em`; schema and runtime-role privilege
+  smokes pass. Fresh warning-clean PG18, CMake/CTest `1/1` at
+  `/tmp/ii42-arch4-health-cmake.mxiU9Q`, `py_compile`, product inventory,
+  hidden-symbol inspection, and diff checks pass.
+- A 40,000-document, five-trial A/B against the preceding staged artifact
+  passes all 22 exactness/performance gates in both
+  `/tmp/ii42-arch4-health-perf-old.json` and
+  `/tmp/ii42-arch4-health-perf-new.json`. New/old median mean ratios across
+  static-before, static-after, fragmented, workload-folded, impact, and static
+  reference are `1.0166x`, `0.9997x`, `1.0201x`, `0.9961x`, `0.9945x`, and
+  `1.0010x`; HOT_FOLD QPS is `1.0056x`. The mixed direction and bounded range
+  show no systematic regression and stay inside the frozen 5% gate.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `ca7df44d63c2c5c7475ba854dd25ae50026b6b05aac52c7a09ea11e029a0acd0`.
+  SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 

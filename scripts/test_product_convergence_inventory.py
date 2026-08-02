@@ -1897,6 +1897,17 @@ def check_c_contract(errors: list[str]) -> None:
             'metapage wire layout does not have one header owner: '
             f'{owners or "<none>"}'
         )
+    health_layout = 'typedef struct ii42_am_payload_health_state'
+    health_layout_owners = []
+    for path in sorted((REPO_ROOT / 'src').glob('*.[ch]')):
+        if health_layout in path.read_text(encoding='utf-8'):
+            health_layout_owners.append(path)
+    if health_layout_owners != [AM_META_HEADER_PATH]:
+        owners = ', '.join(path.name for path in health_layout_owners)
+        errors.append(
+            'payload-health value layout does not have one header owner: '
+            f'{owners or "<none>"}'
+        )
     for constant in (
         'II42_AM_MAGIC',
         'II42_AM_VERSION',
@@ -1925,6 +1936,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_segment_read_root_from_meta',
         'ii42_am_relation_nblocks',
         'ii42_am_read_meta',
+        'ii42_am_payload_health',
         'ii42_am_meta_has_pending_maintenance',
     )
     for function in meta_read_functions:
@@ -1985,6 +1997,10 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_model',
         'ii42_segment_read_root_serialize',
         'ii42_segment_publish',
+        'ii42_segment_pages_',
+        'ii42_am_convergent_mutation_debt',
+        'ii42_am_rebuild',
+        'ii42_document_cow',
     ):
         if forbidden_meta_dependency in meta_source:
             errors.append(

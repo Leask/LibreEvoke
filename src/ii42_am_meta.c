@@ -84,6 +84,78 @@ ii42_am_relation_nblocks(Relation indexRelation)
     return RelationGetNumberOfBlocks(indexRelation);
 }
 
+void
+ii42_am_payload_health(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_payload_health_state *health_out
+)
+{
+    ii42_segment_read_root root;
+    BlockNumber nblocks;
+    ii42_status status;
+
+    memset(health_out, 0, sizeof(*health_out));
+    health_out->status = "ok";
+    health_out->reason = "ok";
+    if (meta == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = meta == NULL
+            ? "missing_meta"
+            : "unsupported_storage_layout";
+        return;
+    }
+
+    nblocks = ii42_am_relation_nblocks(indexRelation);
+    status = ii42_am_segment_read_root_from_meta(meta, &root);
+    health_out->capacity_bytes =
+        (uint64) nblocks * (uint64) BLCKSZ;
+    if (status != II42_OK)
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = "invalid_segment_read_root";
+        return;
+    }
+    health_out->expected_bytes =
+        (uint64) root.published_block_high_watermark *
+        (uint64) BLCKSZ;
+    if (root.published_block_high_watermark > (uint32) nblocks)
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = "segment_root_out_of_bounds";
+        return;
+    }
+    if ((meta->flags & II42_AM_FLAG_CORRUPT) != 0)
+    {
+        health_out->corrupt = true;
+        health_out->rebuild_required = true;
+        health_out->status = "corrupt";
+        health_out->reason = "marked_corrupt";
+        return;
+    }
+    if ((meta->flags & II42_AM_FLAG_REBUILD_REQUIRED) != 0)
+    {
+        health_out->rebuild_required = true;
+        health_out->status = "rebuild_required";
+        health_out->reason = "marked_rebuild_required";
+        return;
+    }
+    if ((meta->flags & II42_AM_FLAG_STALE) != 0)
+    {
+        health_out->rebuild_required = true;
+        health_out->status = "stale";
+        health_out->reason = "stale";
+    }
+}
+
 static void
 ii42_am_normalize_meta_storage(
     ii42_am_meta_page *meta,

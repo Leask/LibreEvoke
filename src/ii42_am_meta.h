@@ -51,6 +51,16 @@ typedef struct ii42_am_meta_page
     ];
 } ii42_am_meta_page;
 
+typedef struct ii42_am_payload_health_state
+{
+    bool corrupt;
+    bool rebuild_required;
+    const char *status;
+    const char *reason;
+    uint64 expected_bytes;
+    uint64 capacity_bytes;
+} ii42_am_payload_health_state;
+
 bool ii42_am_meta_uses_convergent_segment_storage(
     const ii42_am_meta_page *meta
 );
@@ -66,6 +76,11 @@ void ii42_am_read_meta(
     ii42_am_meta_page *meta_out
 );
 BlockNumber ii42_am_relation_nblocks(Relation indexRelation);
+void ii42_am_payload_health(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_payload_health_state *health_out
+);
 bool ii42_am_meta_has_pending_maintenance(
     const ii42_am_meta_page *meta
 );
