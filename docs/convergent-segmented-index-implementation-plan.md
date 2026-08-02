@@ -2887,6 +2887,65 @@ Extraction order:
 7. Reduce `ii42_am.c` to AM registration and forwarding, then remove dead
    declarations, duplicate helpers, compatibility branches, and broad headers.
 
+#### ARCH-4 Slice 1a: Reloption Authority Contract
+
+The first extraction is deliberately smaller than the proposed options/policy
+module. It moves only the PostgreSQL reloption schema, parser, defaults, and
+definition-time validation into `ii42_am_options.c`. Policy recommendation,
+GUC registration, runtime-contract calculation, status projection, and every
+mutation, maintenance, root, WAL, and scan path remain in their current owners.
+
+The new private `ii42_am_options.h` owns the immutable parsed layout
+`ii42_am_options`, the `ii42_am_consistency` values stored in that layout, and
+only these entrypoints:
+
+- `ii42_init_reloptions()` registers the process-local reloption kind and its
+  schema once during extension initialization;
+- `ii42_amoptions()` is the PostgreSQL AM callback that builds and validates
+  one relation's relcache-owned `rd_options` value.
+
+`ii42_am_options.c` privately owns `ii42_relopt_kind`, the initialization flag,
+the method and consistency enum members, the `relopt_parse_elt` table, option
+name lookup, SAE/BM25 policy validation, and SAE eventual-default application.
+Those definitions move rather than being copied. `ii42_am.c` continues to call
+the two entrypoints and read the typed immutable layout; no second parser,
+default, validator, or compatibility route may remain.
+
+Ownership and dependency contract:
+
+- the module acquires no relation lock, snapshot, root, buffer, WAL resource,
+  runtime lease, or model session;
+- `build_reloptions()` allocates the returned varlena under PostgreSQL's normal
+  reloptions/relcache lifecycle; the module retains no per-index or backend
+  copy and owns no cleanup callback;
+- validation may allocate the temporary `DefElem` list in the current memory
+  context and must free it before return or rely on PostgreSQL error cleanup;
+- the module depends only on PostgreSQL reloptions/definition APIs plus the
+  current BM25 method constants from `ii42_core.h`; it must not include AM
+  implementation-private state;
+- PGXS adds `ii42_am_options.o`. The PG-independent CMake core intentionally
+  remains unchanged because it does not compile PostgreSQL AM modules.
+
+Mechanical acceptance gate:
+
+1. Source inventory finds exactly one reloption schema, parser, defaulting
+   route, and validator, all in `ii42_am_options.c`; `ii42_am.c` retains only
+   calls and typed `rd_options` reads.
+2. Installed SQL, AM callback assignment, reloption names/defaults/errors,
+   omitted-consistency SAE behavior, and BM25 realtime behavior are unchanged.
+3. Page-native golden IDs/order/scores and manifest digest are unchanged;
+   default-SAE CRUD/worker completion and BM25 lifecycle remain exact.
+4. Source, staged, and installed dylibs from the slice are byte-identical to
+   one another. A changed dylib relative to ARCH-3 is expected from object
+   extraction, but any score, root-byte, SQL/control, lock/WAL, RSS, or measured
+   BM25 baseline change stops the slice for diagnosis.
+5. PG18 PGXS, CMake/CTest, isolated regression, extension schema/ACL, product
+   inventory, modified-script `py_compile`, and `git diff --check` pass from
+   fresh stage and evidence directories before the mechanical commit closes.
+
+This contract is a planning-only commit. The subsequent mechanical move is a
+separate commit and may not widen into policy or SQL-control extraction.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
