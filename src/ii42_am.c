@@ -131,7 +131,6 @@
      II42_STORAGE_FLAG_HAS_EMPTY_TOKEN |                              \
      II42_STORAGE_FLAG_HAS_EXACT_STATS)
 #define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
-#define II42_AM_GENERATION_BARRIER_LOCK_TAG UINT32_C(0x32534255)
 #define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
@@ -1492,8 +1491,6 @@ static void ii42_am_append_convergent_l0_upsert(
     bool *isnull,
     ItemPointer heap_tid
 );
-static void ii42_am_lock_generation_barrier_oid(Oid index_oid);
-static void ii42_am_unlock_generation_barrier_oid(Oid index_oid);
 static LockAcquireResult ii42_am_lock_writer_barrier_oid(
     Oid index_oid,
     LOCKMODE lock_mode,
@@ -1503,8 +1500,6 @@ static void ii42_am_unlock_writer_barrier_oid(
     Oid index_oid,
     LOCKMODE lock_mode
 );
-static void ii42_am_lock_generation_barrier(Relation indexRelation);
-static void ii42_am_unlock_generation_barrier(Relation indexRelation);
 static void ii42_am_cache_reset_all(void);
 static void ii42_am_cleanup_reserved_preload_slot(void);
 static void ii42_am_cache_shmem_exit(int code, Datum arg);
@@ -12733,48 +12728,6 @@ ii42_am_append_convergent_l0_upsert(
     PG_END_TRY();
 }
 
-static void
-ii42_am_lock_generation_barrier_oid(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    /*
-     * Protect generation identity and retired segments without placing a
-     * heavyweight relation lock in PostgreSQL's CREATE/REINDEX lock graph.
-     * Readers hold ShareLock while using a snapped generation. Publication,
-     * truncation, and in-place normalization require ExclusiveLock.
-     */
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_GENERATION_BARRIER_LOCK_TAG,
-        index_oid,
-        0
-    );
-    (void) LockAcquire(&tag, ExclusiveLock, false, false);
-}
-
-static void
-ii42_am_unlock_generation_barrier_oid(Oid index_oid)
-{
-    LOCKTAG tag;
-
-    SET_LOCKTAG_ADVISORY(
-        tag,
-        MyDatabaseId,
-        II42_AM_GENERATION_BARRIER_LOCK_TAG,
-        index_oid,
-        0
-    );
-    if (!LockRelease(&tag, ExclusiveLock, false))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 generation barrier is not held"))
-        );
-    }
-}
-
 static LockAcquireResult
 ii42_am_lock_writer_barrier_oid(
     Oid index_oid,
@@ -12813,18 +12766,6 @@ ii42_am_unlock_writer_barrier_oid(
     {
         ereport(ERROR, (errmsg("ii42 writer barrier is not held")));
     }
-}
-
-static void
-ii42_am_lock_generation_barrier(Relation indexRelation)
-{
-    ii42_am_lock_generation_barrier_oid(RelationGetRelid(indexRelation));
-}
-
-static void
-ii42_am_unlock_generation_barrier(Relation indexRelation)
-{
-    ii42_am_unlock_generation_barrier_oid(RelationGetRelid(indexRelation));
 }
 
 static void

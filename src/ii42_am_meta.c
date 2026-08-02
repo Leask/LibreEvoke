@@ -5,12 +5,15 @@
 #include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
+#include "storage/lock.h"
 #include "utils/builtins.h"
 #include "utils/rel.h"
 
 #include "ii42_am_meta.h"
 #include "ii42_am_options.h"
 #include "ii42_segment_pages.h"
+
+#define II42_AM_GENERATION_BARRIER_LOCK_TAG UINT32_C(0x32534255)
 
 StaticAssertDecl(
     sizeof(ii42_am_meta_page) <= BLCKSZ - MAXALIGN(SizeOfPageHeaderData),
@@ -87,6 +90,60 @@ ii42_am_relation_nblocks(Relation indexRelation)
      */
     RelationCloseSmgr(indexRelation);
     return RelationGetNumberOfBlocks(indexRelation);
+}
+
+static void
+ii42_am_lock_generation_barrier_oid(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    /*
+     * Protect generation identity and retired segments without placing a
+     * heavyweight relation lock in PostgreSQL's CREATE/REINDEX lock graph.
+     * Readers hold ShareLock while using a snapped generation. Publication,
+     * truncation, and in-place normalization require ExclusiveLock.
+     */
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_GENERATION_BARRIER_LOCK_TAG,
+        index_oid,
+        0
+    );
+    (void) LockAcquire(&tag, ExclusiveLock, false, false);
+}
+
+static void
+ii42_am_unlock_generation_barrier_oid(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_GENERATION_BARRIER_LOCK_TAG,
+        index_oid,
+        0
+    );
+    if (!LockRelease(&tag, ExclusiveLock, false))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 generation barrier is not held"))
+        );
+    }
+}
+
+void
+ii42_am_lock_generation_barrier(Relation indexRelation)
+{
+    ii42_am_lock_generation_barrier_oid(RelationGetRelid(indexRelation));
+}
+
+void
+ii42_am_unlock_generation_barrier(Relation indexRelation)
+{
+    ii42_am_unlock_generation_barrier_oid(RelationGetRelid(indexRelation));
 }
 
 void

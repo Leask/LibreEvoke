@@ -898,7 +898,6 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_semantic_builder_finish(',
         'II42_AM_APPEND_LOCK_TAG',
         'ii42_am_lock_maintenance_xact(',
-        'II42_AM_GENERATION_BARRIER_LOCK_TAG',
         'ii42_am_lock_writer_barrier_oid(',
         'ii42_am_schedule_background_maintenance(indexRelation)',
         'AND NOT COALESCE(c.reloptions, ARRAY[]::text[])',
@@ -2829,6 +2828,146 @@ def check_c_contract(errors: list[str]) -> None:
                     f'acquired forbidden authority: {forbidden!r}'
                 )
         meta_read_source = meta_read_source.replace(ordinal_block, '')
+    generation_barrier_tag = 'II42_AM_GENERATION_BARRIER_LOCK_TAG'
+    if meta_source.count(
+            f'#define {generation_barrier_tag} UINT32_C(0x32534255)') != 1:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: generation barrier tag changed'
+        )
+    for path, implementation_source in all_c_sources.items():
+        if path == AM_META_SOURCE_PATH:
+            continue
+        if generation_barrier_tag in implementation_source:
+            errors.append(
+                f'{path.name}: generation barrier tag escaped root authority'
+            )
+    generation_barrier_functions = (
+        'ii42_am_lock_generation_barrier',
+        'ii42_am_unlock_generation_barrier',
+    )
+    for function in generation_barrier_functions:
+        definition = re.compile(rf'\nvoid\n{re.escape(function)}\(')
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: generation barrier does not have one root '
+                f'owner: {owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: generation barrier does not '
+                f'have one declaration: {function}'
+            )
+        if source.count(f'{function}(') != 2:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: generation barrier caller count '
+                f'changed: {function}'
+            )
+    for function in (
+        'ii42_am_lock_generation_barrier_oid',
+        'ii42_am_unlock_generation_barrier_oid',
+    ):
+        if meta_source.count(f'\nstatic void\n{function}(') != 1:
+            errors.append(
+                f'{AM_META_SOURCE_PATH.name}: private OID generation '
+                f'barrier changed: {function}'
+            )
+        if function in meta_header:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: private OID generation '
+                f'barrier escaped: {function}'
+            )
+        for path, implementation_source in all_c_sources.items():
+            if path == AM_META_SOURCE_PATH:
+                continue
+            if function in implementation_source:
+                errors.append(
+                    f'{path.name}: private OID generation barrier escaped: '
+                    f'{function}'
+                )
+    generation_barrier_start = meta_source.find(
+        '\nstatic void\nii42_am_lock_generation_barrier_oid('
+    )
+    generation_barrier_end = meta_source.find(
+        '\n\nvoid\nii42_am_mark_buffer_dirty_with_wal(',
+        generation_barrier_start,
+    )
+    if generation_barrier_start < 0 or generation_barrier_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: generation barrier closure not '
+            'found'
+        )
+    else:
+        generation_barrier_block = meta_source[
+            generation_barrier_start:generation_barrier_end
+        ]
+        for required in (
+            'SET_LOCKTAG_ADVISORY(',
+            'MyDatabaseId,',
+            'II42_AM_GENERATION_BARRIER_LOCK_TAG,',
+            'index_oid,',
+            '(void) LockAcquire(&tag, ExclusiveLock, false, false);',
+            'if (!LockRelease(&tag, ExclusiveLock, false))',
+            'ii42 generation barrier is not held',
+            'RelationGetRelid(indexRelation)',
+        ):
+            if required not in generation_barrier_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: generation barrier is '
+                    f'missing {required!r}'
+                )
+        if generation_barrier_block.count('SET_LOCKTAG_ADVISORY(') != 2:
+            errors.append(
+                f'{AM_META_SOURCE_PATH.name}: generation barrier advisory '
+                'key count changed'
+            )
+        for forbidden in (
+            'II42_AM_WRITER_BARRIER_LOCK_TAG',
+            'LockAcquire(&tag, ShareLock',
+            'LockRelease(&tag, ShareLock',
+            'ConditionalLock',
+            'RelationTruncate(',
+            'LockRelation',
+            'LockBuffer',
+            'MarkBufferDirty',
+            'START_CRIT_SECTION',
+            'XLog',
+            'table_open(',
+            'table_close(',
+            'ii42_am_publish',
+            'ii42_am_schedule',
+            'ii42_am_preload',
+            'ii42_am_maintenance',
+            'ii42_runtime',
+            'ii42_model',
+            'ambulkdelete',
+            'ii42_page_query',
+        ):
+            if forbidden in generation_barrier_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: generation barrier acquired '
+                    f'forbidden authority: {forbidden!r}'
+                )
+        meta_read_source = meta_read_source.replace(
+            generation_barrier_block,
+            '',
+        )
+    if source.count(
+            '#define II42_AM_WRITER_BARRIER_LOCK_TAG '
+            'UINT32_C(0x32534242)') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: writer barrier ownership changed'
+        )
+    if 'II42_AM_WRITER_BARRIER_LOCK_TAG' in meta_source:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: writer barrier entered root '
+            'authority'
+        )
     page_write_functions = (
         'ii42_am_mark_buffer_dirty_with_wal',
         'ii42_am_write_page_at',

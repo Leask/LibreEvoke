@@ -84,6 +84,8 @@ void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
 );
+void ii42_am_lock_generation_barrier(Relation indexRelation);
+void ii42_am_unlock_generation_barrier(Relation indexRelation);
 void ii42_am_mark_buffer_dirty_with_wal(
     Relation indexRelation,
     Buffer buffer
