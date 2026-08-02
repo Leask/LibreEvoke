@@ -861,11 +861,10 @@ def check_c_contract(errors: list[str]) -> None:
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
-        'ii42_am_generation_manifest',
-        'ii42_am_publish_replacement_generation(',
+        'ii42_am_publish_convergent_segment_meta(',
         'II42_AM_APPEND_LOCK_TAG',
         'II42_AM_GENERATION_BARRIER_LOCK_TAG',
-        'ii42_am_try_lock_generation_barrier(indexRelation)',
+        'ii42_am_lock_writer_barrier_oid(',
         'ii42_am_schedule_background_maintenance(indexRelation)',
         'AND NOT COALESCE(c.reloptions, ARRAY[]::text[])',
         "@> ARRAY['consistency=manual']::text[]",
@@ -884,7 +883,7 @@ def check_c_contract(errors: list[str]) -> None:
         )
 
     longjmp_ownership_required = (
-        'ii42_am_pending_sae_mutation **volatile mutations;',
+        'struct ii42_am_convergent_completion_cleanup',
         'ii42_am_query_operator_cleanup_create(void)',
         'ii42_am_visibility_ctx *visibility;',
         'ii42_am_semantic_builder contract;',
@@ -950,45 +949,176 @@ def check_c_contract(errors: list[str]) -> None:
                 'stable cleanup owner'
             )
 
-    if source.count(
-        'ii42_am_try_lock_generation_barrier(indexRelation)'
-    ) < 3:
-        errors.append(
-            f'{AM_SOURCE_PATH.name}: online generation publishers do not both '
-            'use the non-blocking generation barrier'
-        )
-
-    freeze_start = source.find(
-        '\nstatic uint32\nii42_am_freeze_delta_record_xids('
+    maintenance_start = source.find(
+        '\nstatic text *\nii42_am_try_maintain_index_oid('
     )
-    freeze_end = source.find(
-        '\nstatic void\nii42_am_write_generation_pages_at(',
-        freeze_start,
+    maintenance_end = source.find(
+        '\nPG_FUNCTION_INFO_V1(ii42_try_maintain_index)',
+        maintenance_start,
     )
-    if freeze_start < 0 or freeze_end < 0:
+    if maintenance_start < 0 or maintenance_end < 0:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: delta XID freeze block not found'
+            f'{AM_SOURCE_PATH.name}: v3 maintenance selector not found'
         )
     else:
-        freeze_block = source[freeze_start:freeze_end]
-        freeze_order = (
-            'ii42_am_try_lock_generation_barrier(indexRelation)',
-            'ii42_am_lock_append(indexRelation)',
-            'ii42_am_read_meta(indexRelation, &meta)',
-            'ii42_am_unlock_append(indexRelation)',
-            'ii42_am_unlock_generation_barrier(indexRelation)',
-        )
-        freeze_positions = [
-            freeze_block.find(needle) for needle in freeze_order
-        ]
-        if (
-            any(position < 0 for position in freeze_positions)
-            or freeze_positions != sorted(freeze_positions)
+        maintenance_block = source[maintenance_start:maintenance_end]
+        for needle in (
+            'ii42_am_require_convergent_segment_storage(&initial_meta)',
+            'ii42_am_rotate_convergent_active_l0(indexRelation)',
+            'ii42_am_try_seal_pending_l0(',
+            'ii42_am_complete_convergent_semantic(',
+            'ii42_am_try_reclaim_retired_pages(',
+            'ii42_am_try_compact_segments(',
+            'reason=no_pending, mode=convergent_segment',
         ):
+            if needle not in maintenance_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 maintenance selector is '
+                    f'missing {needle!r}'
+                )
+        for forbidden in (
+            'ii42_am_online_maintain_relation(',
+            'ii42_am_reindex_relation(',
+            'ii42_am_note_delta_record',
+            'ii42_am_complete_pending_semantic(',
+        ):
+            if forbidden in maintenance_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 maintenance selector retains '
+                    f'legacy dispatch {forbidden!r}'
+                )
+
+    insert_start = source.find('\nstatic bool\nii42_aminsert(')
+    insert_end = source.find(
+        '\nstatic void\nii42_aminsertcleanup(',
+        insert_start,
+    )
+    if insert_start < 0 or insert_end < 0:
+        errors.append(f'{AM_SOURCE_PATH.name}: v3 insert block not found')
+    else:
+        insert_block = source[insert_start:insert_end]
+        for needle in (
+            'ii42_am_require_convergent_segment_storage(&meta)',
+            'ii42_am_append_convergent_l0_upsert(',
+            'ii42_am_schedule_background_maintenance(indexRelation)',
+        ):
+            if needle not in insert_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 insert is missing {needle!r}'
+                )
+        for forbidden in (
+            'ii42_am_note_delta_record',
+            'ii42_am_queue_sae_mutation',
+            'ii42_am_reindex_relation(',
+        ):
+            if forbidden in insert_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 insert retains legacy writer '
+                    f'{forbidden!r}'
+                )
+
+    bulkdelete_start = source.find(
+        '\nstatic IndexBulkDeleteResult *\nii42_ambulkdelete('
+    )
+    bulkdelete_end = source.find(
+        '\nstatic IndexBulkDeleteResult *\nii42_amvacuumcleanup(',
+        bulkdelete_start,
+    )
+    if bulkdelete_start < 0 or bulkdelete_end < 0:
+        errors.append(f'{AM_SOURCE_PATH.name}: v3 bulk-delete block not found')
+    else:
+        bulkdelete_block = source[bulkdelete_start:bulkdelete_end]
+        for needle in (
+            'ii42_am_require_convergent_segment_storage(&meta)',
+            'ii42_am_record_convergent_deletes(',
+        ):
+            if needle not in bulkdelete_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 bulk-delete is missing '
+                    f'{needle!r}'
+                )
+        if 'ii42_am_record_exact_deletes(' in bulkdelete_block:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: delta XID freeze no longer uses '
-                'the non-blocking generation-to-append lock order'
+                f'{AM_SOURCE_PATH.name}: v3 bulk-delete retains the retired '
+                'generation-relative tombstone writer'
             )
+
+    vacuum_start = bulkdelete_end
+    vacuum_end = source.find(
+        '\nstatic bool\nii42_amcanreturn(',
+        vacuum_start,
+    )
+    if vacuum_start < 0 or vacuum_end < 0:
+        errors.append(f'{AM_SOURCE_PATH.name}: v3 VACUUM cleanup not found')
+    else:
+        vacuum_block = source[vacuum_start:vacuum_end]
+        for needle in (
+            'ii42_am_require_convergent_segment_storage(&meta)',
+            'ii42_am_get_stats(info->index, stats)',
+        ):
+            if needle not in vacuum_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 VACUUM cleanup is missing '
+                    f'{needle!r}'
+                )
+        for forbidden in (
+            'ii42_am_freeze_delta_record_xids(',
+            'ii42_am_reindex_relation(',
+        ):
+            if forbidden in vacuum_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: v3 VACUUM cleanup retains '
+                    f'legacy work {forbidden!r}'
+                )
+
+    root_store_start = source.find(
+        '\nstatic void\nii42_am_l0_store_root('
+    )
+    root_store_end = source.find(
+        '\nstatic XLogRecPtr\nii42_am_l0_rotate_active_locked(',
+        root_store_start,
+    )
+    if root_store_start < 0 or root_store_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: linked-L0 root writer not found'
+        )
+    else:
+        root_store_block = source[root_store_start:root_store_end]
+        for needle in (
+            'meta->pending_write_tuples = 0;',
+            'meta->pending_delete_tuples = 0;',
+        ):
+            if needle not in root_store_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: page-native root writer does '
+                    f'not clear legacy debt counter {needle!r}'
+                )
+
+    debt_read_start = source.find(
+        '\nstatic void\nii42_am_convergent_mutation_debt_read('
+    )
+    debt_read_end = source.find(
+        '\nstatic uint64\nii42_am_segment_manifest_object_bytes(',
+        debt_read_start,
+    )
+    if debt_read_start < 0 or debt_read_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: linked-L0 debt reader not found'
+        )
+    else:
+        debt_read_block = source[debt_read_start:debt_read_end]
+        for needle in (
+            'memset(debt_out, 0, sizeof(*debt_out));',
+            'if (!ii42_am_maintenance_tracking_enabled(index_relation))',
+            'debt_out->upserts = meta->pending_write_tuples;',
+            'debt_out->retirements = meta->pending_delete_tuples;',
+            'debt_out->records = snapshot.record_count;',
+        ):
+            if needle not in debt_read_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: linked-L0 debt authority is '
+                    f'missing {needle!r}'
+                )
 
     reader_start = source.find(
         'ii42_semantic_reader_open_expected_internal('
@@ -1004,7 +1134,6 @@ def check_c_contract(errors: list[str]) -> None:
     else:
         reader_block = source[reader_start:reader_end]
         reader_order = (
-            'ii42_am_flush_pending_sae_mutations(index_oid)',
             'reader->index_relation = index_open(index_oid, AccessShareLock)',
             'ii42_unified_delta_snapshot_lock(index_oid)',
             'ii42_am_read_meta(reader->index_relation, &meta)',
@@ -1032,23 +1161,28 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(f'{AM_SOURCE_PATH.name}: transaction callback not found')
     else:
         callback_block = source[callback_start:callback_end]
-        for needle in (
-            'ii42_am_flush_all_pending_sae_mutations()',
-            'ii42_am_flush_pending_maintenance_activity()',
+        for required in (
+            'ii42_am_touch_background_maintenance()',
+            'ii42_am_cache_release_shared_preload_leases()',
+            'ii42_am_clear_pinned_maintenances()',
         ):
-            if needle not in callback_block:
+            if required not in callback_block:
                 errors.append(
                     f'{AM_SOURCE_PATH.name}: transaction callback is missing '
-                    f'append-only flush {needle!r}'
+                    f'current cleanup/wakeup authority {required!r}'
                 )
         for forbidden in (
+            'pending_maintenance_activity',
+            'ii42_am_note_maintenance_activity(',
             'ii42_am_reindex_relation(',
             'ii42_am_publish_replacement_generation(',
+            'ii42_am_flush_all_pending_sae_mutations()',
+            'ii42_am_compile_pending_sae_batch(',
         ):
             if forbidden in callback_block:
                 errors.append(
-                    f'{AM_SOURCE_PATH.name}: transaction callback can publish '
-                    f'a non-rollbackable generation via {forbidden!r}'
+                    f'{AM_SOURCE_PATH.name}: transaction callback retains '
+                    f'foreground model or generation work {forbidden!r}'
                 )
 
     reader_close_start = source.find(
@@ -1322,10 +1456,14 @@ def check_c_contract(errors: list[str]) -> None:
             'is missing'
         )
     eventual_completion_contracts = (
-        '#define II42_AM_UNIFIED_DELTA_VERSION UINT16_C(5)',
         '#define II42_AM_EVENTUAL_BACKLOG_MIN_RECORDS',
         '#define II42_AM_EVENTUAL_BACKLOG_MIN_BYTES',
-        'ii42_am_complete_pending_semantic(',
+        'ii42_am_complete_convergent_semantic(',
+        'ii42_am_rotate_convergent_semantic_transitions(',
+        'ii42_am_append_convergent_semantic_complete(',
+        'ii42_am_append_convergent_semantic_quarantine(',
+        'II42_L0_RECORD_SEMANTIC_COMPLETE',
+        'II42_L0_RECORD_SEMANTIC_QUARANTINE',
         'ii42_am_eventual_backlog_limits(',
         'semantic_completion_due',
         '\\"semantic_completion\\":{\\"enabled\\":%s,',
@@ -1339,16 +1477,6 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: asynchronous eventual contract is '
                 f'missing {contract!r}'
             )
-    for contract in (
-        '#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING',
-        '#define II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED',
-    ):
-        if contract not in semantic_header:
-            errors.append(
-                f'{SEMANTIC_HEADER_PATH.name}: asynchronous eventual contract '
-                f'is missing {contract!r}'
-            )
-
     required_storage_contract = (
         '#define II42_STORAGE_CURRENT_VERSION 2U',
     )
@@ -1522,7 +1650,6 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'savepoint_commit_is_immediately_visible_via_delta',
         'bulk_dml_is_lexical_first_and_worker_batched',
         'failed_subtransactions_release_pending_mutation_memory',
-        'ii42.test_sae_batch_error_after_cleanup',
         'vacuum_tombstone_prevents_tid_reuse_resurrection',
         'skipped_index_cleanup_preserves_mvcc_results',
         'vacuum_records_generation_pinned_tombstones',
@@ -1580,7 +1707,6 @@ def check_cache_failure_smoke(errors: list[str]) -> None:
         'ii42.test_generation_dsm_attach_invalid_after_pin',
         'ii42.test_overlay_error_after_load',
         'ii42.test_overlay_error_after_visibility_begin',
-        'ii42.test_vacuum_error_after_load',
         'RSS_GROWTH_LIMIT_KIB',
         'descriptor_files',
         'dsm_files',

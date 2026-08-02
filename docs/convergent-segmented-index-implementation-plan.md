@@ -1262,6 +1262,118 @@ ARCH-3 slice 4c-mechanical-1 closure evidence:
   The next slice may remove legacy online-maintenance staging/publication and
   its newly unreachable overlay closure, but must not widen this commit.
 
+ARCH-3 slice 4c-mechanical-2 mutation/maintenance boundary:
+
+- The installed mutation and VACUUM boundaries now reject storage version 2
+  before dispatch. Simplify `aminsert`, `ambulkdelete`, and `amvacuumcleanup`
+  to the existing v3 linked-L0/COW behavior; remove only the unreachable
+  generation-relative delta writer, tombstone, XID-freeze, and rebuild paths.
+- The v3 maintenance selector always returns after one bounded rotation,
+  seal, compaction, semantic-completion, reclamation, fold, tail-cleanup, or
+  `no_pending` result. Delete the unreachable legacy online-generation branch
+  below that selector and then remove only staging/publication leaves that
+  lose their final caller.
+- Preserve the current append lock, transaction writer barrier, checked-root
+  revalidation, WAL order, semantic worker ownership, and exact COW retirement
+  behavior. Ordinary maintenance must not acquire a heap scan or invoke the
+  explicit refresh/REINDEX builder.
+- This slice does not alter payload decoding, scan/query preparation, status,
+  preload, or sealed-snapshot diagnostics. Any legacy reader reached from
+  those boundaries remains for the following independently validated slice.
+- Validate foreground BM25/SAE mutation, exact VACUUM retirement, transaction
+  and 2PC cleanup, semantic completion, restart, physical replay, storage-v2
+  rejection/recovery, independent golden parity, and warning-clean PG18 before
+  committing the slice.
+
+ARCH-3 slice 4c-mechanical-2 implementation checkpoint:
+
+- `aminsert`, `ambulkdelete`, `amvacuumcleanup`, and the maintenance selector
+  now expose only the current linked-L0/document-COW bounded path. Unreachable
+  generation staging, exact-delete tombstones, XID freezing, foreground SAE
+  batching, hidden rebuild, and post-selector online-maintenance code are
+  removed together with helpers that lost their final caller.
+- Automatic v3 debt now has one authority: exact linked-L0 records. The
+  transaction-scoped pending-activity list had lost its final producer and is
+  removed; transaction end only preserves cache/lease cleanup, deferred worker
+  wakeup, and the qualified precommit fault boundary. Manual-consistency BM25
+  retains metapage stale counters because it deliberately publishes no L0.
+- A repeated large-VACUUM replay exposed a timing-dependent mixed-authority
+  state after the worker sealed the retirement frontier:
+  `delta.records=0` with legacy `delta.retirements=1`. The v3 no-callback
+  estimate could write a metapage counter even though only an exact RETIRE can
+  be consumed by the v3 selector. Automatic policies now admit only callback-
+  proven RETIRE records; estimates remain manual-only. Repeated frontier runs
+  must prove the phantom debt cannot recur before this slice closes.
+- The first post-removal 8-writer/8-reader SAE replay then exposed a second
+  exactness boundary: heap cardinality converged to four while the sealed
+  document directory retained six records. VACUUM had proved the old heap TID
+  dead, but its compare-and-append guard required the complete document-COW
+  record to remain byte-equivalent. Concurrent semantic completion can change
+  mutable semantic state without changing the slot incarnation, so the exact
+  retirement was silently abandoned. RETIRE now binds to immutable incarnation
+  identity (slot, born sequence, heap TID, length, and semantic-input
+  fingerprint); semantic completion and quarantine retain their complete-record
+  guard. Three independent 8x8 replays at
+  `/tmp/ii42-arch3-retire-identity-concurrency-8x8-{a,b,c}.json` each completed
+  `288/288` mutations and converged heap/index/sealed cardinality to `4/4/4`
+  with zero linked-L0 records, semantic pending rows, or runtime failures.
+- The next 140k fault-injected replay proved the stale counter was also still
+  observable: a cleared linked frontier could report `records=0` with
+  `retirements=1`. Automatic page-native policies now initialize debt only
+  from the checked linked-L0 snapshot, while manual consistency alone may read
+  the legacy metapage counters. Every page-native root advance clears those
+  counters, preventing stale state from surviving rotation, seal, or COW
+  publication. Product inventory freezes both invariants. Three fresh runs at
+  `/tmp/ii42-arch3-exact-debt-frontier-{a,b,c}.json` pass all `10/10` failure,
+  resume, idempotence, seal, restart, and post-frontier-write gates.
+- Semantic completion remains worker-owned and batched. Query readers no
+  longer invoke the removed foreground semantic queue.
+- The generic cache-failure fixture no longer requires the retired generation
+  exact-delete VACUUM hook. Current partial document-COW failure, recovery, and
+  restart coverage remains authoritative in
+  `test_convergent_vacuum_frontier_smoke.py`.
+- The remaining cache-failure matrix intentionally does not qualify this
+  mutation slice. Its first failing injection is
+  `ii42.test_payload_error_after_alloc`, which is reachable only from the
+  retired generation-v2 payload loader. The following read/cache slice must
+  remove that loader, its overlay/DSM hooks, and their fixture expectations as
+  one authority-preserving change; this slice does not widen into query
+  preparation.
+
+ARCH-3 slice 4c-mechanical-2 closure evidence:
+
+- The staged root is
+  `/tmp/ii42-arch3-4c-mech2-exact-debt-stage.B1CjCs`. Source and staged dylibs
+  share SHA-256
+  `342836ec50478af3861bfc0b54d74d34cd204cc6e090c07a049acc8ec48f72ab`.
+  A live backend mapping audit loaded only that staged dylib, not the older
+  system installation.
+- Native lifecycle passes `80/80` at
+  `/tmp/ii42-arch3-exact-debt-native.json`; the real-model mutable lifecycle
+  passes `71/71` at
+  `/tmp/ii42-arch3-exact-debt-sae-lifecycle.json`; and transaction, savepoint,
+  2PC, MVCC, VACUUM, and crash-restart pass `21/21` at
+  `/tmp/ii42-arch3-exact-debt-transactional.json`.
+- Full 8-writer/8-reader SAE concurrency completes `288/288` mutations with
+  exact `4/4/4` heap/index/sealed cardinality, zero L0 and semantic debt, and
+  zero runtime failures at
+  `/tmp/ii42-arch3-exact-debt-concurrency-8x8.json`. The three 140k
+  fault-injected VACUUM-frontier replays above remain `10/10` each.
+- Physical replication passes initial and linked-L0 replay, prepared
+  transactions, maintained CRUD, REINDEX, BM25/SAE type conversion, and DROP
+  at `/tmp/ii42-arch3-exact-debt-replication.json`. Independent page-native
+  golden parity passes at `/tmp/ii42-arch3-exact-debt-golden.json`.
+- The storage-layout fixture now accepts the same staged library/control roots
+  as the other PG18 gates. It rejects all 12 product boundaries on a patched
+  storage-v2 metapage and proves explicit REINDEX recovery to v3 at
+  `/tmp/ii42-arch3-exact-debt-storage-boundary.json`.
+- Isolated staged SQL regression passes `1/1` under
+  `/tmp/ii42-arch3-exact-debt-regression-20260801`; the core CMake test passes
+  `1/1`. Modified Python fixtures compile, product convergence inventory and
+  `git diff --check` pass. This independently closes the mutation/maintenance
+  deletion boundary; the next commit may address only legacy read/cache
+  dispatch.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

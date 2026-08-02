@@ -12,6 +12,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
+from test_convergent_segment_read_smoke import (
+    configure_cluster,
+    pg_config_value,
+)
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
@@ -31,6 +37,8 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
+    parser.add_argument('--extension-libdir', type=Path)
+    parser.add_argument('--extension-control-dir', type=Path)
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--json-output', type=Path)
     return parser.parse_args()
@@ -96,6 +104,11 @@ def initialize_cluster(
     pgdata: Path,
     socket_dir: Path,
     port: int,
+    *,
+    extension_libdir: Path,
+    system_libdir: Path,
+    extension_control_dir: Path,
+    system_sharedir: Path,
 ) -> None:
     run([
         str(pg_bin / 'initdb'),
@@ -107,11 +120,15 @@ def initialize_cluster(
         '-U',
         os.environ.get('USER', 'postgres'),
     ])
-    with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as config:
-        config.write("\nlisten_addresses = ''\n")
-        config.write(f"unix_socket_directories = '{socket_dir}'\n")
-        config.write(f'port = {port}\n')
-        config.write("shared_preload_libraries = ''\n")
+    configure_cluster(
+        pgdata,
+        socket_dir,
+        port,
+        extension_libdir=extension_libdir,
+        system_libdir=system_libdir,
+        extension_control_dir=extension_control_dir,
+        system_sharedir=system_sharedir,
+    )
 
 
 def start_cluster(pg_bin: Path, pgdata: Path) -> None:
@@ -417,6 +434,19 @@ def main() -> int:
         if not path.is_file():
             raise FileNotFoundError(f'missing PostgreSQL executable: {path}')
 
+    system_libdir = pg_config_value(pg_bin, '--pkglibdir')
+    system_sharedir = pg_config_value(pg_bin, '--sharedir')
+    extension_libdir = (
+        args.extension_libdir.expanduser().resolve()
+        if args.extension_libdir is not None
+        else system_libdir
+    )
+    extension_control_dir = extension_control_root(
+        args.extension_control_dir
+        if args.extension_control_dir is not None
+        else system_sharedir
+    )
+
     work_root = Path(tempfile.mkdtemp(
         prefix='ii42-v3-storage-boundary-',
         dir='/tmp',
@@ -428,7 +458,16 @@ def main() -> int:
     result: dict[str, object] | None = None
 
     try:
-        initialize_cluster(pg_bin, pgdata, socket_dir, port)
+        initialize_cluster(
+            pg_bin,
+            pgdata,
+            socket_dir,
+            port,
+            extension_libdir=extension_libdir,
+            system_libdir=system_libdir,
+            extension_control_dir=extension_control_dir,
+            system_sharedir=system_sharedir,
+        )
         start_cluster(pg_bin, pgdata)
         result = run_boundary(pg_bin, pgdata, socket_dir, port)
         print(json.dumps(result, indent=2, sort_keys=True))

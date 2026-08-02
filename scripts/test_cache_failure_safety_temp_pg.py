@@ -24,7 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Exercise cache allocation, DSM publication, overlay, query, '
-            'and VACUUM failure cleanup in one surviving backend.'
+            'and failure cleanup in one surviving backend.'
         ),
     )
     parser.add_argument(
@@ -192,7 +192,9 @@ def expect_scan_fault(connection: psycopg.Connection[Any]) -> None:
     try:
         scan_count(connection)
     except psycopg.Error as error:
-        expected = 'injected ii42 search result construction error'
+        expected = (
+            'injected ii42 page-native search result construction error'
+        )
         if expected not in str(error):
             raise AssertionError(
                 f'unexpected scan cleanup error: {error}'
@@ -341,7 +343,7 @@ def run_failure_matrix(
         expect_fault(
             connection,
             'ii42.test_search_error_after_rank',
-            'injected ii42 search result construction error',
+            'injected ii42 page-native search result construction error',
         )
     if query_count(connection) != 20:
         raise AssertionError('search cleanup retry did not return 20 hits')
@@ -534,42 +536,6 @@ def run_failure_matrix(
             f'before={rss_before}KiB after={rss_after}KiB '
             f'growth={rss_after - rss_before}KiB'
         )
-
-    with connection.cursor() as cursor:
-        cursor.execute(
-            'DELETE FROM failure_test.docs WHERE id BETWEEN 1 AND 100'
-        )
-        cursor.execute(
-            '''
-            SELECT set_config(
-                'ii42.test_vacuum_error_after_load',
-                'on',
-                false
-            )
-            '''
-        )
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute('VACUUM failure_test.docs')
-    except psycopg.Error as error:
-        if 'injected ii42 VACUUM exact-delete traversal error' not in str(error):
-            raise AssertionError(f'unexpected VACUUM error: {error}') from error
-    else:
-        raise AssertionError('VACUUM failure injection did not fail')
-    finally:
-        set_fault(
-            connection,
-            'ii42.test_vacuum_error_after_load',
-            False,
-        )
-
-    with connection.cursor() as cursor:
-        cursor.execute('VACUUM failure_test.docs')
-        cursor.execute('REINDEX INDEX failure_test.docs_idx')
-    clear_cache(connection)
-    if query_count(connection) != 20:
-        raise AssertionError('post-VACUUM REINDEX retry did not return 20 hits')
-
 
 def main() -> None:
     args = parse_args()
