@@ -12776,24 +12776,14 @@ ii42_am_write_convergent_segment_relation(
     uint16 flags
 )
 {
-    ii42_am_meta_page empty_meta;
     uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     uint64 rebuild_count;
-
-    memset(&empty_meta, 0, sizeof(empty_meta));
-    empty_meta.magic = II42_AM_MAGIC;
-    empty_meta.version = II42_AM_VERSION;
-    empty_meta.page_kind = II42_AM_PAGE_META;
 
     ii42_am_lock_generation_barrier(indexRelation);
     PG_TRY();
     {
-        rebuild_count = ii42_am_next_rebuild_count(indexRelation);
-        RelationTruncate(indexRelation, 0);
-        ii42_am_write_new_page(
-            indexRelation,
-            &empty_meta,
-            sizeof(empty_meta)
+        rebuild_count = ii42_am_prepare_replacement_relation(
+            indexRelation
         );
         ii42_am_runtime_contract_hash(indexRelation, contract_hash);
         ii42_am_publish_replacement_segments(

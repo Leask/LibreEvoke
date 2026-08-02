@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 
+#include "catalog/storage.h"
+
 #include "ii42_am_build.h"
 #include "ii42_am_meta.h"
 #include "ii42_segment_pages.h"
@@ -63,6 +65,28 @@ ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
         ii42_index_free(&output->index);
     }
     memset(output, 0, sizeof(*output));
+}
+
+/* Prepare MAIN for one caller-serialized replacement publication. */
+uint64
+ii42_am_prepare_replacement_relation(Relation indexRelation)
+{
+    ii42_am_meta_page empty_meta;
+    uint64 rebuild_count;
+
+    memset(&empty_meta, 0, sizeof(empty_meta));
+    empty_meta.magic = II42_AM_MAGIC;
+    empty_meta.version = II42_AM_VERSION;
+    empty_meta.page_kind = II42_AM_PAGE_META;
+
+    rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+    RelationTruncate(indexRelation, 0);
+    ii42_am_write_new_page(
+        indexRelation,
+        &empty_meta,
+        sizeof(empty_meta)
+    );
+    return rebuild_count;
 }
 
 /* Publish one checked rebuild bundle after caller-owned fork setup. */

@@ -1952,7 +1952,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nvoid\nii42_am_rebuild_output_release('
     )
     rebuild_release_end = build_source.find(
-        '\n\n/* Publish one checked rebuild bundle',
+        '\n\n/* Prepare MAIN for one caller-serialized replacement',
         rebuild_release_start,
     )
     if rebuild_release_start < 0 or rebuild_release_end < 0:
@@ -1996,6 +1996,96 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release '
                     f'acquired forbidden authority: {forbidden!r}'
                 )
+    replacement_prepare = 'ii42_am_prepare_replacement_relation'
+    replacement_prepare_definition = re.compile(
+        rf'\nuint64\n{re.escape(replacement_prepare)}\('
+    )
+    replacement_prepare_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if replacement_prepare_definition.search(implementation_source)
+    ]
+    if replacement_prepare_owners != [AM_BUILD_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in replacement_prepare_owners
+        )
+        errors.append(
+            f'{replacement_prepare}: replacement preparation does not have '
+            f'one build-module owner: {owner_names or "<none>"}'
+        )
+    if build_header.count(f'{replacement_prepare}(') != 1:
+        errors.append(
+            f'{AM_BUILD_HEADER_PATH.name}: replacement preparation does not '
+            'have one declaration'
+        )
+    if source.count(f'{replacement_prepare}(') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: replacement preparation does not have '
+            'exactly one caller'
+        )
+    replacement_prepare_start = build_source.find(
+        f'\nuint64\n{replacement_prepare}('
+    )
+    replacement_prepare_end = build_source.find(
+        '\n\n/* Publish one checked rebuild bundle',
+        replacement_prepare_start,
+    )
+    replacement_prepare_block = ''
+    if replacement_prepare_start < 0 or replacement_prepare_end < 0:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: replacement preparation closure '
+            'not found'
+        )
+    else:
+        replacement_prepare_block = build_source[
+            replacement_prepare_start:replacement_prepare_end
+        ]
+        for required in (
+            'ii42_am_meta_page empty_meta;',
+            'uint64 rebuild_count;',
+            'memset(&empty_meta, 0, sizeof(empty_meta));',
+            'empty_meta.magic = II42_AM_MAGIC;',
+            'empty_meta.version = II42_AM_VERSION;',
+            'empty_meta.page_kind = II42_AM_PAGE_META;',
+            'rebuild_count = ii42_am_next_rebuild_count(indexRelation);',
+            'RelationTruncate(indexRelation, 0);',
+            'ii42_am_write_new_page(',
+            '&empty_meta,',
+            'sizeof(empty_meta)',
+            'return rebuild_count;',
+        ):
+            if required not in replacement_prepare_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: replacement preparation '
+                    f'is missing {required!r}'
+                )
+        for forbidden in (
+            'LockAcquire',
+            'LockRelease',
+            'LockRelation',
+            'ii42_am_lock_generation_barrier',
+            'ii42_am_runtime_contract_hash(',
+            'ii42_am_publish_replacement_segments(',
+            'ii42_am_write_init_page_at(',
+            'ii42_am_next_cache_epoch(',
+            'table_index_build_scan',
+            'ii42_am_rebuild_memory_budget_choose(',
+            'ii42_am_schedule',
+            'ii42_am_preload',
+            'ii42_am_maintenance',
+            'ii42_am_convergent_mutation',
+            'ambulkdelete',
+            'ii42_page_query',
+            'ii42_runtime',
+            'ii42_model',
+            'PG_TRY',
+            'PG_FINALLY',
+        ):
+            if forbidden in replacement_prepare_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: replacement preparation '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
     rebuild_publisher = 'ii42_am_publish_replacement_segments'
     rebuild_publisher_definition = re.compile(
         rf'\nvoid\n{re.escape(rebuild_publisher)}\('
@@ -2030,6 +2120,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\n\nstatic uint64\nii42_am_rebuild_estimate_add(',
         rebuild_publisher_start,
     )
+    rebuild_publisher_block = ''
     if rebuild_publisher_start < 0 or rebuild_publisher_end < 0:
         errors.append(
             f'{AM_BUILD_SOURCE_PATH.name}: rebuild publisher closure not '
@@ -2102,7 +2193,7 @@ def check_c_contract(errors: list[str]) -> None:
             'MAIN',
             main_publish_start,
             main_publish_end,
-            'ii42_am_write_new_page(',
+            f'{replacement_prepare}(',
             'MAIN_FORKNUM',
         ),
         (
@@ -2139,6 +2230,42 @@ def check_c_contract(errors: list[str]) -> None:
                 errors.append(
                     f'{AM_SOURCE_PATH.name}: {label} caller is missing '
                     f'{required!r}'
+                )
+    if main_publish_start >= 0 and main_publish_end >= 0:
+        main_publish_block = source[
+            main_publish_start:main_publish_end
+        ]
+        lock_at = main_publish_block.find(
+            'ii42_am_lock_generation_barrier(indexRelation);'
+        )
+        prepare_at = main_publish_block.find(f'{replacement_prepare}(')
+        hash_at = main_publish_block.find(
+            'ii42_am_runtime_contract_hash(indexRelation, contract_hash);'
+        )
+        publish_at = main_publish_block.find(f'{rebuild_publisher}(')
+        unlock_at = main_publish_block.find(
+            'ii42_am_unlock_generation_barrier(indexRelation);'
+        )
+        if not (
+            0 <= lock_at < prepare_at < hash_at < publish_at < unlock_at
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: MAIN replacement lock, prepare, '
+                'hash, publish, and unlock order changed'
+            )
+        for forbidden in (
+            'ii42_am_meta_page empty_meta;',
+            'empty_meta.magic = II42_AM_MAGIC;',
+            'empty_meta.version = II42_AM_VERSION;',
+            'empty_meta.page_kind = II42_AM_PAGE_META;',
+            'RelationTruncate(indexRelation, 0);',
+            'ii42_am_next_rebuild_count(indexRelation);',
+            'ii42_am_write_new_page(',
+        ):
+            if forbidden in main_publish_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: MAIN replacement retained '
+                    f'duplicate preparation: {forbidden!r}'
                 )
     for retired_rebuild_output_name in (
         'ii42_am_replacement',
@@ -2314,11 +2441,16 @@ def check_c_contract(errors: list[str]) -> None:
                 f'owner: {owner_names or "<none>"}'
             )
     pure_build_source = build_source
-    if rebuild_publisher_start >= 0 and rebuild_publisher_end >= 0:
-        pure_build_source = (
-            build_source[:rebuild_publisher_start] +
-            build_source[rebuild_publisher_end:]
-        )
+    for authority_block in (
+        replacement_prepare_block,
+        rebuild_publisher_block,
+    ):
+        if authority_block:
+            pure_build_source = pure_build_source.replace(
+                authority_block,
+                '',
+                1,
+            )
     pure_build_source = '\n'.join(
         line
         for line in pure_build_source.splitlines()
@@ -2748,10 +2880,20 @@ def check_c_contract(errors: list[str]) -> None:
     if debt_start >= 0 and debt_end >= 0:
         meta_read_source = meta_read_source.replace(debt_block, '')
     ordinal_functions = (
-        ('ii42_am_next_rebuild_count', 'uint64'),
-        ('ii42_am_next_cache_epoch', 'uint16'),
+        (
+            'ii42_am_next_rebuild_count',
+            'uint64',
+            build_source,
+            AM_BUILD_SOURCE_PATH,
+        ),
+        (
+            'ii42_am_next_cache_epoch',
+            'uint16',
+            source,
+            AM_SOURCE_PATH,
+        ),
     )
-    for function, return_type in ordinal_functions:
+    for function, return_type, caller_source, caller_path in ordinal_functions:
         definition = re.compile(
             rf'\n{return_type}\n{re.escape(function)}\('
         )
@@ -2771,9 +2913,9 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_META_HEADER_PATH.name}: rebuild ordinal projection '
                 f'does not have one declaration: {function}'
             )
-        if source.count(f'{function}(') != 1:
+        if caller_source.count(f'{function}(') != 1:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: rebuild ordinal projection does not '
+                f'{caller_path.name}: rebuild ordinal projection does not '
                 f'have exactly one caller: {function}'
             )
     ordinal_start = meta_source.find(
@@ -3062,7 +3204,7 @@ def check_c_contract(errors: list[str]) -> None:
             'ii42_am_mark_buffer_dirty_with_wal': 2,
             'ii42_am_write_page_at': 0,
             'ii42_am_write_init_page_at': 1,
-            'ii42_am_write_new_page': 1,
+            'ii42_am_write_new_page': 0,
         }
         for function, expected_count in expected_am_calls.items():
             if source.count(f'{function}(') != expected_count:

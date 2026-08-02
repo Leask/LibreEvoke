@@ -49,6 +49,10 @@ void ii42_am_rebuild_output_release(
     ii42_am_rebuild_output *output
 );
 
+uint64 ii42_am_prepare_replacement_relation(
+    Relation index_relation
+);
+
 void ii42_am_publish_replacement_segments(
     Relation index_relation,
     ForkNumber fork_number,
