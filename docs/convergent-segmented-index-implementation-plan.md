@@ -427,7 +427,7 @@ Semantic-completion observability also no longer exposes the retired single
 chronological `frontier` object. The v3 contract is the exact COW pending count,
 sealed/unsealed actionable summaries, linked-L0 bytes/records, and bounded
 runtime telemetry. Mutable-lifecycle gates must consume those authorities;
-backlog limits remain covered by the separate hard-admission regression.
+capacity safety remains covered by the linked-L0 hard-frontier regression.
 
 The mutable suite's 4,096-record decoded-delta backpressure and complete
 unified-delta preload checks are also v2 contracts. V3 ingress is bounded by
@@ -1537,6 +1537,125 @@ ARCH-3 slice 4c-contract-2 closure evidence:
   fixtures compile, product convergence inventory and `git diff --check` pass.
   This closes the public preload/status contract independently; the next slice
   may only delete its unreachable generation-v2 control-plane closure.
+
+ARCH-3 slice 4c-mechanical-4 generation-v2 control-plane closure:
+
+- Simplify every entry that already requires convergent storage before its
+  dispatch: payload health validates only the checked v3 root; manual and
+  automatic preload call only relation-page warming plus `UNIFIED_WARM`; and
+  background candidate selection returns only linked-L0, semantic completion,
+  physical-tail, and workload-fold actions. Preserve their current lock,
+  fairness, urgency, and action-class ordering.
+- Remove the retired on-disk descriptor/DSM cleanup from cache clear. The
+  installed product never creates that directory or descriptor, and the beta
+  supports migration from `psql_bm25s`, not cleanup of intermediate research
+  cache artifacts. Keep bounded backend cache reset, shared derived-state
+  retirement, wakeup hints, and catalog reconcile.
+- Delete `BASE`, lexical-delta-cache, and tombstone shared-entry kinds and their
+  exact-state, admission, publication, generation-block, and decoded-overlay
+  helpers after their final unreachable callers are removed. Shared arena
+  identity, reserve/publish/evict logic remains for `UNIFIED_WARM` and
+  `HOT_FOLD` only.
+- Delete generation descriptor types/constants/path readers, old unified-page
+  and generation-delta prewarm helpers, descriptor-only DSM state, dead
+  generation waiters/counters, and foreground decoded-delta counters when the
+  warning/caller graph proves no current consumer. Do not remove page-native
+  cache snapshots, leases/workspaces, exact-root registry, HOT_FOLD, linked-L0
+  readers, or current model/runtime shared state.
+- Perform deletion in compiler-guided waves inside one mechanical commit. Each
+  wave must build before the next, and the final PG18 build must have no newly
+  unused static functions. Product inventory must reject the retired symbols
+  from installed runtime source rather than retain zero-valued compatibility
+  fields or fake callers.
+- Re-run the contract-2 matrix against fresh staged artifacts: independent
+  golden parity; native `80/80`; real-model mutable `71/71`; transactional
+  `21/21`; preload and standby preload; physical replication; storage-v2
+  rejection and REINDEX recovery; cache failure safety; backend RSS; SQL
+  regression; core tests; `py_compile`; inventory; artifact identity; and
+  `git diff --check`. Any score, TID, root bytes, linked-L0 debt, lock/WAL,
+  scheduler order, RSS, shared residency, or BM25 result change stops deletion.
+
+Implementation checkpoint (2026-08-01, mechanical wave 1-2):
+
+- Direct v3 dispatch is now in place for auto preload, background candidate
+  selection, payload health, preload, generation status, and cache clear. These
+  edits preserve the existing relation/maintenance locks, action ordering,
+  checked-root validation, page warming, `UNIFIED_WARM`, `HOT_FOLD`, linked-L0,
+  and catalog-reconcile authority; they only bypass the unreachable generation
+  descriptor and decoded-overlay branches.
+- The first PG18 build exposed 13 unused generation-v2 roots. Mechanical wave 2
+  removed exactly those definitions and rebuilt successfully. The resulting 18
+  warnings are the expected next private closure: five stale prototypes plus
+  descriptor identity/path helpers, old shared BASE state, generation-page
+  validators, decoded lexical/tombstone publishers, old threshold helpers, and
+  semantic pending/status scan helpers. No enum, shared-memory ABI, SQL status,
+  score, WAL, lock, or root-format contract has changed yet.
+- Continue only through compiler-confirmed dead symbols. After definitions and
+  declarations are warning-clean, shared-entry kinds/state and shared control
+  fields may be narrowed in a distinct internal-ABI wave before qualification.
+  Mechanical wave 3 removed the 18 warned declarations/definitions and rebuilt
+  successfully; the closure is now limited to ten old decoded-overlay/preload
+  helpers and semantic status-scan helpers. No current linked-L0 completion,
+  v3 scorer, HOT_FOLD, root-registry, lock, or WAL helper became unreachable.
+  Mechanical wave 4 removed those ten roots and rebuilt successfully; eight
+  generation-block construction/type helpers and semantic status-cursor
+  helpers remain in the compiler-confirmed dead closure.
+
+Implementation checkpoint (2026-08-01, mechanical wave 5-7):
+
+- Three further warning-guided waves removed the remaining generation-block
+  builder, decoded-overlay, descriptor, waiter, and semantic-status cursor
+  closure. The final PG18 build is warning-clean; no current linked-L0,
+  page-native scorer, semantic-completion, HOT_FOLD, root-registry, lock, WAL,
+  or runtime-session owner became unreachable.
+- Shared preload identity now admits only `UNIFIED_WARM` and `HOT_FOLD` entries.
+  The internal ABI version advances from 25 to 26, and reserve/publish remains
+  nonblocking: an entry already loading returns busy rather than adding a
+  waiter, timeout, retry loop, or backend-owned payload. Transaction cleanup no
+  longer invokes the removed shared-generation lease release, because current
+  entries never attach such leases to a backend transaction.
+- The old 4,096-record/64-MiB `eventual_backlog_limits` helper was telemetry for
+  the unreachable generation-delta status branch, not v3 write admission. The
+  v3 writer has, since the mutation-lifecycle cutover, used soft active-L0
+  rotation plus the active/pending hard frontier. Inventory now requires that
+  hard frontier and forbids the retired helper instead of retaining an inert
+  compatibility symbol.
+- `make clean all` with the Homebrew PG18 PGXS, product inventory, modified
+  inventory `py_compile`, and `git diff --check` pass. Full staged behavioral
+  qualification remains the mechanical-slice commit gate.
+
+ARCH-3 slice 4c-mechanical-4 closure evidence:
+
+- Fresh staged root:
+  `/tmp/ii42-arch3-4c-mech4-stage.bsfrXb`. Source and staged dylibs have the
+  identical SHA-256
+  `9cf73a8af549d5adeb8131e76da5eb03439746e3a73c0168e36ccd0f07a349e7`.
+  The independent golden fixture passes every frozen BM25, predicate,
+  linked-L0, MVCC, and semantic surface at
+  `/tmp/ii42-arch3-4c-mech4-golden.json`.
+- Native v3 exactness passes `80/80` at
+  `/tmp/ii42-arch3-4c-mech4-native.json`; real-model lexical-first mutable
+  lifecycle passes `71/71` at `/tmp/ii42-arch3-4c-mech4-mutable.json`; and
+  transaction/savepoint/2PC/crash-restart passes `21/21` at
+  `/tmp/ii42-arch3-4c-mech4-transaction.json`.
+- Exact-root preload lifecycle and standby auto-preload pass. Physical
+  replication passes linked-L0, semantic completion, prepared transactions,
+  CRUD, REINDEX, BM25/SAE conversion, and DROP at
+  `/tmp/ii42-arch3-4c-mech4-replication.json`. All 12 storage-v2 product
+  boundaries reject the retired layout, and explicit REINDEX recovers v3 at
+  `/tmp/ii42-arch3-4c-mech4-storage-boundary.json`.
+- Cache failure safety passes; isolated SQL regression passes `1/1` under
+  `/tmp/ii42-arch3-4c-mech4-regression`; and the core CMake test passes `1/1`.
+  The 5,000-to-80,000-document backend ownership gate passes at
+  `/tmp/ii42-arch3-4c-mech4-backend-rss.json`: index-scaled II-42 context bytes
+  are zero, allocated malloc growth is 13,312 bytes, and private-live growth is
+  5,668,864 bytes against the 16-MiB ceiling.
+- The final PG18 build is warning-clean. Product inventory, modified-script
+  `py_compile`, dynamic-symbol and source legacy scans, staged artifact
+  identity, and `git diff --check` pass. This closes the generation-v2
+  preload/control-plane implementation island without changing product
+  results, root authority, lock/WAL ordering, scheduler behavior, shared
+  residency, or backend ownership.
 
 ### ARCH-4: Modularize The Access Method
 

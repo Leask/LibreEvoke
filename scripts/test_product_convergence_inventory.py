@@ -1163,7 +1163,6 @@ def check_c_contract(errors: list[str]) -> None:
         callback_block = source[callback_start:callback_end]
         for required in (
             'ii42_am_touch_background_maintenance()',
-            'ii42_am_cache_release_shared_preload_leases()',
             'ii42_am_clear_pinned_maintenances()',
         ):
             if required not in callback_block:
@@ -1456,19 +1455,17 @@ def check_c_contract(errors: list[str]) -> None:
             'is missing'
         )
     eventual_completion_contracts = (
-        '#define II42_AM_EVENTUAL_BACKLOG_MIN_RECORDS',
-        '#define II42_AM_EVENTUAL_BACKLOG_MIN_BYTES',
         'ii42_am_complete_convergent_semantic(',
         'ii42_am_rotate_convergent_semantic_transitions(',
         'ii42_am_append_convergent_semantic_complete(',
         'ii42_am_append_convergent_semantic_quarantine(',
         'II42_L0_RECORD_SEMANTIC_COMPLETE',
         'II42_L0_RECORD_SEMANTIC_QUARANTINE',
-        'ii42_am_eventual_backlog_limits(',
         'semantic_completion_due',
+        'II42_ACTIVE_L0_MAX_RECORDS',
+        'II42_ACTIVE_L0_MAX_PAGES',
+        'ii42 active L0 hard frontier is exhausted',
         '\\"semantic_completion\\":{\\"enabled\\":%s,',
-        '\\"backlog_record_limit\\":',
-        '\\"backlog_byte_limit\\":',
         'mode=semantic_completion',
     )
     for contract in eventual_completion_contracts:
@@ -1581,6 +1578,16 @@ def check_c_contract(errors: list[str]) -> None:
         r'\bshared_preload_(?:semantic|model)_delta_entries\b',
         r'\bii42_am_publish_tail_generation[a-z0-9_]*\b',
         r'\bii42_am_semantic_bridge_[a-z0-9_]*\b',
+        r'\bII42_AM_DESCRIPTOR_(?:MAGIC|VERSION)\b',
+        r'\bii42_am_generation_descriptor[a-z0-9_]*\b',
+        r'\bII42_AM_SHARED_GENERATION_'
+        r'(?:BASE|LEXICAL_DELTA_CACHE|TOMBSTONE)\b',
+        r'\bii42_am_shared_(?:lexical_delta_cache|tombstone)_state\b',
+        r'\bii42_am_generation_wait_event\b',
+        r'\bii42_am_shared_preload_waiter[a-z0-9_]*\b',
+        r'\bii42_am_eventual_backlog_limits\b',
+        r'\bii42_am_cache_release_shared_preload_leases\b',
+        r'\bii42_am_shared_preload_note_admission_miss\b',
     )
     for retired_active_pattern in retired_active_patterns:
         if re.search(retired_active_pattern, source):
