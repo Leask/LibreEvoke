@@ -4722,6 +4722,58 @@ This is a planning-only contract. Its mechanical extraction is a separate
 commit and may not absorb generation barriers, relation truncation, rebuild
 publication, builder orchestration, metapage policy, or another helper.
 
+#### ARCH-4 Slice 4i Closure Evidence
+
+- Commit `63d861e9` moves only
+  `ii42_am_mark_buffer_dirty_with_wal()`, `ii42_am_write_page_at()`,
+  `ii42_am_write_init_page_at()`, and `ii42_am_write_new_page()` into
+  `ii42_am_meta.c/.h`. Object inspection finds unresolved AM calls and the
+  sole meta-module definitions; the final dylib exports none of the four
+  private symbols. Product inventory freezes MAIN/INIT fork selection,
+  contiguous append checks, page initialization and payload copy, critical
+  sections, dirty marking, conditional MAIN WAL, forced INIT WAL, exact error
+  text, caller counts, and forbidden-authority boundaries.
+- The fresh staged root is
+  `/private/tmp/ii42-arch4-4i-stage.PrCYVt`; evidence is under
+  `/private/tmp/ii42-arch4-4i-evidence.IT2abs`. Source, staged, and installed
+  dylibs are byte-identical at SHA-256
+  `a89550685128c3b33fc324b8b1a1f1992cd888f43da4a417e201ae460f96a0b2`.
+  Control and version SQL remain byte-identical at
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`.
+- Golden parity passes with manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Empty/UNLOGGED crash recovery passes `7/7`, native page/scorer `80/80`,
+  mutable real-model lifecycle `71/71`, convergent SAE `15/15`, and
+  transaction/2PC/restart `21/21`.
+- Runtime-required, runtime-privilege, non-public-schema, isolated SQL
+  regression `1/1`, compact/spill builders, all 12 storage-version rejection
+  and `REINDEX` recovery boundaries, and physical replication pass against the
+  same artifact. The 140,000-row bounded VACUUM frontier passes `10/10`,
+  including injected partial failure, restart, repeat VACUUM, and post-frontier
+  insertion.
+- The canonical same-index gate passes 8 readers, 8 writers, all `288/288`
+  expected mutations, linked-L0 logical-prefix checks, and VACUUM authority.
+  Its 24 fixed-live cycles remain at or below `1762` physical pages under the
+  dynamically frozen `1764`-page plateau limit and finish exact with zero
+  actionable debt.
+- The 40,000-base-document, 10,000-delta-document, five-trial matrix passes all
+  `22` gates at
+  `/private/tmp/ii42-arch4-4i-evidence.IT2abs/perf-40k.json`. Static,
+  fragmented, folded, and impact-specialized top-100 IDs and scores are exact,
+  with maximum score drift `0.0`. Folded/static mean, p50, p95, p99, and QPS
+  ratios are `1.0080x`, `1.0079x`, `0.9796x`, `0.9902x`, and `0.9921x`;
+  fragmented/static ratios are `1.0065x`, `1.0096x`, `1.0081x`, `1.0132x`,
+  and `0.9936x`.
+- Warning-clean PG18, fresh CMake/CTest `1/1` at
+  `/private/tmp/ii42-arch4-4i-cmake.ZkHpwJ`, modified-script `py_compile`,
+  product inventory, object ownership inspection, and `git diff --check` pass.
+  No page byte, fork, WAL, lock, root, score, lifecycle, RSS, storage, package,
+  or BM25 performance change was observed. Slice 4i is closed; CSG-I114 remains
+  open until substantive build, VACUUM, scan, mutation, maintenance, semantic,
+  and preload authorities are extracted.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
